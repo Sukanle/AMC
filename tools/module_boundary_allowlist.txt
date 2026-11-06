@@ -1,0 +1,8 @@
+# Temporary module-boundary exceptions for the A1 -> A4 migration.
+#
+# Format: <file>|<from>|<to>|<until>|<reason>
+# `until` names the refactor stage that removes the edge. The report-only and
+# --strict runs both accept these entries; stale entries are reported so the
+# allowlist stays clean.
+#
+# A4: the CLI will call the Compilation API instead of reading IR directly.

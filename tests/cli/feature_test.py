@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""AMC feature-set test: parsing, IR generation, native binding, IR reuse and
+front/back separation.
+
+Usage:
+    feature_test.py <amc_bin_dir> [source_root]
+
+Unlike the interop suites this does not require an installed Rust/Zig native
+toolchain: the frontends (`amc-cpp`, `amc-rust`) parse their language directly
+and every backend projects the same `.abix`. It is cross-platform and also runs
+on Windows (where it uses `amc.exe`).
+
+Aspects:
+    A. front/back separation  - language providers, --describe-language, IPC
+    B. code parsing           - amc build (C++ and Rust frontends) -> .abix
+    C. IR generation          - validate / inspect / query / dump the artifact
+    D. native language binding- generate cpp/zig/rust/lua; compile the C++ one
+    E. IR reuse               - one artifact drives every backend
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# `--keep-artifacts`, or KEEP_ARTIFACTS=1 in the environment (set by the CMake
+# option SKL_ABIX_KEEP_TEST_ARTIFACTS), retains the temporary working directory
+# instead of deleting it at the end of the run.
+if "--keep-artifacts" in sys.argv:
+    os.environ["KEEP_ARTIFACTS"] = "1"
+KEEP_ARTIFACTS = os.environ.get("KEEP_ARTIFACTS", "") == "1"
+
+
+def exe_name(base: str) -> str:
+    return base + ".exe" if sys.platform == "win32" else base
+
+
+class Report:
+    def __init__(self) -> None:
+        self.passed = 0
+        self.failed = 0
+        self.skipped = 0
+        self.errors: list[str] = []
+
+    def ok(self, msg: str) -> None:
+        self.passed += 1
+        print(f"  [PASS] {msg}")
+
+    def fail(self, msg: str, detail: str = "") -> None:
+        self.failed += 1
+        self.errors.append(msg)
+        print(f"  [FAIL] {msg}")
+        if detail:
+            print(f"         {detail.strip()[:400]}")
+
+    def skip(self, msg: str) -> None:
+        self.skipped += 1
+        print(f"  [SKIP] {msg}")
+
+
+def main() -> int:
+    argv = [arg for arg in sys.argv[1:] if arg != "--keep-artifacts"]
+    if not argv:
+        print("usage: feature_test.py <amc_bin_dir> [source_root]", file=sys.stderr)
+        return 2
+
+    bin_dir = Path(argv[0]).resolve()
+    source_root = Path(argv[1]).resolve() if len(argv) > 1 else bin_dir.parent.parent
+    fixtures = source_root / "tests" / "fixtures"
+    if not fixtures.is_dir():
+        fixtures = source_root / "AMC" / "tests" / "fixtures"
+    amc = bin_dir / exe_name("amc")
+
+    def bin_path(name: str) -> str:
+        return str(bin_dir / exe_name(name))
+
+    def run(args, **kwargs):
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", **kwargs)
+
+    report = Report()
+    if not amc.is_file():
+        print(f"amc not found at {amc}", file=sys.stderr)
+        return 2
+
+    cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
+    zig = shutil.which("zig")
+    rustc = shutil.which("rustc")
+    work = Path(tempfile.mkdtemp(prefix="amc-feature."))
+
+    try:
+        # --- A. front/back separation ------------------------------------
+        langs = run([str(amc), "--list-languages"])
+        advertised = langs.stdout.split() if langs.returncode == 0 else []
+        if all(lang in advertised for lang in ("cpp", "rust", "zig", "lua")):
+            report.ok(f"amc --list-languages advertises the providers ({', '.join(advertised)})")
+        else:
+            report.fail("amc --list-languages advertises cpp/rust/zig/lua", langs.stderr)
+
+        for lang, needs_frontend in (("cpp", True), ("rust", True), ("zig", False)):
+            desc = run([str(amc), "--describe-language", lang])
+            text = desc.stdout
+            if desc.returncode != 0 or "protocol=jsonl-v1" not in text:
+                report.fail(f"amc --describe-language {lang} shows the JSONL protocol", desc.stderr)
+                continue
+            if needs_frontend and "frontend" not in text:
+                report.fail(f"amc --describe-language {lang} advertises a frontend")
+            elif not needs_frontend and "backend" not in text:
+                report.fail(f"amc --describe-language {lang} advertises a backend")
+            else:
+                report.ok(f"amc --describe-language {lang}: {text.strip()}")
+
+        ipc_input = '{"type":"INIT","protocol":1}\n{"type":"QUERY_CAPABILITIES"}\n{"type":"DONE"}\n'
+        for provider in ("amc-cpp", "amc-rust"):
+            proc = run([bin_path(provider), "--ipc"], input=ipc_input)
+            if '"type":"READY"' in proc.stdout and '"type":"CAPABILITIES"' in proc.stdout:
+                report.ok(f"{provider} --ipc handshake: READY + CAPABILITIES")
+            else:
+                report.fail(f"{provider} --ipc handshake", proc.stdout + proc.stderr)
+
+        # The manifest, not a hard-coded table, is the discovery source.
+        manifest = work / "providers.toml"
+        manifest.write_text(
+            'version = 1\n\n'
+            '[[provider]]\n'
+            'language = "demo"\n'
+            'roles = ["backend"]\n'
+            'protocol = "direct"\n'
+            'contract = "demo"\n',
+            encoding="utf-8",
+        )
+        manifest_env = dict(os.environ)
+        manifest_env["AMC_PROVIDERS_FILE"] = str(manifest)
+        listed = run([str(amc), "--list-languages"], env=manifest_env)
+        if listed.returncode == 0 and listed.stdout.split() == ["demo"]:
+            report.ok("amc --list-languages follows AMC_PROVIDERS_FILE")
+        else:
+            report.fail("amc --list-languages follows AMC_PROVIDERS_FILE", listed.stdout + listed.stderr)
+        described = run([str(amc), "--describe-language", "demo"], env=manifest_env)
+        if described.returncode == 0 and "demo backend protocol=direct contract=demo" in described.stdout:
+            report.ok("amc --describe-language follows AMC_PROVIDERS_FILE")
+        else:
+            report.fail("amc --describe-language follows AMC_PROVIDERS_FILE", described.stdout + described.stderr)
+        unknown = run([str(amc), "--describe-language", "missing"], env=manifest_env)
+        if unknown.returncode != 0 and "one of: demo" in unknown.stderr:
+            report.ok("amc --describe-language reports the manifest languages on an unknown language")
+        else:
+            report.fail("amc --describe-language unknown-language diagnostic", unknown.stderr)
+
+        # New envelope: schema + id + object protocol; legacy INIT above stays valid.
+        new_ipc = (
+            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"abix.plugin/1","id":2,"type":"QUERY_CAPABILITIES"}\n'
+            '{"schema":"abix.plugin/1","id":3,"type":"DESCRIBE"}\n'
+            '{"schema":"abix.plugin/1","id":4,"type":"DONE"}\n'
+        )
+        proc = run([bin_path("amc-cpp"), "--ipc"], input=new_ipc)
+        if all(
+            token in proc.stdout
+            for token in (
+                '"schema":"abix.plugin/1"',
+                '"id":1,"type":"READY"',
+                '"protocol":{"major":1',
+                '"type":"CAPABILITIES"',
+                '"type":"DESCRIBE_RESULT"',
+            )
+        ):
+            report.ok("amc-cpp --ipc speaks the abix.plugin/1 envelope")
+        else:
+            report.fail("amc-cpp --ipc speaks the abix.plugin/1 envelope", proc.stdout + proc.stderr)
+
+        proc = run(
+            [bin_path("amc-cpp"), "--ipc"],
+            input='{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":2,"minor":0}}\n',
+        )
+        if proc.returncode != 0 and '"code":"PLUGIN-PROTOCOL-MISMATCH"' in proc.stdout:
+            report.ok("amc-cpp --ipc rejects an unsupported protocol major")
+        else:
+            report.fail("amc-cpp --ipc rejects an unsupported protocol major", proc.stdout + proc.stderr)
+
+        cancel_ipc = (
+            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"abix.plugin/1","id":2,"type":"CANCEL","target":9}\n'
+            '{"schema":"abix.plugin/1","id":3,"type":"DONE"}\n'
+        )
+        proc = run([bin_path("amc-cpp"), "--ipc"], input=cancel_ipc)
+        if '"type":"CANCELLED"' in proc.stdout and '"target":9' in proc.stdout:
+            report.ok("amc-cpp --ipc acknowledges CANCEL when idle")
+        else:
+            report.fail("amc-cpp --ipc acknowledges CANCEL when idle", proc.stdout + proc.stderr)
+
+        bad_project = (
+            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"abix.plugin/1","id":2,"type":"PROJECT","input":"/missing/demo.abix","output":"/tmp/demo"}\n'
+            '{"schema":"abix.plugin/1","id":3,"type":"DONE"}\n'
+        )
+        proc = run([bin_path("amc-rust"), "--ipc"], input=bad_project)
+        if '"code":"PLUGIN-CAPABILITY-FAILED"' in proc.stdout and '"diagnostics"' in proc.stdout:
+            report.ok("amc-rust --ipc reports capability diagnostics")
+        else:
+            report.fail("amc-rust --ipc reports capability diagnostics", proc.stdout + proc.stderr)
+
+        # --- B. code parsing -> .abix ------------------------------------
+        artifacts: dict[str, Path] = {}
+        for name in ("amc_test", "rust_demo", "templates", "inheritance"):
+            out = work / name
+            built = run([str(amc), "build", "-c", str(fixtures / f"{name}.abic.toml"), "-B", str(out)])
+            found = next(iter(out.rglob("*.abix")), None)
+            if built.returncode == 0 and found is not None:
+                artifacts[name] = found
+                report.ok(f"{name}: frontend parsed the source into {found.name}")
+            else:
+                report.fail(f"{name}: amc build produced a .abix", built.stderr + built.stdout)
+
+        # M4.2: the semantic sidecar carries the direct ABI links, and the
+        # lowered contract is written next to every exported artifact.
+        for name, artifact in artifacts.items():
+            lowering_path = Path(str(artifact) + ".lowering")
+            semantic_path = Path(str(artifact) + ".semantic")
+            if not lowering_path.is_file():
+                report.fail(f"{name}: lowering sidecar is written", str(lowering_path))
+                continue
+            if not semantic_path.is_file():
+                report.fail(f"{name}: semantic sidecar is written", str(semantic_path))
+                continue
+            try:
+                lowering = json.loads(lowering_path.read_text(encoding="utf-8"))
+                semantic = json.loads(semantic_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as error:
+                report.fail(f"{name}: M4 sidecars are valid JSON", str(error))
+                continue
+            linked_types = [item for item in semantic.get("types", []) if item.get("abi_type")]
+            linked_functions = [item for item in semantic.get("functions", []) if item.get("abi_signature")]
+            rejected = [
+                item for item in lowering.get("types", [])
+                if item.get("status") == "rejected"
+            ] + [
+                item for item in lowering.get("functions", [])
+                if item.get("status") == "rejected"
+            ]
+            if lowering.get("schema") == "amc.lowering/1" and not rejected:
+                report.ok(f"{name}: lowering sidecar has no rejected exported entity")
+            else:
+                report.fail(f"{name}: lowering sidecar has no rejected exported entity", str(rejected[:3]))
+            if linked_types:
+                report.ok(f"{name}: semantic types carry abi_type links")
+            else:
+                report.fail(f"{name}: semantic types carry abi_type links")
+            if not semantic.get("functions"):
+                report.ok(f"{name}: no semantic functions to link")
+            elif linked_functions:
+                report.ok(f"{name}: semantic functions carry abi_signature links")
+            else:
+                report.fail(f"{name}: semantic functions carry abi_signature links")
+
+        # A lowering sidecar from a different build must fail generation
+        # explicitly rather than silently projecting stale entities.
+        mismatch_source = artifacts.get("templates")
+        if mismatch_source is not None:
+            stale_abix = work / "stale_lowering.abix"
+            shutil.copyfile(mismatch_source, stale_abix)
+            stale_lowering = Path(str(mismatch_source) + ".lowering")
+            if stale_lowering.is_file():
+                lowered = json.loads(stale_lowering.read_text(encoding="utf-8"))
+                if lowered.get("types"):
+                    lowered["types"][0]["abi"] = "0" * 32
+                    lowered["types"][0]["status"] = "lowered"
+                    Path(str(stale_abix) + ".lowering").write_text(
+                        json.dumps(lowered, indent=2), encoding="utf-8")
+                    stale = run([str(amc), "generate", str(stale_abix), "-l", "rust",
+                                 "-o", str(work / "stale_gen")])
+                    stale_output = stale.stdout + stale.stderr
+                    if stale.returncode != 0 and "lowering sidecar references" in stale_output:
+                        report.ok("a stale lowering sidecar is rejected at generation")
+                    else:
+                        report.fail("a stale lowering sidecar is rejected at generation", stale_output)
+                else:
+                    report.skip("a stale lowering sidecar is rejected at generation")
+            else:
+                report.skip("a stale lowering sidecar is rejected at generation")
+
+        # The v2 error contract requires a domain; a v1 declaration (no domain)
+        # must be rejected instead of being read with an implicit contract.
+        legacy_config = work / "legacy_error.abic.toml"
+        legacy_text = (fixtures / "amc_test.abic.toml").read_text(encoding="utf-8")
+        legacy_text = legacy_text.replace(
+            'files = ["amc_test_types.hpp"]',
+            f'files = ["{(fixtures / "amc_test_types.hpp").as_posix()}"]',
+        )
+        legacy_text += '\n[[error]]\nfunction = "amc_test_compute"\nsuccess = 0\n'
+        legacy_config.write_text(legacy_text, encoding="utf-8")
+        legacy = run([str(amc), "build", "-c", str(legacy_config), "-B", str(work / "legacy_error")])
+        legacy_output = legacy.stdout + legacy.stderr
+        if legacy.returncode != 0 and "domain" in legacy_output:
+            report.ok("[[error]] without a domain (v1) is rejected")
+        else:
+            report.fail("[[error]] without a domain (v1) is rejected", legacy_output)
+
+        bad_condition_config = work / "bad_condition.abic.toml"
+        bad_condition_text = legacy_text.replace(
+            'legacy_error.abix', 'bad_condition.abix'
+        ) + 'domain = "0x1003000000000001"\ncondition = "definitely_not_a_condition"\n'
+        bad_condition_config.write_text(bad_condition_text, encoding="utf-8")
+        bad_condition = run(
+            [str(amc), "build", "-c", str(bad_condition_config), "-B", str(work / "bad_condition")]
+        )
+        bad_condition_output = bad_condition.stdout + bad_condition.stderr
+        if bad_condition.returncode != 0 and "GenericCondition" in bad_condition_output:
+            report.ok("[[error]] with an unknown condition is rejected")
+        else:
+            report.fail("[[error]] with an unknown condition is rejected", bad_condition_output)
+
+        unknown_set_config = work / "unknown_error_set.abic.toml"
+        unknown_set_text = legacy_text.replace(
+            'legacy_error.abix', 'unknown_error_set.abix'
+        ) + 'domain = "0x1003000000000001"\nerror_set = "MissingSet"\n'
+        unknown_set_config.write_text(unknown_set_text, encoding="utf-8")
+        unknown_set = run(
+            [str(amc), "build", "-c", str(unknown_set_config), "-B", str(work / "unknown_error_set")]
+        )
+        unknown_set_output = unknown_set.stdout + unknown_set.stderr
+        if unknown_set.returncode != 0 and "unknown error set" in unknown_set_output:
+            report.ok("[[error]] with an unknown error set is rejected")
+        else:
+            report.fail("[[error]] with an unknown error set is rejected", unknown_set_output)
+
+        mismatch_config = work / "error_set_domain_mismatch.abic.toml"
+        mismatch_text = (
+            '[package]\nname = "mismatch"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            f'files = ["{(fixtures / "amc_test_types.hpp").as_posix()}"]\n'
+            'symbols = ["amc_test_compute"]\n'
+            '[[error-set]]\nname = "DemoErrors"\ndomain = "0x1003000000000002"\n'
+            '[[error]]\nfunction = "amc_test_compute"\n'
+            'domain = "0x1003000000000001"\nerror_set = "DemoErrors"\nsuccess = 0\n'
+            '[[export]]\noutput = "build/mismatch.abix"\n'
+        )
+        mismatch_config.write_text(mismatch_text, encoding="utf-8")
+        mismatch = run(
+            [str(amc), "build", "-c", str(mismatch_config), "-B", str(work / "error_set_domain_mismatch")]
+        )
+        mismatch_output = mismatch.stdout + mismatch.stderr
+        if mismatch.returncode != 0 and "does not match error set" in mismatch_output:
+            report.ok("[[error]] domain must match its error set")
+        else:
+            report.fail("[[error]] domain must match its error set", mismatch_output)
+
+        template_artifact = artifacts.get("templates")
+        if template_artifact is not None:
+            semantic_path = Path(str(template_artifact) + ".semantic")
+            if semantic_path.is_file():
+                try:
+                    semantic = json.loads(semantic_path.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as error:
+                    report.fail("template semantic sidecar is valid JSON", str(error))
+                else:
+                    template_names = {item.get("name") for item in semantic.get("templates", [])}
+                    instances = semantic.get("instances", [])
+                    constrained = any(
+                        parameter.get("constraint")
+                        for declaration in semantic.get("templates", [])
+                        if declaration.get("name") == "multiply"
+                        for parameter in declaration.get("parameters", [])
+                    )
+                    if {"Box", "add", "multiply"} <= template_names:
+                        report.ok("template declarations are recorded (Box/add/multiply)")
+                    else:
+                        report.fail("template declarations are recorded (Box/add/multiply)", str(template_names))
+                    if len(instances) >= 6:
+                        report.ok("template instances are recorded")
+                    else:
+                        report.fail("template instances are recorded", f"count={len(instances)}")
+                    if constrained:
+                        report.ok("Concepts constraint metadata is recorded")
+                    else:
+                        report.fail("Concepts constraint metadata is recorded")
+                    if any(item.get("explicit_specialization") for item in instances):
+                        report.ok("explicit specialization is recorded")
+                    else:
+                        report.fail("explicit specialization is recorded")
+            else:
+                report.fail("template semantic sidecar is written", str(semantic_path))
+
+        inheritance_artifact = artifacts.get("inheritance")
+        if inheritance_artifact is not None:
+            context = run([str(amc), "context", str(inheritance_artifact), "--format", "json"])
+            if context.returncode == 0:
+                try:
+                    context_data = json.loads(context.stdout)
+                except json.JSONDecodeError as error:
+                    report.fail("inheritance context is valid JSON", str(error))
+                else:
+                    derived = next(
+                        (item for item in context_data.get("types", [])
+                         if item.get("name") == "Derived"),
+                        None,
+                    )
+                    base_offsets = []
+                    if derived is not None:
+                        base_offsets = [
+                            field.get("offset")
+                            for field in context_data.get("fields", [])
+                            if field.get("owner") == derived.get("id") and field.get("name") == "BaseB"
+                        ]
+                    if base_offsets and base_offsets[0] > 0:
+                        report.ok("base-class subobject offsets are recorded")
+                    else:
+                        report.fail("base-class subobject offsets are recorded", str(base_offsets))
+            else:
+                report.fail("inheritance context is readable", context.stderr)
+
+        overload_config = work / "overloads.abic.toml"
+        overload_header = (fixtures / "overloads.hpp").as_posix()
+        overload_config.write_text(
+            '[package]\nname = "overloads"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            f'files = ["{overload_header}"]\nsymbols = ["Overloaded"]\n'
+            '[thunks]\noutput = "overload_thunks.cpp"\n'
+            '[[expose]]\ntype = "Overloaded"\nmethods = ["pick"]\nconstructor = []\n'
+            '[[export]]\noutput = "build/overloads.abix"\n',
+            encoding="utf-8",
+        )
+        overload_build = run(
+            [str(amc), "build", "-c", str(overload_config), "-B", str(work / "overloads")]
+        )
+        overload_thunks = work / "overload_thunks.cpp"
+        overload_text = overload_thunks.read_text(encoding="utf-8") if overload_thunks.is_file() else ""
+        overload_symbols = set(re.findall(r"abix_Overloaded_pick_[0-9a-f]+", overload_text))
+        if overload_build.returncode == 0 and len(overload_symbols) >= 2:
+            report.ok("overloaded exposed methods get distinct thunk symbols")
+        else:
+            report.fail(
+                "overloaded exposed methods get distinct thunk symbols",
+                overload_build.stderr + overload_build.stdout + "\n" + overload_text[:800],
+            )
+
+        # --- C. IR generation / inspection -------------------------------
+        cxx_artifact = artifacts.get("amc_test")
+        if cxx_artifact is not None:
+            valid = run([str(amc), "validate", str(cxx_artifact)])
+            if valid.returncode == 0:
+                report.ok("amc validate accepts the C++ artifact")
+            else:
+                report.fail("amc validate accepts the C++ artifact", valid.stderr)
+
+            inspect = run([str(amc), "inspect", str(cxx_artifact)])
+            if inspect.returncode == 0 and "type" in inspect.stdout.lower():
+                report.ok("amc inspect reads the IR")
+            else:
+                report.fail("amc inspect reads the IR", inspect.stdout + inspect.stderr)
+
+            query = run([str(amc), "query", str(cxx_artifact), "--type", "AmcTestFoo", "--layout"])
+            if query.returncode == 0:
+                report.ok("amc query resolves a type from the IR")
+            else:
+                report.fail("amc query resolves a type from the IR", query.stderr)
+
+            context = run([str(amc), "context", str(cxx_artifact), "--format", "json"])
+            if context.returncode == 0 and "{\"" in context.stdout:
+                report.ok("amc context renders the IR as JSON")
+            else:
+                report.fail("amc context renders the IR as JSON", context.stdout + context.stderr)
+
+        # --- D. native language binding ----------------------------------
+        generated: dict[str, Path] = {}
+        if cxx_artifact is not None:
+            expected = {"cpp": "amc_generated.hpp", "zig": "amc_generated.zig",
+                        "rust": "amc_generated.rs", "lua": "amc_lua_contract.hpp"}
+            for lang, filename in expected.items():
+                out = work / f"gen-{lang}"
+                gen = run([str(amc), "generate", str(cxx_artifact), "-l", lang, "-o", str(out)])
+                produced = next(iter(out.rglob(filename)), None)
+                if gen.returncode == 0 and produced is not None:
+                    generated[lang] = produced
+                    report.ok(f"amc generate -l {lang} produced {filename}")
+                else:
+                    report.fail(f"amc generate -l {lang} produced {filename}", gen.stderr)
+
+            # The C++ binding must be usable: compile a TU that includes it.
+            header = generated.get("cpp")
+            if header is None:
+                report.skip("C++ binding compile check (no generated header)")
+            elif not cxx:
+                report.skip("C++ binding compile check (no C++ compiler)")
+            else:
+                src = work / "binding_check.cpp"
+                src.write_text(f'#include "{header.name}"\nint main() {{ return 0; }}\n', encoding="utf-8")
+                abix_includes = os.environ.get("ABIX_INCLUDE_DIRS")
+                if abix_includes:
+                    include_flags = [f"-I{path}" for path in abix_includes.split(os.pathsep) if path]
+                else:
+                    include_flags = [
+                        f"-I{source_root / 'include'}", f"-I{source_root}",
+                        f"-I{source_root / 'dependencies' / 'ABIX' / 'include'}",
+                        f"-I{source_root / 'dependencies' / 'ABIX' / 'MICS' / 'include'}",
+                        f"-I{source_root / 'dependencies' / 'ABIX' / 'MICS' / 'HLMD'}",
+                        f"-I{source_root / 'MICS' / 'include'}",
+                        f"-I{source_root / 'MICS' / 'HLMD'}",
+                    ]
+                compile_result = run([cxx, "-std=c++17", f"-I{header.parent}", *include_flags,
+                                      str(src), "-o", str(work / "binding_check")])
+                if compile_result.returncode == 0:
+                    report.ok("the generated C++ binding compiles")
+                else:
+                    report.fail("the generated C++ binding compiles", compile_result.stderr)
+
+            # The Rust binding must be valid Rust: compile the projection.
+            rust_proj = generated.get("rust")
+            if rust_proj is None:
+                report.skip("Rust binding compile check (no generated projection)")
+            elif not rustc:
+                report.skip("Rust binding compile check (no rustc)")
+            else:
+                if "pub mod metadata" in rust_proj.read_text(encoding="utf-8"):
+                    report.ok("the CodeIn Rust metadata reader is embedded")
+                else:
+                    report.fail("the CodeIn Rust metadata reader is embedded")
+                compile_result = run([rustc, "--edition", "2021", "--crate-type", "lib",
+                                      str(rust_proj), "-o", str(work / "amc_generated.rlib")])
+                if compile_result.returncode == 0:
+                    report.ok("the generated Rust binding compiles")
+                else:
+                    report.fail("the generated Rust binding compiles", compile_result.stderr)
+
+        # --- E. IR reuse -------------------------------------------------
+        if cxx_artifact is not None:
+            if len(generated) == 4:
+                report.ok("one .abix drives all four backends (cpp/zig/rust/lua)")
+            else:
+                report.fail(
+                    f"one .abix drives all four backends (got {sorted(generated)})")
+
+        print(f"\nAMC feature set: {report.passed} passed, {report.failed} failed, "
+              f"{report.skipped} skipped")
+        return 0 if report.failed == 0 else 1
+    finally:
+        if KEEP_ARTIFACTS:
+            print(f"  [KEEP] retained artifacts: {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
