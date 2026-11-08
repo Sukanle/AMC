@@ -35,11 +35,12 @@ language = "rust"
 files = ["src/lib.rs"]
 symbols = ["DemoVec2", "demo_add"]
 
-# Required: Rust layout is target-specific. `c_long_bits` is optional and
-# defaults to the pointer width; Windows x64 targets should set it to 32.
+# Required: Rust layout is target-specific. `c_long_bits` is optional:
+# os=1 (Windows) defaults to 32 bits, other supported targets follow the
+# pointer width. An explicit value always wins.
 [target]
-arch = 1
-os = 1
+arch = 0
+os = 0
 abi = 1
 pointer_bits = 64
 endianness = "little"
@@ -48,10 +49,66 @@ endianness = "little"
 output = "demo.abix"
 ```
 
-Without `[target] pointer_bits`, the Rust frontend fails explicitly instead of
-assuming a 64-bit Host layout.
+Without `[target] pointer_bits`, the Rust frontend fails explicitly instead of assuming a 64-bit Host layout.
 
 The frontend is intentionally a preliminary extractor: it understands the subset that crosses an FFI boundary — `#[repr(C)]` structs/enums and `extern "C"` functions — and computes the same layout the C++ frontend gets from Clang. Generics, traits, lifetimes and bit-fields are out of scope; unsupported constructs are ignored rather than guessed.
+
+### Explicit export handoff
+
+`[[rust.expose]]` selects the functions that cross the boundary. The source function does not have to be `extern "C"`: AMC records the exported symbol and emits a `#[export_name = "<symbol>"] pub extern "C"` forwarding wrapper in the `[thunks]` output.
+
+```toml
+[[rust.expose]]
+function = "internal_add"
+as = "demo_add"          # optional; defaults to the source function name
+
+[thunks]
+output = "demo_thunks.rs"
+```
+
+Compile the generated file as a module in the same crate:
+
+```rust
+mod demo_thunks;
+```
+
+Rules:
+
+- `function` must be a free function at crate root and visible to the generated module (`pub` or `pub(crate)`);
+- methods with `self` are rejected in v0.3.3;
+- a function that is already `extern "C"` and keeps its name needs no wrapper;
+- a generated wrapper requires `[thunks] output`;
+- `symbols` still selects types (and already-`extern "C"` functions); `[[rust.expose]]` is the explicit wrapper path for ordinary Rust functions.
+
+### Ownership and error contracts
+
+The generic `[[owned]]`, `[[contract]]` and `[[error]]` declarations apply to Rust functions too. They are resolved after the frontend records the ABI, so the Rust projection emits the same RAII and `Result` wrappers as the C++ path.
+
+```toml
+[[owned]]
+type = "RustOwnedBuffer"
+create = "rust_owned_create"
+destroy = "rust_owned_destroy"
+
+[[contract]]
+function = "rust_owned_create"
+returns = "owned"
+release = "rust_owned_destroy"
+
+[[error]]
+function = "rust_div"
+status = "return"
+success = 0
+value = 2
+domain = 0x1003000000000001
+```
+
+The generated projection then contains:
+
+- `OwnedRustOwnedBuffer` with `Drop` calling the declared destroy entry;
+- `rust_div_result(...) -> Result<..., RustDivError>`.
+
+The declarations reference types and functions that must be present in the module, either through `symbols` or `[[rust.expose]]`.
 
 A provider source looks like this:
 
@@ -122,10 +179,10 @@ The Rust file still needs to link the native library; the projection provides `#
 
 - The frontend is not a full `rustc` AST: only `#[repr(C)]` / `extern "C"` surfaces are extracted; generics, traits, lifetimes and bit-fields stay inside the module.
 - `repr(C)` layout is validated against a generated rustc probe in the provider conformance test (`amc-rust-layout-probe-test`); the probe currently covers the Host target only.
-- `repr(C, packed)` / `repr(C, packed(N))` and `repr(C)` unions are layout-validated, but their backend emission is not complete yet.
-- `repr(transparent)` currently requires exactly one field; extra zero-sized fields are not modelled in v0.3.2.
+- `repr(C, packed)` / `repr(C, packed(N))` and `repr(C)` unions are layout-validated only. Backend emission is deferred to v0.4.0, together with the first-class union/packed/transparent model; v0.3.x does not add an intermediate `TypeRepr` section.
+- `repr(transparent)` currently requires exactly one field; extra zero-sized fields are not modelled in v0.3.x.
 - The recorded ABI is target-specific; compile the Rust consumer for the same target and C ABI as the provider.
-- `isize` / `c_long` may share an ABI type with `i32` / `i64`; source-spelling retention is still a known limitation.
+- `isize` / `usize` keep their Rust spelling in the projection; `c_long` / `c_ulong` map to `core::ffi::c_long` / `c_ulong`. Other primitives use the ABI-width mapping.
 - Panics and exceptions must not cross the boundary; the error boundary contract is the supported path.
 - The generated file is ordinary Rust and can be wrapped in a safe crate API.
 - `amc-rust` links LLVM Support but not Clang AST; its frontend computes the layout itself.

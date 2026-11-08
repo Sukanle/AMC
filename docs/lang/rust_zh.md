@@ -35,11 +35,12 @@ language = "rust"
 files = ["src/lib.rs"]
 symbols = ["DemoVec2", "demo_add"]
 
-# 必需：Rust 布局与 target 绑定。`c_long_bits` 可选，默认跟随 pointer 宽度；
-# Windows x64 target 应显式设置为 32。
+# 必需：Rust 布局与 target 绑定。`c_long_bits` 可选：
+# os=1（Windows）默认 32 位，其他支持的 target 跟随 pointer 宽度；
+# 显式值始终优先。
 [target]
-arch = 1
-os = 1
+arch = 0
+os = 0
 abi = 1
 pointer_bits = 64
 endianness = "little"
@@ -51,6 +52,63 @@ output = "demo.abix"
 缺少 `[target] pointer_bits` 时，Rust 前端会明确失败，而不是默认使用 64 位 Host 布局。
 
 前端刻意是一个初步提取器：它理解跨越 FFI 边界的那部分 Rust —— `#[repr(C)]` struct/enum 与 `extern "C"` 函数 —— 并计算与 C++ 前端从 Clang 得到的相同布局。泛型、trait、生命周期与位域不在范围内；不支持的构造会被忽略，而不是猜测。
+
+### 显式导出交接
+
+`[[rust.expose]]` 选择要跨边界的函数。源函数不必是 `extern "C"`：AMC 记录导出符号，并在 `[thunks]` 输出中生成 `#[export_name = "<symbol>"] pub extern "C"` 转发 wrapper。
+
+```toml
+[[rust.expose]]
+function = "internal_add"
+as = "demo_add"          # 可选，默认等于源函数名
+
+[thunks]
+output = "demo_thunks.rs"
+```
+
+把生成文件作为同一 crate 的模块编译：
+
+```rust
+mod demo_thunks;
+```
+
+规则：
+
+- `function` 必须是 crate 根部的自由函数，并对生成模块可见（`pub` 或 `pub(crate)`）；
+- 带 `self` 的方法在 v0.3.3 会被拒绝；
+- 已经是 `extern "C"` 且保持原名的函数不需要 wrapper；
+- 生成 wrapper 时必须提供 `[thunks] output`；
+- `symbols` 仍用于选择类型（以及已 `extern "C"` 的函数）；`[[rust.expose]]` 是普通 Rust 函数的显式 wrapper 路径。
+
+### 所有权与错误契约
+
+通用的 `[[owned]]`、`[[contract]]` 与 `[[error]]` 声明同样适用于 Rust 函数。它们在前端记录 ABI 之后解析，因此 Rust 投影会生成与 C++ 路径一致的 RAII 和 `Result` wrapper。
+
+```toml
+[[owned]]
+type = "RustOwnedBuffer"
+create = "rust_owned_create"
+destroy = "rust_owned_destroy"
+
+[[contract]]
+function = "rust_owned_create"
+returns = "owned"
+release = "rust_owned_destroy"
+
+[[error]]
+function = "rust_div"
+status = "return"
+success = 0
+value = 2
+domain = 0x1003000000000001
+```
+
+生成的投影包含：
+
+- `OwnedRustOwnedBuffer`，`Drop` 调用声明的 destroy 入口；
+- `rust_div_result(...) -> Result<..., RustDivError>`。
+
+声明引用的类型与函数必须存在于模块中，可以通过 `symbols` 或 `[[rust.expose]]` 选择。
 
 一个 provider 源码如下：
 
@@ -121,10 +179,10 @@ Rust 文件仍需要链接原生库；当启用 `abix_link` 选项时，投影�
 
 - 前端不是完整的 `rustc` AST：只提取 `#[repr(C)]` / `extern "C"` 表面；泛型、trait、生命周期与位域留在模块内部。
 - `repr(C)` 布局通过 provider conformance 测试中的 rustc probe 验证（`amc-rust-layout-probe-test`）；probe 目前只覆盖 Host target。
-- `repr(C, packed)` / `repr(C, packed(N))` 和 `repr(C)` union 只完成布局验证，backend emission 尚未完整实现。
-- `repr(transparent)` 目前要求恰好一个字段；额外的零大小字段尚未建模。
+- `repr(C, packed)` / `repr(C, packed(N))` 和 `repr(C)` union 只完成布局验证；backend emission 暂缓到 v0.4.0，与一级 union/packed/transparent 表示模型一起落地。v0.3.x 不引入中间态 `TypeRepr` section。
+- `repr(transparent)` 目前要求恰好一个字段；额外的零大小字段在 v0.3.x 尚未建模。
 - 记录的 ABI 是 target 相关的；Rust 消费方必须按与 provider 相同的 target 与 C ABI 编译。
-- `isize` / `c_long` 可能与 `i32` / `i64` 共享 ABI type；源拼写保留仍是已知限制。
+- `isize` / `usize` 在投影中保留 Rust 拼写；`c_long` / `c_ulong` 映射为 `core::ffi::c_long` / `c_ulong`。其他 primitive 继续使用 ABI 宽度映射。
 - panic 与异常不得穿越边界；错误边界契约是受支持的路径。
 - 生成文件是普通 Rust，可以在外层再封装成安全的 crate API。
 - `amc-rust` 链接 LLVM Support 但不使用 Clang AST；它的前端自行计算布局。

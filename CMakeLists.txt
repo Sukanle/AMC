@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(
     AMC
-    VERSION 0.3.2
+    VERSION 0.3.3
     LANGUAGES C CXX)
 
 # Standalone AMC build. This repository prefers an installed ABIX package and
@@ -49,13 +49,13 @@ option(AMC_INSTALL_PRIVATE_HEADERS "Install AMC private implementation headers" 
 option(AMC_ENABLE_LLDB_PLUGIN "Build the optional LLDB plugin" ON)
 option(AMC_BUILD_AUE "Build the optional Aue Lua conformance prototype" ON)
 set(AMC_ABIX_REF
-    "v0.3.0"
+    "v0.3.4"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 
 # Prefer an installed ABIX package. If it is missing, fetch ABIX with its
 # submodules into a repository-local checkout that is intentionally untracked.
-find_package(ABIX 0.3 CONFIG QUIET COMPONENTS runtime)
+find_package(ABIX 0.3.3 CONFIG QUIET COMPONENTS runtime)
 set(AMC_ABIX_FETCHED OFF)
 if(NOT ABIX_FOUND)
     set(AMC_ABIX_FETCHED ON)
@@ -691,6 +691,15 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(NAME amc-rust-semantic-schema-test
              COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/semantic_schema_test.py
                      ${AMC_SOURCE_DIR})
+    add_test(NAME amc-rust-expose-test
+             COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/expose_handoff_test.py
+                     ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(NAME amc-rust-contract-test
+             COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/contract_handoff_test.py
+                     ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(NAME amc-rust-clong-test
+             COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/c_long_default_test.py
+                     ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(NAME amc-rust-panic-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/panic_test.py
                                               ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-cancellation-test
@@ -703,6 +712,9 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
                      ${AMC_SOURCE_DIR})
     add_test(NAME amc-m7-interop-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/m7/m7_test.py
                                               ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(NAME amc-lease-interop-test COMMAND ${AMC_PYTHON_EXECUTABLE}
+                                                 ${AMC_SOURCE_DIR}/tests/interop/lease/lease_test.py
+                                                 ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(NAME amc-cmake-integration-test
              COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/cmake_integration_test.py
                      ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
@@ -711,6 +723,9 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
                      ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(NAME amc-bootstrap-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/bootstrap_test.py
                                              ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(NAME amc-provider-path-test
+             COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/provider_path_test.py
+                     ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(NAME amc-boundary-contracts COMMAND ${AMC_PYTHON_EXECUTABLE}
                                                  ${AMC_SOURCE_DIR}/tools/check_module_boundaries.py --contracts-only)
     add_test(NAME amc-boundary-edges COMMAND ${AMC_PYTHON_EXECUTABLE}
@@ -720,13 +735,18 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     set_tests_properties(
         amc-feature-test
         amc-rust-test
+        amc-rust-expose-test
+        amc-rust-contract-test
+        amc-rust-clong-test
         amc-rust-panic-test
         amc-cancellation-test
         amc-interop-test
         amc-expose-interop-test
         amc-m7-interop-test
+        amc-lease-interop-test
         amc-cmake-integration-test
         amc-elf-pe-metadata-test
         amc-bootstrap-test
+        amc-provider-path-test
         PROPERTIES ENVIRONMENT "${_amc_test_env}" TIMEOUT 180)
 endif()
