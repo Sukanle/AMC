@@ -28,7 +28,7 @@
 // "backend"). The one-shot command line, the `.abic.toml` import config and the
 // JSONL IPC handshake are identical for all languages, so they live here; the
 // individual capability implementations stay in `AMC/src/Lang/<language>/`.
-namespace amc::lang {
+namespace skl::amc::lang {
 
 // Configuration parsed from the single `[[import]]` section of a `.abic.toml`.
 struct OwnedDecl {
@@ -132,6 +132,8 @@ struct Config {
     std::vector<RustExposeDecl> rust_exposed;      // [[rust.expose]] explicit Rust export handoff
     std::string rust_helper;                       // [rust] helper: amc-rustc-helper path (optional)
     std::vector<std::string> rust_features;        // [rust] features: additive Cargo features
+    std::string rust_manifest;                     // [rust] manifest: explicit Cargo.toml (optional)
+    std::string rust_target;                       // [rust] target: rustc target triple (optional)
 };
 
 // A capability returns this value when it observed a cooperative cancellation
@@ -195,4 +197,4 @@ int run_provider(int argc, char **argv, const Provider &provider);
 // JSONL IPC loop shared by every language provider.
 int ipc(const Provider &provider);
 
-}   // namespace amc::lang
+}   // namespace skl::amc::lang

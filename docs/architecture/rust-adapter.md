@@ -63,6 +63,26 @@ Rules:
     "edition": "2021",
     "features": ["std"]
   },
+  "cargo": {
+    "package_id": "path+file:///workspace/app#demo@0.2.0",
+    "manifest_path": "/workspace/app/Cargo.toml",
+    "workspace_root": "/workspace",
+    "target_directory": "/workspace/target",
+    "workspace_members": [
+      "path+file:///workspace/core#demo_core@0.1.0",
+      "path+file:///workspace/app#demo@0.2.0"
+    ],
+    "default_members": ["path+file:///workspace/app#demo@0.2.0"],
+    "dependencies": [
+      {
+        "name": "demo_core",
+        "requirement": "*",
+        "kind": "normal",
+        "optional": false,
+        "path": "/workspace/core"
+      }
+    ]
+  },
   "types": [
     {
       "id": "rust:demo::DemoRect",
@@ -103,6 +123,7 @@ Rules:
   "lifetimes": [],
   "trait_objects": [],
   "async_functions": [],
+  "containers": [],
   "provenance": {
     "source": "src/lib.rs",
     "rustc": "1.99.1"
@@ -115,6 +136,10 @@ Rules:
 ### `target`
 
 Required for any layout-bearing record. The helper must report the target it compiled for; AMC must not substitute the Host.
+
+### `cargo`
+
+Present when a Cargo manifest is available. `package_id`, `manifest_path`, `workspace_root` and `target_directory` identify the selected package and build layout. `workspace_members` and `default_members` list package IDs; `dependencies[]` records `name`, `requirement`, `kind` (`normal` / `dev` / `build`), `optional` and an optional `path`. Workspace facts are language/build metadata; they never enter ABI identity.
 
 ### `types`
 
@@ -199,19 +224,23 @@ The helper only describes the semantic entity. The ABI status mapping remains in
 
 ### `trait_objects`
 
-`trait_objects[]` records `dyn Trait` occurrences found in fields, parameters, returns or aliases. The entry names the owner, context, full type spelling and the trait bounds. Trait objects are not ABI-projectable without an explicit contract; the helper only preserves the semantic fact.
+`trait_objects[]` records `dyn Trait` occurrences found in fields, parameters, returns or aliases. The entry names the owner, context, full type spelling and the trait bounds. Trait objects are not ABI-projectable without an explicit contract. `&dyn Trait` is a fat pointer, so AMC rejects it in function signatures and record fields instead of lowering it as a thin pointer; the helper only preserves the semantic fact.
 
 ### `async_functions`
 
 `async_functions[]` records async functions with their path, name and return type. Async is semantic metadata; AMC does not map it to a direct C ABI call.
 
+### `containers`
+
+`containers[]` records where `Option<T>`, `Box<T>`, `String` and `Vec<T>` appear: `owner`, `context` (`parameter` / `return` / `field` / `alias`), full type, `container` kind and an optional `element` type. The helper does not assume niche layout, ownership or buffer representation. Selecting one of these types for the ABI requires an explicit `[[contract]]`; otherwise AMC rejects it with a targeted diagnostic.
+
 ### Explicit generic instances
 
-`--instantiate Template=arg1,arg2` is repeatable. AMC forwards each `[[instantiate]]` entry to the helper, which emits the concrete local generic instance (primitive arguments only) even if the source never references it. This is the explicit-selection path; the helper does not enumerate all monomorphizations.
+`--instantiate Template=arg1,arg2` is repeatable. AMC forwards each `[[instantiate]]` entry to the helper, which emits the concrete local generic instance even if the source never references it. Type arguments may be primitives or non-generic local types; const-generic arguments are decimal integer literals. Unknown names and malformed const values are ignored rather than guessed. This is the explicit-selection path; the helper does not enumerate all monomorphizations.
 
 ### `.semantic` Rust extension
 
-AMC copies `generics`, `traits`, `errors`, `lifetimes`, `trait_objects` and `async_functions` into the semantic sidecar under `"rust"`. ABIX-compatible types/functions still go through the ABI and lowering views; language-only facts stay in this extension.
+AMC copies `cargo`, `generics`, `traits`, `errors`, `lifetimes`, `trait_objects`, `async_functions` and `containers` into the semantic sidecar under `"rust"`. ABIX-compatible types/functions still go through the ABI and lowering views; language-only facts stay in this extension.
 
 ### `provenance`
 

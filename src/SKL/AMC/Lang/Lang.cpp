@@ -43,7 +43,7 @@
 #  define AMC_CLOSE close
 #endif
 
-namespace amc::lang {
+namespace skl::amc::lang {
 
 namespace {
 std::atomic<CancellationToken *> g_current_cancellation{nullptr};
@@ -162,6 +162,8 @@ bool config_load(const std::string &path, const std::string &expected_language, 
         }
         if (auto *rust = t["rust"].as_table()) {
             c.rust_helper = (*rust)["helper"].value_or("");
+            c.rust_manifest = (*rust)["manifest"].value_or("");
+            c.rust_target = (*rust)["target"].value_or("");
             if (auto *features = (*rust)["features"].as_array())
                 for (auto &&value : *features) {
                     const std::string feature = value.value_or("");
@@ -745,4 +747,4 @@ int ipc(const Provider &provider) {
     }
 }
 
-}   // namespace amc::lang
+}   // namespace skl::amc::lang

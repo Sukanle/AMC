@@ -184,6 +184,7 @@ def main():
         semantic_json = os.path.join(work, "semantic_advanced.json")
         result = run([helper, "--crate-name", "rust_semantic", "--edition", "2021",
                       "--source", str(semantic_fixture), "--instantiate", "Wrapper=u64",
+                      "--instantiate", "Buffer=4", "--instantiate", "Wrapper=NestedPoint",
                       "--output", semantic_json])
         if check(result.returncode == 0 and os.path.isfile(semantic_json),
                  "helper extracted the advanced fixture", output(result)[-400:]):
@@ -211,13 +212,43 @@ def main():
             check(any(name.endswith("Wrapper<i32>") for name in wrapper.get("instances", [])),
                   "generic instance is linked to its declaration")
             check("Wrapper<u64>" in advanced_types, "explicit generic instance extracted")
+            buffer = generics.get("Buffer", {})
+            check(any(parameter.get("name") == "N" and parameter.get("kind") == "const"
+                      for parameter in buffer.get("parameters", [])),
+                  "const generic parameter extracted")
+            check(any(name.endswith("Buffer<4>") for name in buffer.get("instances", [])),
+                  "const generic instance is linked to its declaration")
             check(advanced_types.get("Wrapper<u64>", {}).get("size") == 8,
                   "explicit generic instance layout")
+            check("Buffer<4>" in advanced_types, "const generic instance extracted")
+            check(advanced_types.get("Buffer<4>", {}).get("size") == 4
+                  and advanced_types.get("Buffer<4>", {}).get("align") == 1,
+                  "const generic instance layout")
+            check("Wrapper<nested::NestedPoint>" in advanced_types,
+                  "non-primitive generic argument extracted")
+            check(advanced_types.get("Wrapper<nested::NestedPoint>", {}).get("size") == 8,
+                  "non-primitive generic argument layout")
             check(bool(advanced.get("lifetimes")), "lifetime metadata extracted")
             check(bool(advanced.get("trait_objects")), "trait object metadata extracted")
             check(any(item.get("name") == "async_answer"
                       for item in advanced.get("async_functions", [])),
                   "async function metadata extracted")
+
+            # Explicit instance arguments fail closed: unknown type names and
+            # malformed const values do not create a fake instance.
+            rejected_json = os.path.join(work, "instances_rejected.json")
+            result = run([helper, "--crate-name", "rust_semantic", "--edition", "2021",
+                          "--source", str(semantic_fixture), "--instantiate", "Wrapper=NoSuchType",
+                          "--instantiate", "Buffer=notanumber",
+                          "--output", rejected_json])
+            if check(result.returncode == 0 and os.path.isfile(rejected_json),
+                     "invalid instance arguments fail closed", output(result)[-300:]):
+                rejected = json.load(open(rejected_json, encoding="utf-8"))
+                rejected_names = {item.get("name") for item in rejected.get("types", [])}
+                check(not any("NoSuchType" in name for name in rejected_names),
+                      "unknown type argument is ignored")
+                check(not any(name.startswith("Buffer<notanumber>") for name in rejected_names),
+                      "invalid const argument is ignored")
 
             traits = advanced.get("traits", [])
             trait_decl = next((item for item in traits
@@ -283,6 +314,52 @@ def main():
                         probe_ok &= offsets.get(field) == facts.get(f"{name}.{field}.offset")
                 check(probe_ok, "helper layout matches the rustc probe")
 
+        # Standard containers are recorded as semantics that need an explicit
+        # contract. The helper does not assume their layout or ownership.
+        container_fixture = source_root / "tests" / "fixtures" / "rust_containers.rs"
+        container_json = os.path.join(work, "containers.json")
+        result = run([helper, "--crate-name", "rust_containers", "--edition", "2021",
+                      "--source", str(container_fixture), "--output", container_json])
+        if check(result.returncode == 0 and os.path.isfile(container_json),
+                 "helper extracted the container fixture", output(result)[-400:]):
+            container_document = json.load(open(container_json, encoding="utf-8"))
+            containers = {item.get("container"): item
+                          for item in container_document.get("containers", [])}
+            check(set(containers) == {"option", "box", "string", "vec"},
+                  "standard containers are recorded")
+            option = containers.get("option", {})
+            check(option.get("context") == "parameter" and option.get("element") == "rust:i32",
+                  "Option element type is recorded")
+            check(containers.get("box", {}).get("element") == "rust:rust_containers::ContainerPayload",
+                  "Box element type is recorded")
+            check(containers.get("string", {}).get("element") is None,
+                  "String has no element type")
+            check(containers.get("vec", {}).get("element") == "rust:u8",
+                  "Vec element type is recorded")
+            check(any(item.get("owner", "").endswith("::container_option")
+                      for item in container_document.get("containers", [])),
+                  "container owner is recorded")
+
+        # Trait objects stay semantic metadata; AMC must not map their fat
+        # pointers as thin ABI pointers.
+        trait_object_fixture = source_root / "tests" / "fixtures" / "rust_trait_object.rs"
+        trait_object_json = os.path.join(work, "trait_object.json")
+        result = run([helper, "--crate-name", "rust_trait_object", "--edition", "2021",
+                      "--source", str(trait_object_fixture), "--output", trait_object_json])
+        if check(result.returncode == 0 and os.path.isfile(trait_object_json),
+                 "helper extracted the trait-object fixture", output(result)[-400:]):
+            trait_object_document = json.load(open(trait_object_json, encoding="utf-8"))
+            objects = trait_object_document.get("trait_objects", [])
+            check(any(item.get("owner", "").endswith("::trait_object_name")
+                      and item.get("context") == "parameter"
+                      and "dyn Named" in item.get("type", "")
+                      for item in objects),
+                  "trait object parameter is recorded")
+            check(any(item.get("owner", "").endswith("::DynField")
+                      and item.get("context") == "field"
+                      for item in objects),
+                  "trait object field is recorded")
+
         # Cargo metadata fills workspace facts when a manifest is available.
         cargo_dir = Path(work) / "cargo-demo"
         (cargo_dir / "src").mkdir(parents=True)
@@ -305,6 +382,43 @@ def main():
             check(cargo_crate.get("edition") == "2021", "cargo edition")
             check(set(cargo_crate.get("features", [])) == {"default", "fast", "slow"},
                   "cargo features are recorded")
+
+        # Cargo workspace facts: members, default members, dependencies and the
+        # cross-compilation target are recorded in the `cargo` extension.
+        workspace_root = source_root / "tests" / "fixtures" / "rust_workspace"
+        workspace_manifest = workspace_root / "app" / "Cargo.toml"
+        workspace_source = workspace_root / "app" / "src" / "lib.rs"
+        workspace_json = os.path.join(work, "cargo_workspace.json")
+        host_triple = target.get("triple", "")
+        result = run([helper, "--crate-name", "rust_workspace_app", "--edition", "2021",
+                      "--source", str(workspace_source), "--manifest-path", str(workspace_manifest),
+                      "--target", host_triple, "--features", "extra",
+                      "--output", workspace_json])
+        if check(result.returncode == 0 and os.path.isfile(workspace_json),
+                 "helper reads cargo workspace metadata", output(result)[-400:]):
+            workspace = json.load(open(workspace_json, encoding="utf-8"))
+            workspace_cargo = workspace.get("cargo", {})
+            check(Path(workspace_cargo.get("workspace_root", "")).name == "rust_workspace",
+                  "cargo workspace root is recorded")
+            members = workspace_cargo.get("workspace_members", [])
+            check(len(members) == 2 and any("rust_workspace_core" in item for item in members)
+                  and any("rust_workspace_app" in item for item in members),
+                  "cargo workspace members are recorded")
+            default_members = workspace_cargo.get("default_members", [])
+            check(len(default_members) == 1 and "rust_workspace_app" in default_members[0],
+                  "cargo default members are recorded")
+            dependencies = workspace_cargo.get("dependencies", [])
+            core_dependency = next(
+                (item for item in dependencies if item.get("name") == "rust_workspace_core"), {})
+            check(core_dependency.get("kind") == "normal", "cargo dependency kind is recorded")
+            check(Path(core_dependency.get("path", "")).name == "core",
+                  "cargo path dependency is recorded")
+            check(workspace.get("crate", {}).get("name") == "rust_workspace_app",
+                  "cargo workspace package name")
+            check(set(workspace.get("crate", {}).get("features", [])) >= {"default", "extra"},
+                  "cargo workspace features are recorded")
+            check(workspace.get("target", {}).get("triple") == host_triple,
+                  "cargo target triple is forwarded to the helper")
 
         feature_json = os.path.join(work, "features-without-manifest.json")
         result = run([helper, "--crate-name", "rust_semantic", "--edition", "2021",
@@ -361,8 +475,9 @@ def main():
             import_config.write_text(
                 "[package]\nname = \"rust_semantic\"\nversion = \"0.1\"\n\n"
                 "[[import]]\nlanguage = \"rust\"\nfiles = [\"rust_semantic.rs\"]\n"
-                "symbols = [\"Circle\", \"NestedPoint\", \"WrapperI32\", \"Wrapper<u64>\", \"nested_sum\", \"rust_status\"]\n\n"
+                "symbols = [\"Circle\", \"NestedPoint\", \"WrapperI32\", \"Wrapper<u64>\", \"Buffer<4>\", \"nested_sum\", \"rust_status\"]\n\n"
                 "[[instantiate]]\ntemplate = \"Wrapper\"\nargs = [\"u64\"]\nas = \"WrapperU64\"\n\n"
+                "[[instantiate]]\ntemplate = \"Buffer\"\nargs = [\"4\"]\nas = \"Buffer4\"\n\n"
                 "[rust]\nhelper = \"" + helper_toml + "\"\nfeatures = [\"default\", \"fast\"]\n\n"
                 "[[error]]\nfunction = \"rust_status\"\nstatus = \"return\"\nsuccess = 0\nvalue = -1\n"
                 "domain = 0x1003000000000001\n\n"
@@ -382,7 +497,7 @@ def main():
                 if semantic_path.is_file():
                     semantic = json.loads(semantic_path.read_text(encoding="utf-8"))
                     names = {item.get("name") for item in semantic.get("types", [])}
-                    check({"NestedPoint", "WrapperI32", "Wrapper<i32>", "Wrapper<u64>"} <= names,
+                    check({"NestedPoint", "WrapperI32", "Wrapper<i32>", "Wrapper<u64>", "Buffer<4>"} <= names,
                           "helper types reached Semantic IR")
                     check(bool(semantic.get("functions")), "helper functions reached Semantic IR")
                     rust = semantic.get("rust", {})
@@ -407,12 +522,125 @@ def main():
                     match = json.loads(query.stdout).get("matches", [{}])[0]
                     check(match.get("size") == 8 and match.get("align") == 8,
                           "explicit generic instance keeps the helper layout")
+                query = run([str(amc), "query", str(import_artifact), "--type", "Buffer<4>",
+                             "--format", "json", "--layout"])
+                if check(query.returncode == 0, "AMC queries a const generic instance",
+                         output(query)[-300:]):
+                    match = json.loads(query.stdout).get("matches", [{}])[0]
+                    check(match.get("size") == 4 and match.get("align") == 1,
+                          "const generic instance keeps the helper layout")
                 query = run([str(amc), "query", str(import_artifact), "--type", "NestedPoint",
                              "--format", "json", "--layout"])
                 if check(query.returncode == 0, "AMC queries the imported nested record", output(query)[-300:]):
                     match = json.loads(query.stdout).get("matches", [{}])[0]
                     check(match.get("size") == 8 and match.get("align") == 4,
                           "imported nested record keeps the helper layout")
+
+            # [rust] manifest / target / features: AMC forwards the Cargo
+            # workspace manifest and target triple to the helper and stores the
+            # workspace facts in the semantic sidecar.
+            workspace_dir = Path(work) / "workspace_import"
+            workspace_dir.mkdir()
+            shutil.copyfile(workspace_source, workspace_dir / "lib.rs")
+            workspace_config = workspace_dir / "workspace.abic.toml"
+            workspace_config.write_text(
+                "[package]\nname = \"rust_workspace_app\"\nversion = \"0.2.0\"\n\n"
+                "[[import]]\nlanguage = \"rust\"\nfiles = [\"lib.rs\"]\n"
+                "symbols = [\"WorkspaceApp\", \"workspace_app_value\"]\n\n"
+                "[rust]\nhelper = \"" + helper_toml + "\"\n"
+                "manifest = \"" + str(workspace_manifest).replace("\\", "/") + "\"\n"
+                "target = \"" + host_triple + "\"\nfeatures = [\"extra\"]\n\n"
+                "[[export]]\noutput = \"workspace.abix\"\n",
+                encoding="utf-8")
+            workspace_out = workspace_dir / "out"
+            result = run([str(amc), "build", "-c", str(workspace_config), "-B", str(workspace_out)])
+            workspace_artifact = workspace_out / "workspace.abix"
+            if check(result.returncode == 0 and workspace_artifact.is_file(),
+                     "AMC forwards [rust] manifest/target/features", output(result)[-500:]):
+                workspace_semantic = Path(str(workspace_artifact) + ".semantic")
+                if check(workspace_semantic.is_file(), "workspace semantic sidecar written"):
+                    semantic = json.loads(workspace_semantic.read_text(encoding="utf-8"))
+                    cargo = semantic.get("rust", {}).get("cargo", {})
+                    check(Path(cargo.get("workspace_root", "")).name == "rust_workspace",
+                          "AMC stores the cargo workspace root")
+                    check(len(cargo.get("workspace_members", [])) == 2,
+                          "AMC stores cargo workspace members")
+                    check(any(item.get("name") == "rust_workspace_core"
+                              for item in cargo.get("dependencies", [])),
+                          "AMC stores cargo dependencies")
+                    check(cargo.get("target_directory") != "", "AMC stores the cargo target directory")
+
+            # Standard containers are fail-closed when selected for ABI, but
+            # their facts still reach the semantic sidecar.
+            container_dir = Path(work) / "container_import"
+            container_dir.mkdir()
+            shutil.copyfile(container_fixture, container_dir / "rust_containers.rs")
+            container_config = container_dir / "container.abic.toml"
+            container_config.write_text(
+                "[package]\nname = \"rust_containers\"\nversion = \"0.1\"\n\n"
+                "[[import]]\nlanguage = \"rust\"\nfiles = [\"rust_containers.rs\"]\n"
+                "symbols = [\"ContainerPayload\"]\n\n"
+                "[rust]\nhelper = \"" + helper_toml + "\"\n\n"
+                "[[export]]\noutput = \"rust_containers.abix\"\n",
+                encoding="utf-8")
+            container_out = container_dir / "out"
+            result = run([str(amc), "build", "-c", str(container_config), "-B", str(container_out)])
+            container_artifact = container_out / "rust_containers.abix"
+            if check(result.returncode == 0 and container_artifact.is_file(),
+                     "container facts do not block unselected helpers", output(result)[-500:]):
+                container_semantic = Path(str(container_artifact) + ".semantic")
+                if check(container_semantic.is_file(), "container semantic sidecar written"):
+                    semantic = json.loads(container_semantic.read_text(encoding="utf-8"))
+                    recorded = {item.get("container")
+                                for item in semantic.get("rust", {}).get("containers", [])}
+                    check(recorded == {"option", "box", "string", "vec"},
+                          "container facts reached Semantic IR")
+
+            selected_config = container_dir / "container_selected.abic.toml"
+            selected_config.write_text(
+                "[package]\nname = \"rust_containers\"\nversion = \"0.1\"\n\n"
+                "[[import]]\nlanguage = \"rust\"\nfiles = [\"rust_containers.rs\"]\n"
+                "symbols = [\"ContainerPayload\", \"container_option\"]\n\n"
+                "[rust]\nhelper = \"" + helper_toml + "\"\n\n"
+                "[[export]]\noutput = \"rust_containers.abix\"\n",
+                encoding="utf-8")
+            result = run([str(amc), "build", "-c", str(selected_config),
+                          "-B", str(container_dir / "selected_out")])
+            selected_output = output(result)
+            check(result.returncode != 0 and "Option<T>" in selected_output
+                  and "explicit [[contract]]" in selected_output,
+                  "selected container requires an explicit contract", selected_output[-500:])
+
+            # Trait objects must be rejected instead of being lowered as thin
+            # pointers, both in function signatures and record fields.
+            trait_dir = Path(work) / "trait_object_import"
+            trait_dir.mkdir()
+            shutil.copyfile(trait_object_fixture, trait_dir / "rust_trait_object.rs")
+            trait_config = trait_dir / "trait.abic.toml"
+            trait_config.write_text(
+                "[package]\nname = \"rust_trait_object\"\nversion = \"0.1\"\n\n"
+                "[[import]]\nlanguage = \"rust\"\nfiles = [\"rust_trait_object.rs\"]\n"
+                "symbols = [\"DynPayload\", \"trait_object_name\"]\n\n"
+                "[rust]\nhelper = \"" + helper_toml + "\"\n\n"
+                "[[export]]\noutput = \"rust_trait_object.abix\"\n",
+                encoding="utf-8")
+            result = run([str(amc), "build", "-c", str(trait_config), "-B", str(trait_dir / "out")])
+            trait_output = output(result)
+            check(result.returncode != 0 and "trait object (dyn Trait)" in trait_output,
+                  "trait-object parameter is rejected", trait_output[-500:])
+
+            field_config = trait_dir / "trait_field.abic.toml"
+            field_config.write_text(
+                "[package]\nname = \"rust_trait_object\"\nversion = \"0.1\"\n\n"
+                "[[import]]\nlanguage = \"rust\"\nfiles = [\"rust_trait_object.rs\"]\n"
+                "symbols = [\"DynField\"]\n\n"
+                "[rust]\nhelper = \"" + helper_toml + "\"\n\n"
+                "[[export]]\noutput = \"rust_trait_field.abix\"\n",
+                encoding="utf-8")
+            result = run([str(amc), "build", "-c", str(field_config), "-B", str(trait_dir / "field_out")])
+            field_output = output(result)
+            check(result.returncode != 0 and "field 'DynField::name'" in field_output,
+                  "trait-object field is rejected", field_output[-500:])
 
         if keep:
             print("  kept artifacts in " + work)

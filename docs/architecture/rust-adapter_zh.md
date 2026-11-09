@@ -63,6 +63,26 @@ schema: "amc.rust.semantic/1"
     "edition": "2021",
     "features": ["std"]
   },
+  "cargo": {
+    "package_id": "path+file:///workspace/app#demo@0.2.0",
+    "manifest_path": "/workspace/app/Cargo.toml",
+    "workspace_root": "/workspace",
+    "target_directory": "/workspace/target",
+    "workspace_members": [
+      "path+file:///workspace/core#demo_core@0.1.0",
+      "path+file:///workspace/app#demo@0.2.0"
+    ],
+    "default_members": ["path+file:///workspace/app#demo@0.2.0"],
+    "dependencies": [
+      {
+        "name": "demo_core",
+        "requirement": "*",
+        "kind": "normal",
+        "optional": false,
+        "path": "/workspace/core"
+      }
+    ]
+  },
   "types": [
     {
       "id": "rust:demo::DemoRect",
@@ -103,6 +123,7 @@ schema: "amc.rust.semantic/1"
   "lifetimes": [],
   "trait_objects": [],
   "async_functions": [],
+  "containers": [],
   "provenance": {
     "source": "src/lib.rs",
     "rustc": "1.99.1"
@@ -115,6 +136,10 @@ schema: "amc.rust.semantic/1"
 ### `target`
 
 任何带布局的 record 都必须有 target。helper 必须报告它实际编译的 target； AMC 不得用 Host 替代。
+
+### `cargo`
+
+存在 Cargo manifest 时出现。`package_id`、`manifest_path`、`workspace_root`、`target_directory` 标识选中的 package 和构建布局；`workspace_members` / `default_members` 列出 package ID；`dependencies[]` 记录 `name`、`requirement`、`kind`（`normal` / `dev` / `build`）、`optional` 和可选 `path`。workspace 事实属于语言/构建元数据，不进入 ABI 身份。
 
 ### `types`
 
@@ -199,19 +224,23 @@ helper 只描述语义实体；ABI status 映射仍由 AMC 的 error pass 和显
 
 ### `trait_objects`
 
-`trait_objects[]` 记录字段、参数、返回值或 alias 中出现的 `dyn Trait`： owner、context、完整类型拼写和 trait bounds。trait object 没有显式契约时不能直接 ABI 投影，helper 只保留语义事实。
+`trait_objects[]` 记录字段、参数、返回值或 alias 中出现的 `dyn Trait`： owner、context、完整类型拼写和 trait bounds。trait object 没有显式契约时不能直接 ABI 投影。`&dyn Trait` 是 fat pointer，因此 AMC 会在函数签名和 record 字段中拒绝它，而不是降级成 thin pointer；helper 只保留语义事实。
 
 ### `async_functions`
 
 `async_functions[]` 记录 async 函数的 path、name 和返回类型。async 是语义元数据，AMC 不会把它直接映射成 C ABI 调用。
 
+### `containers`
+
+`containers[]` 记录 `Option<T>`、`Box<T>`、`String` 和 `Vec<T>` 出现的位置：`owner`、`context`（`parameter` / `return` / `field` / `alias`）、完整类型、`container` 类别和可选的 `element` 类型。helper 不假设 niche 布局、所有权或缓冲区表示；这些类型被 ABI 选中时必须由用户提供显式 `[[contract]]`，否则 AMC 以明确诊断拒绝。
+
 ### 显式泛型实例
 
-`--instantiate Template=arg1,arg2` 可重复。AMC 将每个 `[[instantiate]]` 传给 helper；helper 即使源码从未引用，也会输出该具体本地泛型实例（参数目前支持 primitive）。这是显式选择路径，helper 不枚举所有 monomorphization。
+`--instantiate Template=arg1,arg2` 可重复。AMC 将每个 `[[instantiate]]` 传给 helper；helper 即使源码从未引用，也会输出该具体本地泛型实例。类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；未知名称和非法 const 值会被忽略而不是猜测。这是显式选择路径，helper 不枚举所有 monomorphization。
 
 ### `.semantic` Rust 扩展区
 
-AMC 将 `generics`、`traits`、`errors`、`lifetimes`、`trait_objects` 和 `async_functions` 写入 semantic sidecar 的 `"rust"` 对象。ABIX 可投影的 types/functions 仍走 ABI 与 lowering 视图；纯语言事实保留在该扩展区。
+AMC 将 `cargo`、`generics`、`traits`、`errors`、`lifetimes`、`trait_objects`、`async_functions` 和 `containers` 写入 semantic sidecar 的 `"rust"` 对象。ABIX 可投影的 types/functions 仍走 ABI 与 lowering 视图；纯语言事实保留在该扩展区。
 
 ### `provenance`
 

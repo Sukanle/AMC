@@ -30,7 +30,7 @@ use rustc_hir::{ForeignItemKind, ItemKind, Mutability};
 use rustc_interface::interface;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::ty::print::{FmtPrinter, Print};
-use rustc_middle::ty::{AssocKind, Clause, GenericParamDefKind, Ty, TyCtxt, TyKind, TypingEnv, Visibility};
+use rustc_middle::ty::{AssocKind, Clause, GenericArg, GenericParamDefKind, Ty, TyCtxt, TyKind, TypingEnv, Visibility};
 use rustc_span::sym;
 use serde_json::{json, Value};
 
@@ -72,10 +72,25 @@ struct Cli {
     instantiate: Vec<String>,
 }
 
+struct CargoDependency {
+    name: String,
+    requirement: String,
+    kind: String,
+    optional: bool,
+    path: Option<String>,
+}
+
 struct CargoFacts {
     name: String,
     edition: String,
     features: Vec<String>,
+    package_id: String,
+    manifest_path: String,
+    workspace_root: String,
+    target_directory: String,
+    workspace_members: Vec<String>,
+    default_members: Vec<String>,
+    dependencies: Vec<CargoDependency>,
 }
 
 fn rustc_release() -> String {
@@ -123,10 +138,37 @@ fn cargo_facts(cli: &Cli) -> Option<CargoFacts> {
         features.extend(package.features.keys().cloned());
         features.sort();
         features.dedup();
+        let dependencies = package
+            .dependencies
+            .iter()
+            .map(|dependency| CargoDependency {
+                name: dependency.name.clone(),
+                requirement: dependency.req.to_string(),
+                kind: dependency.kind.to_string(),
+                optional: dependency.optional,
+                path: dependency.path.as_ref().map(ToString::to_string),
+            })
+            .collect();
+        let default_members = if metadata.workspace_default_members.is_available() {
+            metadata
+                .workspace_default_members
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
         return Some(CargoFacts {
             name: package.name.to_string(),
             edition: package.edition.to_string(),
             features,
+            package_id: package.id.to_string(),
+            manifest_path: package.manifest_path.to_string(),
+            workspace_root: metadata.workspace_root.to_string(),
+            target_directory: metadata.target_directory.to_string(),
+            workspace_members: metadata.workspace_members.iter().map(ToString::to_string).collect(),
+            default_members,
+            dependencies,
         });
     }
     None
@@ -817,12 +859,15 @@ fn collect_function_metadata<'tcx>(
     trait_objects: &mut Vec<Value>,
     seen: &mut BTreeSet<String>,
     async_functions: &mut Vec<Value>,
+    containers: &mut Vec<Value>,
+    seen_containers: &mut BTreeSet<String>,
 ) {
     collect_lifetimes(tcx, def_id, lifetimes);
     let owner = item_id(tcx, def_id);
     let signature = tcx.fn_sig(def_id).skip_binder();
     for input in signature.inputs().skip_binder() {
         collect_trait_objects(tcx, &owner, "parameter", *input, trait_objects, seen);
+        collect_standard_containers(tcx, &owner, "parameter", *input, containers, seen_containers);
     }
     collect_trait_objects(
         tcx,
@@ -831,6 +876,14 @@ fn collect_function_metadata<'tcx>(
         signature.output().skip_binder(),
         trait_objects,
         seen,
+    );
+    collect_standard_containers(
+        tcx,
+        &owner,
+        "return",
+        signature.output().skip_binder(),
+        containers,
+        seen_containers,
     );
     if tcx.asyncness(def_id).is_async() {
         async_functions.push(json!({
@@ -885,6 +938,79 @@ fn collect_trait_objects<'tcx>(
     }
 }
 
+fn standard_container<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<(&'static str, String)> {
+    let TyKind::Adt(adt, args) = ty.kind() else {
+        return None;
+    };
+    let def_id = adt.did();
+    let path = tcx.def_path_str(def_id);
+    if !(path.starts_with("core::") || path.starts_with("alloc::") || path.starts_with("std::")) {
+        return None;
+    }
+    let name = tcx.item_name(def_id).to_string();
+    let container = match name.as_str() {
+        "Option" => "option",
+        "Box" => "box",
+        "String" => "string",
+        "Vec" => "vec",
+        _ => return None,
+    };
+    let element = if name == "String" {
+        String::new()
+    } else {
+        args.types().next().map(|ty| type_id(tcx, ty)).unwrap_or_default()
+    };
+    Some((container, element))
+}
+
+// Record standard containers that need an explicit ABI contract. The helper
+// never assumes their niche layout or ownership; it only reports the fact.
+fn collect_standard_containers<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: &str,
+    context: &str,
+    ty: Ty<'tcx>,
+    out: &mut Vec<Value>,
+    seen: &mut BTreeSet<String>,
+) {
+    if let Some((container, element)) = standard_container(tcx, ty) {
+        let key = format!("{}|{}|{}|{}", owner, context, container, element);
+        if seen.insert(key) {
+            out.push(json!({
+                "owner": owner,
+                "context": context,
+                "type": type_id(tcx, ty),
+                "container": container,
+                "element": if element.is_empty() { Value::Null } else { json!(element) },
+            }));
+        }
+        if let TyKind::Adt(_, args) = ty.kind() {
+            for argument in args.types() {
+                collect_standard_containers(tcx, owner, context, argument, out, seen);
+            }
+        }
+        return;
+    }
+    match ty.kind() {
+        TyKind::Adt(adt, args) => {
+            for field in adt.all_fields() {
+                let field_ty = tcx.type_of(field.did).instantiate(tcx, args).skip_normalization();
+                collect_standard_containers(tcx, owner, context, field_ty, out, seen);
+            }
+        }
+        TyKind::RawPtr(pointee, _) | TyKind::Ref(_, pointee, _) | TyKind::Slice(pointee) => {
+            collect_standard_containers(tcx, owner, context, *pointee, out, seen);
+        }
+        TyKind::Array(element, _) => collect_standard_containers(tcx, owner, context, *element, out, seen),
+        TyKind::Tuple(elements) => {
+            for element in elements.iter() {
+                collect_standard_containers(tcx, owner, context, element, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn primitive_ty<'tcx>(tcx: TyCtxt<'tcx>, name: &str) -> Option<Ty<'tcx>> {
     Some(match name {
         "bool" => tcx.types.bool,
@@ -917,6 +1043,88 @@ fn parse_instance_spec(spec: &str) -> Option<(String, Vec<String>)> {
         .map(str::to_string)
         .collect();
     Some((name.trim().to_string(), arguments))
+}
+
+// Resolve one explicit type argument: a primitive or a non-generic local type.
+// Arbitrary paths and generic types are intentionally rejected so the helper
+// never guesses a monomorphization the user did not spell out.
+fn instance_type_argument<'tcx>(tcx: TyCtxt<'tcx>, name: &str, types: &BTreeMap<String, DefId>) -> Option<Ty<'tcx>> {
+    if let Some(ty) = primitive_ty(tcx, name) {
+        return Some(ty);
+    }
+    let def_id = types.get(name).copied()?;
+    if !matches!(
+        tcx.def_kind(def_id),
+        DefKind::Struct | DefKind::Union | DefKind::Enum | DefKind::TyAlias
+    ) {
+        return None;
+    }
+    let generics = tcx.generics_of(def_id);
+    if generics
+        .own_params
+        .iter()
+        .any(|parameter| !matches!(parameter.kind, GenericParamDefKind::Lifetime))
+    {
+        return None;
+    }
+    Some(tcx.type_of(def_id).instantiate_identity().skip_normalization())
+}
+
+// Resolve one const argument for the declared const parameter type. Decimal and
+// negative integer literals are supported; expressions are not evaluated.
+fn instance_const_argument<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    parameter: &rustc_middle::ty::GenericParamDef,
+    text: &str,
+) -> Option<rustc_middle::ty::Const<'tcx>> {
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let value: u128 = digits.parse().ok()?;
+    let value = if negative {
+        (value as i128).wrapping_neg() as u128
+    } else {
+        value
+    };
+    let ty = tcx
+        .type_of(parameter.def_id)
+        .instantiate_identity()
+        .skip_normalization();
+    Some(rustc_middle::ty::Const::from_bits(
+        tcx,
+        value,
+        TypingEnv::fully_monomorphized(),
+        ty,
+    ))
+}
+
+fn instance_generic_args<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    def_id: DefId,
+    arguments: &[String],
+    types: &BTreeMap<String, DefId>,
+) -> Option<Vec<GenericArg<'tcx>>> {
+    let generics = tcx.generics_of(def_id);
+    let mut supplied = arguments.iter();
+    let mut args = Vec::with_capacity(generics.own_params.len());
+    for parameter in &generics.own_params {
+        match parameter.kind {
+            GenericParamDefKind::Lifetime => args.push(tcx.lifetimes.re_erased.into()),
+            GenericParamDefKind::Type { .. } => {
+                let text = supplied.next()?;
+                args.push(instance_type_argument(tcx, text, types)?.into());
+            }
+            GenericParamDefKind::Const { .. } => {
+                let text = supplied.next()?;
+                args.push(instance_const_argument(tcx, parameter, text)?.into());
+            }
+        }
+    }
+    if supplied.next().is_some() {
+        return None;
+    }
+    Some(args)
 }
 
 struct HelperCallbacks {
@@ -958,6 +1166,8 @@ impl Callbacks for HelperCallbacks {
         let mut trait_objects: Vec<Value> = Vec::new();
         let mut seen_trait_objects: BTreeSet<String> = BTreeSet::new();
         let mut async_functions: Vec<Value> = Vec::new();
+        let mut containers: Vec<Value> = Vec::new();
+        let mut seen_containers: BTreeSet<String> = BTreeSet::new();
 
         for free_item_id in tcx.hir_free_items() {
             let item = tcx.hir_item(free_item_id);
@@ -985,9 +1195,18 @@ impl Callbacks for HelperCallbacks {
                                 &mut trait_objects,
                                 &mut seen_trait_objects,
                             );
+                            collect_standard_containers(
+                                tcx,
+                                &owner,
+                                "field",
+                                field_ty,
+                                &mut containers,
+                                &mut seen_containers,
+                            );
                         }
                     } else {
                         collect_trait_objects(tcx, &owner, "alias", ty, &mut trait_objects, &mut seen_trait_objects);
+                        collect_standard_containers(tcx, &owner, "alias", ty, &mut containers, &mut seen_containers);
                     }
                 }
                 ItemKind::Fn { .. } => {
@@ -1015,6 +1234,14 @@ impl Callbacks for HelperCallbacks {
                             &mut trait_objects,
                             &mut seen_trait_objects,
                         );
+                        collect_standard_containers(
+                            tcx,
+                            &owner,
+                            "parameter",
+                            *input,
+                            &mut containers,
+                            &mut seen_containers,
+                        );
                     }
                     collect_trait_objects(
                         tcx,
@@ -1023,6 +1250,14 @@ impl Callbacks for HelperCallbacks {
                         signature.output().skip_binder(),
                         &mut trait_objects,
                         &mut seen_trait_objects,
+                    );
+                    collect_standard_containers(
+                        tcx,
+                        &owner,
+                        "return",
+                        signature.output().skip_binder(),
+                        &mut containers,
+                        &mut seen_containers,
                     );
                     if tcx.asyncness(def_id).is_async() {
                         async_functions.push(json!({
@@ -1050,6 +1285,8 @@ impl Callbacks for HelperCallbacks {
                             &mut trait_objects,
                             &mut seen_trait_objects,
                             &mut async_functions,
+                            &mut containers,
+                            &mut seen_containers,
                         );
                     }
                 }
@@ -1076,6 +1313,8 @@ impl Callbacks for HelperCallbacks {
                                 &mut trait_objects,
                                 &mut seen_trait_objects,
                                 &mut async_functions,
+                                &mut containers,
+                                &mut seen_containers,
                             );
                         }
                     }
@@ -1125,22 +1364,14 @@ impl Callbacks for HelperCallbacks {
             let Some(def_id) = generic_defs.get(&name).copied() else {
                 continue;
             };
-            let mut type_args: Vec<rustc_middle::ty::GenericArg<'_>> = Vec::new();
-            let mut valid = true;
-            for argument in &arguments {
-                match primitive_ty(tcx, argument) {
-                    Some(ty) => type_args.push(ty.into()),
-                    None => {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            if !valid {
+            if !matches!(tcx.def_kind(def_id), DefKind::Struct | DefKind::Union | DefKind::Enum) {
                 continue;
             }
+            let Some(generic_args) = instance_generic_args(tcx, def_id, &arguments, &generic_defs) else {
+                continue;
+            };
             let adt = tcx.adt_def(def_id);
-            let ty = Ty::new_adt(tcx, adt, tcx.mk_args(&type_args));
+            let ty = Ty::new_adt(tcx, adt, tcx.mk_args(&generic_args));
             collect_type_instances(tcx, ty, &mut instances, &mut instances_by_decl, &mut seen_instances);
         }
         for (id, value) in instances {
@@ -1177,6 +1408,24 @@ impl Callbacks for HelperCallbacks {
             .as_ref()
             .map(|cargo| cargo.features.clone())
             .unwrap_or_else(|| self.features.clone());
+        let cargo_json = match &self.cargo {
+            None => Value::Null,
+            Some(cargo) => json!({
+                "package_id": cargo.package_id,
+                "manifest_path": cargo.manifest_path,
+                "workspace_root": cargo.workspace_root,
+                "target_directory": cargo.target_directory,
+                "workspace_members": cargo.workspace_members,
+                "default_members": cargo.default_members,
+                "dependencies": cargo.dependencies.iter().map(|dependency| json!({
+                    "name": dependency.name,
+                    "requirement": dependency.requirement,
+                    "kind": dependency.kind,
+                    "optional": dependency.optional,
+                    "path": dependency.path,
+                })).collect::<Vec<_>>(),
+            }),
+        };
 
         let document = json!({
             "schema": SCHEMA,
@@ -1199,6 +1448,7 @@ impl Callbacks for HelperCallbacks {
                 "edition": cargo_edition,
                 "features": features,
             },
+            "cargo": cargo_json,
             "types": types.into_values().collect::<Vec<_>>(),
             "functions": functions.into_values().collect::<Vec<_>>(),
             "generics": generics.into_values().collect::<Vec<_>>(),
@@ -1207,6 +1457,7 @@ impl Callbacks for HelperCallbacks {
             "lifetimes": lifetimes,
             "trait_objects": trait_objects,
             "async_functions": async_functions,
+            "containers": containers,
             "provenance": {
                 "source": self.source.to_string_lossy(),
                 "rustc": self.rustc,
