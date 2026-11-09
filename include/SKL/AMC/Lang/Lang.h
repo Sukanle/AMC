@@ -130,6 +130,8 @@ struct Config {
     std::vector<AdaptDecl> adaptations;            // [[adapt]] native↔ABIX-STD parameter mappings
     std::vector<ExposeDecl> exposed;               // [[expose]] automatic capability generation
     std::vector<RustExposeDecl> rust_exposed;      // [[rust.expose]] explicit Rust export handoff
+    std::string rust_helper;                       // [rust] helper: amc-rustc-helper path (optional)
+    std::vector<std::string> rust_features;        // [rust] features: additive Cargo features
 };
 
 // A capability returns this value when it observed a cooperative cancellation
@@ -161,7 +163,7 @@ struct Capability {
 
 // Language-agnostic description of an `amc-<language>` executable.
 struct Provider {
-    Provider(std::string language_, std::vector<Capability> capabilities_, std::string version_ = "0.3.3",
+    Provider(std::string language_, std::vector<Capability> capabilities_, std::string version_ = "0.4.0",
         std::vector<std::string> features_ = {}, uint32_t ir_min_ = 4, uint32_t ir_max_ = 4)
         : language(std::move(language_))
         , capabilities(std::move(capabilities_))

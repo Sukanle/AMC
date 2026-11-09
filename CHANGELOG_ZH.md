@@ -1,5 +1,38 @@
 # 变更记录
 
+## Unreleased — v0.4.0
+
+### 新增
+
+- Rust Semantic IR 扩展：`.semantic` 新增 `rust` 对象，保存 generics、traits/impls、`Result` errors、lifetimes、trait objects 和 async functions；ABIX 可投影的 types/functions 仍在 ABI 视图中。
+- Rust 显式泛型选择：`--instantiate Template=arg1,arg2` / `[[instantiate]]` 按请求输出具体本地实例，不再枚举所有 monomorphization。
+- `.abic.toml` 的 `[rust] features` 会转发给 helper；没有 Cargo manifest 时仍记录 CLI features。
+- Rust `[[error]]` 契约会自动复用匹配的 helper error enum 作为 error set（名称和非零 variant code），domain、success 和 value slot 仍由显式契约决定。
+- `tools/rustc-helper/`：`amc-rustc-helper` 现在是真正的 `rustc_driver` 语义生产者。它输出 `amc.rust.semantic/1` envelope，并提取嵌套 module 中的 `repr(C)` / `repr(transparent)` / packed / align / union / enum 记录、具体泛型实例、public `extern "C"` 函数（含 `impl` 关联函数）、泛型声明、trait/impl 元数据和 `Result` error enum。构建需要 `rustc-dev`。
+- `[rust] helper` 配置：`amc-rust` 将 helper 的 types/functions 导入 ABIX/Semantic IR，与源码 parser 交叉校验布局，并写出 semantic sidecar。helper 已证明的语法如果 parser 无法建模，parser 错误会降级为 warning；helper 不可用时仍回退到 parser/probe。
+- Cargo metadata 集成：helper 通过 `--manifest-path`（或从 `--source` 向上发现的 manifest）读取 `cargo metadata`，填充 crate name、edition 和声明的 features，并支持 additive `--features`。
+- `amc-rust-helper-test`：用 Cargo 构建 helper，验证 generics/traits/errors/cargo metadata，用 rustc `size_of`/`align_of`/`offset_of!` probe 交叉校验布局，并检查 AMC 导入路径。
+- `tools/rustc-helper` 改为 Cargo 项目（`Cargo.toml`、`Cargo.lock`、`build.rs`）。命令行交给 `clap`，envelope 交给 `serde_json`，workspace 事实交给 `cargo_metadata`，不再手写参数与 JSON 解析。
+- Rust 投影：原始 FFI 声明移入 `raw` 模块；生成的包装保留源码函数名，纯值类型为安全 `pub fn`，指针/owner 契约为 `pub unsafe fn`，所有原始调用统一走生成的 `amc_ffi!` 宏。`Owned*` 和 typed `Result` 包装使用同一宏。
+- `tools/imhex/`：为 ABIX v4 `.abix` artifact 和 ABIX Metadata Region 提供 ImHex Pattern Language 定义，覆盖 section directory、全部 record table、extension 契约、字符串名称和嵌入到 native binary 的 `.abix.metadata`。
+- `tools/run.py` 默认把 AMC 测试产生的二进制保留到 `build/tmp`（可用 `--artifact-dir` 覆盖），并导出 `AMC_ARTIFACT_DIR`、设置 `TMPDIR`/`TMP`/`TEMP`，使 `.abix`、native library 和测试可执行文件在测试结束后仍可用于检查。
+
+### 破坏性变更
+
+- 采用 ABIX v0.4.0 的显式 ABIX-STD 布局：`abix_optional`、`abix_result`、`abix_str`。`AMC_ABIX_REF` 改为 v0.4.0，并要求 `find_package(ABIX 0.4.0)`。
+- 旧 v0.3.x `.abix` artifact 与生成代码不兼容；必须用本树重新生成。
+
+### 变更
+
+- `evaluate_optional` / `evaluate_result` / `evaluate_string_view` 支持 v0.4.0 的显式 `reserved` 布局，并拒绝非法的 reserved 字段。
+- 合成的 StringView 边界与 C++ thunk 包含显式 reserved 字段；error-boundary 的值字段索引跟随新的 `status, reserved, value` 布局。
+- Rust/Zig/C++ interop fixture 改用显式布局。
+
+### 验证
+
+- Linux CTest：34/34 passed。
+- rustc frontend 工作另行推进；本条只记录 ABIX 锁步。
+
 ## v0.3.3 — 2026-11-09
 
 ### 新增

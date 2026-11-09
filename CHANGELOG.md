@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased — v0.4.0
+
+### Added
+
+- Rust semantic IR extension: `.semantic` now carries a `rust` object with generics, traits/impls, `Result` errors, lifetimes, trait objects and async functions. ABIX-compatible types/functions remain in the ABI view.
+- Explicit Rust generic selection: `--instantiate Template=arg1,arg2` and `[[instantiate]]` emit a concrete local instance on request instead of enumerating monomorphizations.
+- `[rust] features` in `.abic.toml` is forwarded to the helper; without a Cargo manifest the helper still records CLI features.
+- Rust `[[error]]` contracts now reuse a matching helper error enum as an error set (name and non-zero variant codes) while the explicit contract still selects the domain, success value and value slot.
+- `tools/rustc-helper/`: `amc-rustc-helper` is now a real `rustc_driver` semantic producer. It emits the `amc.rust.semantic/1` envelope and extracts `repr(C)` / `repr(transparent)` / packed / align / union / enum records from nested modules, concrete generic instances, public `extern "C"` functions (including `impl` associated functions), generic declarations, trait/impl metadata and `Result` error enums. Building it requires `rustc-dev`.
+- `[rust] helper` config: `amc-rust` imports the helper's types and functions into ABIX/Semantic IR, cross-checks their layouts against the source parser, and writes the semantic sidecar. Parser errors for syntax the helper already proved are downgraded to warnings. The parser/probe remains the fallback when the helper is unavailable.
+- Cargo metadata integration: the helper fills crate name, edition and declared features from `cargo metadata` through `--manifest-path` (or a manifest discovered above `--source`), with additive `--features`.
+- `amc-rust-helper-test`: builds the helper with Cargo, validates generics/traits/errors/cargo metadata, cross-validates layout with a rustc `size_of`/`align_of`/`offset_of!` probe, and checks the AMC import path.
+- `tools/rustc-helper` is now a Cargo project (`Cargo.toml`, `Cargo.lock`, `build.rs`). `clap` handles the command line, `serde_json` emits the envelope, and `cargo_metadata` reads workspace facts instead of hand-written parsers.
+- Rust projection: raw FFI declarations move into a `raw` module; generated wrappers keep the source names, are safe `pub fn` for pure value types and `pub unsafe fn` for pointer/owner contracts, and funnel every raw call through the generated `amc_ffi!` macro. `Owned*` and typed `Result` wrappers use the same macro.
+- `tools/imhex/`: ImHex Pattern Language definitions for ABIX v4 `.abix` artifacts and ABIX Metadata Regions, including the section directory, all record tables, extension contracts, string names and the assembly-level `.abix.metadata` embedding.
+- `tools/run.py` now keeps AMC test artifacts under `build/tmp` by default (`--artifact-dir` overrides it). It exports `AMC_ARTIFACT_DIR` and points `TMPDIR`/`TMP`/`TEMP` there, so `.abix` files, native libraries and test executables survive the test run for inspection.
+
+### Breaking
+
+- Adopt the ABIX v0.4.0 explicit ABIX-STD layouts for `abix_optional`, `abix_result` and `abix_str`. `AMC_ABIX_REF` is now v0.4.0 and `find_package(ABIX 0.4.0)` is required.
+- Old v0.3.x `.abix` artifacts and generated bindings are not compatible; regenerate them with this tree.
+
+### Changed
+
+- `evaluate_optional` / `evaluate_result` / `evaluate_string_view` accept the v0.4.0 explicit `reserved` layouts and reject a malformed reserved field.
+- Synthesized StringView boundaries and C++ thunks include the explicit reserved word; error-boundary value indices follow the new `status, reserved, value` layout.
+- Rust/Zig/C++ interop fixtures use the explicit layouts.
+
+### Validation
+
+- Linux CTest: 34/34 passed.
+- The rustc frontend work continues separately; this entry records the ABIX lockstep only.
+
 ## v0.3.3 — 2026-11-09
 
 ### Added
