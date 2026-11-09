@@ -89,6 +89,7 @@ The v0.4.0 helper process links `rustc_driver` in an isolated process. It report
 helper = "path/to/amc-rustc-helper"
 manifest = "path/to/Cargo.toml"   # optional, explicit Cargo manifest
 target = "x86_64-unknown-linux-gnu"  # optional, rustc target triple
+edition = "2024"                    # optional, 2015 | 2018 | 2021 | 2024
 features = ["default", "std"]
 
 [[instantiate]]
@@ -97,11 +98,92 @@ args = ["u64"]
 as = "WrapperU64"
 ```
 
-`[rust] manifest` is forwarded as `--manifest-path`, so the helper can resolve workspace members, default members, dependencies and the target directory through `cargo metadata`. `[rust] target` is forwarded as `--target` and selects the rustc target used for both layout and target facts. `[rust] features` is forwarded to the helper as `--features`. Each `[[instantiate]]` entry is forwarded as `--instantiate` and forces one concrete local generic instance. Type arguments may be primitives or non-generic local types; const-generic arguments are decimal integer literals. The helper still does not enumerate every monomorphization.
+`[rust] manifest` is forwarded as `--manifest-path`, so the helper can resolve workspace members, default members, dependencies and the target directory through `cargo metadata`. `[rust] target` is forwarded as `--target` and selects the rustc target used for both layout and target facts. `[rust] edition` selects the rustc edition (default `2021`, or the Cargo package edition when a manifest is present and the key is omitted); unsupported values fail before the helper runs. `[rust] features` is forwarded to the helper as `--features`. Each `[[instantiate]]` entry is forwarded as `--instantiate` and forces one concrete local generic instance. Type arguments may be primitives or non-generic local types; const-generic arguments are decimal integer literals. The helper still does not enumerate every monomorphization.
 
 When configured, `amc-rust` runs the helper and uses its target facts. If the helper fails and `[target]` already provides `pointer_bits`, endianness and `c_long_bits`, AMC falls back to the parser/probe path with a warning.
 
 `Option<T>`, `Box<T>`, `String` and `Vec<T>` are recorded as semantic facts, not as implicit ABI layouts. Selecting a function or field that uses one of them requires an explicit `[[contract]]`; otherwise the build fails with a diagnostic naming the container instead of silently guessing an owner or buffer representation. Trait objects are rejected the same way because `&dyn Trait` is a fat pointer and cannot be lowered as a plain pointer without an explicit contract.
+
+### Container contracts (`String`, `Vec<T>`, `Option<T>`)
+
+Rust containers must not cross the boundary raw. Declare a `[[adapt]]` mapping and expose an ordinary Rust function through `[[rust.expose]]`:
+
+```toml
+[[adapt]]
+native = "String"
+target = "abix_str_utf8"
+
+[[adapt]]
+native = "Vec"
+target = "abix_span_i32"
+element = "i32"
+
+[[adapt]]
+native = "Option"
+target = "abix_optional_i32"
+element = "i32"
+
+[[rust.expose]]
+function = "container_string_len"
+as = "container_string_len"
+
+[thunks]
+output = "container_thunks.rs"
+```
+
+AMC synthesizes the boundary record, emits the matching `#[repr(C)]` struct in the thunk source, and generates the marshalling code:
+
+- `String` / `&str` → `abix_str_utf8` (`&str` is zero-copy; `String` copies into an owned value);
+- `Vec<T>` → `abix_span_<T>` (`to_vec()`; use `native = "&[T]"` for a zero-copy slice);
+- `Option<T>` → `abix_optional_<T>` (the wrapper reads the value through `MaybeUninit` only when the discriminant is `Some`).
+
+`Option<T>` returns are supported as value contracts: the wrapper turns `Some` into `{ discriminant: 1, value: MaybeUninit::new(value) }` and `None` into `{ discriminant: 0, value: MaybeUninit::uninit() }`. `Box<dyn Trait>` is a fat pointer and is rejected; use an opaque handle contract instead.
+
+`Box<T>` can target the ABIX owner handle `abix_owner_<T>`: the wrapper stores `Box::into_raw` in `owner.object`, sets `mode = owned` and puts an `Box::from_raw` trampoline in `owner.destroy`. The consumer releases through the handle. The older explicit `*mut T` + `[[owned]]` path remains available:
+
+```toml
+[[adapt]]
+native = "Box"
+target = "abix_owner_Widget"
+```
+
+`Box<T>` uses the explicit owned-handle path: declare the pointer target, an `[[owned]]` release policy, and the per-interaction `[[contract]]` modes. AMC does not synthesize create/destroy.
+
+```toml
+[[adapt]]
+native = "Box"
+target = "*mut Widget"
+
+[[owned]]
+type = "Widget"
+create = "widget_make"
+destroy = "widget_destroy"
+
+[[contract]]
+function = "widget_make"
+returns = "owned"
+release = "widget_destroy"
+
+[[contract]]
+function = "widget_use"
+params = ["owned"]
+```
+
+The wrapper turns a returned `Box<T>` into `Box::into_raw` and a `Box<T>` parameter into `Box::from_raw`. The create/destroy pair stays explicit by default; the mechanical pair can be generated opt-in:
+
+```toml
+[[owned]]
+type = "Widget"
+create = "auto"
+destroy = "auto"
+
+[[contract]]
+function = "widget_make"
+returns = "owned"
+release = "auto"
+```
+
+`create = "auto"` emits a `fn(T) -> *mut T` factory (`Box::new`), and `destroy = "auto"` emits `Box::from_raw` plus drop. `release = "auto"` reuses the matching `[[owned]]` destroy signature. Owned `String`/`Vec` returns map to `abix_owned_str_utf8` / `abix_owned_span_<T>`: the generated value contains the borrowed view plus an `abix_owner_handle` whose destroy trampoline drops the Rust allocation. `Option<T>` returns are value contracts. `Vec<T>`/`Option<T>` elements may be primitives or local `#[repr(C)]` records; owned `Vec<T>` marshalling requires `T: Clone`.
 
 ### Ownership and error contracts
 

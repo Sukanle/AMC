@@ -20,6 +20,8 @@
 #include "SKL/AMC/Semantic/Serialize.h"
 #include "SKL/AMC/Semantic/Sync.h"
 #include "SKL/AMC/Support/Json.h"
+#include "SKL/AMC/Support/Owned.h"
+#include "SKL/AMC/Support/OwnerLayout.h"
 
 #include <algorithm>
 #include <cctype>
@@ -251,6 +253,7 @@ amc::semantic::RustSemantic helper_rust_semantic(const HelperDocument &document)
                     amc::semantic::RustAssociatedType entry;
                     if (const amc::Json *field = item.find("name")) entry.name = field->as_string();
                     if (const amc::Json *field = item.find("kind")) entry.kind = field->as_string();
+                    if (const amc::Json *field = item.find("value")) entry.value = field->as_string();
                     entry.bounds = helper_strings(item.find("bounds"));
                     trait.associated_types.push_back(std::move(entry));
                 }
@@ -405,7 +408,11 @@ bool query_rust_helper(
         return false;
     }
     const std::string crate = llvm::sys::path::stem(source).str();
-    const std::string edition = "2021";
+    const std::string edition = config.rust_edition.empty() ? "2021" : config.rust_edition;
+    if (edition != "2015" && edition != "2018" && edition != "2021" && edition != "2024") {
+        error = "[rust] edition must be 2015, 2018, 2021 or 2024";
+        return false;
+    }
     llvm::SmallVector<llvm::StringRef, 10> args;
     args.push_back(helper.str());
     args.push_back("--crate-name");
@@ -715,6 +722,330 @@ std::string spell_type(const std::vector<std::string> &tokens) {
         out += token;
     }
     return out;
+}
+
+enum class ContainerKind {
+    NONE,
+    STRING,
+    VEC,
+    OPTION,
+    BOX,
+};
+
+struct ContainerType {
+    ContainerKind kind = ContainerKind::NONE;
+    std::string element;     // compact element spelling, e.g. "i32"
+    bool borrowed = false;   // &str / &[T] instead of an owned value
+};
+
+std::string compact_tokens(const std::vector<std::string> &tokens) {
+    std::string out;
+    for (const std::string &token : tokens)
+        out += token;
+    return out;
+}
+
+ContainerType detect_container(const std::vector<std::string> &tokens) {
+    if (tokens.size() == 1 && tokens[0] == "String") return {ContainerKind::STRING, {}, false};
+    if (tokens.size() == 2 && tokens[0] == "&" && tokens[1] == "str") return {ContainerKind::STRING, {}, true};
+    if (tokens.size() == 3 && tokens[0] == "&" && tokens[1] == "mut" && tokens[2] == "str")
+        return {ContainerKind::STRING, {}, true};
+    if (tokens.size() >= 4 && tokens[1] == "<" && tokens.back() == ">") {
+        ContainerKind kind = ContainerKind::NONE;
+        if (tokens[0] == "Vec")
+            kind = ContainerKind::VEC;
+        else if (tokens[0] == "Option")
+            kind = ContainerKind::OPTION;
+        else if (tokens[0] == "Box")
+            kind = ContainerKind::BOX;
+        if (kind != ContainerKind::NONE) {
+            const std::vector<std::string> inner(tokens.begin() + 2, tokens.end() - 1);
+            return {kind, compact_tokens(inner), false};
+        }
+    }
+    if (tokens.size() >= 4 && tokens[0] == "&" && tokens[1] == "[" && tokens.back() == "]") {
+        const std::vector<std::string> inner(tokens.begin() + 2, tokens.end() - 1);
+        return {ContainerKind::VEC, compact_tokens(inner), true};
+    }
+    return {};
+}
+
+bool adapt_borrowed(const std::string &native) { return native == "&str" || native == "&[T]"; }
+
+ContainerKind adapt_kind(const std::string &native) {
+    if (native == "String" || native == "&str" || native == "rust.string") return ContainerKind::STRING;
+    if (native == "Vec" || native == "&[T]" || native == "rust.vec") return ContainerKind::VEC;
+    if (native == "Option" || native == "rust.option") return ContainerKind::OPTION;
+    if (native == "Box" || native == "rust.box") return ContainerKind::BOX;
+    return ContainerKind::NONE;
+}
+
+bool type_name_matches(const std::string &declared, const std::string &element) {
+    if (declared == element) return true;
+    const std::string suffix = "::" + declared;
+    return element.size() > suffix.size()
+        && element.compare(element.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+const amc::lang::OwnedDecl *find_owned(const amc::lang::Config &config, const std::string &type) {
+    for (const auto &owned : config.owned)
+        if (type_name_matches(owned.type, type)) return &owned;
+    return nullptr;
+}
+
+const amc::lang::ContractDecl *find_contract(const amc::lang::Config &config, const std::string &function) {
+    for (const auto &contract : config.contracts)
+        if (contract.function == function) return &contract;
+    return nullptr;
+}
+
+std::string compact_spelling(const std::string &text) {
+    std::string out;
+    for (const Token &token : lex(text))
+        if (token.kind != Tok::END) out += token.text;
+    return out;
+}
+
+const amc::lang::AdaptDecl *find_adapt(
+    const ContainerType &type, const std::vector<amc::lang::AdaptDecl> &adapts, bool return_position) {
+    for (const auto &adapt : adapts) {
+        if (adapt_kind(adapt.native) != type.kind) continue;
+        if (adapt_borrowed(adapt.native) != type.borrowed) continue;
+        if (!adapt.element.empty() && compact_spelling(adapt.element) != type.element) continue;
+        const bool owned_view =
+            amc::support::is_owned_string_name(adapt.target) || amc::support::is_owned_span_name(adapt.target);
+        if (return_position) {
+            // Owned returns must use an owned view; borrowed views would dangle.
+            if ((type.kind == ContainerKind::STRING || type.kind == ContainerKind::VEC) && !owned_view) continue;
+        } else if (owned_view) {
+            // Owned views are return-only in this version.
+            continue;
+        }
+        return &adapt;
+    }
+    return nullptr;
+}
+
+std::vector<std::string> tokens_of(const std::string &text) {
+    std::vector<std::string> out;
+    for (const Token &token : lex(text))
+        if (token.kind != Tok::END) out.push_back(token.text);
+    return out;
+}
+
+bool fat_pointer_element(const std::string &element) { return element.rfind("dyn", 0) == 0; }
+
+std::string pointer_pointee(const std::vector<std::string> &tokens) {
+    size_t index = 1;
+    while (index < tokens.size() && (tokens[index] == "mut" || tokens[index] == "const"))
+        ++index;
+    return compact_tokens(std::vector<std::string>(tokens.begin() + static_cast<std::ptrdiff_t>(index), tokens.end()));
+}
+
+bool ensure_container_boundary(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
+    const std::string &target, ContainerKind kind, const std::string &element, std::string &error) {
+    (void)error;
+    if (target.empty() || kind == ContainerKind::NONE || kind == ContainerKind::BOX) return true;
+    if (seen.find(target) != seen.end()) return true;
+
+    if (fat_pointer_element(element)) {
+        error = "container elements cannot be trait objects (dyn Trait)";
+        return false;
+    }
+    RawItem item;
+    item.name = target;
+    item.kind = RawItem::Kind::RECORD;
+    if (kind == ContainerKind::STRING) {
+        item.fields.push_back({"data", tokens_of("*const u8")});
+        item.fields.push_back({"len", tokens_of("u64")});
+        item.fields.push_back({"encoding", tokens_of("u32")});
+        item.fields.push_back({"reserved", tokens_of("u32")});
+    } else if (kind == ContainerKind::VEC) {
+        item.fields.push_back({"data", tokens_of("*const " + element)});
+        item.fields.push_back({"len", tokens_of("u64")});
+    } else {
+        item.fields.push_back({"discriminant", tokens_of("u32")});
+        item.fields.push_back({"reserved", tokens_of("u32")});
+        item.fields.push_back({"value", tokens_of(element)});
+    }
+    seen.emplace(target, true);
+    items.push_back(std::move(item));
+    return true;
+}
+
+std::string container_boundary_definition(const std::string &target, ContainerKind kind, const std::string &element) {
+    const std::string element_type = element.empty() ? "u8" : element;
+    if (kind == ContainerKind::STRING) {
+        return fmt::format(
+            "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
+            "    pub data: *const u8,\n    pub len: u64,\n    pub encoding: u32,\n    pub reserved: u32,\n}}\n\n",
+            target);
+    }
+    if (kind == ContainerKind::VEC) {
+        return fmt::format(
+            "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
+            "    pub data: *const {},\n    pub len: u64,\n}}\n\n",
+            target, element_type);
+    }
+    if (kind == ContainerKind::OPTION) {
+        return fmt::format(
+            "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
+            "    pub discriminant: u32,\n    pub reserved: u32,\n    pub value: core::mem::MaybeUninit<{}>,\n}}\n\n",
+            target, element_type);
+    }
+    return {};
+}
+
+bool owner_handle_target(const std::string &target) { return amc::support::is_owner_handle_name(target); }
+
+bool owned_string_target(const std::string &target) { return amc::support::is_owned_string_name(target); }
+
+bool owned_span_target(const std::string &target) { return amc::support::is_owned_span_name(target); }
+
+std::string owned_string_view_name(const std::string &target) {
+    if (target.rfind("abix_owned_str", 0) != 0) return "abix_str";
+    return "abix_str" + target.substr(std::string("abix_owned_str").size());
+}
+
+std::string owned_span_view_name(const std::string &target) {
+    if (target.rfind("abix_owned_span_", 0) != 0) return "abix_span";
+    return "abix_span_" + target.substr(std::string("abix_owned_span_").size());
+}
+
+bool ensure_owner_handle_item(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
+    const std::string &target, uint32_t pointer_size) {
+    if (seen.find(target) != seen.end()) return true;
+    const auto layout = amc::support::owner_handle_layout(pointer_size);
+    RawItem item;
+    item.name = target;
+    item.kind = RawItem::Kind::RECORD;
+    item.explicit_layout = true;
+    item.explicit_size = layout.size;
+    item.explicit_align = layout.align;
+    item.explicit_offsets = {layout.object, layout.mode, layout.flags, layout.destroy, layout.module_instance};
+    item.fields.push_back({"object", tokens_of("*mut void")});
+    item.fields.push_back({"mode", tokens_of("u32")});
+    item.fields.push_back({"flags", tokens_of("u32")});
+    item.fields.push_back({"destroy", tokens_of("*mut void")});
+    item.fields.push_back({"module_instance", tokens_of("u64")});
+    seen.emplace(target, true);
+    items.push_back(std::move(item));
+    return true;
+}
+
+bool ensure_owned_string_item(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
+    const std::string &target, uint32_t pointer_size, std::string &error) {
+    if (seen.find(target) != seen.end()) return true;
+    const std::string view = owned_string_view_name(target);
+    if (!ensure_container_boundary(items, seen, view, ContainerKind::STRING, "", error)) return false;
+    if (!ensure_owner_handle_item(items, seen, "abix_owner_handle", pointer_size)) return false;
+    const uint32_t view_size = pointer_size == 8 ? 24 : 20;
+    const uint32_t owner_size = amc::support::owner_handle_layout(pointer_size).size;
+    RawItem item;
+    item.name = target;
+    item.kind = RawItem::Kind::RECORD;
+    item.explicit_layout = true;
+    item.explicit_size = view_size + owner_size;
+    item.explicit_align = amc::support::owner_handle_layout(pointer_size).align;
+    item.explicit_offsets = {0, view_size};
+    item.fields.push_back({"view", tokens_of(view)});
+    item.fields.push_back({"owner", tokens_of("abix_owner_handle")});
+    seen.emplace(target, true);
+    items.push_back(std::move(item));
+    return true;
+}
+
+bool ensure_owned_span_item(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
+    const std::string &target, const std::string &element, uint32_t pointer_size, std::string &error) {
+    if (seen.find(target) != seen.end()) return true;
+    const std::string view = owned_span_view_name(target);
+    if (!ensure_container_boundary(items, seen, view, ContainerKind::VEC, element, error)) return false;
+    if (!ensure_owner_handle_item(items, seen, "abix_owner_handle", pointer_size)) return false;
+    const uint32_t view_size = pointer_size == 8 ? 16 : 12;
+    const uint32_t owner_size = amc::support::owner_handle_layout(pointer_size).size;
+    RawItem item;
+    item.name = target;
+    item.kind = RawItem::Kind::RECORD;
+    item.explicit_layout = true;
+    item.explicit_size = view_size + owner_size;
+    item.explicit_align = amc::support::owner_handle_layout(pointer_size).align;
+    item.explicit_offsets = {0, view_size};
+    item.fields.push_back({"view", tokens_of(view)});
+    item.fields.push_back({"owner", tokens_of("abix_owner_handle")});
+    seen.emplace(target, true);
+    items.push_back(std::move(item));
+    return true;
+}
+
+std::string owner_handle_definition(const std::string &name) {
+    return fmt::format(
+        "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
+        "    pub object: *mut core::ffi::c_void,\n"
+        "    pub mode: u32,\n"
+        "    pub flags: u32,\n"
+        "    pub destroy: Option<unsafe extern \"C\" fn(*mut core::ffi::c_void)>,\n"
+        "    pub module_instance: u64,\n}}\n\n",
+        name);
+}
+
+std::string owned_view_definition(const std::string &target, const std::string &view) {
+    return fmt::format(
+        "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
+        "    pub view: {},\n    pub owner: abix_owner_handle,\n}}\n\n",
+        target, view);
+}
+
+std::string owner_destroyer_name(const std::string &payload) {
+    return "__amc_owner_destroy_" + sanitize_ident(payload);
+}
+
+std::string owner_destroyer_definition(const std::string &payload) {
+    return fmt::format(
+        "unsafe extern \"C\" fn {}(object: *mut core::ffi::c_void) {{\n"
+        "    if !object.is_null() {{\n        unsafe {{ drop(Box::from_raw(object as *mut {})); }}\n    }}\n}}\n\n",
+        owner_destroyer_name(payload), payload);
+}
+
+std::string owned_string_destroyer_definition() {
+    return "unsafe extern \"C\" fn __amc_owned_str_destroy(object: *mut core::ffi::c_void) {\n"
+           "    if !object.is_null() {\n        unsafe { drop(Box::from_raw(object as *mut String)); }\n    }\n}\n\n";
+}
+
+std::string owned_span_destroyer_name(const std::string &element) {
+    return "__amc_owned_span_" + sanitize_ident(element) + "_destroy";
+}
+
+std::string owned_span_destroyer_definition(const std::string &element) {
+    return fmt::format(
+        "unsafe extern \"C\" fn {}(object: *mut core::ffi::c_void) {{\n"
+        "    if !object.is_null() {{\n        unsafe {{ drop(Box::from_raw(object as *mut Vec<{}>)); }}\n    "
+        "}}\n}}\n\n",
+        owned_span_destroyer_name(element), element);
+}
+
+std::string container_adapter_expression(
+    const amc::lang::AdaptDecl &adapt, ContainerKind kind, const std::string &var) {
+    if (kind == ContainerKind::STRING) {
+        if (adapt.native == "String" || adapt.native == "rust.string")
+            return fmt::format(
+                "String::from_utf8_lossy(unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}"
+                ").into_owned()",
+                var, var);
+        return fmt::format(
+            "unsafe {{ core::str::from_utf8_unchecked(core::slice::from_raw_parts({}.data, {}.len as usize)) }}", var,
+            var);
+    }
+    if (kind == ContainerKind::VEC) {
+        if (adapt.native == "&[T]")
+            return fmt::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}", var, var);
+        return fmt::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}.to_vec()", var, var);
+    }
+    if (kind == ContainerKind::OPTION) {
+        return fmt::format(
+            "if {0}.discriminant == 1 {{ Some(unsafe {{ {0}.value.assume_init() }}) }} else {{ None }}", var);
+    }
+    if (kind == ContainerKind::BOX) return fmt::format("unsafe {{ Box::from_raw({}) }}", var);
+    return var;
 }
 
 struct Attrs {
@@ -1509,17 +1840,26 @@ private:
         type.kind = amc::TypeKind::RECORD;
         type.id = amc::hash_text(item.name, kTypeDomain);
         const int index = static_cast<int>(module_.types.size());
-        type.field_begin = static_cast<uint32_t>(module_.fields.size());
         module_.types.push_back(type);
 
+        // Resolve every field before reserving the record's field range. A
+        // nested record can add its own fields during resolution; reserving
+        // first would make the parent's field range overlap the child's.
+        std::vector<Resolved> field_types;
+        field_types.reserve(item.fields.size());
+        for (const auto &raw : item.fields) {
+            const std::string context = fmt::format("field '{}::{}'", item.name, raw.name);
+            if (reject_trait_object(raw.type, context)) return -1;
+            field_types.push_back(resolve_type(raw.type));
+            if (!ok()) return -1;
+        }
+        auto &record = module_.types[static_cast<size_t>(index)];
+        record.field_begin = static_cast<uint32_t>(module_.fields.size());
         uint32_t size = 0;
         uint32_t align = 1;
-        for (const auto &raw : item.fields) {
-            const std::string context = fmt::format("field '{}::{}'", item.name,
-                raw.name.empty() ? fmt::format("field{}", module_.fields.size()) : raw.name);
-            if (reject_trait_object(raw.type, context)) return -1;
-            const Resolved field_type = resolve_type(raw.type);
-            if (!ok()) return -1;
+        for (size_t field_index = 0; field_index < item.fields.size(); ++field_index) {
+            const auto &raw = item.fields[field_index];
+            const Resolved &field_type = field_types[field_index];
             amc::Field field;
             field.owner_type = type.id;
             field.name = raw.name.empty() ? fmt::format("field{}", module_.fields.size()) : raw.name;
@@ -1532,7 +1872,6 @@ private:
         if (item.packed_align != 0) align = std::min(align, item.packed_align);
         if (item.align_override != 0) align = std::max(align, item.align_override);
         if (size == 0) size = 1;
-        auto &record = module_.types[static_cast<size_t>(index)];
         record.field_count = static_cast<uint32_t>(module_.fields.size()) - record.field_begin;
         record.size = item.explicit_layout ? static_cast<uint32_t>(item.explicit_size) : round_up(size, align);
         record.align =
@@ -1549,18 +1888,17 @@ private:
         type.kind = amc::TypeKind::ALIAS;
         type.id = amc::hash_text(item.name, kTypeDomain);
         const int index = static_cast<int>(module_.types.size());
-        type.field_begin = static_cast<uint32_t>(module_.fields.size());
-        type.field_count = 1;
         module_.types.push_back(type);
         const Resolved underlying =
             resolve_type(item.fields.empty() ? std::vector<std::string>{} : item.fields[0].type);
         if (!ok()) return -1;
-        module_.types[static_cast<size_t>(index)].size =
-            item.explicit_layout ? static_cast<uint32_t>(item.explicit_size) : underlying.size;
-        module_.types[static_cast<size_t>(index)].align = item.explicit_layout
-                                                            ? (item.explicit_align == 0 ? 1 : item.explicit_align)
-                                                            : (underlying.align == 0 ? 1 : underlying.align);
-        module_.fields.push_back({module_.types[static_cast<size_t>(index)].id, "underlying", underlying.id, 0, 0});
+        auto &record = module_.types[static_cast<size_t>(index)];
+        record.field_begin = static_cast<uint32_t>(module_.fields.size());
+        record.field_count = 1;
+        record.size = item.explicit_layout ? static_cast<uint32_t>(item.explicit_size) : underlying.size;
+        record.align = item.explicit_layout ? (item.explicit_align == 0 ? 1 : item.explicit_align)
+                                            : (underlying.align == 0 ? 1 : underlying.align);
+        module_.fields.push_back({record.id, "underlying", underlying.id, 0, 0});
         resolved_[item.name] = index;
         return index;
     }
@@ -1571,22 +1909,30 @@ private:
         type.kind = amc::TypeKind::RECORD;
         type.id = amc::hash_text(item.name, kTypeDomain);
         const int index = static_cast<int>(module_.types.size());
-        type.field_begin = static_cast<uint32_t>(module_.fields.size());
         module_.types.push_back(type);
 
         if (item.transparent && item.fields.size() != 1) {
             set_error("repr(transparent) requires exactly one field: " + item.name);
             return -1;
         }
+        // Resolve every field before reserving the record's field range. A
+        // nested record can add its own fields during resolution; reserving
+        // first would make the parent's field range overlap the child's.
+        std::vector<Resolved> field_types;
+        field_types.reserve(item.fields.size());
+        for (const auto &raw : item.fields) {
+            const std::string context = fmt::format("field '{}::{}'", item.name, raw.name);
+            if (reject_trait_object(raw.type, context)) return -1;
+            field_types.push_back(resolve_type(raw.type));
+            if (!ok()) return -1;
+        }
+        auto &record = module_.types[static_cast<size_t>(index)];
+        record.field_begin = static_cast<uint32_t>(module_.fields.size());
         uint32_t offset = 0;
         uint32_t align = 1;
-        for (size_t index = 0; index < item.fields.size(); ++index) {
-            const auto &raw = item.fields[index];
-            const std::string context = fmt::format("field '{}::{}'", item.name,
-                raw.name.empty() ? fmt::format("field{}", module_.fields.size() + index) : raw.name);
-            if (reject_trait_object(raw.type, context)) return -1;
-            const Resolved field_type = resolve_type(raw.type);
-            if (!ok()) return -1;
+        for (size_t field_index = 0; field_index < item.fields.size(); ++field_index) {
+            const auto &raw = item.fields[field_index];
+            const Resolved &field_type = field_types[field_index];
             const uint32_t natural_align = field_type.align == 0 ? 1 : field_type.align;
             const uint32_t field_align =
                 item.packed_align != 0 ? std::min(item.packed_align, natural_align) : natural_align;
@@ -1595,8 +1941,8 @@ private:
             field.owner_type = type.id;
             field.name = raw.name.empty() ? fmt::format("field{}", module_.fields.size()) : raw.name;
             field.type_id = field_type.id;
-            field.offset = item.explicit_layout && index < item.explicit_offsets.size()
-                             ? static_cast<uint32_t>(item.explicit_offsets[index])
+            field.offset = item.explicit_layout && field_index < item.explicit_offsets.size()
+                             ? static_cast<uint32_t>(item.explicit_offsets[field_index])
                              : offset;
             offset += field_type.size;
             align = std::max(align, field_align);
@@ -1605,7 +1951,6 @@ private:
         if (item.packed_align != 0) align = std::min(align, item.packed_align);
         if (item.align_override != 0) align = std::max(align, item.align_override);
         const uint32_t size = round_up(offset, align);
-        auto &record = module_.types[static_cast<size_t>(index)];
         record.field_count = static_cast<uint32_t>(module_.fields.size()) - record.field_begin;
         record.size = item.explicit_layout ? static_cast<uint32_t>(item.explicit_size) : (size == 0 ? 1 : size);
         record.align =
@@ -1893,8 +2238,83 @@ int run_frontend(const char *config_path, const char *output_path) {
 
     std::vector<std::string> exposed_names;
     std::string wrapper_source;
+    std::string boundary_source;
+    std::unordered_map<std::string, bool> emitted_boundaries;
     std::unordered_map<std::string, bool> exposed_seen;
     std::unordered_map<std::string, size_t> wrapper_item_counts;
+
+    // `create = "auto"` / `destroy = "auto"` synthesize the mechanical Box
+    // thunks. The user still owns the [[owned]]/[[contract]] declarations; AMC
+    // only supplies the `Box::new` factory and `Box::from_raw` release.
+    std::unordered_map<std::string, bool> auto_owned_generated;
+    for (const auto &owned : config.owned) {
+        const bool create_auto = owned.create == "auto";
+        const bool destroy_auto = owned.destroy == "auto";
+        if (!create_auto && !destroy_auto) continue;
+        if (!auto_owned_generated.emplace(owned.type, true).second) continue;
+        const RawItem *item = nullptr;
+        for (const auto &candidate : items)
+            if (candidate.name == owned.type) {
+                item = &candidate;
+                break;
+            }
+        if (item == nullptr) {
+            fmt::print(stderr, "[[owned]] auto thunks reference unknown type: {}\n", owned.type);
+            return EXIT_FAILURE;
+        }
+        if (create_auto) {
+            const std::string name = amc::support::auto_create_name(owned.type);
+            const std::string item_name = sanitize_ident(name);
+            wrapper_source += fmt::format(
+                "#[export_name = \"{}\"]\npub extern \"C\" fn {}(value: {}) -> *mut {} {{\n"
+                "    Box::into_raw(Box::new(value))\n}}\n\n",
+                name, item_name, owned.type, owned.type);
+            RawFunction function;
+            function.name = name;
+            function.extern_c = true;
+            function.parameters.push_back({"value", tokens_of(owned.type)});
+            function.return_type = tokens_of("*mut " + owned.type);
+            functions.push_back(std::move(function));
+            exposed_names.push_back(name);
+        }
+        if (destroy_auto) {
+            const std::string name = amc::support::auto_destroy_name(owned.type);
+            const std::string item_name = sanitize_ident(name);
+            wrapper_source += fmt::format(
+                "#[export_name = \"{}\"]\npub extern \"C\" fn {}(ptr: *mut {}) {{\n"
+                "    if !ptr.is_null() {{\n        unsafe {{ drop(Box::from_raw(ptr)); }}\n    }}\n}}\n\n",
+                name, item_name, owned.type);
+            RawFunction function;
+            function.name = name;
+            function.extern_c = true;
+            function.parameters.push_back({"ptr", tokens_of("*mut " + owned.type)});
+            functions.push_back(std::move(function));
+            exposed_names.push_back(name);
+        }
+    }
+
+    for (const auto &adapt : config.adaptations) {
+        const ContainerKind kind = adapt_kind(adapt.native);
+        if (kind == ContainerKind::NONE) {
+            fmt::print(stderr, "[[adapt]] native kind is not supported for Rust: {}\n", adapt.native);
+            return EXIT_FAILURE;
+        }
+        if (adapt.target.empty()) {
+            fmt::print(stderr, "[[adapt]] requires a boundary target type\n");
+            return EXIT_FAILURE;
+        }
+        if ((kind == ContainerKind::VEC || kind == ContainerKind::OPTION) && adapt.element.empty()) {
+            fmt::print(stderr, "[[adapt]] requires an element spelling for {}\n", adapt.native);
+            return EXIT_FAILURE;
+        }
+        if (kind == ContainerKind::BOX && !owner_handle_target(adapt.target)) {
+            const std::vector<std::string> target_tokens = tokens_of(adapt.target);
+            if (target_tokens.empty() || target_tokens[0] != "*") {
+                fmt::print(stderr, "[[adapt]] Box target must be a raw pointer or abix_owner_ spelling\n");
+                return EXIT_FAILURE;
+            }
+        }
+    }
     for (const auto &decl : config.rust_exposed) {
         const RawFunction *source = nullptr;
         for (const auto &function : functions) {
@@ -1917,10 +2337,196 @@ int run_frontend(const char *config_path, const char *output_path) {
             return EXIT_FAILURE;
         }
 
+        std::vector<const amc::lang::AdaptDecl *> parameter_adapts(source->parameters.size(), nullptr);
+        bool any_adapted = false;
+        for (size_t i = 0; i < source->parameters.size(); ++i) {
+            const ContainerType type = detect_container(source->parameters[i].type);
+            if (type.kind == ContainerKind::NONE) continue;
+            const amc::lang::AdaptDecl *adapt = find_adapt(type, config.adaptations, false);
+            if (adapt == nullptr) continue;
+            parameter_adapts[i] = adapt;
+            any_adapted = true;
+            const std::string element = adapt->element.empty() ? type.element : compact_spelling(adapt->element);
+            if (type.kind == ContainerKind::BOX) {
+                if (fat_pointer_element(element)) {
+                    fmt::print(
+                        stderr, "[[rust.expose]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
+                    return EXIT_FAILURE;
+                }
+                if (owner_handle_target(adapt->target)) {
+                    ensure_owner_handle_item(items, seen_items, adapt->target, target.pointer_size);
+                    if (emitted_boundaries.emplace(adapt->target, true).second)
+                        boundary_source += owner_handle_definition(adapt->target);
+                    continue;
+                }
+                const std::string pointee = pointer_pointee(tokens_of(adapt->target));
+                if (!type_name_matches(pointee, element)) {
+                    fmt::print(
+                        stderr, "[[rust.expose]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
+                    return EXIT_FAILURE;
+                }
+                const amc::lang::OwnedDecl *owned = find_owned(config, element);
+                if (owned == nullptr || owned->destroy.empty()) {
+                    fmt::print(stderr,
+                        "[[rust.expose]] Box parameter '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
+                        decl.function, element);
+                    return EXIT_FAILURE;
+                }
+                const amc::lang::ContractDecl *contract = find_contract(config, decl.function);
+                if (contract == nullptr || i >= contract->params.size() || contract->params[i] != "owned") {
+                    fmt::print(stderr,
+                        "[[rust.expose]] Box parameter '{}' requires [[contract]] params[{}] = \"owned\"\n",
+                        decl.function, i);
+                    return EXIT_FAILURE;
+                }
+                continue;
+            }
+            std::string boundary_error;
+            if (!ensure_container_boundary(items, seen_items, adapt->target, type.kind, element, boundary_error)) {
+                fmt::print(stderr, "{}\n", boundary_error);
+                return EXIT_FAILURE;
+            }
+            if (emitted_boundaries.emplace(adapt->target, true).second)
+                boundary_source += container_boundary_definition(adapt->target, type.kind, element);
+        }
+        const ContainerType return_container = detect_container(source->return_type);
+        const amc::lang::AdaptDecl *return_adapt = nullptr;
+        ContainerKind return_kind = ContainerKind::NONE;
+        bool return_owner_handle = false;
+        bool return_owned_string = false;
+        bool return_owned_span = false;
+        std::string return_payload;
+        std::string return_view;
+        if (return_container.kind == ContainerKind::BOX) {
+            if (const amc::lang::AdaptDecl *adapt = find_adapt(return_container, config.adaptations, true)) {
+                const std::string element =
+                    adapt->element.empty() ? return_container.element : compact_spelling(adapt->element);
+                if (fat_pointer_element(element)) {
+                    fmt::print(
+                        stderr, "[[rust.expose]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
+                    return EXIT_FAILURE;
+                }
+                if (owner_handle_target(adapt->target)) {
+                    ensure_owner_handle_item(items, seen_items, adapt->target, target.pointer_size);
+                    if (emitted_boundaries.emplace(adapt->target, true).second)
+                        boundary_source += owner_handle_definition(adapt->target);
+                    if (emitted_boundaries.emplace(owner_destroyer_name(element), true).second)
+                        boundary_source += owner_destroyer_definition(element);
+                    return_adapt = adapt;
+                    return_kind = ContainerKind::BOX;
+                    return_owner_handle = true;
+                    return_payload = element;
+                    any_adapted = true;
+                } else {
+                    const std::string pointee = pointer_pointee(tokens_of(adapt->target));
+                    if (!type_name_matches(pointee, element)) {
+                        fmt::print(
+                            stderr, "[[rust.expose]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
+                        return EXIT_FAILURE;
+                    }
+                    const amc::lang::OwnedDecl *owned = find_owned(config, element);
+                    if (owned == nullptr || owned->destroy.empty()) {
+                        fmt::print(stderr,
+                            "[[rust.expose]] Box return '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
+                            decl.function, element);
+                        return EXIT_FAILURE;
+                    }
+                    const amc::lang::ContractDecl *contract = find_contract(config, decl.function);
+                    if (contract == nullptr || contract->returns != "owned" || contract->release.empty()) {
+                        fmt::print(stderr,
+                            "[[rust.expose]] Box return '{}' requires [[contract]] returns = \"owned\" and release\n",
+                            decl.function);
+                        return EXIT_FAILURE;
+                    }
+                    return_adapt = adapt;
+                    return_kind = ContainerKind::BOX;
+                    any_adapted = true;
+                }
+            }
+        } else if (return_container.kind == ContainerKind::OPTION) {
+            if (const amc::lang::AdaptDecl *adapt = find_adapt(return_container, config.adaptations, true)) {
+                const std::string element =
+                    adapt->element.empty() ? return_container.element : compact_spelling(adapt->element);
+                std::string boundary_error;
+                if (!ensure_container_boundary(
+                        items, seen_items, adapt->target, ContainerKind::OPTION, element, boundary_error)) {
+                    fmt::print(stderr, "{}\n", boundary_error);
+                    return EXIT_FAILURE;
+                }
+                if (emitted_boundaries.emplace(adapt->target, true).second)
+                    boundary_source += container_boundary_definition(adapt->target, ContainerKind::OPTION, element);
+                return_adapt = adapt;
+                return_kind = ContainerKind::OPTION;
+                any_adapted = true;
+            }
+        } else if (return_container.kind == ContainerKind::STRING || return_container.kind == ContainerKind::VEC) {
+            if (const amc::lang::AdaptDecl *adapt = find_adapt(return_container, config.adaptations, true)) {
+                const std::string element =
+                    adapt->element.empty() ? return_container.element : compact_spelling(adapt->element);
+                std::string boundary_error;
+                if (return_container.kind == ContainerKind::STRING) {
+                    if (!owned_string_target(adapt->target)) {
+                        fmt::print(stderr, "[[rust.expose]] String return requires an abix_owned_str target\n");
+                        return EXIT_FAILURE;
+                    }
+                    if (!ensure_owned_string_item(
+                            items, seen_items, adapt->target, target.pointer_size, boundary_error)) {
+                        fmt::print(stderr, "{}\n", boundary_error);
+                        return EXIT_FAILURE;
+                    }
+                    return_view = owned_string_view_name(adapt->target);
+                    if (emitted_boundaries.emplace(return_view, true).second)
+                        boundary_source += container_boundary_definition(return_view, ContainerKind::STRING, "");
+                    if (emitted_boundaries.emplace("abix_owner_handle", true).second)
+                        boundary_source += owner_handle_definition("abix_owner_handle");
+                    if (emitted_boundaries.emplace(adapt->target, true).second)
+                        boundary_source += owned_view_definition(adapt->target, return_view);
+                    if (emitted_boundaries.emplace("__amc_owned_str_destroy", true).second)
+                        boundary_source += owned_string_destroyer_definition();
+                    return_owned_string = true;
+                } else {
+                    if (!owned_span_target(adapt->target)) {
+                        fmt::print(stderr, "[[rust.expose]] Vec return requires an abix_owned_span target\n");
+                        return EXIT_FAILURE;
+                    }
+                    if (!ensure_owned_span_item(
+                            items, seen_items, adapt->target, element, target.pointer_size, boundary_error)) {
+                        fmt::print(stderr, "{}\n", boundary_error);
+                        return EXIT_FAILURE;
+                    }
+                    return_view = owned_span_view_name(adapt->target);
+                    if (emitted_boundaries.emplace(return_view, true).second)
+                        boundary_source += container_boundary_definition(return_view, ContainerKind::VEC, element);
+                    if (emitted_boundaries.emplace("abix_owner_handle", true).second)
+                        boundary_source += owner_handle_definition("abix_owner_handle");
+                    if (emitted_boundaries.emplace(adapt->target, true).second)
+                        boundary_source += owned_view_definition(adapt->target, return_view);
+                    if (emitted_boundaries.emplace(owned_span_destroyer_name(element), true).second)
+                        boundary_source += owned_span_destroyer_definition(element);
+                    return_owned_span = true;
+                }
+                return_adapt = adapt;
+                return_kind = return_container.kind;
+                return_payload = element;
+                any_adapted = true;
+            } else {
+                fmt::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
+                    spell_type(source->return_type));
+                return EXIT_FAILURE;
+            }
+        } else if (return_container.kind != ContainerKind::NONE
+                   && find_adapt(return_container, config.adaptations, true) != nullptr) {
+            fmt::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
+                spell_type(source->return_type));
+            return EXIT_FAILURE;
+        }
+
         // A source function that is already `extern "C"` and keeps its name
         // needs no wrapper. Everything else gets a tiny C-ABI forwarding
-        // wrapper so the producer never hand-writes the export.
-        const bool needs_wrapper = !source->extern_c || exported != decl.function;
+        // wrapper so the producer never hand-writes the export. A parameter
+        // with a declared [[adapt]] always needs the wrapper because the
+        // exported signature differs from the Rust source signature.
+        const bool needs_wrapper = !source->extern_c || exported != decl.function || any_adapted;
         if (needs_wrapper) {
             // The wrapper's Rust item name must not collide with the source
             // function; `#[export_name]` controls the C symbol instead.
@@ -1930,7 +2536,9 @@ int run_frontend(const char *config_path, const char *output_path) {
             wrapper_source += fmt::format("#[export_name = \"{}\"]\npub extern \"C\" fn {}(", exported, item);
             for (size_t i = 0; i < source->parameters.size(); ++i) {
                 if (i != 0) wrapper_source += ", ";
-                wrapper_source += fmt::format("p{}: {}", i, spell_type(source->parameters[i].type));
+                const auto *adapt = parameter_adapts[i];
+                wrapper_source += fmt::format("p{}: {}", i,
+                    adapt != nullptr ? spell_type(tokens_of(adapt->target)) : spell_type(source->parameters[i].type));
             }
             wrapper_source += ")";
             const bool void_return =
@@ -1938,25 +2546,84 @@ int run_frontend(const char *config_path, const char *output_path) {
                 || (source->return_type.size() == 2 && source->return_type[0] == "(" && source->return_type[1] == ")");
             if (!void_return) {
                 wrapper_source += " -> ";
-                wrapper_source += spell_type(source->return_type);
+                wrapper_source += return_adapt != nullptr ? spell_type(tokens_of(return_adapt->target))
+                                                          : spell_type(source->return_type);
             }
-            wrapper_source += " {\n    ";
-            if (source->is_unsafe) wrapper_source += "unsafe { ";
-            wrapper_source += "crate::";
-            wrapper_source += decl.function;
-            wrapper_source += "(";
+            wrapper_source += " {\n";
             for (size_t i = 0; i < source->parameters.size(); ++i) {
-                if (i != 0) wrapper_source += ", ";
-                wrapper_source += fmt::format("p{}", i);
+                const auto *adapt = parameter_adapts[i];
+                if (adapt == nullptr) continue;
+                const ContainerType type = detect_container(source->parameters[i].type);
+                if (type.kind == ContainerKind::BOX && owner_handle_target(adapt->target)) {
+                    const std::string element =
+                        adapt->element.empty() ? type.element : compact_spelling(adapt->element);
+                    wrapper_source += fmt::format(
+                        "    let p{} = unsafe {{ Box::from_raw(p{}.object as *mut {}) }};\n", i, i, element);
+                } else {
+                    wrapper_source += fmt::format("    let p{} = {};\n", i,
+                        container_adapter_expression(*adapt, type.kind, fmt::format("p{}", i)));
+                }
             }
-            wrapper_source += ")";
-            if (source->is_unsafe) wrapper_source += " }";
+            wrapper_source += "    ";
+            std::string call = "crate::" + decl.function + "(";
+            for (size_t i = 0; i < source->parameters.size(); ++i) {
+                if (i != 0) call += ", ";
+                call += fmt::format("p{}", i);
+            }
+            call += ")";
+            if (source->is_unsafe) call = "unsafe { " + call + " }";
+            if (return_owner_handle) {
+                wrapper_source += "let __amc_value = " + call + ";\n    ";
+                wrapper_source += fmt::format(
+                    "{} {{ object: Box::into_raw(__amc_value) as *mut core::ffi::c_void, mode: 1, flags: 0, "
+                    "destroy: Some({}), module_instance: 0 }}",
+                    return_adapt->target, owner_destroyer_name(return_payload));
+            } else if (return_owned_string) {
+                wrapper_source += "let __amc_value = " + call + ";\n    ";
+                wrapper_source += "let __amc_data = __amc_value.as_ptr() as *const u8;\n    ";
+                wrapper_source += "let __amc_len = __amc_value.len() as u64;\n    ";
+                wrapper_source +=
+                    "let __amc_object = Box::into_raw(Box::new(__amc_value)) as *mut core::ffi::c_void;\n    ";
+                wrapper_source += fmt::format(
+                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len, encoding: 0, reserved: 0 }}, "
+                    "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
+                    "destroy: Some(__amc_owned_str_destroy), module_instance: 0 }} }}",
+                    return_adapt->target, return_view);
+            } else if (return_owned_span) {
+                wrapper_source += "let __amc_value = " + call + ";\n    ";
+                wrapper_source += "let __amc_data = __amc_value.as_ptr();\n    ";
+                wrapper_source += "let __amc_len = __amc_value.len() as u64;\n    ";
+                wrapper_source +=
+                    "let __amc_object = Box::into_raw(Box::new(__amc_value)) as *mut core::ffi::c_void;\n    ";
+                wrapper_source += fmt::format(
+                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len }}, "
+                    "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
+                    "destroy: Some({}), module_instance: 0 }} }}",
+                    return_adapt->target, return_view, owned_span_destroyer_name(return_payload));
+            } else if (return_adapt != nullptr && return_kind == ContainerKind::OPTION) {
+                const std::string target = return_adapt->target;
+                wrapper_source += fmt::format(
+                    "match {} {{\n"
+                    "        Some(value) => {} {{ discriminant: 1, reserved: 0, "
+                    "value: core::mem::MaybeUninit::new(value) }},\n"
+                    "        None => {} {{ discriminant: 0, reserved: 0, "
+                    "value: core::mem::MaybeUninit::uninit() }},\n"
+                    "    }}",
+                    call, target, target);
+            } else if (return_adapt != nullptr) {
+                wrapper_source += "Box::into_raw(" + call + ")";
+            } else {
+                wrapper_source += call;
+            }
             wrapper_source += "\n}\n\n";
 
             RawFunction wrapper = *source;
             wrapper.name = exported;
             wrapper.extern_c = true;
             wrapper.has_receiver = false;
+            for (size_t i = 0; i < parameter_adapts.size(); ++i)
+                if (parameter_adapts[i] != nullptr) wrapper.parameters[i].type = tokens_of(parameter_adapts[i]->target);
+            if (return_adapt != nullptr) wrapper.return_type = tokens_of(return_adapt->target);
             functions.push_back(std::move(wrapper));
         }
         exposed_names.push_back(exported);
@@ -1977,6 +2644,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         }
         out << "// Generated by `amc` - explicit Rust export wrappers for [[rust.expose]].\n"
                "// Compile this file as a module in the same crate as the source functions.\n\n";
+        out << boundary_source;
         out << wrapper_source;
         out.close();
         if (out.has_error()) {

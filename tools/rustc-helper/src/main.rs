@@ -49,9 +49,9 @@ struct Cli {
     /// Rust crate name passed to rustc.
     #[arg(long)]
     crate_name: String,
-    /// Rust edition passed to rustc.
-    #[arg(long, default_value = "2021")]
-    edition: String,
+    /// Rust edition passed to rustc; defaults to the Cargo package edition.
+    #[arg(long)]
+    edition: Option<String>,
     /// Root Rust source file.
     #[arg(long)]
     source: PathBuf,
@@ -707,12 +707,37 @@ fn emit_impl<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> Option<Value> {
     let trait_id = tcx.impl_opt_trait_id(def_id).map(|trait_id| item_id(tcx, trait_id));
     let has_trait = trait_id.is_some();
     let negative = has_trait && matches!(tcx.impl_polarity(def_id), rustc_middle::ty::ImplPolarity::Negative);
-    let methods: Vec<Value> = tcx
-        .associated_items(def_id)
-        .in_definition_order()
-        .filter(|item| item.is_fn())
-        .filter_map(|item| method_json(tcx, item.def_id, false))
-        .collect();
+    let mut methods = Vec::new();
+    let mut associated_types = Vec::new();
+    for item in tcx.associated_items(def_id).in_definition_order() {
+        match item.kind {
+            AssocKind::Fn { .. } => {
+                if let Some(method) = method_json(tcx, item.def_id, false) {
+                    methods.push(method);
+                }
+            }
+            AssocKind::Type { data } => {
+                let name = match data {
+                    rustc_middle::ty::AssocTypeData::Normal(name) => name.to_string(),
+                    rustc_middle::ty::AssocTypeData::Rpitit(_) => "<impl Trait>".to_string(),
+                };
+                let value = tcx.type_of(item.def_id).instantiate_identity().skip_normalization();
+                associated_types.push(json!({
+                    "name": name,
+                    "kind": "type",
+                    "value": type_id(tcx, value),
+                }));
+            }
+            AssocKind::Const { name, .. } => {
+                associated_types.push(json!({
+                    "name": name.to_string(),
+                    "kind": "const",
+                    "value": Value::Null,
+                }));
+            }
+            _ => {}
+        }
+    }
     Some(json!({
         "id": item_id(tcx, def_id),
         "name": path_string(tcx, def_id),
@@ -722,6 +747,7 @@ fn emit_impl<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> Option<Value> {
         "negative": negative,
         "parameters": parameters,
         "where_clause": where_clause,
+        "associated_types": associated_types,
         "methods": methods,
     }))
 }
@@ -1398,11 +1424,9 @@ impl Callbacks for HelperCallbacks {
             .as_ref()
             .map(|cargo| cargo.name.clone())
             .unwrap_or_else(|| crate_name.clone());
-        let cargo_edition = self
-            .cargo
-            .as_ref()
-            .map(|cargo| cargo.edition.clone())
-            .unwrap_or_else(|| edition.clone());
+        // Report the edition rustc actually compiled with, not the Cargo
+        // manifest default that may have been overridden by `--edition`.
+        let cargo_edition = edition.clone();
         let features = self
             .cargo
             .as_ref()
@@ -1417,6 +1441,7 @@ impl Callbacks for HelperCallbacks {
                 "target_directory": cargo.target_directory,
                 "workspace_members": cargo.workspace_members,
                 "default_members": cargo.default_members,
+                "edition": cargo.edition,
                 "dependencies": cargo.dependencies.iter().map(|dependency| json!({
                     "name": dependency.name,
                     "requirement": dependency.requirement,
@@ -1487,6 +1512,11 @@ fn main() {
     }
 
     let cargo = cargo_facts(&cli);
+    let edition = cli
+        .edition
+        .clone()
+        .or_else(|| cargo.as_ref().map(|cargo| cargo.edition.clone()))
+        .unwrap_or_else(|| "2021".to_string());
     let metadata = env::temp_dir().join(format!("amc-rustc-helper-{}.rmeta", std::process::id()));
     let metadata_path = metadata.to_string_lossy().into_owned();
     let mut args = vec![
@@ -1494,7 +1524,7 @@ fn main() {
         "--crate-name".to_string(),
         cli.crate_name.clone(),
         "--edition".to_string(),
-        cli.edition.clone(),
+        edition,
         "--crate-type=lib".to_string(),
         "--emit=metadata".to_string(),
         "-o".to_string(),

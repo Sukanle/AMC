@@ -15,6 +15,8 @@
  */
 #include "SKL/AMC/Compilation/Build.h"
 #include "SKL/AMC/Support/CommandLine.h"
+#include "SKL/AMC/Support/Owned.h"
+#include "SKL/AMC/Support/OwnerLayout.h"
 #include "SKL/AMC/Support/Process.h"
 #include "SKL/AMC/Compilation/Config.h"
 #include "SKL/AMC/Compilation/Meta.h"
@@ -81,8 +83,10 @@ bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::s
         }
         amc::OwnedType record;
         record.type_id = type->id;
-        const std::string create = (*table)["create"].value_or("");
-        const std::string destroy = (*table)["destroy"].value_or("");
+        std::string create = (*table)["create"].value_or("");
+        std::string destroy = (*table)["destroy"].value_or("");
+        if (create == "auto") create = amc::support::auto_create_name(type_name);
+        if (destroy == "auto") destroy = amc::support::auto_destroy_name(type_name);
         if (!create.empty()) {
             const amc::Function *function = find_function(create);
             if (!function) {
@@ -153,7 +157,33 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
             contract.target_index = static_cast<uint32_t>(index);
             contract.mode = parse_ownership_mode(returns);
             const std::string release = (*table)["release"].value_or("");
-            if (!release.empty()) {
+            if (release == "auto") {
+                const auto find_type_by_id = [&](amc::Hash128 id) -> const amc::Type * {
+                    for (const auto &type : module.types)
+                        if (type.id == id) return &type;
+                    return nullptr;
+                };
+                amc::Hash128 pointee{};
+                if (const amc::Type *return_type = find_type_by_id(function.return_type);
+                    return_type != nullptr && return_type->kind == amc::TypeKind::POINTER) {
+                    for (const auto &ref : module.pointees)
+                        if (ref.pointer == return_type->id) {
+                            pointee = ref.pointee;
+                            break;
+                        }
+                }
+                const amc::OwnedType *owned = nullptr;
+                for (const auto &record : module.owned)
+                    if (record.type_id == pointee) {
+                        owned = &record;
+                        break;
+                    }
+                if (owned == nullptr || owned->destroy == amc::Hash128{}) {
+                    error = "[[contract]] release = \"auto\" requires [[owned]] for the return type: " + function_name;
+                    return false;
+                }
+                contract.release = owned->destroy;
+            } else if (!release.empty()) {
                 const int release_index = function_index(release);
                 if (release_index < 0) {
                     error = "[[contract]] references unknown release function: " + release;
@@ -1095,6 +1125,69 @@ int build_command(const fs::path &provider) {
                     full.lowerings.push_back(result);
                 }
             }
+            // A declared native↔ABIX-STD parameter adaptation also lowers the
+            // boundary type, so the artifact records the contract the thunk
+            // marshals onto. The language frontend synthesized the boundary
+            // type; here we only validate its layout.
+            if (const auto *adapts = config["adapt"].as_array()) {
+                for (auto &&entry : *adapts) {
+                    const auto *table = entry.as_table();
+                    if (!table) continue;
+                    const std::string native = (*table)["native"].value_or("");
+                    const std::string target = (*table)["target"].value_or("");
+                    const std::string element_name = (*table)["element"].value_or("");
+                    if (target.empty()) continue;
+                    const amc::Hash128 type_id = amc::find_type_id_by_spelling(full, target);
+                    if (type_id == amc::Hash128{}) continue;
+                    amc::Hash128 element_id{};
+                    std::string element_spelling;
+                    if (!element_name.empty()) {
+                        element_id = amc::find_type_id_by_spelling(full, element_name);
+                        // The language frontend already matched the native
+                        // element; only constrain the lowering when the
+                        // spelling is a recorded ABI type.
+                        if (!(element_id == amc::Hash128{})) element_spelling = element_name;
+                    }
+                    amc::LoweringResult result;
+                    bool evaluated = true;
+                    if (amc::support::is_owner_handle_name(target) && native == "Box") {
+                        result = amc::evaluate_owner(full, type_id);
+                    } else if (amc::support::is_owned_string_name(target) && (native == "String" || native == "&str")) {
+                        result = amc::evaluate_owned_string(full, type_id);
+                    } else if (amc::support::is_owned_span_name(target) && (native == "Vec" || native == "&[T]")) {
+                        result = amc::evaluate_owned_span(full, type_id, element_id, element_spelling);
+                    } else if (native == "String"
+                               || native == "&str"
+                               || native == "std::string"
+                               || native == "std::string_view") {
+                        result = amc::evaluate_string_view(full, type_id, element_id, element_spelling, false);
+                    } else if (native == "Vec"
+                               || native == "&[T]"
+                               || native == "std::vector"
+                               || native == "std::span") {
+                        result = amc::evaluate_sequence_view(full, type_id, element_id, element_spelling, false);
+                    } else if (native == "Option") {
+                        result = amc::evaluate_optional(full, type_id, element_id, element_spelling);
+                    } else {
+                        evaluated = false;
+                    }
+                    if (!evaluated) continue;
+                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::UNSUPPORTED)) {
+                        error = "[[adapt]] target does not satisfy its ABIX-STD contract: " + target;
+                        return fail(amc::ErrorCategory::VALIDATION, "build", error, config_path.string());
+                    }
+                    bool replaced = false;
+                    for (auto &existing : full.lowerings) {
+                        if (existing.type_id == result.type_id && existing.kind == result.kind) {
+                            existing = result;
+                            replaced = true;
+                            break;
+                        }
+                    }
+                    if (!replaced) full.lowerings.push_back(result);
+                }
+            }
+
             // Container -> sequence-view adapters (for example a vector-like type
             // exposed through data()/size()). The container layout is not exposed.
             if (const auto *views = config["view"].as_array()) {

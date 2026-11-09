@@ -55,8 +55,8 @@ def main():
     source_root = Path(argv[1]).resolve() if len(argv) > 1 else bin_dir.parent.parent
     helper_manifest = source_root / "tools" / "rustc-helper" / "Cargo.toml"
     helper_target = source_root / "tools" / "rustc-helper" / "target"
-    fixture = source_root / "tests" / "fixtures" / "rust_demo.rs"
-    fixture_config = source_root / "tests" / "fixtures" / "rust_demo.abic.toml"
+    fixture = source_root / "tests" / "fixtures" / "rust" / "demo" / "rust_demo.rs"
+    fixture_config = source_root / "tests" / "fixtures" / "rust" / "demo" / "rust_demo.abic.toml"
     amc = bin_dir / exe("amc")
     rustc = shutil.which("rustc")
     cargo = shutil.which("cargo")
@@ -180,7 +180,7 @@ def main():
 
         # Advanced semantics: nested modules, impl methods, generics, traits and
         # Result error types.
-        semantic_fixture = source_root / "tests" / "fixtures" / "rust_semantic.rs"
+        semantic_fixture = source_root / "tests" / "fixtures" / "rust" / "semantics" / "rust_semantic.rs"
         semantic_json = os.path.join(work, "semantic_advanced.json")
         result = run([helper, "--crate-name", "rust_semantic", "--edition", "2021",
                       "--source", str(semantic_fixture), "--instantiate", "Wrapper=u64",
@@ -256,8 +256,14 @@ def main():
             check(trait_decl.get("name") == "Shape", "trait declaration extracted")
             check({method.get("name") for method in trait_decl.get("methods", [])} == {"area", "perimeter"},
                   "trait methods extracted")
-            check(any(item.get("kind") == "impl" and item.get("self_type", "").endswith("::Circle")
-                      for item in traits), "trait impl extracted")
+            circle_impl = next((item for item in traits if item.get("kind") == "impl"
+                                and item.get("self_type", "").endswith("::Circle")), {})
+            check(bool(circle_impl), "trait impl extracted")
+            check(any(associated.get("name") == "Unit"
+                      and associated.get("kind") == "type"
+                      and associated.get("value") == "rust:f64"
+                      for associated in circle_impl.get("associated_types", [])),
+                  "trait impl associated type extracted")
             check(any(item.get("kind") == "impl"
                       and item.get("self_type", "").endswith("::nested::NestedPoint")
                       for item in traits), "inherent impl extracted")
@@ -316,7 +322,7 @@ def main():
 
         # Standard containers are recorded as semantics that need an explicit
         # contract. The helper does not assume their layout or ownership.
-        container_fixture = source_root / "tests" / "fixtures" / "rust_containers.rs"
+        container_fixture = source_root / "tests" / "fixtures" / "rust" / "containers" / "rust_containers.rs"
         container_json = os.path.join(work, "containers.json")
         result = run([helper, "--crate-name", "rust_containers", "--edition", "2021",
                       "--source", str(container_fixture), "--output", container_json])
@@ -342,7 +348,7 @@ def main():
 
         # Trait objects stay semantic metadata; AMC must not map their fat
         # pointers as thin ABI pointers.
-        trait_object_fixture = source_root / "tests" / "fixtures" / "rust_trait_object.rs"
+        trait_object_fixture = source_root / "tests" / "fixtures" / "rust" / "semantics" / "rust_trait_object.rs"
         trait_object_json = os.path.join(work, "trait_object.json")
         result = run([helper, "--crate-name", "rust_trait_object", "--edition", "2021",
                       "--source", str(trait_object_fixture), "--output", trait_object_json])
@@ -385,7 +391,7 @@ def main():
 
         # Cargo workspace facts: members, default members, dependencies and the
         # cross-compilation target are recorded in the `cargo` extension.
-        workspace_root = source_root / "tests" / "fixtures" / "rust_workspace"
+        workspace_root = source_root / "tests" / "fixtures" / "rust" / "workspace"
         workspace_manifest = workspace_root / "app" / "Cargo.toml"
         workspace_source = workspace_root / "app" / "src" / "lib.rs"
         workspace_json = os.path.join(work, "cargo_workspace.json")
@@ -398,7 +404,7 @@ def main():
                  "helper reads cargo workspace metadata", output(result)[-400:]):
             workspace = json.load(open(workspace_json, encoding="utf-8"))
             workspace_cargo = workspace.get("cargo", {})
-            check(Path(workspace_cargo.get("workspace_root", "")).name == "rust_workspace",
+            check(Path(workspace_cargo.get("workspace_root", "")).name == "workspace",
                   "cargo workspace root is recorded")
             members = workspace_cargo.get("workspace_members", [])
             check(len(members) == 2 and any("rust_workspace_core" in item for item in members)
@@ -415,10 +421,23 @@ def main():
                   "cargo path dependency is recorded")
             check(workspace.get("crate", {}).get("name") == "rust_workspace_app",
                   "cargo workspace package name")
+            check(workspace_cargo.get("edition") == "2021", "cargo package edition is recorded")
             check(set(workspace.get("crate", {}).get("features", [])) >= {"default", "extra"},
                   "cargo workspace features are recorded")
             check(workspace.get("target", {}).get("triple") == host_triple,
                   "cargo target triple is forwarded to the helper")
+
+        edition_source = Path(work) / "edition2024.rs"
+        edition_source.write_text(
+            "#[repr(C)]\npub struct Edition2024 { pub value: i32 }\n", encoding="utf-8")
+        edition_json = os.path.join(work, "edition2024.json")
+        result = run([helper, "--crate-name", "edition2024", "--edition", "2024",
+                      "--source", str(edition_source), "--output", edition_json])
+        if check(result.returncode == 0 and os.path.isfile(edition_json),
+                 "helper compiles an explicit edition", output(result)[-400:]):
+            edition_crate = json.load(open(edition_json, encoding="utf-8")).get("crate", {})
+            check(edition_crate.get("edition") == "2024",
+                  "helper reports the requested edition")
 
         feature_json = os.path.join(work, "features-without-manifest.json")
         result = run([helper, "--crate-name", "rust_semantic", "--edition", "2021",
@@ -503,6 +522,13 @@ def main():
                     rust = semantic.get("rust", {})
                     check(bool(rust.get("generics")), "Rust generics reached Semantic IR")
                     check(bool(rust.get("traits")), "Rust traits reached Semantic IR")
+                    circle_impl = next((item for item in rust.get("traits", [])
+                                        if item.get("kind") == "impl"
+                                        and item.get("self_type", "").endswith("::Circle")), {})
+                    check(any(associated.get("name") == "Unit"
+                              and associated.get("value") == "rust:f64"
+                              for associated in circle_impl.get("associated_types", [])),
+                          "trait impl associated type reached Semantic IR")
                     check(bool(rust.get("errors")), "Rust errors reached Semantic IR")
                     check(bool(rust.get("lifetimes")), "Rust lifetimes reached Semantic IR")
                     check(bool(rust.get("trait_objects")), "Rust trait objects reached Semantic IR")
@@ -561,7 +587,7 @@ def main():
                 if check(workspace_semantic.is_file(), "workspace semantic sidecar written"):
                     semantic = json.loads(workspace_semantic.read_text(encoding="utf-8"))
                     cargo = semantic.get("rust", {}).get("cargo", {})
-                    check(Path(cargo.get("workspace_root", "")).name == "rust_workspace",
+                    check(Path(cargo.get("workspace_root", "")).name == "workspace",
                           "AMC stores the cargo workspace root")
                     check(len(cargo.get("workspace_members", [])) == 2,
                           "AMC stores cargo workspace members")
@@ -569,6 +595,35 @@ def main():
                               for item in cargo.get("dependencies", [])),
                           "AMC stores cargo dependencies")
                     check(cargo.get("target_directory") != "", "AMC stores the cargo target directory")
+
+            # [rust] edition selects the rustc edition and is validated early.
+            edition_dir = Path(work) / "edition_import"
+            edition_dir.mkdir()
+            shutil.copyfile(edition_source, edition_dir / "edition2024.rs")
+            edition_config = edition_dir / "edition.abic.toml"
+            edition_config.write_text(
+                "[package]\nname = \"edition2024\"\nversion = \"0.1\"\n\n"
+                "[[import]]\nlanguage = \"rust\"\nfiles = [\"edition2024.rs\"]\n"
+                "symbols = [\"Edition2024\"]\n\n"
+                "[rust]\nhelper = \"" + helper_toml + "\"\nedition = \"2024\"\n\n"
+                "[[export]]\noutput = \"edition2024.abix\"\n",
+                encoding="utf-8")
+            result = run([str(amc), "build", "-c", str(edition_config),
+                          "-B", str(edition_dir / "out")])
+            check(result.returncode == 0
+                  and (edition_dir / "out" / "edition2024.abix").is_file(),
+                  "AMC forwards [rust] edition", output(result)[-500:])
+
+            bad_edition = edition_dir / "bad_edition.abic.toml"
+            bad_edition.write_text(
+                edition_config.read_text(encoding="utf-8").replace(
+                    'edition = "2024"', 'edition = "bogus"', 1),
+                encoding="utf-8")
+            result = run([str(amc), "build", "-c", str(bad_edition),
+                          "-B", str(edition_dir / "bad_out")])
+            bad_output = output(result)
+            check(result.returncode != 0 and "[rust] edition must be" in bad_output,
+                  "invalid [rust] edition fails closed", bad_output[-400:])
 
             # Standard containers are fail-closed when selected for ABI, but
             # their facts still reach the semantic sidecar.

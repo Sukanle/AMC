@@ -89,6 +89,7 @@ v0.4.0 的 helper 进程在独立进程中链接 `rustc_driver`。它报告 targ
 helper = "path/to/amc-rustc-helper"
 manifest = "path/to/Cargo.toml"   # 可选，显式 Cargo manifest
 target = "x86_64-unknown-linux-gnu"  # 可选，rustc target triple
+edition = "2024"                    # 可选，2015 | 2018 | 2021 | 2024
 features = ["default", "std"]
 
 [[instantiate]]
@@ -97,11 +98,92 @@ args = ["u64"]
 as = "WrapperU64"
 ```
 
-`[rust] manifest` 会作为 `--manifest-path` 转发，使 helper 能通过 `cargo metadata` 解析 workspace 成员、默认成员、依赖和 target directory。`[rust] target` 会作为 `--target` 转发，用于选择布局和 target facts 的 rustc target。`[rust] features` 会作为 `--features` 转发给 helper。每个 `[[instantiate]]` 条目会作为 `--instantiate` 转发，强制输出一个本地具体泛型实例；类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；helper 仍不会枚举所有 monomorphization。
+`[rust] manifest` 会作为 `--manifest-path` 转发，使 helper 能通过 `cargo metadata` 解析 workspace 成员、默认成员、依赖和 target directory。`[rust] target` 会作为 `--target` 转发，用于选择布局和 target facts 的 rustc target。`[rust] edition` 选择 rustc edition（默认 `2021`；存在 manifest 且未设置该键时使用 Cargo package edition）；不支持的值会在 helper 启动前失败。`[rust] features` 会作为 `--features` 转发给 helper。每个 `[[instantiate]]` 条目会作为 `--instantiate` 转发，强制输出一个本地具体泛型实例；类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；helper 仍不会枚举所有 monomorphization。
 
 配置后，`amc-rust` 会运行 helper 并使用其 target facts。如果 helper 失败且 `[target]` 已提供 `pointer_bits`、endianness 和 `c_long_bits`，AMC 会给出警告并回退到 parser/probe 路径。
 
 `Option<T>`、`Box<T>`、`String`、`Vec<T>` 会作为语义事实记录，而不会被当作隐式 ABI 布局。选择包含这些类型的函数或字段时必须提供显式 `[[contract]]`；否则构建会以点名容器的诊断失败，而不是静默猜测所有权或缓冲区表示。trait object 也会被同样拒绝，因为 `&dyn Trait` 是 fat pointer，没有显式契约时不能当作普通指针降级。
+
+### 容器契约（`String`、`Vec<T>`、`Option<T>`）
+
+Rust 容器不能裸跨边界。通过 `[[adapt]]` 声明映射，并用 `[[rust.expose]]` 暴露普通 Rust 函数：
+
+```toml
+[[adapt]]
+native = "String"
+target = "abix_str_utf8"
+
+[[adapt]]
+native = "Vec"
+target = "abix_span_i32"
+element = "i32"
+
+[[adapt]]
+native = "Option"
+target = "abix_optional_i32"
+element = "i32"
+
+[[rust.expose]]
+function = "container_string_len"
+as = "container_string_len"
+
+[thunks]
+output = "container_thunks.rs"
+```
+
+AMC 会合成边界 record，在 thunk 源码中生成对应的 `#[repr(C)]` 结构，并生成 marshal 代码：
+
+- `String` / `&str` → `abix_str_utf8`（`&str` 零拷贝；`String` 复制为 owned 值）；
+- `Vec<T>` → `abix_span_<T>`（`to_vec()`；使用 `native = "&[T]"` 可获得零拷贝 slice）；
+- `Option<T>` → `abix_optional_<T>`（wrapper 侧用 `MaybeUninit`，仅在判别为 `Some` 时读取值）。
+
+`Option<T>` 返回值作为 value contract 支持：wrapper 把 `Some` 转成 `{ discriminant: 1, value: MaybeUninit::new(value) }`，把 `None` 转成 `{ discriminant: 0, value: MaybeUninit::uninit() }`。`Box<dyn Trait>` 是 fat pointer，会明确拒绝；请使用 opaque handle 契约。
+
+`Box<T>` 可以直接映射到 ABIX owner handle `abix_owner_<T>`：wrapper 把 `Box::into_raw` 存入 `owner.object`，设置 `mode = owned`，并把 `Box::from_raw` trampoline 放入 `owner.destroy`；消费方通过 handle 释放。旧的显式 `*mut T` + `[[owned]]` 路径仍保留：
+
+```toml
+[[adapt]]
+native = "Box"
+target = "abix_owner_Widget"
+```
+
+`Box<T>` 走显式 owned-handle 路径：声明指针 target、`[[owned]]` release policy 以及每个交互的 `[[contract]]` 模式。AMC 不会自动合成 create/destroy。
+
+```toml
+[[adapt]]
+native = "Box"
+target = "*mut Widget"
+
+[[owned]]
+type = "Widget"
+create = "widget_make"
+destroy = "widget_destroy"
+
+[[contract]]
+function = "widget_make"
+returns = "owned"
+release = "widget_destroy"
+
+[[contract]]
+function = "widget_use"
+params = ["owned"]
+```
+
+wrapper 会把返回的 `Box<T>` 转成 `Box::into_raw`，把 `Box<T>` 参数转成 `Box::from_raw`。create/destroy 默认仍由生产者显式提供；机械配对可以选择自动生成：
+
+```toml
+[[owned]]
+type = "Widget"
+create = "auto"
+destroy = "auto"
+
+[[contract]]
+function = "widget_make"
+returns = "owned"
+release = "auto"
+```
+
+`create = "auto"` 生成 `fn(T) -> *mut T` 工厂（`Box::new`），`destroy = "auto"` 生成 `Box::from_raw` + drop，`release = "auto"` 复用匹配 `[[owned]]` 的 destroy 签名。owned `String`/`Vec` 返回值映射到 `abix_owned_str_utf8` / `abix_owned_span_<T>`：生成的值包含 borrowed view 和 `abix_owner_handle`，其 destroy trampoline 负责释放 Rust 分配。`Option<T>` 返回值是 value contract。`Vec<T>`/`Option<T>` 的元素可以是 primitive 或本地 `#[repr(C)]` record；owned `Vec<T>` marshal 要求 `T: Clone`。
 
 ### 所有权与错误契约
 

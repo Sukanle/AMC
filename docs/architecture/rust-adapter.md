@@ -68,6 +68,7 @@ Rules:
     "manifest_path": "/workspace/app/Cargo.toml",
     "workspace_root": "/workspace",
     "target_directory": "/workspace/target",
+    "edition": "2021",
     "workspace_members": [
       "path+file:///workspace/core#demo_core@0.1.0",
       "path+file:///workspace/app#demo@0.2.0"
@@ -139,7 +140,7 @@ Required for any layout-bearing record. The helper must report the target it com
 
 ### `cargo`
 
-Present when a Cargo manifest is available. `package_id`, `manifest_path`, `workspace_root` and `target_directory` identify the selected package and build layout. `workspace_members` and `default_members` list package IDs; `dependencies[]` records `name`, `requirement`, `kind` (`normal` / `dev` / `build`), `optional` and an optional `path`. Workspace facts are language/build metadata; they never enter ABI identity.
+Present when a Cargo manifest is available. `package_id`, `manifest_path`, `workspace_root` and `target_directory` identify the selected package and build layout; `edition` is the Cargo package edition. `workspace_members` and `default_members` list package IDs; `dependencies[]` records `name`, `requirement`, `kind` (`normal` / `dev` / `build`), `optional` and an optional `path`. Workspace facts are language/build metadata; they never enter ABI identity.
 
 ### `types`
 
@@ -191,7 +192,7 @@ Each entry describes one declaration:
 
 Trait declarations and impls share the array and are distinguished by `kind`:
 
-- `trait`: `parameters`, `where_clause`, `supertraits`, `associated_types[]` and `methods[]`; each method carries `name`, `path`, `has_receiver`, `required`, `abi`, `return_type` and `parameters`.
+- `trait`: `parameters`, `where_clause`, `supertraits`, `associated_types[]` and `methods[]`; each method carries `name`, `path`, `has_receiver`, `required`, `abi`, `return_type` and `parameters`. An impl entry also uses this shape, and its `associated_types[]` carries the concrete `value` (type identity) in addition to the declared `name` and `kind`.
 - `impl`: `self_type`, `trait` (or `null`), `negative`, `parameters`, `where_clause` and `methods[]`.
 
 AMC records these as language metadata. It does not run a trait solver and does not assume that a missing entry means “not a trait”.
@@ -232,7 +233,7 @@ The helper only describes the semantic entity. The ABI status mapping remains in
 
 ### `containers`
 
-`containers[]` records where `Option<T>`, `Box<T>`, `String` and `Vec<T>` appear: `owner`, `context` (`parameter` / `return` / `field` / `alias`), full type, `container` kind and an optional `element` type. The helper does not assume niche layout, ownership or buffer representation. Selecting one of these types for the ABI requires an explicit `[[contract]]`; otherwise AMC rejects it with a targeted diagnostic.
+`containers[]` records where `Option<T>`, `Box<T>`, `String` and `Vec<T>` appear: `owner`, `context` (`parameter` / `return` / `field` / `alias`), full type, `container` kind and an optional `element` type. The helper does not assume niche layout, ownership or buffer representation. Selecting one of these types for the ABI requires an explicit contract: either an owned `[[contract]]`, or a `[[adapt]]` mapping consumed by `[[rust.expose]]` (`String`/`&str` → StringView, `Vec<T>` → SequenceView, `Option<T>` → Optional, `Box<T>` → explicit `*mut T` + `[[owned]]`). Without one, AMC rejects it with a targeted diagnostic.
 
 ### Explicit generic instances
 

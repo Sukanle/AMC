@@ -68,6 +68,7 @@ schema: "amc.rust.semantic/1"
     "manifest_path": "/workspace/app/Cargo.toml",
     "workspace_root": "/workspace",
     "target_directory": "/workspace/target",
+    "edition": "2021",
     "workspace_members": [
       "path+file:///workspace/core#demo_core@0.1.0",
       "path+file:///workspace/app#demo@0.2.0"
@@ -139,7 +140,7 @@ schema: "amc.rust.semantic/1"
 
 ### `cargo`
 
-存在 Cargo manifest 时出现。`package_id`、`manifest_path`、`workspace_root`、`target_directory` 标识选中的 package 和构建布局；`workspace_members` / `default_members` 列出 package ID；`dependencies[]` 记录 `name`、`requirement`、`kind`（`normal` / `dev` / `build`）、`optional` 和可选 `path`。workspace 事实属于语言/构建元数据，不进入 ABI 身份。
+存在 Cargo manifest 时出现。`package_id`、`manifest_path`、`workspace_root`、`target_directory` 标识选中的 package 和构建布局；`edition` 是 Cargo package edition；`workspace_members` / `default_members` 列出 package ID；`dependencies[]` 记录 `name`、`requirement`、`kind`（`normal` / `dev` / `build`）、`optional` 和可选 `path`。workspace 事实属于语言/构建元数据，不进入 ABI 身份。
 
 ### `types`
 
@@ -191,7 +192,7 @@ AMC 将这些记录转换为 Semantic IR，并决定实体是否 ABI-safe。help
 
 trait 声明和 impl 共用数组，通过 `kind` 区分：
 
-- `trait`：`parameters`、`where_clause`、`supertraits`、`associated_types[]` 和 `methods[]`；method 包含 `name`、`path`、`has_receiver`、`required`、`abi`、`return_type` 和 `parameters`；
+- `trait`：`parameters`、`where_clause`、`supertraits`、`associated_types[]` 和 `methods[]`；method 包含 `name`、`path`、`has_receiver`、`required`、`abi`、`return_type` 和 `parameters`。impl 条目使用同样的结构，其 `associated_types[]` 除 `name`/`kind` 外还携带具体 `value`（类型身份）。
 - `impl`：`self_type`、`trait`（或 `null`）、`negative`、`parameters`、`where_clause` 和 `methods[]`。
 
 AMC 将这些作为语言元数据保留，不运行 trait solver，也不假设“缺失 = 不是 trait”。
@@ -232,7 +233,7 @@ helper 只描述语义实体；ABI status 映射仍由 AMC 的 error pass 和显
 
 ### `containers`
 
-`containers[]` 记录 `Option<T>`、`Box<T>`、`String` 和 `Vec<T>` 出现的位置：`owner`、`context`（`parameter` / `return` / `field` / `alias`）、完整类型、`container` 类别和可选的 `element` 类型。helper 不假设 niche 布局、所有权或缓冲区表示；这些类型被 ABI 选中时必须由用户提供显式 `[[contract]]`，否则 AMC 以明确诊断拒绝。
+`containers[]` 记录 `Option<T>`、`Box<T>`、`String` 和 `Vec<T>` 出现的位置：`owner`、`context`（`parameter` / `return` / `field` / `alias`）、完整类型、`container` 类别和可选的 `element` 类型。helper 不假设 niche 布局、所有权或缓冲区表示；这些类型被 ABI 选中时必须由用户提供显式契约：owned `[[contract]]`，或由 `[[rust.expose]]` 消费的 `[[adapt]]` 映射（`String`/`&str` → StringView，`Vec<T>` → SequenceView，`Option<T>` → Optional，`Box<T>` → 显式 `*mut T` + `[[owned]]`）。否则 AMC 以明确诊断拒绝。
 
 ### 显式泛型实例
 
