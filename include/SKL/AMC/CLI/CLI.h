@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "SKL/AMC/CLI/Support.h"
+#include "SKL/AMC/Support/Command.h"
 #include "SKL/AMC/Util/Error.h"
 
 namespace fs = std::filesystem;
@@ -31,23 +32,35 @@ namespace skl::amc::cli {
 // The unified error envelope is shared with the other AMC executables.
 using amc::util::fail;
 using amc::util::g_error_format;
+using amc::util::g_error_format_invalid;
 using amc::util::read_error_category;
 using amc::util::usage_error;
 
-void print_usage();
+// Top-level commands and aliases. The command-to-spelling table lives in
+// `SKL/AMC/CLI/Reflect.h`; each command registers its handler with
+// `support::register_command_handler` next to its implementation.
+using support::Command;
+using support::command_handler;
+using support::CommandHandler;
+using support::register_command_handler;
 
-int cmd_context(char **args, int arg_count);
-int cmd_metadata(char **args, int arg_count);
-int cmd_adapter(char **args, int arg_count);
-int cmd_query(char **args, int arg_count);
-int cmd_symbols(char **args, int arg_count);
-int cmd_verify(char **args, int arg_count, const fs::path &provider);
-int cmd_target(char **args, int arg_count);
-int cmd_diff(char **args, int arg_count);
-int cmd_cache(char **args, int arg_count);
-int cmd_generate(char **args, int arg_count, const fs::path &provider);
-int cmd_frontend(char **args, int arg_count, const fs::path &provider);
-int cmd_inspect(char **args, int arg_count);
+
+// Parse the argument vector and execute the selected command.
+// `executable_dir` is where the language providers live.
+int run(int argc, char **argv, const fs::path &executable_dir);
+
+int cmd_context();
+int cmd_metadata();
+int cmd_adapter();
+int cmd_query();
+int cmd_symbols(bool publish);
+int cmd_verify(const fs::path &provider);
+int cmd_target();
+int cmd_diff(bool compatibility);
+int cmd_cache();
+int cmd_generate(bool backend, const fs::path &provider);
+int cmd_frontend(const fs::path &provider);
+int cmd_inspect(bool validate);
 
 }   // namespace skl::amc::cli
 
