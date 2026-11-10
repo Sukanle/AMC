@@ -33,21 +33,28 @@ The stable wire formats are `.abix`, `.semantic` and `.lowering`. They contain p
 
 ## Current status
 
-At the v0.4.0 development boundary the core architecture is in place:
+v0.4.0 ships the core architecture:
 
-| Area                                              | Status                                                                                                                          |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Semantic model and identities                     | complete                                                                                                                        |
-| Template declarations / instances / `.semantic`   | complete                                                                                                                        |
-| ABI lowering and `.lowering`                      | complete                                                                                                                        |
-| C++ / Rust / Zig projections                      | complete                                                                                                                        |
-| Rust FFI surface                                  | target-aware; probe-validated `repr(C)` / array / alias / enum / packed / transparent / union layout                            |
-| Rust adapter                                      | `amc.rust.semantic/1` frozen; explicit `[[rust.expose]]` and ownership/error handoff available; rustc helper deferred to v0.4.0 |
-| Typed `Result`, named error sets, exposed handles | complete                                                                                                                        |
-| Interface contracts and proxy layer               | C++ complete; Rust/Zig typed proxies                                                                                            |
-| Module boundaries and physical split              | A0–A5 complete; A6 core complete                                                                                                |
-| Performance guardrails                            | pass/artifact/cache/query/multifile suites                                                                                      |
-| Multi-file parallelism                            | external `amc` processes, no in-product process pool                                                                            |
+| Area                                              | Status                                                                                                                           |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Semantic model and identities                     | complete                                                                                                                         |
+| Template declarations / instances / `.semantic`   | complete                                                                                                                         |
+| ABI lowering and `.lowering`                      | complete                                                                                                                         |
+| C++ / Rust / Zig projections                      | complete                                                                                                                         |
+| Rust FFI surface                                  | target-aware; probe-validated `repr(C)` / array / alias / enum / packed / transparent / union layout                             |
+| Rust adapter                                      | `amc.rust.semantic/1` frozen; explicit `[[rust.expose]]` and ownership/error handoff available; rustc helper available in v0.4.0 |
+| Typed `Result`, named error sets, exposed handles | complete                                                                                                                         |
+| Interface contracts and proxy layer               | C++ complete; Rust/Zig typed proxies                                                                                             |
+| Module boundaries and physical split              | A0–A5 complete; A6 core complete                                                                                                 |
+| Performance guardrails                            | pass/artifact/cache/query/multifile suites                                                                                       |
+| Multi-file parallelism                            | external `amc` processes, no in-product process pool                                                                             |
+
+### v0.4.0 scope
+
+- The optional Rust helper is covered on Linux: source, build and `-DAMC_BUILD_RUST_HELPER=ON` install. Windows/macOS helper validation and prebuilt distribution are v0.4.x work; the frontend keeps the parser/probe fallback.
+- `repr(C, packed)` / union backend emission is v0.4.x/v0.5.0 work. v0.4.0 validates the layout but does not emit packed/union bindings.
+- The Cargo workspace fixture is the v0.4.0 real-project boundary. A full real-project fixture plus Cargo profile and extern-dependency facts are v0.4.x work.
+- Zig advanced semantics are v0.4.x/v0.5.0 work. 32-bit platforms are unsupported and deferred indefinitely.
 
 See [Benchmarks](bench/README.md) for the current P-core baseline and scaling analysis. Release notes are in [CHANGELOG.md](../CHANGELOG.md).
 

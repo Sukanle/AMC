@@ -83,7 +83,7 @@ Rules:
 
 ### Optional rustc helper (v0.4.0)
 
-The v0.4.0 helper process links `rustc_driver` in an isolated process. It reports target/crate facts, walks nested modules and impls, extracts `repr(C)` / `repr(transparent)` / packed / union records, concrete generic instances, public `extern "C"` functions, generic declarations, traits/impls, and `Result` error enums, and emits the stable `amc.rust.semantic/1` envelope. When a Cargo manifest is available it also fills workspace and feature facts from `cargo metadata`. AMC imports the helper's types and functions into ABIX/Semantic IR and cross-checks their layouts against the source parser. Building the helper requires a Rust toolchain with `rustc-dev`. `cmake -DAMC_BUILD_RUST_HELPER=ON` builds `tools/rustc-helper/` with Cargo into the build tree and installs it next to `amc`; without that option the helper test builds it on demand.
+The v0.4.0 helper process links `rustc_driver` in an isolated process. It reports target/crate facts, walks nested modules and impls, extracts `repr(C)` / `repr(transparent)` / packed / union records, concrete generic instances, public `extern "C"` functions, generic declarations, traits/impls, and `Result` error enums, and emits the stable `amc.rust.semantic/1` envelope. When a Cargo manifest is available it also fills workspace and feature facts from `cargo metadata`. AMC imports the helper's types and functions into ABIX/Semantic IR and cross-checks their layouts against the source parser. Building the helper requires a Rust toolchain with `rustc-dev`. `cmake -DAMC_BUILD_RUST_HELPER=ON` builds `tools/rustc-helper/` with Cargo into the build tree and installs it next to `amc`; without that option the helper test builds it on demand. v0.4.0 validates the helper on Linux; Windows/macOS helper validation and prebuilt distribution are v0.4.x work.
 
 ```toml
 [rust]
@@ -309,7 +309,7 @@ The Rust file still needs to link the native library; the projection provides `#
 
 - The source parser is not a full `rustc` AST: only `#[repr(C)]` / `extern "C"` surfaces are extracted; generics, traits, lifetimes and bit-fields stay inside the module. The optional helper supplies the rustc view for generic instances, traits, lifetimes and standard containers.
 - `repr(C)` layout is validated against a generated rustc probe in the provider conformance test (`amc-rust-layout-probe-test`); the probe currently covers the Host target only.
-- `repr(C, packed)` / `repr(C, packed(N))` and `repr(C)` unions are layout-validated only. Backend emission is deferred to v0.4.0, together with the first-class union/packed/transparent model; v0.3.x does not add an intermediate `TypeRepr` section.
+- `repr(C, packed)` / `repr(C, packed(N))` and `repr(C)` unions are layout-validated only. Backend emission is deferred to v0.4.x/v0.5.0, together with the first-class union/packed/transparent model; v0.4.0 does not emit packed/union bindings.
 - `repr(transparent)` currently requires exactly one field; extra zero-sized fields are not modelled in v0.3.x.
 - The recorded ABI is target-specific; compile the Rust consumer for the same target and C ABI as the provider.
 - `isize` / `usize` keep their Rust spelling in the projection; `c_long` / `c_ulong` map to `core::ffi::c_long` / `c_ulong`. Other primitives use the ABI-width mapping.
