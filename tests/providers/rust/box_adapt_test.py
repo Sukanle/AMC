@@ -45,6 +45,11 @@ def main():
     if not fixtures.is_dir():
         fixtures = source_root / "AMC" / "tests" / "fixtures"
     amc = bin_dir / exe("amc")
+    runtime_archive = None
+    for candidate in (bin_dir.parent / "libabix-format.a", bin_dir.parent / "libabix-format.lib"):
+        if candidate.is_file():
+            runtime_archive = str(candidate)
+            break
     rustc = shutil.which("rustc")
     if not rustc:
         print("  [SKIP] rustc is required for the Box adaptation test")
@@ -213,6 +218,9 @@ output = "rust_box_owner.abix"
                   "owner handle parameter is unwrapped")
             check("__amc_owner_destroy_BoxWidget" in owner_thunks,
                   "owner handle destroy trampoline is generated")
+            check("amc_module_set_instance" in owner_thunks
+                  and "__AMC_MODULE_INSTANCE.load" in owner_thunks,
+                  "owner handle carries the provider module instance")
             for function, expected in (("box_widget_make", "abix_owner_BoxWidget"),
                                        ("box_widget_value", "abix_owner_BoxWidget")):
                 result = run([str(amc), "query", owner_artifact, "--function", function,
@@ -226,6 +234,14 @@ output = "rust_box_owner.abix"
                         parameter = (match.get("parameters") or [{}])[0]
                         check(parameter.get("type_name") == expected,
                               "owner consume takes the owner handle")
+            owner_gen = os.path.join(owner_dir, "gen")
+            result = run([str(amc), "generate", owner_artifact, "-l", "rust", "-o", owner_gen])
+            if check(result.returncode == 0, "owner Box Rust projection generated", output(result)[-400:]):
+                owner_projection = open(os.path.join(owner_gen, "amc_generated.rs"), encoding="utf-8").read()
+                check("pub struct OwnerOfBoxWidget" in owner_projection
+                      and "impl Drop for OwnerOfBoxWidget" in owner_projection,
+                      "owner handle RAII wrapper is generated")
+
             owner_root = os.path.join(owner_dir, "provider.rs")
             with open(owner_root, "w", encoding="utf-8") as handle:
                 handle.write('include!("rust_box_api.rs");\n')
@@ -241,6 +257,8 @@ class Owner(ctypes.Structure):
     _fields_ = [("object", ctypes.c_void_p), ("mode", ctypes.c_uint32), ("flags", ctypes.c_uint32),
                 ("destroy", ctypes.c_void_p), ("module_instance", ctypes.c_uint64)]
 lib = ctypes.CDLL(os.path.join(os.path.dirname(__file__), 'lib' + 'rust_box_owner' + ('.dylib' if sys.platform == 'darwin' else '.so')))
+lib.amc_module_set_instance.argtypes = [ctypes.c_uint64]
+lib.amc_module_set_instance(0x5A5A)
 lib.box_widget_make.argtypes = [ctypes.c_int32]
 lib.box_widget_make.restype = Owner
 lib.box_widget_value.argtypes = [Owner]
@@ -248,6 +266,7 @@ lib.box_widget_value.restype = ctypes.c_int32
 lib.box_widget_live.restype = ctypes.c_size_t
 handle = lib.box_widget_make(7)
 assert handle.object and handle.mode == 1 and handle.destroy
+assert handle.module_instance == 0x5A5A
 assert lib.box_widget_live() == 1
 assert lib.box_widget_value(handle) == 7
 assert lib.box_widget_live() == 0
@@ -262,6 +281,439 @@ print('owner box: OK')
                 result = run([sys.executable, owner_consumer], env=env)
                 check(result.returncode == 0 and "owner box: OK" in output(result),
                       "owner handle create/consume/destroy runs", output(result)[-500:])
+
+            cpp_header = os.path.join(owner_dir, "owner_gen.hpp")
+            result = run([str(amc), "generate", owner_artifact, "-l", "cpp", "-o", cpp_header])
+            if check(result.returncode == 0, "owner handle C++ projection generated", output(result)[-400:]):
+                header = open(cpp_header, encoding="utf-8").read()
+                check("class OwnerOfBoxWidget" in header,
+                      "C++ owner handle RAII wrapper is generated")
+                check("class LeaseGuard" in header and "#include <SKL/ABIX/Interface/LeaseABI.h>" in header,
+                      "C++ lease guard is generated")
+                cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
+                if cxx:
+                    include_flags = [
+                        "-I" + owner_dir,
+                        "-I" + str(source_root / "include"),
+                        "-I" + str(source_root / "dependencies" / "ABIX" / "include"),
+                        "-I" + str(source_root / "dependencies" / "ABIX" / "MICS" / "include"),
+                        "-I" + str(source_root / "dependencies" / "ABIX" / "MICS" / "HLMD"),
+                    ]
+                    cpp_consumer = os.path.join(owner_dir, "owner_consumer.cpp")
+                    with open(cpp_consumer, "w", encoding="utf-8") as handle:
+                        handle.write("""#include "owner_gen.hpp"
+
+extern "C" {
+void amc_module_set_instance(uint64_t instance);
+::skl::amc::generated::abix_owner_BoxWidget box_widget_make(int32_t value);
+int32_t box_widget_value(::skl::amc::generated::abix_owner_BoxWidget widget);
+size_t box_widget_live();
+}
+
+int main() {
+    amc_module_set_instance(0x4321);
+    auto owner = ::skl::amc::generated::OwnerOfBoxWidget(box_widget_make(7));
+    if (!owner || owner.object() == nullptr) return 1;
+    if (owner.module_instance() != 0x4321) return 6;
+    if (box_widget_live() != 1) return 2;
+    if (box_widget_value(owner.release()) != 7) return 3;
+    if (box_widget_live() != 0) return 4;
+    {
+        auto second = ::skl::amc::generated::OwnerOfBoxWidget(box_widget_make(9));
+        (void)second;
+    }
+    if (box_widget_live() != 0) return 5;
+    return 0;
+}
+""")
+                    result = run([cxx, "-std=c++17", "-fsyntax-only"] + include_flags + [cpp_consumer])
+                    check(result.returncode == 0, "C++ owner handle projection compiles", output(result)[-500:])
+                    if sys.platform != "win32":
+                        cpp_consumer_bin = os.path.join(owner_dir, exe("consumer_cpp"))
+                        link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir]
+                        result = run([cxx, "-std=c++17"] + include_flags + [cpp_consumer, "-o", cpp_consumer_bin] + link)
+                        if check(result.returncode == 0, "C++ owner handle consumer linked", output(result)[-500:]):
+                            env = dict(os.environ)
+                            env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                            env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                            result = run([cpp_consumer_bin], env=env)
+                            check(result.returncode == 0,
+                                  "C++ owner handle RAII releases through destroy", output(result)[-500:])
+
+                    if runtime_archive:
+                        cpp_lease = os.path.join(owner_dir, "lease_guard_consumer.cpp")
+                        with open(cpp_lease, "w", encoding="utf-8") as handle:
+                            handle.write("""#include "owner_gen.hpp"
+#include "SKL/AMC/Support/LeaseRegistry.h"
+
+extern "C" {
+void amc_module_set_instance(uint64_t instance);
+::skl::amc::generated::abix_owner_BoxWidget box_widget_make(int32_t value);
+int32_t box_widget_value(::skl::amc::generated::abix_owner_BoxWidget widget);
+size_t box_widget_live();
+}
+
+int main() {
+    using Owner = ::skl::amc::generated::OwnerOfBoxWidget;
+    using Guard = ::skl::amc::generated::LeaseGuard<Owner>;
+
+    skl::amc::support::LeaseRegistry host;
+    abix_lease_api api = host.make_api();
+    abix_lease_registry *registry = nullptr;
+    if (host.create_registry(&registry) != ABIX_SUCCESS || registry == nullptr) return 1;
+
+    skl::abix::poly::ModuleControl control;
+    control.name = "rust_box_owner";
+    if (host.register_module(control) != ABIX_SUCCESS) return 2;
+    amc_module_set_instance(control.id);
+
+    {
+        auto guard = Guard::acquire(&api, registry, control.id, [&] { return Owner(box_widget_make(7)); });
+        if (!guard) return 3;
+        if (!guard.owner() || guard.owner().object() == nullptr) return 4;
+        if (guard.owner().module_instance() != control.id) return 5;
+        if (box_widget_live() != 1) return 6;
+        if (host.unregister_module(control.id) != ABIX_ERROR_BUSY) return 7;
+        if (host.find_module(control.id) == nullptr) return 8;
+    }
+    if (box_widget_live() != 0) return 9;
+    if (host.find_module(control.id) == nullptr) return 10;
+    if (host.find_module(control.id)->leases.load() != 0) return 11;
+    if (host.unregister_module(control.id) != ABIX_SUCCESS) return 12;
+
+    skl::abix::poly::ModuleControl control2;
+    control2.name = "rust_box_owner_2";
+    if (host.register_module(control2) != ABIX_SUCCESS) return 13;
+    amc_module_set_instance(control2.id);
+    auto bad = Guard::acquire(&api, registry, control2.id, [] { return Owner{}; });
+    if (bad) return 14;
+    if (host.find_module(control2.id) == nullptr || host.find_module(control2.id)->leases.load() != 0) return 15;
+    if (host.unregister_module(control2.id) != ABIX_SUCCESS) return 16;
+
+    abix_lease_api bad_api = api;
+    bad_api.abi_version = 2;
+    skl::abix::poly::ModuleControl control3;
+    control3.name = "rust_box_owner_3";
+    if (host.register_module(control3) != ABIX_SUCCESS) return 17;
+    auto invalid = Guard::acquire(&bad_api, registry, control3.id, [] { return Owner{}; });
+    if (invalid) return 18;
+    if (host.find_module(control3.id) == nullptr || host.find_module(control3.id)->leases.load() != 0) return 19;
+    if (host.unregister_module(control3.id) != ABIX_SUCCESS) return 20;
+
+    if (host.destroy_registry(registry) != ABIX_SUCCESS) return 21;
+
+    // Two registries with the same numeric token must not affect each other.
+    skl::amc::support::LeaseRegistry host_a;
+    skl::amc::support::LeaseRegistry host_b;
+    abix_lease_api api_a = host_a.make_api();
+    abix_lease_api api_b = host_b.make_api();
+    abix_lease_registry *registry_a = nullptr;
+    abix_lease_registry *registry_b = nullptr;
+    if (host_a.create_registry(&registry_a) != ABIX_SUCCESS) return 22;
+    if (host_b.create_registry(&registry_b) != ABIX_SUCCESS) return 23;
+
+    skl::abix::poly::ModuleControl control_a;
+    control_a.name = "rust_box_owner_a";
+    skl::abix::poly::ModuleControl control_b;
+    control_b.name = "rust_box_owner_b";
+    if (host_a.register_module(control_a) != ABIX_SUCCESS) return 24;
+    if (host_b.register_module(control_b) != ABIX_SUCCESS) return 25;
+
+    amc_module_set_instance(control_a.id);
+    auto guard_a = Guard::acquire(&api_a, registry_a, control_a.id, [&] { return Owner(box_widget_make(11)); });
+    if (!guard_a) return 26;
+    amc_module_set_instance(control_b.id);
+    auto guard_b = Guard::acquire(&api_b, registry_b, control_b.id, [&] { return Owner(box_widget_make(12)); });
+    if (!guard_b) return 27;
+    if (guard_a.owner().module_instance() != control_a.id) return 28;
+    if (guard_b.owner().module_instance() != control_b.id) return 29;
+    if (box_widget_live() != 2) return 30;
+    if (host_a.find_module(control_a.id) == nullptr || host_a.find_module(control_a.id)->leases.load() != 1)
+        return 31;
+    if (host_b.find_module(control_b.id) == nullptr || host_b.find_module(control_b.id)->leases.load() != 1)
+        return 32;
+    guard_a.reset();
+    if (box_widget_live() != 1) return 33;
+    if (host_a.find_module(control_a.id)->leases.load() != 0) return 34;
+    if (host_b.find_module(control_b.id)->leases.load() != 1) return 35;
+    guard_b.reset();
+    if (box_widget_live() != 0) return 36;
+    if (host_b.find_module(control_b.id)->leases.load() != 0) return 37;
+    if (host_a.unregister_module(control_a.id) != ABIX_SUCCESS) return 38;
+    if (host_b.unregister_module(control_b.id) != ABIX_SUCCESS) return 39;
+    if (host_a.destroy_registry(registry_a) != ABIX_SUCCESS) return 40;
+    if (host_b.destroy_registry(registry_b) != ABIX_SUCCESS) return 41;
+    return 0;
+}
+""")
+                        cpp_lease_bin = os.path.join(owner_dir, exe("lease_guard_cpp"))
+                        link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir,
+                                "-pthread", runtime_archive]
+                        result = run([cxx, "-std=c++17"] + include_flags + [cpp_lease, "-o", cpp_lease_bin] + link)
+                        if check(result.returncode == 0, "C++ lease guard consumer linked", output(result)[-600:]):
+                            env = dict(os.environ)
+                            env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                            env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                            result = run([cpp_lease_bin], env=env)
+                            check(result.returncode == 0, "C++ lease guard destroys then releases",
+                                  output(result)[-600:])
+
+                    if runtime_archive:
+                        lease_host = os.path.join(owner_dir, "lease_host.cpp")
+                        with open(lease_host, "w", encoding="utf-8") as handle:
+                            handle.write("""#include "SKL/AMC/Support/LeaseRegistry.h"
+#include "SKL/ABIX/Interface/Lease.h"
+
+#include <map>
+#include <memory>
+#include <mutex>
+
+namespace {
+skl::amc::support::LeaseRegistry &host() {
+    static skl::amc::support::LeaseRegistry instance;
+    return instance;
+}
+std::mutex &host_mutex() {
+    static std::mutex instance;
+    return instance;
+}
+std::map<uint64_t, std::unique_ptr<skl::abix::poly::ModuleControl>> &module_map() {
+    static std::map<uint64_t, std::unique_ptr<skl::abix::poly::ModuleControl>> instance;
+    return instance;
+}
+abix_lease_api &host_api() {
+    static abix_lease_api instance = host().make_api();
+    return instance;
+}
+}   // namespace
+
+extern "C" {
+const abix_lease_api *amc_test_lease_api() { return &host_api(); }
+
+abix_lease_registry *amc_test_lease_registry() {
+    static abix_lease_registry *registry = nullptr;
+    std::lock_guard<std::mutex> lock(host_mutex());
+    if (registry == nullptr) host().create_registry(&registry);
+    return registry;
+}
+
+uint64_t amc_test_lease_register(const char *name) {
+    std::lock_guard<std::mutex> lock(host_mutex());
+    auto control = std::make_unique<skl::abix::poly::ModuleControl>();
+    control->name = name != nullptr ? name : "lease-test";
+    if (host().register_module(*control) != ABIX_SUCCESS) return 0;
+    const uint64_t id = control->id;
+    module_map()[id] = std::move(control);
+    return id;
+}
+
+int32_t amc_test_lease_unregister(uint64_t module) {
+    std::lock_guard<std::mutex> lock(host_mutex());
+    auto it = module_map().find(module);
+    if (it == module_map().end()) return ABIX_ERROR_NOT_FOUND;
+    const abix_status status = host().unregister_module(module);
+    if (status == ABIX_SUCCESS) module_map().erase(it);
+    return static_cast<int32_t>(status);
+}
+
+uint32_t amc_test_lease_count(uint64_t module) {
+    std::lock_guard<std::mutex> lock(host_mutex());
+    auto *control = host().find_module(module);
+    return control != nullptr ? control->leases.load(std::memory_order_acquire) : 0;
+}
+}
+""")
+                        lease_host_lib = module_path(owner_dir, "lease_host")
+                        result = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", "-pthread",
+                                      lease_host, "-o", lease_host_lib] + include_flags + [runtime_archive])
+                        if check(result.returncode == 0, "Rust lease host linked", output(result)[-500:]):
+                            lease_rs = os.path.join(owner_dir, "lease_guard.rs")
+                            with open(lease_rs, "w", encoding="utf-8") as handle:
+                                handle.write("""#[path = "gen/amc_generated.rs"]
+pub mod abix;
+
+mod skl {
+    pub use crate::abix;
+}
+use skl::abix::*;
+
+use std::ffi::CString;
+
+extern "C" {
+    fn amc_module_set_instance(instance: u64);
+    fn amc_test_lease_api() -> *const abix_lease_api;
+    fn amc_test_lease_registry() -> *mut abix_lease_registry;
+    fn amc_test_lease_register(name: *const core::ffi::c_char) -> u64;
+    fn amc_test_lease_unregister(module: u64) -> i32;
+    fn amc_test_lease_count(module: u64) -> u32;
+    fn box_widget_make(value: i32) -> abix_owner_BoxWidget;
+    fn box_widget_live() -> usize;
+}
+
+unsafe fn register(name: &str) -> u64 {
+    let name = CString::new(name).expect("module name");
+    amc_test_lease_register(name.as_ptr())
+}
+
+fn main() {
+    unsafe {
+        let api = amc_test_lease_api();
+        let registry = amc_test_lease_registry();
+
+        let module = register("rust_box_owner");
+        assert_ne!(module, 0);
+        amc_module_set_instance(module);
+        {
+            let guard = LeaseGuard::<OwnerOfBoxWidget>::acquire(api, registry, module, || {
+                OwnerOfBoxWidget::from_raw(box_widget_make(7))
+            })
+            .expect("lease guard");
+            assert!(guard.is_valid());
+            assert_eq!(guard.owner().module_instance(), module);
+            assert_eq!(box_widget_live(), 1);
+            assert_eq!(amc_test_lease_count(module), 1);
+            assert_eq!(amc_test_lease_unregister(module), ABIX_ERROR_BUSY);
+        }
+        assert_eq!(box_widget_live(), 0);
+        assert_eq!(amc_test_lease_count(module), 0);
+        assert_eq!(amc_test_lease_unregister(module), ABIX_SUCCESS);
+
+        let module2 = register("rust_box_owner_2");
+        assert_ne!(module2, 0);
+        amc_module_set_instance(module2);
+        let bad = LeaseGuard::<OwnerOfBoxWidget>::acquire(api, registry, module2, || {
+            None::<OwnerOfBoxWidget>
+        });
+        assert!(bad.is_none());
+        assert_eq!(amc_test_lease_count(module2), 0);
+        assert_eq!(amc_test_lease_unregister(module2), ABIX_SUCCESS);
+
+        let module3 = register("rust_box_owner_3");
+        assert_ne!(module3, 0);
+        amc_module_set_instance(module3);
+        let acquire = (*api).acquire.expect("acquire");
+        let mut lease = ABIX_LEASE_INVALID;
+        assert_eq!(acquire((*api).host_context, registry, module3, &mut lease), ABIX_SUCCESS);
+        let adopted = LeaseGuard::<OwnerOfBoxWidget>::adopt(
+            api,
+            registry,
+            lease,
+            OwnerOfBoxWidget::from_raw(box_widget_make(9)),
+        )
+        .expect("adopted");
+        assert_eq!(box_widget_live(), 1);
+        drop(adopted);
+        assert_eq!(box_widget_live(), 0);
+        assert_eq!(amc_test_lease_count(module3), 0);
+        assert_eq!(amc_test_lease_unregister(module3), ABIX_SUCCESS);
+
+        let module4 = register("rust_box_owner_4");
+        assert_ne!(module4, 0);
+        amc_module_set_instance(module4);
+        let mut bad_api = *api;
+        bad_api.abi_version = 2;
+        let invalid = LeaseGuard::<OwnerOfBoxWidget>::acquire(&bad_api, registry, module4, || {
+            None::<OwnerOfBoxWidget>
+        });
+        assert!(invalid.is_none());
+        assert_eq!(amc_test_lease_count(module4), 0);
+        assert_eq!(amc_test_lease_unregister(module4), ABIX_SUCCESS);
+    }
+    println!("lease guard rust: OK");
+}
+""")
+                            lease_bin = os.path.join(owner_dir, exe("lease_guard_rust"))
+                            link = ["-L", "native=" + owner_dir, "-l", "dylib=lease_host",
+                                    "-l", "dylib=rust_box_owner"]
+                            if sys.platform != "win32":
+                                link += ["-C", "link-arg=-Wl,-rpath," + owner_dir]
+                            result = run([rustc, "--edition", "2021", lease_rs, "-o", lease_bin] + link)
+                            if check(result.returncode == 0, "Rust lease guard consumer compiled",
+                                     output(result)[-700:]):
+                                env = dict(os.environ)
+                                env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                                env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                                result = run([lease_bin], env=env)
+                                check(result.returncode == 0 and "lease guard rust: OK" in output(result),
+                                      "Rust lease guard destroys then releases", output(result)[-700:])
+
+            owner_rs = os.path.join(owner_dir, "consumer.rs")
+            with open(owner_rs, "w", encoding="utf-8") as handle:
+                handle.write("""#[path = "gen/amc_generated.rs"]
+pub mod abix;
+
+mod skl {
+    pub use crate::abix;
+}
+use skl::abix::*;
+
+extern "C" {
+    fn amc_module_set_instance(instance: u64);
+}
+
+fn main() {
+    unsafe {
+        amc_module_set_instance(0x4321);
+        let owner = OwnerOfBoxWidget::from_raw(box_widget_make(7)).expect("owner");
+        assert_eq!(owner.module_instance(), 0x4321);
+        assert_eq!(box_widget_live(), 1);
+        assert_eq!(box_widget_value(owner.into_raw()), 7);
+        assert_eq!(box_widget_live(), 0);
+
+        let owner = OwnerOfBoxWidget::from_raw(box_widget_make(9)).expect("owner");
+        drop(owner);
+        assert_eq!(box_widget_live(), 0);
+    }
+    println!("owner box raii: OK");
+}
+""")
+            owner_rs_bin = os.path.join(owner_dir, exe("consumer_rs"))
+            link = ["-L", "native=" + owner_dir, "-l", "dylib=rust_box_owner"]
+            if sys.platform != "win32":
+                link += ["-C", "link-arg=-Wl,-rpath," + owner_dir]
+            result = run([rustc, "--edition", "2021", owner_rs, "-o", owner_rs_bin] + link)
+            if check(result.returncode == 0, "owner Box Rust consumer compiled", output(result)[-500:]):
+                env = dict(os.environ)
+                if sys.platform == "win32":
+                    env["PATH"] = owner_dir + os.pathsep + env.get("PATH", "")
+                else:
+                    env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                    env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                result = run([owner_rs_bin], env=env)
+                check(result.returncode == 0 and "owner box raii: OK" in output(result),
+                      "owner handle RAII wrapper releases through destroy", output(result)[-500:])
+
+            borrowed_rs = os.path.join(owner_dir, "borrowed_consumer.rs")
+            with open(borrowed_rs, "w", encoding="utf-8") as handle:
+                handle.write("""#[path = "gen/amc_generated.rs"]
+pub mod abix;
+
+mod skl {
+    pub use crate::abix;
+}
+use skl::abix::*;
+
+fn main() {
+    let raw = unsafe { box_widget_make(7) };
+    let mut borrowed = unsafe { core::ptr::read(&raw) };
+    borrowed.mode = 0;
+    assert!(unsafe { OwnerOfBoxWidget::from_raw(borrowed) }.is_none());
+
+    let mut raw = raw;
+    raw.mode = 0;
+    let _ = unsafe { box_widget_value(raw) };
+    println!("borrowed owner was accepted");
+}
+""")
+            borrowed_bin = os.path.join(owner_dir, exe("borrowed_consumer"))
+            result = run([rustc, "--edition", "2021", borrowed_rs, "-o", borrowed_bin] + link)
+            if check(result.returncode == 0, "borrowed owner consumer compiled", output(result)[-500:]):
+                env = dict(os.environ)
+                env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                result = run([borrowed_bin], env=env)
+                check(result.returncode != 0 and "must be owned or copied" in output(result),
+                      "owner handle parameter rejects borrowed mode", output(result)[-500:])
 
         # Optional auto thunks: create = "auto" / destroy = "auto" synthesize
         # the Box::new and Box::from_raw pair, while [[owned]]/[[contract]]

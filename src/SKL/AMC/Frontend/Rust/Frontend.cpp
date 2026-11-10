@@ -356,8 +356,8 @@ bool target_facts_from(const amc::lang::Config &config, TargetFacts &target, std
         error = "Rust frontend requires [target] pointer_bits";
         return false;
     }
-    if (config.pointer_bits != 16 && config.pointer_bits != 32 && config.pointer_bits != 64) {
-        error = "Rust frontend only supports 16/32/64-bit pointers";
+    if (config.pointer_bits != 64) {
+        error = "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported";
         return false;
     }
     target.arch = config.arch;
@@ -527,18 +527,24 @@ bool query_rust_helper(
         return false;
     }
 
+    // A conflicting target is not a fallback situation: continuing would mix
+    // the helper's facts with a different [target] and produce a layout that
+    // matches neither. Treat every target mismatch as fatal.
     if (config.pointer_bits != 0 && config.pointer_bits != static_cast<uint32_t>(pointer_bits)) {
         error = fmt::format(
             "rust helper pointer_bits={} does not match [target] pointer_bits={}", pointer_bits, config.pointer_bits);
+        fatal = true;
         return false;
     }
     if (config.endianness != 0 && config.endianness != endianness_value) {
         error = "rust helper endianness does not match [target] endianness";
+        fatal = true;
         return false;
     }
     if (config.c_long_bits != 0 && config.c_long_bits != static_cast<uint32_t>(c_long_bits)) {
         error = fmt::format(
             "rust helper c_long_bits={} does not match [target] c_long_bits={}", c_long_bits, config.c_long_bits);
+        fatal = true;
         return false;
     }
 
@@ -806,8 +812,8 @@ std::string compact_spelling(const std::string &text) {
     return out;
 }
 
-const amc::lang::AdaptDecl *find_adapt(
-    const ContainerType &type, const std::vector<amc::lang::AdaptDecl> &adapts, bool return_position) {
+const amc::lang::AdaptDecl *find_adapt(const ContainerType &type, const std::vector<amc::lang::AdaptDecl> &adapts,
+    bool return_position, bool owned_view_parameter = false) {
     for (const auto &adapt : adapts) {
         if (adapt_kind(adapt.native) != type.kind) continue;
         if (adapt_borrowed(adapt.native) != type.borrowed) continue;
@@ -817,8 +823,13 @@ const amc::lang::AdaptDecl *find_adapt(
         if (return_position) {
             // Owned returns must use an owned view; borrowed views would dangle.
             if ((type.kind == ContainerKind::STRING || type.kind == ContainerKind::VEC) && !owned_view) continue;
+        } else if (owned_view_parameter) {
+            // A parameter declared `owned-view` consumes the caller's boundary;
+            // a borrowed view would leave the allocation unreleased or dangle.
+            if (!owned_view) continue;
         } else if (owned_view) {
-            // Owned views are return-only in this version.
+            // Owned views are only selected by return position or an explicit
+            // `[[contract]] params[i] = "owned-view"` declaration.
             continue;
         }
         return &adapt;
@@ -1008,7 +1019,14 @@ std::string owner_destroyer_definition(const std::string &payload) {
 
 std::string owned_string_destroyer_definition() {
     return "unsafe extern \"C\" fn __amc_owned_str_destroy(object: *mut core::ffi::c_void) {\n"
-           "    if !object.is_null() {\n        unsafe { drop(Box::from_raw(object as *mut String)); }\n    }\n}\n\n";
+           "    if object.is_null() { return; }\n"
+           "    let header = core::mem::size_of::<usize>() * 2;\n"
+           "    let base = (object as *mut u8).sub(header);\n"
+           "    let len = *(base as *const usize);\n"
+           "    let total = *((base as *const usize).add(1));\n"
+           "    let _ = len;\n"
+           "    std::alloc::dealloc(base, core::alloc::Layout::from_size_align_unchecked(total, 1));\n"
+           "}\n\n";
 }
 
 std::string owned_span_destroyer_name(const std::string &element) {
@@ -1018,14 +1036,36 @@ std::string owned_span_destroyer_name(const std::string &element) {
 std::string owned_span_destroyer_definition(const std::string &element) {
     return fmt::format(
         "unsafe extern \"C\" fn {}(object: *mut core::ffi::c_void) {{\n"
-        "    if !object.is_null() {{\n        unsafe {{ drop(Box::from_raw(object as *mut Vec<{}>)); }}\n    "
-        "}}\n}}\n\n",
-        owned_span_destroyer_name(element), element);
+        "    if object.is_null() {{ return; }}\n"
+        "    let align = core::mem::align_of::<{}>();\n"
+        "    let header = (2 * core::mem::size_of::<usize>() + align - 1) / align * align;\n"
+        "    let base = (object as *mut u8).sub(header);\n"
+        "    let len = *(base as *const usize);\n"
+        "    let total = *((base as *const usize).add(1));\n"
+        "    let data = object as *mut {};\n"
+        "    for i in 0..len {{ core::ptr::drop_in_place(data.add(i)); }}\n"
+        "    std::alloc::dealloc(base, core::alloc::Layout::from_size_align_unchecked(total, align));\n"
+        "}}\n\n",
+        owned_span_destroyer_name(element), element, element);
+}
+
+std::string container_release_expression(const std::string &var, const std::string &owner_expr) {
+    return fmt::format(
+        "if let Some(__amc_destroy) = {1}.destroy {{ "
+        "if ({1}.mode == 1 || {1}.mode == 2) && !{1}.object.is_null() {{ "
+        "unsafe {{ __amc_destroy({1}.object) }} }} }}",
+        var, owner_expr);
 }
 
 std::string container_adapter_expression(
     const amc::lang::AdaptDecl &adapt, ContainerKind kind, const std::string &var) {
     if (kind == ContainerKind::STRING) {
+        if (amc::support::is_owned_string_name(adapt.target)) {
+            return fmt::format(
+                "{{ let __amc_view = unsafe {{ core::slice::from_raw_parts({0}.view.data, {0}.view.len as usize) }}; "
+                "let __amc_value = String::from_utf8_lossy(__amc_view).into_owned(); {1} __amc_value }}",
+                var, container_release_expression(var, var + ".owner"));
+        }
         if (adapt.native == "String" || adapt.native == "rust.string")
             return fmt::format(
                 "String::from_utf8_lossy(unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}"
@@ -1036,6 +1076,12 @@ std::string container_adapter_expression(
             var);
     }
     if (kind == ContainerKind::VEC) {
+        if (amc::support::is_owned_span_name(adapt.target)) {
+            return fmt::format(
+                "{{ let __amc_view = unsafe {{ core::slice::from_raw_parts({0}.view.data, {0}.view.len as usize) }}; "
+                "let __amc_value = __amc_view.to_vec(); {1} __amc_value }}",
+                var, container_release_expression(var, var + ".owner"));
+        }
         if (adapt.native == "&[T]")
             return fmt::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}", var, var);
         return fmt::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}.to_vec()", var, var);
@@ -2338,12 +2384,36 @@ int run_frontend(const char *config_path, const char *output_path) {
         }
 
         std::vector<const amc::lang::AdaptDecl *> parameter_adapts(source->parameters.size(), nullptr);
+        const amc::lang::ContractDecl *param_contract = find_contract(config, decl.function);
         bool any_adapted = false;
         for (size_t i = 0; i < source->parameters.size(); ++i) {
             const ContainerType type = detect_container(source->parameters[i].type);
-            if (type.kind == ContainerKind::NONE) continue;
-            const amc::lang::AdaptDecl *adapt = find_adapt(type, config.adaptations, false);
-            if (adapt == nullptr) continue;
+            const bool owned_view_parameter = param_contract != nullptr
+                                           && i < param_contract->params.size()
+                                           && param_contract->params[i] == "owned-view";
+            if (type.kind == ContainerKind::NONE) {
+                if (owned_view_parameter) {
+                    fmt::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
+                        spell_type(source->parameters[i].type));
+                    return EXIT_FAILURE;
+                }
+                continue;
+            }
+            if (owned_view_parameter && type.kind != ContainerKind::STRING && type.kind != ContainerKind::VEC) {
+                fmt::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
+                    spell_type(source->parameters[i].type));
+                return EXIT_FAILURE;
+            }
+            const amc::lang::AdaptDecl *adapt = find_adapt(type, config.adaptations, false, owned_view_parameter);
+            if (adapt == nullptr) {
+                if (owned_view_parameter) {
+                    fmt::print(stderr,
+                        "[[rust.expose]] owned-view parameter '{}' requires an owned view [[adapt]] target\n",
+                        spell_type(source->parameters[i].type));
+                    return EXIT_FAILURE;
+                }
+                continue;
+            }
             parameter_adapts[i] = adapt;
             any_adapted = true;
             const std::string element = adapt->element.empty() ? type.element : compact_spelling(adapt->element);
@@ -2382,12 +2452,52 @@ int run_frontend(const char *config_path, const char *output_path) {
                 continue;
             }
             std::string boundary_error;
-            if (!ensure_container_boundary(items, seen_items, adapt->target, type.kind, element, boundary_error)) {
-                fmt::print(stderr, "{}\n", boundary_error);
-                return EXIT_FAILURE;
+            if (owned_view_parameter) {
+                if (type.kind == ContainerKind::STRING) {
+                    if (!owned_string_target(adapt->target)) {
+                        fmt::print(
+                            stderr, "[[rust.expose]] owned-view String parameter requires an abix_owned_str target\n");
+                        return EXIT_FAILURE;
+                    }
+                    if (!ensure_owned_string_item(
+                            items, seen_items, adapt->target, target.pointer_size, boundary_error)) {
+                        fmt::print(stderr, "{}\n", boundary_error);
+                        return EXIT_FAILURE;
+                    }
+                    const std::string view = owned_string_view_name(adapt->target);
+                    if (emitted_boundaries.emplace(view, true).second)
+                        boundary_source += container_boundary_definition(view, ContainerKind::STRING, "");
+                    if (emitted_boundaries.emplace("abix_owner_handle", true).second)
+                        boundary_source += owner_handle_definition("abix_owner_handle");
+                    if (emitted_boundaries.emplace(adapt->target, true).second)
+                        boundary_source += owned_view_definition(adapt->target, view);
+                } else {
+                    if (!owned_span_target(adapt->target)) {
+                        fmt::print(
+                            stderr, "[[rust.expose]] owned-view Vec parameter requires an abix_owned_span target\n");
+                        return EXIT_FAILURE;
+                    }
+                    if (!ensure_owned_span_item(
+                            items, seen_items, adapt->target, element, target.pointer_size, boundary_error)) {
+                        fmt::print(stderr, "{}\n", boundary_error);
+                        return EXIT_FAILURE;
+                    }
+                    const std::string view = owned_span_view_name(adapt->target);
+                    if (emitted_boundaries.emplace(view, true).second)
+                        boundary_source += container_boundary_definition(view, ContainerKind::VEC, element);
+                    if (emitted_boundaries.emplace("abix_owner_handle", true).second)
+                        boundary_source += owner_handle_definition("abix_owner_handle");
+                    if (emitted_boundaries.emplace(adapt->target, true).second)
+                        boundary_source += owned_view_definition(adapt->target, view);
+                }
+            } else {
+                if (!ensure_container_boundary(items, seen_items, adapt->target, type.kind, element, boundary_error)) {
+                    fmt::print(stderr, "{}\n", boundary_error);
+                    return EXIT_FAILURE;
+                }
+                if (emitted_boundaries.emplace(adapt->target, true).second)
+                    boundary_source += container_boundary_definition(adapt->target, type.kind, element);
             }
-            if (emitted_boundaries.emplace(adapt->target, true).second)
-                boundary_source += container_boundary_definition(adapt->target, type.kind, element);
         }
         const ContainerType return_container = detect_container(source->return_type);
         const amc::lang::AdaptDecl *return_adapt = nullptr;
@@ -2558,7 +2668,11 @@ int run_frontend(const char *config_path, const char *output_path) {
                     const std::string element =
                         adapt->element.empty() ? type.element : compact_spelling(adapt->element);
                     wrapper_source += fmt::format(
-                        "    let p{} = unsafe {{ Box::from_raw(p{}.object as *mut {}) }};\n", i, i, element);
+                        "    if p{0}.object.is_null() || (p{0}.mode != 1 && p{0}.mode != 2) {{\n"
+                        "        panic!(\"AMC: owner handle parameter must be owned or copied\");\n"
+                        "    }}\n"
+                        "    let p{0} = unsafe {{ Box::from_raw(p{0}.object as *mut {1}) }};\n",
+                        i, element);
                 } else {
                     wrapper_source += fmt::format("    let p{} = {};\n", i,
                         container_adapter_expression(*adapt, type.kind, fmt::format("p{}", i)));
@@ -2576,30 +2690,61 @@ int run_frontend(const char *config_path, const char *output_path) {
                 wrapper_source += "let __amc_value = " + call + ";\n    ";
                 wrapper_source += fmt::format(
                     "{} {{ object: Box::into_raw(__amc_value) as *mut core::ffi::c_void, mode: 1, flags: 0, "
-                    "destroy: Some({}), module_instance: 0 }}",
+                    "destroy: Some({}), module_instance: "
+                    "__AMC_MODULE_INSTANCE.load(core::sync::atomic::Ordering::Acquire) }}",
                     return_adapt->target, owner_destroyer_name(return_payload));
             } else if (return_owned_string) {
+                wrapper_source += "unsafe {\n    ";
                 wrapper_source += "let __amc_value = " + call + ";\n    ";
-                wrapper_source += "let __amc_data = __amc_value.as_ptr() as *const u8;\n    ";
-                wrapper_source += "let __amc_len = __amc_value.len() as u64;\n    ";
+                wrapper_source += "let __amc_bytes = __amc_value.into_bytes();\n    ";
+                wrapper_source += "let __amc_len = __amc_bytes.len();\n    ";
+                wrapper_source += "let __amc_header = core::mem::size_of::<usize>() * 2;\n    ";
+                wrapper_source += "let __amc_total = __amc_header + __amc_len;\n    ";
                 wrapper_source +=
-                    "let __amc_object = Box::into_raw(Box::new(__amc_value)) as *mut core::ffi::c_void;\n    ";
+                    "let __amc_layout = core::alloc::Layout::from_size_align_unchecked(__amc_total, 1);\n    ";
+                wrapper_source += "let __amc_base = std::alloc::alloc(__amc_layout);\n    ";
+                wrapper_source += "if __amc_base.is_null() {{ std::alloc::handle_alloc_error(__amc_layout); }}\n    ";
+                wrapper_source += "*(__amc_base as *mut usize) = __amc_len;\n    ";
+                wrapper_source += "*((__amc_base as *mut usize).add(1)) = __amc_total;\n    ";
+                wrapper_source += "let __amc_data = __amc_base.add(__amc_header);\n    ";
+                wrapper_source += "core::ptr::copy_nonoverlapping(__amc_bytes.as_ptr(), __amc_data, __amc_len);\n    ";
+                wrapper_source += "core::mem::forget(__amc_bytes);\n    ";
+                wrapper_source += "let __amc_object = __amc_data as *mut core::ffi::c_void;\n    ";
                 wrapper_source += fmt::format(
-                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len, encoding: 0, reserved: 0 }}, "
+                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len as u64, encoding: 0, reserved: 0 }}, "
                     "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
-                    "destroy: Some(__amc_owned_str_destroy), module_instance: 0 }} }}",
+                    "destroy: Some(__amc_owned_str_destroy), module_instance: "
+                    "__AMC_MODULE_INSTANCE.load(core::sync::atomic::Ordering::Acquire) }} }}\n    }}",
                     return_adapt->target, return_view);
             } else if (return_owned_span) {
+                const std::string element = return_payload;
+                wrapper_source += "unsafe {\n    ";
                 wrapper_source += "let __amc_value = " + call + ";\n    ";
-                wrapper_source += "let __amc_data = __amc_value.as_ptr();\n    ";
-                wrapper_source += "let __amc_len = __amc_value.len() as u64;\n    ";
+                wrapper_source += "let __amc_len = __amc_value.len();\n    ";
+                wrapper_source += fmt::format("let __amc_align = core::mem::align_of::<{}>();\n    ", element);
                 wrapper_source +=
-                    "let __amc_object = Box::into_raw(Box::new(__amc_value)) as *mut core::ffi::c_void;\n    ";
+                    "let __amc_header = (2 * core::mem::size_of::<usize>() + __amc_align - 1) / __amc_align * "
+                    "__amc_align;\n    ";
                 wrapper_source += fmt::format(
-                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len }}, "
+                    "let __amc_total = __amc_header + __amc_len * core::mem::size_of::<{}>();\n    ", element);
+                wrapper_source +=
+                    "let __amc_layout = core::alloc::Layout::from_size_align_unchecked(__amc_total, __amc_align);\n   "
+                    " ";
+                wrapper_source += "let __amc_base = std::alloc::alloc(__amc_layout);\n    ";
+                wrapper_source += "if __amc_base.is_null() {{ std::alloc::handle_alloc_error(__amc_layout); }}\n    ";
+                wrapper_source += "*(__amc_base as *mut usize) = __amc_len;\n    ";
+                wrapper_source += "*((__amc_base as *mut usize).add(1)) = __amc_total;\n    ";
+                wrapper_source +=
+                    fmt::format("let __amc_data = __amc_base.add(__amc_header) as *mut {};\n    ", element);
+                wrapper_source += "core::ptr::copy_nonoverlapping(__amc_value.as_ptr(), __amc_data, __amc_len);\n    ";
+                wrapper_source += "core::mem::forget(__amc_value);\n    ";
+                wrapper_source += "let __amc_object = __amc_data as *mut core::ffi::c_void;\n    ";
+                wrapper_source += fmt::format(
+                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len as u64 }}, "
                     "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
-                    "destroy: Some({}), module_instance: 0 }} }}",
-                    return_adapt->target, return_view, owned_span_destroyer_name(return_payload));
+                    "destroy: Some({}), module_instance: "
+                    "__AMC_MODULE_INSTANCE.load(core::sync::atomic::Ordering::Acquire) }} }}\n    }}",
+                    return_adapt->target, return_view, owned_span_destroyer_name(element));
             } else if (return_adapt != nullptr && return_kind == ContainerKind::OPTION) {
                 const std::string target = return_adapt->target;
                 wrapper_source += fmt::format(
@@ -2630,6 +2775,17 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
 
     if (!wrapper_source.empty()) {
+        // Owner handles carry the creator's module instance so a Host can
+        // associate them with the module it loaded. The Host calls this setter
+        // after loading the provider and before creating any owner.
+        wrapper_source =
+            "static __AMC_MODULE_INSTANCE: core::sync::atomic::AtomicU64 =\n"
+            "    core::sync::atomic::AtomicU64::new(0);\n\n"
+            "#[export_name = \"amc_module_set_instance\"]\n"
+            "pub extern \"C\" fn __amc_set_module_instance(instance: u64) {\n"
+            "    __AMC_MODULE_INSTANCE.store(instance, core::sync::atomic::Ordering::Release);\n"
+            "}\n\n"
+            + wrapper_source;
         if (config.thunks_output.empty()) {
             fmt::print(stderr, "[[rust.expose]] requires a [thunks] output path\n");
             return EXIT_FAILURE;

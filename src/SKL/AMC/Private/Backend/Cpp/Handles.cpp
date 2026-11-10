@@ -19,6 +19,7 @@
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/IR/Lowering.h"
 
+#include <set>
 #include <string>
 
 namespace skl::amc::lang::backend::cpp {
@@ -149,6 +150,260 @@ void Emit::handles(const amc::ir::LoweringResult &lowering) {
         if (create == nullptr && destroy == nullptr && record.methods.empty()) continue;
         handle(record, create, destroy, self_type_of(create, destroy, record));
     }
+}
+
+namespace {
+
+const amc::Field *visible_field(const amc::ABIModule &module, const amc::Type &type, const char *name) {
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const amc::Field &field = module.fields[type.field_begin + i];
+        if ((field.flags & amc::field_base) == 0 && (field.flags & amc::field_bitfield) == 0 && field.name == name)
+            return &field;
+    }
+    return nullptr;
+}
+
+std::string suffix_after(const std::string &name, const char *prefix) {
+    const std::string p(prefix);
+    return name.rfind(p, 0) == 0 ? name.substr(p.size()) : std::string{};
+}
+
+}   // namespace
+
+void Emit::owner_views() {
+    std::set<std::string> emitted;
+    bool any = false;
+    for (const auto &record : _m.lowerings) {
+        const auto kind = static_cast<amc::LoweringKind>(record.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        const amc::Type *type = nullptr;
+        for (const auto &candidate : _m.types)
+            if (candidate.id == record.type_id) {
+                type = &candidate;
+                break;
+            }
+        if (type == nullptr || type->kind != amc::TypeKind::RECORD) continue;
+        const std::string raw_name = type->name;
+        if (!emitted.emplace(raw_name).second) continue;
+
+        if (kind == amc::LoweringKind::OWNER) {
+            _o.print("using {} = ::abix_owner_handle;\n", raw_name);
+            const std::string suffix = suffix_after(raw_name, "abix_owner_");
+            std::string wrapper_suffix = cpp_name(suffix);
+            if (!wrapper_suffix.empty())
+                wrapper_suffix[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(wrapper_suffix[0])));
+            const std::string wrapper = "OwnerOf" + wrapper_suffix;
+            any = true;
+            _o.print(
+                "\n// ABIX owner handle `{0}`: move-only RAII, released through the\n"
+                "// creator-provided destroy entry.\n"
+                "class {1} {{\npublic:\n"
+                "    {1}() = default;\n"
+                "    explicit {1}({0} raw) : _raw(raw) {{}}\n"
+                "    {1}(const {1} &) = delete;\n"
+                "    {1} &operator=(const {1} &) = delete;\n"
+                "    {1}({1} &&other) noexcept : _raw(other._raw) {{ other._raw = {{}}; }}\n"
+                "    {1} &operator=({1} &&other) noexcept {{\n"
+                "        if (this != &other) {{ reset(); _raw = other._raw; other._raw = {{}}; }}\n"
+                "        return *this;\n    }}\n"
+                "    ~{1}() {{ reset(); }}\n"
+                "    void reset() {{\n"
+                "        if (_raw.object != nullptr && (_raw.mode == 1 || _raw.mode == 2)\n"
+                "            && _raw.destroy != nullptr)\n"
+                "            reinterpret_cast<void (*)(void *)>(_raw.destroy)(_raw.object);\n"
+                "        _raw = {{}};\n    }}\n"
+                "    void *object() const {{ return _raw.object; }}\n"
+                "    uint64_t module_instance() const {{ return _raw.module_instance; }}\n"
+                "    {0} native_handle() const {{ return _raw; }}\n"
+                "    {0} release() {{ auto raw = _raw; _raw = {{}}; return raw; }}\n"
+                "    explicit operator bool() const {{\n"
+                "        return _raw.object != nullptr && (_raw.mode == 1 || _raw.mode == 2)\n"
+                "            && _raw.destroy != nullptr;\n    }}\n"
+                "private:\n    {0} _raw{{}};\n}};\n",
+                raw_name, wrapper);
+        } else {
+            const amc::Field *view = visible_field(_m, *type, "view");
+            const amc::Field *owner = visible_field(_m, *type, "owner");
+            if (view == nullptr || owner == nullptr) continue;
+            const amc::Type *view_type = nullptr;
+            for (const auto &candidate : _m.types)
+                if (candidate.id == view->type_id) {
+                    view_type = &candidate;
+                    break;
+                }
+            if (view_type == nullptr || view_type->kind != amc::TypeKind::RECORD) continue;
+
+            // ABIX v0.4.0 only defines the int32 owned-span instance in its C
+            // header. Every other element instance is defined here from the ABI
+            // record, erasing the element type to `void` so the projection
+            // header still compiles without the producer's native header.
+            if (kind == amc::LoweringKind::OWNED_SPAN && raw_name != "abix_owned_span_i32") {
+                const std::string view_name = view_type->name;
+                if (view_name.rfind("abix_span_", 0) != 0) continue;
+                _o.print(
+                    "\n// ABIX owned-span instance `{0}`. The concrete element type is\n"
+                    "// erased at the projection boundary; recover it with data<T>().\n"
+                    "using {1} = ::abix_std::abix_span<void>;\n"
+                    "using {0} = ::abix_std::abix_owned_span<void>;\n"
+                    "static_assert(sizeof({1}) == {2}, \"ABIX owned span view layout changed\");\n"
+                    "static_assert(sizeof({0}) == {3}, \"ABIX owned span layout changed\");\n"
+                    "static_assert(alignof({0}) == {4}, \"ABIX owned span alignment changed\");\n"
+                    "static_assert(offsetof({0}, owner) == sizeof({1}), \"ABIX owned span layout changed\");\n",
+                    raw_name, view_name, view_type->size, type->size, type->align);
+            }
+
+            const std::string suffix = kind == amc::LoweringKind::OWNED_STRING
+                                         ? suffix_after(raw_name, "abix_owned_str_")
+                                         : suffix_after(raw_name, "abix_owned_span_");
+            std::string wrapper_suffix = cpp_name(suffix);
+            if (!wrapper_suffix.empty())
+                wrapper_suffix[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(wrapper_suffix[0])));
+            const std::string wrapper =
+                (kind == amc::LoweringKind::OWNED_STRING ? "OwnedString" : "OwnedSpan") + wrapper_suffix;
+            std::string extra;
+            if (kind == amc::LoweringKind::OWNED_SPAN)
+                extra =
+                    "    template <class T> const T *data() const {\n"
+                    "        return reinterpret_cast<const T *>(_raw.view.data);\n"
+                    "    }\n"
+                    "    uint64_t size() const { return _raw.view.len; }\n";
+            any = true;
+            _o.print(
+                "\n// ABIX owned view `{0}`: borrowed view + owner handle.\n"
+                "class {1} {{\npublic:\n"
+                "    explicit {1}({0} raw) : _raw(raw) {{}}\n"
+                "    {1}(const {1} &) = delete;\n"
+                "    {1} &operator=(const {1} &) = delete;\n"
+                "    {1}({1} &&other) noexcept : _raw(other._raw) {{ other._raw = {{}}; }}\n"
+                "    {1} &operator=({1} &&other) noexcept {{\n"
+                "        if (this != &other) {{ reset(); _raw = other._raw; other._raw = {{}}; }}\n"
+                "        return *this;\n    }}\n"
+                "    ~{1}() {{ reset(); }}\n"
+                "    void reset() {{\n"
+                "        if (_raw.owner.object != nullptr && (_raw.owner.mode == 1 || _raw.owner.mode == 2)\n"
+                "            && _raw.owner.destroy != nullptr)\n"
+                "            reinterpret_cast<void (*)(void *)>(_raw.owner.destroy)(_raw.owner.object);\n"
+                "        _raw = {{}};\n    }}\n"
+                "    const {2} &view() const {{ return _raw.view; }}\n"
+                "    uint64_t module_instance() const {{ return _raw.owner.module_instance; }}\n"
+                "{3}"
+                "    {0} native_handle() const {{ return _raw; }}\n"
+                "    {0} release() {{ auto raw = _raw; _raw = {{}}; return raw; }}\n"
+                "    explicit operator bool() const {{\n"
+                "        return _raw.owner.object != nullptr && (_raw.owner.mode == 1 || _raw.owner.mode == 2)\n"
+                "            && _raw.owner.destroy != nullptr;\n    }}\n"
+                "private:\n    {0} _raw{{}};\n}};\n",
+                raw_name, wrapper, view_type->name, extra);
+        }
+    }
+
+    if (!any) return;
+    _o.print("{}", R"cpp(
+// Lease-aware owner guard: acquire -> create -> destroy -> release.
+// The consumer supplies the Host's ABIX lease function table and registry.
+// A dropped guard destroys the owner first, then releases the lease.
+template <class Owner>
+class LeaseGuard {
+public:
+    LeaseGuard() = default;
+    ~LeaseGuard() { reset(); }
+
+    LeaseGuard(const LeaseGuard &) = delete;
+    LeaseGuard &operator=(const LeaseGuard &) = delete;
+
+    LeaseGuard(LeaseGuard &&other) noexcept
+        : _api(other._api)
+        , _registry(other._registry)
+        , _lease(other._lease)
+        , _owner(static_cast<Owner &&>(other._owner)) {
+        other._api = nullptr;
+        other._registry = nullptr;
+        other._lease = ABIX_LEASE_INVALID;
+    }
+
+    LeaseGuard &operator=(LeaseGuard &&other) noexcept {
+        if (this != &other) {
+            reset();
+            _api = other._api;
+            _registry = other._registry;
+            _lease = other._lease;
+            _owner = static_cast<Owner &&>(other._owner);
+            other._api = nullptr;
+            other._registry = nullptr;
+            other._lease = ABIX_LEASE_INVALID;
+        }
+        return *this;
+    }
+
+    static bool valid_api(const abix_lease_api *api) noexcept {
+        return api != nullptr && api->abi_version == ABIX_LEASE_API_VERSION
+            && api->struct_size >= sizeof(abix_lease_api) && api->acquire != nullptr
+            && api->release != nullptr;
+    }
+
+    template <class Create>
+    static LeaseGuard acquire(const abix_lease_api *api, abix_lease_registry *registry,
+        abix_module_instance module, Create &&create) noexcept {
+        LeaseGuard guard;
+        if (!valid_api(api) || registry == nullptr) return guard;
+        abix_lease lease = ABIX_LEASE_INVALID;
+        if (api->acquire(api->host_context, registry, module, &lease) != ABIX_SUCCESS
+            || lease == ABIX_LEASE_INVALID)
+            return guard;
+        Owner owner = create();
+        if (!owner) {
+            api->release(api->host_context, registry, lease);
+            return guard;
+        }
+        guard._api = api;
+        guard._registry = registry;
+        guard._lease = lease;
+        guard._owner = static_cast<Owner &&>(owner);
+        return guard;
+    }
+
+    static LeaseGuard adopt(const abix_lease_api *api, abix_lease_registry *registry,
+        abix_lease lease, Owner owner) noexcept {
+        LeaseGuard guard;
+        if (!valid_api(api) || registry == nullptr || lease == ABIX_LEASE_INVALID || !owner) {
+            if (valid_api(api) && registry != nullptr && lease != ABIX_LEASE_INVALID)
+                api->release(api->host_context, registry, lease);
+            return guard;
+        }
+        guard._api = api;
+        guard._registry = registry;
+        guard._lease = lease;
+        guard._owner = static_cast<Owner &&>(owner);
+        return guard;
+    }
+
+    void reset() noexcept {
+        _owner.reset();
+        if (_lease != ABIX_LEASE_INVALID && _api != nullptr && _api->release != nullptr)
+            _api->release(_api->host_context, _registry, _lease);
+        _api = nullptr;
+        _registry = nullptr;
+        _lease = ABIX_LEASE_INVALID;
+    }
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(_owner) && _lease != ABIX_LEASE_INVALID;
+    }
+
+    Owner &owner() noexcept { return _owner; }
+    const Owner &owner() const noexcept { return _owner; }
+    abix_lease lease() const noexcept { return _lease; }
+
+private:
+    const abix_lease_api *_api = nullptr;
+    abix_lease_registry *_registry = nullptr;
+    abix_lease _lease = ABIX_LEASE_INVALID;
+    Owner _owner{};
+};
+)cpp");
 }
 
 }   // namespace skl::amc::lang::backend::cpp

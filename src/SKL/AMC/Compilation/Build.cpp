@@ -114,7 +114,10 @@ bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::s
 
 amc::OwnershipMode parse_ownership_mode(const std::string &mode) {
     if (mode == "borrowed" || mode == "borrow") return amc::OwnershipMode::BORROWED;
-    if (mode == "owned") return amc::OwnershipMode::OWNED;
+    // `owned-view` is the ABIX owned-view parameter transport: the callee copies
+    // the payload and releases the caller's allocation through the owner. It is
+    // an owned interaction, not a borrowed one.
+    if (mode == "owned" || mode == "owned-view" || mode == "owned_view") return amc::OwnershipMode::OWNED;
     if (mode == "copy") return amc::OwnershipMode::COPY;
     return amc::OwnershipMode::UNSPECIFIED;
 }
@@ -890,6 +893,10 @@ int build_command(const fs::path &provider) {
                 const std::string endianness = (*target)["endianness"].value_or(std::string{});
                 if (!endianness.empty()) key_endianness = endianness == "little" ? 1u : (endianness == "big" ? 2u : 0u);
             }
+            if (key_pointer_bits != 0 && key_pointer_bits != 64)
+                return fail(amc::ErrorCategory::CONFIG, "build",
+                    "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported",
+                    config_path.string());
 
             amc::InstantiationBuildInputs cache_inputs;
             const bool use_cache = !cache_dir.empty();

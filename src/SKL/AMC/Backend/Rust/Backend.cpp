@@ -39,6 +39,58 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
+// Lease API layout facts come from ABIX_LEASE_API_JSON (see
+// docs/architecture/abi-metadata.md). The defaults preserve the v1 layout for
+// build systems that do not define the CMake facts.
+#ifndef AMC_ABIX_LEASE_API_VERSION
+#  define AMC_ABIX_LEASE_API_VERSION 1
+#endif
+#ifndef AMC_ABIX_LEASE_API_SIZE
+#  define AMC_ABIX_LEASE_API_SIZE 48
+#endif
+#ifndef AMC_ABIX_LEASE_API_ALIGN
+#  define AMC_ABIX_LEASE_API_ALIGN 8
+#endif
+#ifndef AMC_ABIX_LEASE_ABI_VERSION_OFFSET
+#  define AMC_ABIX_LEASE_ABI_VERSION_OFFSET 0
+#endif
+#ifndef AMC_ABIX_LEASE_STRUCT_SIZE_OFFSET
+#  define AMC_ABIX_LEASE_STRUCT_SIZE_OFFSET 4
+#endif
+#ifndef AMC_ABIX_LEASE_HOST_CONTEXT_OFFSET
+#  define AMC_ABIX_LEASE_HOST_CONTEXT_OFFSET 8
+#endif
+#ifndef AMC_ABIX_LEASE_REGISTRY_CREATE_OFFSET
+#  define AMC_ABIX_LEASE_REGISTRY_CREATE_OFFSET 16
+#endif
+#ifndef AMC_ABIX_LEASE_REGISTRY_DESTROY_OFFSET
+#  define AMC_ABIX_LEASE_REGISTRY_DESTROY_OFFSET 24
+#endif
+#ifndef AMC_ABIX_LEASE_ACQUIRE_OFFSET
+#  define AMC_ABIX_LEASE_ACQUIRE_OFFSET 32
+#endif
+#ifndef AMC_ABIX_LEASE_RELEASE_OFFSET
+#  define AMC_ABIX_LEASE_RELEASE_OFFSET 40
+#endif
+#ifndef AMC_ABIX_LEASE_SUCCESS
+#  define AMC_ABIX_LEASE_SUCCESS 0
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_INVALID
+#  define AMC_ABIX_LEASE_ERROR_INVALID 1
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_NOT_FOUND
+#  define AMC_ABIX_LEASE_ERROR_NOT_FOUND 2
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_STALE_HANDLE
+#  define AMC_ABIX_LEASE_ERROR_STALE_HANDLE 3
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_BUSY
+#  define AMC_ABIX_LEASE_ERROR_BUSY 4
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_UNLOADING
+#  define AMC_ABIX_LEASE_ERROR_UNLOADING 5
+#endif
+
 namespace skl::amc::lang::rust {
 namespace {
 
@@ -650,6 +702,326 @@ void emit_owned(Output &o, const Projector &p) {
     }
 }
 
+const amc::Field *find_visible_field(const amc::ABIModule &module, const amc::Type &type, const char *name) {
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const amc::Field &field = module.fields[type.field_begin + i];
+        if ((field.flags & amc::field_base) == 0 && (field.flags & amc::field_bitfield) == 0 && field.name == name)
+            return &field;
+    }
+    return nullptr;
+}
+
+void emit_owner_views(Output &o, const Projector &p) {
+    if (p.m.lowerings.empty()) return;
+    std::set<std::string> emitted;
+    bool header = false;
+    for (const auto &lowering : p.m.lowerings) {
+        const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        const int index = p.index_of(lowering.type_id);
+        if (index < 0) continue;
+        const amc::Type &type = p.m.types[static_cast<size_t>(index)];
+        const std::string raw_name = p.name_of(lowering.type_id);
+        if (raw_name.empty() || !emitted.emplace(raw_name).second) continue;
+        if (!header) {
+            o.print(
+                "\n// ABIX owner handles and owned views: value wrappers that\n"
+                "// release through the owner destroy entry exactly once.\n");
+            header = true;
+        }
+        if (kind == amc::LoweringKind::OWNER) {
+            const amc::Field *object = find_visible_field(p.m, type, "object");
+            const amc::Field *mode = find_visible_field(p.m, type, "mode");
+            const amc::Field *destroy = find_visible_field(p.m, type, "destroy");
+            if (!object || !mode || !destroy) continue;
+            std::string suffix = raw_name;
+            const std::string prefix = "abix_owner_";
+            if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+            const std::string wrapper = "OwnerOf" + pascal_ident(suffix);
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
+            o.print("impl {} {{\n", wrapper);
+            o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{\n", raw_name);
+            o.print(
+                "        if raw.object.is_null() || (raw.mode != 1 && raw.mode != 2) || raw.destroy.is_null() {{\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print("    pub fn object(&self) -> {} {{ self.raw.object }}\n", p.field_type(object->type_id));
+            o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.module_instance as u64 }}\n");
+            o.print("    pub fn into_raw(self) -> {} {{\n", raw_name);
+            o.print("        let raw = unsafe {{ core::ptr::read(&self.raw) }};\n");
+            o.print("        core::mem::forget(self);\n        raw\n    }}\n}}\n");
+            o.print("impl Drop for {} {{\n", wrapper);
+            o.print("    fn drop(&mut self) {{\n");
+            o.print("        if !self.raw.destroy.is_null() && (self.raw.mode == 1 || self.raw.mode == 2) {{\n");
+            o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
+            o.print("                unsafe {{ core::mem::transmute(self.raw.destroy) }};\n");
+            o.print("            if !self.raw.object.is_null() {{ unsafe {{ destroy(self.raw.object); }} }}\n");
+            o.print("        }}\n        self.raw.object = core::ptr::null_mut();\n    }}\n}}\n");
+        } else {
+            const amc::Field *view = find_visible_field(p.m, type, "view");
+            const amc::Field *owner = find_visible_field(p.m, type, "owner");
+            if (!view || !owner) continue;
+            std::string suffix = raw_name;
+            const std::string prefix = kind == amc::LoweringKind::OWNED_STRING ? "abix_owned_str_" : "abix_owned_span_";
+            if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+            const std::string wrapper =
+                (kind == amc::LoweringKind::OWNED_STRING ? "OwnedString" : "OwnedSpan") + pascal_ident(suffix);
+            const std::string view_type = p.field_type(view->type_id);
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
+            o.print("impl {} {{\n", wrapper);
+            o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{\n", raw_name);
+            o.print("        if raw.owner.object.is_null()\n");
+            o.print("            || (raw.owner.mode != 1 && raw.owner.mode != 2)\n");
+            o.print("            || raw.owner.destroy.is_null()\n        {{\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print("    pub fn view(&self) -> &{} {{ &self.raw.view }}\n", view_type);
+            o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.owner.module_instance as u64 }}\n");
+            o.print("    pub fn into_raw(self) -> {} {{\n", raw_name);
+            o.print("        let raw = unsafe {{ core::ptr::read(&self.raw) }};\n");
+            o.print("        core::mem::forget(self);\n        raw\n    }}\n}}\n");
+            o.print("impl Drop for {} {{\n", wrapper);
+            o.print("    fn drop(&mut self) {{\n");
+            o.print("        if !self.raw.owner.destroy.is_null()\n");
+            o.print("            && (self.raw.owner.mode == 1 || self.raw.owner.mode == 2)\n        {{\n");
+            o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
+            o.print("                unsafe {{ core::mem::transmute(self.raw.owner.destroy) }};\n");
+            o.print(
+                "            if !self.raw.owner.object.is_null() {{ unsafe {{ destroy(self.raw.owner.object); }} }}\n");
+            o.print("        }}\n        self.raw.owner.object = core::ptr::null_mut();\n    }}\n}}\n");
+        }
+    }
+}
+
+void emit_lease_guard(Output &o, const Projector &p) {
+    bool any_owner_view = false;
+    for (const auto &lowering : p.m.lowerings) {
+        const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        if (p.index_of(lowering.type_id) >= 0) {
+            any_owner_view = true;
+            break;
+        }
+    }
+    if (!any_owner_view) return;
+
+    std::string source = R"rust(
+// ABIX lease C ABI v1. The layout and status facts are generated from
+// ABIX_LEASE_API_JSON / LeaseABI.h; the declaration itself is projected once
+// into the language binding.
+#[allow(non_camel_case_types)]
+pub mod amc_lease {
+    #[allow(non_camel_case_types)]
+    pub type abix_lease_registry = core::ffi::c_void;
+    #[allow(non_camel_case_types)]
+    pub type abix_lease = u64;
+    #[allow(non_camel_case_types)]
+    pub type abix_module_instance = u64;
+    #[allow(non_camel_case_types)]
+    pub type abix_status = i32;
+
+    pub const ABIX_SUCCESS: abix_status = @LEASE_SUCCESS@;
+    pub const ABIX_ERROR_INVALID: abix_status = @LEASE_ERROR_INVALID@;
+    pub const ABIX_ERROR_NOT_FOUND: abix_status = @LEASE_ERROR_NOT_FOUND@;
+    pub const ABIX_ERROR_STALE_HANDLE: abix_status = @LEASE_ERROR_STALE_HANDLE@;
+    pub const ABIX_ERROR_BUSY: abix_status = @LEASE_ERROR_BUSY@;
+    pub const ABIX_ERROR_UNLOADING: abix_status = @LEASE_ERROR_UNLOADING@;
+    pub const ABIX_LEASE_INVALID: abix_lease = 0;
+    pub const ABIX_LEASE_API_VERSION: u32 = @LEASE_API_VERSION@;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    #[allow(non_camel_case_types)]
+    pub struct abix_lease_api {
+        pub abi_version: u32,
+        pub struct_size: u32,
+        pub host_context: *mut core::ffi::c_void,
+        pub registry_create: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, *mut *mut abix_lease_registry) -> abix_status,
+        >,
+        pub registry_destroy: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, *mut abix_lease_registry) -> abix_status,
+        >,
+        pub acquire: Option<
+            unsafe extern "C" fn(
+                *mut core::ffi::c_void,
+                *mut abix_lease_registry,
+                abix_module_instance,
+                *mut abix_lease,
+            ) -> abix_status,
+        >,
+        pub release: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, *mut abix_lease_registry, abix_lease),
+        >,
+    }
+
+    const _: () = assert!(core::mem::size_of::<abix_lease_api>() == @LEASE_SIZE@);
+    const _: () = assert!(core::mem::align_of::<abix_lease_api>() == @LEASE_ALIGN@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, abi_version) == @LEASE_ABI_VERSION_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, struct_size) == @LEASE_STRUCT_SIZE_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, host_context) == @LEASE_HOST_CONTEXT_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, registry_create) == @LEASE_REGISTRY_CREATE_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, registry_destroy) == @LEASE_REGISTRY_DESTROY_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, acquire) == @LEASE_ACQUIRE_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, release) == @LEASE_RELEASE_OFFSET@);
+}
+
+pub use amc_lease::{
+    abix_lease, abix_lease_api, abix_lease_registry, abix_module_instance, abix_status, ABIX_ERROR_BUSY,
+    ABIX_ERROR_INVALID, ABIX_ERROR_NOT_FOUND, ABIX_ERROR_STALE_HANDLE, ABIX_ERROR_UNLOADING, ABIX_LEASE_API_VERSION,
+    ABIX_LEASE_INVALID, ABIX_SUCCESS,
+};
+
+/// Lease-aware owner guard: acquire -> create -> destroy -> release.
+///
+/// The consumer supplies the Host function table and registry. Dropping the
+/// guard destroys the owner first, then releases the lease. It is move-only and
+/// deliberately not `Clone`.
+pub struct LeaseGuard<O> {
+    owner: Option<O>,
+    api: *const abix_lease_api,
+    registry: *mut abix_lease_registry,
+    lease: abix_lease,
+}
+
+impl<O> LeaseGuard<O> {
+    pub unsafe fn acquire<F>(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+        module: abix_module_instance,
+        create: F,
+    ) -> Option<Self>
+    where
+        F: FnOnce() -> Option<O>,
+    {
+        if !Self::valid_api(api) || registry.is_null() {
+            return None;
+        }
+        let acquire = (*api).acquire?;
+        let mut lease = ABIX_LEASE_INVALID;
+        if acquire((*api).host_context, registry, module, &mut lease) != ABIX_SUCCESS
+            || lease == ABIX_LEASE_INVALID
+        {
+            return None;
+        }
+        match create() {
+            Some(owner) => Some(Self {
+                owner: Some(owner),
+                api,
+                registry,
+                lease,
+            }),
+            None => {
+                Self::release_lease(api, registry, lease);
+                None
+            }
+        }
+    }
+
+    pub unsafe fn adopt(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+        lease: abix_lease,
+        owner: Option<O>,
+    ) -> Option<Self> {
+        if !Self::valid_api(api) || registry.is_null() || lease == ABIX_LEASE_INVALID {
+            Self::release_lease(api, registry, lease);
+            return None;
+        }
+        let owner = match owner {
+            Some(owner) => owner,
+            None => {
+                Self::release_lease(api, registry, lease);
+                return None;
+            }
+        };
+        Some(Self {
+            owner: Some(owner),
+            api,
+            registry,
+            lease,
+        })
+    }
+
+    pub fn owner(&self) -> &O {
+        self.owner.as_ref().expect("LeaseGuard owner")
+    }
+
+    pub fn lease(&self) -> abix_lease {
+        self.lease
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.owner.is_some() && self.lease != ABIX_LEASE_INVALID
+    }
+
+    fn valid_api(api: *const abix_lease_api) -> bool {
+        if api.is_null() {
+            return false;
+        }
+        let api = unsafe { &*api };
+        api.abi_version == ABIX_LEASE_API_VERSION
+            && api.struct_size as usize >= core::mem::size_of::<abix_lease_api>()
+            && api.acquire.is_some()
+            && api.release.is_some()
+    }
+
+    unsafe fn release_lease(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+        lease: abix_lease,
+    ) {
+        if !Self::valid_api(api) || registry.is_null() || lease == ABIX_LEASE_INVALID {
+            return;
+        }
+        if let Some(release) = (*api).release {
+            release((*api).host_context, registry, lease);
+        }
+    }
+}
+
+impl<O> Drop for LeaseGuard<O> {
+    fn drop(&mut self) {
+        drop(self.owner.take());
+        unsafe { Self::release_lease(self.api, self.registry, self.lease) };
+        self.api = core::ptr::null();
+        self.registry = core::ptr::null_mut();
+        self.lease = ABIX_LEASE_INVALID;
+    }
+}
+)rust";
+
+    const auto substitute = [&](const char *token, auto value) {
+        const std::string text = std::to_string(value);
+        size_t position = 0;
+        while ((position = source.find(token, position)) != std::string::npos) {
+            source.replace(position, std::string(token).size(), text);
+            position += text.size();
+        }
+    };
+    substitute("@LEASE_SUCCESS@", AMC_ABIX_LEASE_SUCCESS);
+    substitute("@LEASE_ERROR_INVALID@", AMC_ABIX_LEASE_ERROR_INVALID);
+    substitute("@LEASE_ERROR_NOT_FOUND@", AMC_ABIX_LEASE_ERROR_NOT_FOUND);
+    substitute("@LEASE_ERROR_STALE_HANDLE@", AMC_ABIX_LEASE_ERROR_STALE_HANDLE);
+    substitute("@LEASE_ERROR_BUSY@", AMC_ABIX_LEASE_ERROR_BUSY);
+    substitute("@LEASE_ERROR_UNLOADING@", AMC_ABIX_LEASE_ERROR_UNLOADING);
+    substitute("@LEASE_API_VERSION@", AMC_ABIX_LEASE_API_VERSION);
+    substitute("@LEASE_SIZE@", AMC_ABIX_LEASE_API_SIZE);
+    substitute("@LEASE_ALIGN@", AMC_ABIX_LEASE_API_ALIGN);
+    substitute("@LEASE_ABI_VERSION_OFFSET@", AMC_ABIX_LEASE_ABI_VERSION_OFFSET);
+    substitute("@LEASE_STRUCT_SIZE_OFFSET@", AMC_ABIX_LEASE_STRUCT_SIZE_OFFSET);
+    substitute("@LEASE_HOST_CONTEXT_OFFSET@", AMC_ABIX_LEASE_HOST_CONTEXT_OFFSET);
+    substitute("@LEASE_REGISTRY_CREATE_OFFSET@", AMC_ABIX_LEASE_REGISTRY_CREATE_OFFSET);
+    substitute("@LEASE_REGISTRY_DESTROY_OFFSET@", AMC_ABIX_LEASE_REGISTRY_DESTROY_OFFSET);
+    substitute("@LEASE_ACQUIRE_OFFSET@", AMC_ABIX_LEASE_ACQUIRE_OFFSET);
+    substitute("@LEASE_RELEASE_OFFSET@", AMC_ABIX_LEASE_RELEASE_OFFSET);
+    o.print("{}", source);
+}
+
 void emit_capability_contracts(Output &o, const Projector &p) {
     if (p.m.interfaces.empty()) return;
     o.print("\n// Interface capability contracts: identity, version, slots and signatures.\n");
@@ -1175,6 +1547,8 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     }
     emit_functions(o, projector);
     emit_owned(o, projector);
+    emit_owner_views(o, projector);
+    emit_lease_guard(o, projector);
     emit_capability_contracts(o, projector);
     emit_interface_proxies(o, projector);
     emit_error_sets(o, projector);
