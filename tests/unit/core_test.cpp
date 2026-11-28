@@ -1602,53 +1602,73 @@ int main() {
                 "method signature fixed vector");
         }
 
-        // Canonical Layout Encoding v1: AMC and ABIX must produce identical
-        // bytes and hashes for the same target ABI and layout facts.
+        // Canonical Layout Encoding v2: AMC and ABIX must produce identical
+        // structural bytes and hashes for the same target ABI and layout facts.
         {
             skl::amc::ABIModule layout_module;
             layout_module.arch = 1;
             layout_module.os = 1;
             layout_module.target_abi = 1;
             layout_module.compiler = 1;
+
+            skl::amc::Type i32_type;
+            i32_type.name = "int32_t";
+            i32_type.kind = skl::amc::TypeKind::PRIMITIVE;
+            i32_type.id = skl::amc::hash_text("prim:i32", 0x54595045);
+            i32_type.size = 4;
+            i32_type.align = 4;
+            i32_type.primitive_abi =
+                skl::amc::primitive_abi(4, skl::amc::PrimitiveABIKind::AMC_SINT, skl::amc::FloatFormat::NONE, true);
+
+            skl::amc::Type nested;
+            nested.name = "Nested";
+            nested.kind = skl::amc::TypeKind::RECORD;
+            nested.id = skl::amc::hash_text("Nested", 0x54595045);
+            nested.size = 4;
+            nested.align = 4;
+
             skl::amc::Type point;
             point.name = "Point";
             point.kind = skl::amc::TypeKind::RECORD;
             point.id = skl::amc::hash_text("Point", 0x54595045);
             point.size = 8;
             point.align = 4;
+            point.field_begin = 0;
             point.field_count = 2;
-            const skl::amc::Hash128 nested_id = skl::amc::hash_text("Nested", 0x54595045);
-            std::vector<skl::amc::Field> amc_fields = {
-                {point.id, "x", skl::amc::hash_text("prim:i32", 0x54595045), 0, 0},
-                {point.id, "y", nested_id, 4, (1u << 0) | (2u << 8) | (3u << 16) | (5u << 24)},
+
+            layout_module.types = {i32_type, nested, point};
+            layout_module.fields = {
+                {point.id, "x", i32_type.id, 0,                                               0},
+                {point.id, "y",   nested.id, 4, (1u << 0) | (2u << 8) | (3u << 16) | (5u << 24)},
             };
             const std::vector<uint8_t> amc_bytes =
-                skl::amc::canonical_layout_encoding(layout_module, point, amc_fields);
-            const skl::amc::Hash128 amc_layout = skl::amc::canonical_layout_hash(layout_module, point, amc_fields);
+                skl::amc::canonical_layout_encoding(layout_module, point, layout_module.fields);
+            const skl::amc::Hash128 amc_layout =
+                skl::amc::canonical_layout_hash(layout_module, point, layout_module.fields);
 
             const skl::abix::model::LayoutContext context{
                 layout_module.arch, layout_module.os, layout_module.target_abi, layout_module.compiler};
-            const skl::abix::model::TypeId point_id{point.id.lo, point.id.hi};
-            const skl::abix::model::TypeLayout layout{
-                point.size, point.align, 0, point.field_count, {0, 0}
-            };
-            const skl::abix::model::Field abix_fields[] = {
-                {0, {amc_fields[0].type_id.lo, amc_fields[0].type_id.hi}, amc_fields[0].offset,                 amc_fields[0].flags, 0,
-                 0                                                                                                                       },
+            const skl::abix::model::StructuralLayout i32_layout{0, i32_type.primitive_abi, 4, 4, 0, 0};
+            const skl::abix::model::StructuralLayout nested_layout{2, 0, 4, 4, 0, 0};
+            const skl::abix::model::StructuralLayout point_layout{2, 0, point.size, point.align, 0, point.field_count};
+            const auto i32_hash = skl::abix::model::canonical_layout_hash(context, i32_layout);
+            const auto nested_hash = skl::abix::model::canonical_layout_hash(context, nested_layout);
+            const skl::abix::model::StructuralField abix_fields[] = {
+                {   i32_hash, 0,                                   0},
                 // Visibility is deliberately different: CLE masks it out.
-                {0,                         {nested_id.lo, nested_id.hi}, amc_fields[1].offset, (1u << 0) | (3u << 16) | (5u << 24), 0, 0},
+                {nested_hash, 4, (1u << 0) | (3u << 16) | (5u << 24)},
             };
             uint8_t buffer[256] = {};
-            const size_t encoded = skl::abix::model::encode_canonical_layout(
-                context, point_id, layout, abix_fields, buffer, sizeof(buffer));
+            const size_t encoded =
+                skl::abix::model::encode_canonical_layout(context, point_layout, abix_fields, buffer, sizeof(buffer));
             check(encoded == amc_bytes.size() && std::equal(amc_bytes.begin(), amc_bytes.end(), buffer),
-                "CLE bytes match between AMC and ABIX");
-            const auto abix_layout = skl::abix::model::canonical_layout_hash(context, point_id, layout, abix_fields);
+                "CLE v2 bytes match between AMC and ABIX");
+            const auto abix_layout = skl::abix::model::canonical_layout_hash(context, point_layout, abix_fields);
             check(abix_layout.lo == amc_layout.lo && abix_layout.hi == amc_layout.hi,
-                "CLE hash matches between AMC and ABIX");
+                "CLE v2 hash matches between AMC and ABIX");
         }
 
-        // `.abix` CLE v1: the optional selector is written, the reader
+        // `.abix` CLE v2: the optional selector is written, the reader
         // recomputes the canonical layout hash, and a tampered hash is rejected.
         {
             skl::amc::ABIModule layout_module;
@@ -1678,16 +1698,16 @@ int main() {
             layout_module.fields.push_back({record.id, "y", i32_type.id, 4, 0});
             skl::amc::recompute_layout_hashes(layout_module);
             check(layout_module.layout_encoding_version == skl::amc::canonical_layout_version,
-                "recompute marks the artifact as CLE v1");
+                "recompute marks the artifact as CLE v2");
             check(layout_module.types[1].layout_hash
                       == skl::amc::canonical_layout_hash(layout_module, layout_module.types[1], layout_module.fields),
                 "recompute uses the canonical layout hash");
-            check(skl::amc::write_abix(layout_module, "amc_layout_v1.abix", error), "write CLE v1 artifact");
+            check(skl::amc::write_abix(layout_module, "amc_layout_v2.abix", error), "write CLE v2 artifact");
             skl::amc::ABIModule loaded_layout;
-            check(skl::amc::read_abix("amc_layout_v1.abix", loaded_layout, error), "read CLE v1 artifact");
+            check(skl::amc::read_abix("amc_layout_v2.abix", loaded_layout, error), "read CLE v2 artifact");
             check(loaded_layout.layout_encoding_version == skl::amc::canonical_layout_version
                       && loaded_layout.types[1].layout_hash == layout_module.types[1].layout_hash,
-                "CLE v1 selector and hash round-trip");
+                "CLE v2 selector and hash round-trip");
 
             std::vector<uint8_t> layout_region;
             check(skl::amc::build_metadata_region(layout_module, skl::amc::MetadataOptions{}, layout_region, error),
@@ -1702,7 +1722,7 @@ int main() {
             // Tamper the on-disk type table's layout hash; the reader must
             // recompute CLE and reject the mismatch.
             {
-                std::fstream file("amc_layout_v1.abix", std::ios::binary | std::ios::in | std::ios::out);
+                std::fstream file("amc_layout_v2.abix", std::ios::binary | std::ios::in | std::ios::out);
                 const std::streamoff directory = 20 + 3 * 24;   // section index 3 is `types`
                 file.seekg(directory + 4);
                 uint8_t raw[4] = {};
@@ -1714,7 +1734,7 @@ int main() {
                 file.write(&flipped, 1);
             }
             skl::amc::ABIModule rejected;
-            check(!skl::amc::read_abix("amc_layout_v1.abix", rejected, error), "tampered CLE hash is rejected");
+            check(!skl::amc::read_abix("amc_layout_v2.abix", rejected, error), "tampered CLE hash is rejected");
         }
 
         // A region with no interface reads empty.

@@ -563,14 +563,25 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         t.kind = amc::TypeKind::ARRAY;
         t.array_count = uint32_t(a->getSize().getZExtValue());
     }
+    // Pointer identity is the pointee TypeID plus constness, not the spelling.
+    // Resolve the pointee first; a record registers its TypeID before its
+    // fields, so a self-referential `Node*` terminates.
+    amc::Hash128 pointee_id{};
+    if (is_pointer) {
+        const clang::QualType unqualified = pointee_type.getUnqualifiedType();
+        pointee_id = pointee_type->isFunctionType() ? amc::hash_text(pointee_type.getAsString(), 0x54595045)
+                                                    : add_type(unqualified);
+        if (!(pointee_id == amc::Hash128{})) t.id = amc::pointer_type_id(pointee_id, pointee_type.isConstQualified());
+    }
     ids[s] = t.id;
+    // Pointer spellings repeat (`Node*`, `Node *`, `const Node*`); reuse the
+    // canonical TypeID instead of emitting a duplicate type record.
+    for (const auto &existing : module.types)
+        if (existing.id == t.id) return t.id;
     module.types.push_back(t);
-    // Record the pointee AFTER registering this pointer, so a self-referential
-    // type (a node with a pointer to itself) terminates instead of recursing.
-    if (is_pointer && !pointee_type->isFunctionType() && !pointee_type->isVoidType()) {
-        const amc::Hash128 pointee_id = add_type(pointee_type);
+    if (is_pointer && !pointee_type->isFunctionType() && !(pointee_id == amc::Hash128{})) {
         const uint32_t flags = pointee_type.isConstQualified() ? amc::pointee_const : 0u;
-        if (!(pointee_id == amc::Hash128{})) module.pointees.push_back({t.id, pointee_id, flags});
+        module.pointees.push_back({t.id, pointee_id, flags});
     }
     return t.id;
 }

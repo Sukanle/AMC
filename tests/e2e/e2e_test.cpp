@@ -210,6 +210,19 @@ void test_abi_hash_and_hash_table(TestResult &r) {
     AMC_TEST(r, !(skl::amc::abi_hash(module) == first_hash), "layout change affects ABIHash");
 }
 
+void test_abi_hash_ignores_field_names(TestResult &r) {
+    std::cerr << "[abi_hash_ignores_field_names]\n";
+    skl::amc::ABIModule module;
+    const auto i32 = make_primitive("int", 4, 4);
+    module.types.push_back(i32);
+    module.fields.push_back(make_field("x", i32.id, 0));
+    module.types.push_back(make_record("A", 4, 4, 0, 1));
+    const auto before = skl::amc::abi_hash(module);
+    module.fields[0].name = "renamed";
+    const auto after = skl::amc::abi_hash(module);
+    AMC_TEST(r, before.lo == after.lo && before.hi == after.hi, "field name does not change ABIHash");
+}
+
 void test_layout_hash_stability(TestResult &r) {
     fprintf(stderr, "[layout_hash_stability]\n");
     skl::amc::ABIModule module;
@@ -924,6 +937,28 @@ void test_compatibility_and_map_ir(TestResult &r) {
     cleanup(path);
 }
 
+void test_layout_compatible_by_structure(TestResult &r) {
+    std::cerr << "[layout_compatible_by_structure]\n";
+    skl::amc::ABIModule source, target, report;
+    source.package_name = target.package_name = "layout_compat";
+    const auto i32_source = make_primitive("int", 4, 4);
+    source.types.push_back(i32_source);
+    source.fields.push_back(make_field("x", i32_source.id, 0));
+    source.types.push_back(make_record("A", 4, 4, 0, 1));
+
+    const auto i32_target = make_primitive("int", 4, 4);
+    target.types.push_back(i32_target);
+    target.fields.push_back(make_field("x", i32_target.id, 0));
+    target.types.push_back(make_record("RenamedA", 4, 4, 0, 1));
+
+    std::string error;
+    AMC_TEST(r, skl::amc::build_compatibility(source, target, report, error), "build structural compatibility report");
+    bool found_layout_compatible = false;
+    for (const auto &record : report.compatibility)
+        if (record.kind == skl::amc::CompatibilityKind::LAYOUT_COMP) found_layout_compatible = true;
+    AMC_TEST(r, found_layout_compatible, "differently named same-layout record is LAYOUT_COMP");
+}
+
 void test_primitive_identity_is_abi_based(TestResult &r) {
     std::cerr << "[primitive_identity_is_abi_based]\n";
     // ABI-equal spellings collapse onto one TypeID ...
@@ -1582,6 +1617,7 @@ int main() {
     test_hash128_equality(r);
     test_hash_stability(r);
     test_abi_hash_and_hash_table(r);
+    test_abi_hash_ignores_field_names(r);
     test_layout_hash_stability(r);
     test_signature_hash_stability(r);
     test_type_kind_name(r);
@@ -1608,6 +1644,7 @@ int main() {
     test_abix_v4_section_directory(r);
     test_abix_interface_sections(r);
     test_compatibility_and_map_ir(r);
+    test_layout_compatible_by_structure(r);
     test_primitive_identity_is_abi_based(r);
     test_compatibility_matches_primitives_by_abi(r);
     test_abix_v4_rejects_invalid_references(r);

@@ -293,7 +293,7 @@ constexpr uint32_t metadata_extension_interface_method = 8;
 constexpr uint32_t metadata_extension_implementation = 9;
 constexpr uint32_t metadata_extension_method_binding = 10;
 constexpr uint32_t metadata_extension_interface_parameter = 11;
-// Canonical Layout Encoding version carried by the region (1 = CLE v1). It
+// Canonical Layout Encoding version carried by the region (2 = CLE v2). It
 // lets a consumer interpret the LayoutHash values without reading the .abix.
 constexpr uint32_t metadata_extension_layout_encoding = 12;
 

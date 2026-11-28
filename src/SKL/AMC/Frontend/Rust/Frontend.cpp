@@ -1773,21 +1773,38 @@ private:
             std::string name;
             for (const auto &token : tokens)
                 name += token;
-            const Resolved pointer =
-                add_aggregate_ref(name, target_.pointer_size, target_.pointer_size, amc::TypeKind::POINTER);
-            // Record the pointee so element/contract matching uses ABI identity
-            // (TypeID) instead of a spelling. An unresolvable pointee falls back
-            // to the spelling without failing the parse.
+            // Pointer identity is the pointee TypeID plus constness, never the
+            // spelling. Resolve the pointee first when possible; a self-pointer
+            // (`*mut Node` inside `Node`) is still being resolved, so derive
+            // the nominal pointee TypeID from the tokens instead of failing.
             std::vector<std::string> pointee_tokens(tokens.begin() + static_cast<std::ptrdiff_t>(i), tokens.end());
+            amc::Hash128 pointee_id{};
+            bool pointee_recorded = false;
             if (!pointee_tokens.empty()) {
                 const std::string saved_error = error_;
                 error_.clear();
                 const Resolved pointee = resolve_type(pointee_tokens);
-                if (error_.empty())
-                    module_.pointees.push_back({pointer.id, pointee.id, is_const ? amc::pointee_const : 0u});
-                else
+                if (error_.empty()) {
+                    pointee_id = pointee.id;
+                    pointee_recorded = true;
+                } else if (error_.find("recursive type without indirection") != std::string::npos) {
+                    // A self-pointer is resolved later; its nominal TypeID is
+                    // still derivable from the tokens and will exist in the
+                    // finished module.
                     error_ = saved_error;
+                    pointee_id = fallback_type_id(pointee_tokens);
+                    pointee_recorded = true;
+                } else {
+                    error_ = saved_error;
+                    pointee_id = fallback_type_id(pointee_tokens);
+                }
             }
+            const amc::Hash128 pointer_id = pointee_id == amc::Hash128{} ? amc::hash_text(name, kTypeDomain)
+                                                                         : amc::pointer_type_id(pointee_id, is_const);
+            const Resolved pointer =
+                add_aggregate_ref(name, target_.pointer_size, target_.pointer_size, amc::TypeKind::POINTER, pointer_id);
+            if (pointee_recorded)
+                module_.pointees.push_back({pointer.id, pointee_id, is_const ? amc::pointee_const : 0u});
             return pointer;
         }
         // Fixed-size array `[T; N]`.
@@ -1860,8 +1877,29 @@ private:
             module_.types[static_cast<size_t>(index)].align};
     }
 
-    Resolved add_aggregate_ref(const std::string &name, uint32_t size, uint32_t align, amc::TypeKind kind) {
-        const amc::Hash128 id = amc::hash_text(name, kTypeDomain);
+    amc::Hash128 fallback_type_id(const std::vector<std::string> &tokens) const {
+        if (tokens.empty()) return {};
+        if (tokens[0] == "*" || tokens[0] == "&") {
+            size_t i = 1;
+            bool is_const = tokens[0] == "&";
+            while (i < tokens.size() && (tokens[i] == "const" || tokens[i] == "mut")) {
+                if (tokens[i] == "const") is_const = true;
+                if (tokens[i] == "mut") is_const = false;
+                ++i;
+            }
+            const std::vector<std::string> pointee(tokens.begin() + static_cast<std::ptrdiff_t>(i), tokens.end());
+            const amc::Hash128 pointee_id = fallback_type_id(pointee);
+            return pointee_id == amc::Hash128{} ? amc::Hash128{} : amc::pointer_type_id(pointee_id, is_const);
+        }
+        std::string name;
+        for (const auto &token : tokens)
+            name += token;
+        return amc::hash_text(name, kTypeDomain);
+    }
+
+    Resolved add_aggregate_ref(
+        const std::string &name, uint32_t size, uint32_t align, amc::TypeKind kind, amc::Hash128 id = {}) {
+        if (id == amc::Hash128{}) id = amc::hash_text(name, kTypeDomain);
         // Pointer spellings repeat across parameters and returns; reuse the
         // first record so the module never carries duplicate TypeIDs.
         for (const auto &type : module_.types) {

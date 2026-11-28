@@ -220,52 +220,113 @@ Hash128 hash_text(std::string_view text, uint64_t domain) {
     return {lo, hi};
 }
 
+namespace {
+
+const Type *find_layout_type(const ABIModule &module, Hash128 id) {
+    for (const auto &candidate : module.types)
+        if (candidate.id == id) return &candidate;
+    return nullptr;
+}
+
+bool layout_stack_contains(const std::vector<Hash128> &stack, Hash128 id) {
+    for (const auto &entry : stack)
+        if (entry == id) return true;
+    return false;
+}
+
+void append_u16(std::vector<uint8_t> &bytes, uint16_t value) {
+    bytes.push_back(static_cast<uint8_t>(value >> 8));
+    bytes.push_back(static_cast<uint8_t>(value));
+}
+
+void append_u32(std::vector<uint8_t> &bytes, uint32_t value) {
+    bytes.push_back(static_cast<uint8_t>(value >> 24));
+    bytes.push_back(static_cast<uint8_t>(value >> 16));
+    bytes.push_back(static_cast<uint8_t>(value >> 8));
+    bytes.push_back(static_cast<uint8_t>(value));
+}
+
+void append_u64(std::vector<uint8_t> &bytes, uint64_t value) {
+    append_u32(bytes, static_cast<uint32_t>(value >> 32));
+    append_u32(bytes, static_cast<uint32_t>(value));
+}
+
+void append_hash(std::vector<uint8_t> &bytes, Hash128 value) {
+    append_u64(bytes, value.lo);
+    append_u64(bytes, value.hi);
+}
+
+Hash128 structural_layout_hash(const ABIModule &module, const Type &type, std::vector<Hash128> &stack);
+
+void append_layout_encoding(const ABIModule &module, const Type &type, const std::vector<Field> &fields,
+    std::vector<uint8_t> &bytes, std::vector<Hash128> &stack) {
+    constexpr char magic[] = "ABIX-CLE";
+    bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
+    append_u16(bytes, canonical_layout_version);
+    append_u32(bytes, module.arch);
+    append_u32(bytes, module.os);
+    append_u32(bytes, module.target_abi);
+    append_u32(bytes, module.compiler);
+    // CLE v2 is structural: the nominal TypeID is deliberately absent.
+    append_u32(bytes, static_cast<uint32_t>(type.kind));
+    append_u32(bytes, type.primitive_abi);
+    append_u32(bytes, type.size);
+    append_u32(bytes, type.align);
+    append_u32(bytes, type.array_count);
+    append_u32(bytes, type.field_count);
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const Field &field = fields[i];
+        Hash128 field_layout{};
+        if (const Type *field_type = find_layout_type(module, field.type_id))
+            field_layout = structural_layout_hash(module, *field_type, stack);
+        append_hash(bytes, field_layout);
+        append_u32(bytes, field.offset);
+        append_u32(bytes, field.flags & 0xFFFF0003u);   // ABI-relevant flags only
+    }
+}
+
+Hash128 layout_hash_with_fields(
+    const ABIModule &module, const Type &type, const std::vector<Field> &fields, std::vector<Hash128> &stack) {
+    // By-value recursion is invalid C++, but a malformed artifact or a
+    // self-referential alias must not overflow the stack.
+    if (layout_stack_contains(stack, type.id)) return hash_text("CLE-cycle", canonical_layout_domain);
+    stack.push_back(type.id);
+    std::vector<uint8_t> bytes;
+    bytes.reserve(50 + fields.size() * 24);
+    append_layout_encoding(module, type, fields, bytes, stack);
+    stack.pop_back();
+    return hash_text(
+        std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), canonical_layout_domain);
+}
+
+Hash128 structural_layout_hash(const ABIModule &module, const Type &type, std::vector<Hash128> &stack) {
+    std::vector<Field> fields;
+    fields.reserve(type.field_count);
+    for (uint32_t i = 0; i < type.field_count; ++i)
+        fields.push_back(module.fields[type.field_begin + i]);
+    return layout_hash_with_fields(module, type, fields, stack);
+}
+
+}   // namespace
+
+Hash128 pointer_type_id(Hash128 pointee, bool is_const) {
+    std::string key = "ptr:" + std::to_string(pointee.lo) + ":" + std::to_string(pointee.hi);
+    key += is_const ? ":const" : ":mut";
+    return hash_text(key, 0x54595045);
+}
+
 std::vector<uint8_t> canonical_layout_encoding(
     const ABIModule &module, const Type &type, const std::vector<Field> &fields) {
     std::vector<uint8_t> bytes;
-    bytes.reserve(54 + fields.size() * 24);
-    const auto put_u16 = [&](uint16_t value) {
-        bytes.push_back(static_cast<uint8_t>(value >> 8));
-        bytes.push_back(static_cast<uint8_t>(value));
-    };
-    const auto put_u32 = [&](uint32_t value) {
-        bytes.push_back(static_cast<uint8_t>(value >> 24));
-        bytes.push_back(static_cast<uint8_t>(value >> 16));
-        bytes.push_back(static_cast<uint8_t>(value >> 8));
-        bytes.push_back(static_cast<uint8_t>(value));
-    };
-    const auto put_u64 = [&](uint64_t value) {
-        put_u32(static_cast<uint32_t>(value >> 32));
-        put_u32(static_cast<uint32_t>(value));
-    };
-    const auto put_hash = [&](Hash128 value) {
-        put_u64(value.lo);
-        put_u64(value.hi);
-    };
-    constexpr char magic[] = "ABIX-CLE";
-    bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
-    put_u16(canonical_layout_version);
-    put_u32(module.arch);
-    put_u32(module.os);
-    put_u32(module.target_abi);
-    put_u32(module.compiler);
-    put_hash(type.id);
-    put_u32(type.size);
-    put_u32(type.align);
-    put_u32(type.field_count);
-    for (uint32_t i = 0; i < type.field_count; ++i) {
-        const Field &field = fields[i];
-        put_hash(field.type_id);
-        put_u32(field.offset);
-        put_u32(field.flags & 0xFFFF0003u);   // ABI-relevant flags only
-    }
+    bytes.reserve(50 + fields.size() * 24);
+    std::vector<Hash128> stack{type.id};
+    append_layout_encoding(module, type, fields, bytes, stack);
     return bytes;
 }
 
 Hash128 canonical_layout_hash(const ABIModule &module, const Type &type, const std::vector<Field> &fields) {
-    const std::vector<uint8_t> bytes = canonical_layout_encoding(module, type, fields);
-    return hash_text(
-        std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), canonical_layout_domain);
+    std::vector<Hash128> stack;
+    return layout_hash_with_fields(module, type, fields, stack);
 }
 
 void recompute_layout_hashes(ABIModule &module) {
@@ -381,7 +442,6 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
         const auto &type = module.types[index];
         canonical_hash(bytes, type.id);
         canonical_hash(bytes, effective_layout_hash(module, type));
-        canonical_string(bytes, type.name);
         canonical_u32(bytes, static_cast<uint32_t>(type.kind));
         canonical_u32(bytes, type.flags);
         canonical_u32(bytes, type.size);
@@ -392,7 +452,6 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = module.fields[type.field_begin + i];
             canonical_hash(bytes, field.owner_type);
-            canonical_string(bytes, field.name);
             canonical_hash(bytes, field.type_id);
             canonical_u32(bytes, field.offset);
             canonical_u32(bytes, field.flags);
@@ -411,14 +470,12 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
     for (const auto index : function_indices) {
         const auto &function = module.functions[index];
         canonical_hash(bytes, function.owner_type);
-        canonical_string(bytes, function.name);
         canonical_hash(bytes, function.signature);
         canonical_hash(bytes, function.return_type);
         canonical_u32(bytes, function.calling_convention);
         canonical_u32(bytes, function.flags);
         canonical_u32(bytes, static_cast<uint32_t>(function.params.size()));
         for (const auto &parameter : function.params) {
-            canonical_string(bytes, parameter.name);
             canonical_hash(bytes, parameter.type_id);
             canonical_u32(bytes, parameter.flags);
         }
@@ -428,8 +485,6 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
     for (const auto &map : module.maps) {
         canonical_hash(bytes, map.source_type);
         canonical_hash(bytes, map.target_type);
-        canonical_string(bytes, map.source_name);
-        canonical_string(bytes, map.target_name);
         canonical_u32(bytes, map.flags);
         canonical_u32(bytes, static_cast<uint32_t>(map.operations.size()));
         for (const auto &operation : map.operations) {
@@ -449,15 +504,16 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
     }
 
     auto symbols = effective_symbols(module);
+    // Names are diagnostic in ABIHash (§17): sort and encode by identity, not
+    // by spelling, so a field/parameter rename cannot perturb the hash.
     std::sort(symbols.begin(), symbols.end(), [](const Symbol &a, const Symbol &b) {
         return static_cast<uint32_t>(a.kind) == static_cast<uint32_t>(b.kind)
-                 ? (a.name == b.name ? a.target_index < b.target_index : a.name < b.name)
+                 ? a.target_index < b.target_index
                  : static_cast<uint32_t>(a.kind) < static_cast<uint32_t>(b.kind);
     });
     canonical_u32(bytes, static_cast<uint32_t>(symbols.size()));
     for (const auto &symbol : symbols) {
         canonical_u32(bytes, static_cast<uint32_t>(symbol.kind));
-        canonical_string(bytes, symbol.name);
         canonical_u32(bytes, symbol.target_index);
     }
     return bytes;
@@ -533,6 +589,7 @@ bool build_compatibility(const ABIModule &source, const ABIModule &target, ABIMo
         const auto found = table.find(id);
         return found == table.end() ? nullptr : found->second;
     };
+    std::unordered_set<Hash128, Hash128Hash> matched_targets;
 
     for (const auto &from : source.types) {
         // Nominal types are paired by name; primitives fall back to their
@@ -541,12 +598,26 @@ bool build_compatibility(const ABIModule &source, const ABIModule &target, ABIMo
         const Type *to = nullptr;
         if (const auto found = target_by_name.find(from.name); found != target_by_name.end()) to = found->second;
         if (to == nullptr) to = lookup(target_by_id, from.id);
-        if (to == nullptr) continue;
+        const Hash128 source_layout = effective_layout_hash(source, from);
+        // With CLE v2 the layout hash is structural, so an otherwise unmatched
+        // type can still pair with a differently named target that has the
+        // same physical layout. This is what makes LAYOUT_COMP reachable.
+        if (to == nullptr) {
+            for (const auto &candidate : target.types) {
+                if (matched_targets.count(candidate.id) != 0) continue;
+                if (effective_layout_hash(target, candidate) == source_layout) {
+                    to = &candidate;
+                    break;
+                }
+            }
+        }
+        if (to == nullptr || matched_targets.count(to->id) != 0) continue;
+        matched_targets.insert(to->id);
 
         CompatibilityRecord compatibility{from.id, to->id, CompatibilityKind::INCOMP, UINT32_MAX, 0};
-        if (from.id == to->id && effective_layout_hash(source, from) == effective_layout_hash(target, *to)) {
+        if (from.id == to->id && source_layout == effective_layout_hash(target, *to)) {
             compatibility.kind = CompatibilityKind::IDENTICAL;
-        } else if (effective_layout_hash(source, from) == effective_layout_hash(target, *to)) {
+        } else if (source_layout == effective_layout_hash(target, *to)) {
             compatibility.kind = CompatibilityKind::LAYOUT_COMP;
         } else if (from.kind == TypeKind::RECORD && to->kind == TypeKind::RECORD) {
             std::unordered_map<std::string, uint32_t> source_fields;

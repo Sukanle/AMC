@@ -38,7 +38,7 @@ struct ExportSpec {
 bool parse_exports(const toml::table &table, std::vector<ExportSpec> &exports, std::string &error);
 
 // Apply the `[target]` table to the module and recompute every LayoutHash with
-// the Canonical Layout Encoding v1. Call once the target facts are final.
+// the Canonical Layout Encoding v2. Call once the target facts are final.
 void apply_target_and_layout(const toml::table &config, ABIModule &module);
 
 }   // namespace skl::amc::compilation

@@ -471,7 +471,7 @@ struct ABIModule {
     std::string package_name, package_version;
     uint32_t arch = 0, os = 0, target_abi = 0, compiler = 1, calling_convention = 0;
     // Layout identity rule recorded by the artifact. Currently always
-    // `canonical_layout_version` (Canonical Layout Encoding v1); the required
+    // `canonical_layout_version` (Canonical Layout Encoding v2); the required
     // `layout_encoding` section carries it.
     uint32_t layout_encoding_version = 0;
     // Target platform facts used for verification. 0 means "unknown", which is
@@ -510,15 +510,18 @@ struct ABIModule {
 
 Hash128 hash_text(std::string_view text, uint64_t domain);
 Hash128 signature_hash(const Function &);
-// Canonical Layout Encoding v1 (ABI-SPEC §11.2): the versioned, name-independent
+// Canonical pointer identity: the pointee TypeID plus constness, never the
+// source-language spelling. `Node*` and `*mut Node` therefore agree.
+Hash128 pointer_type_id(Hash128 pointee, bool is_const);
+// Canonical Layout Encoding v2 (ABI-SPEC §11.2): the versioned, structural
 // byte encoding shared with ABIX. `canonical_layout_encoding` produces the
 // canonical bytes; `canonical_layout_hash` hashes them with the same engine and
 // domain as ABIX's `model::canonical_layout_hash`.
-constexpr uint16_t canonical_layout_version = 1;
-constexpr uint64_t canonical_layout_domain = 0x4C41594F55545631ULL;   // "LAYOUTV1"
+constexpr uint16_t canonical_layout_version = 2;
+constexpr uint64_t canonical_layout_domain = 0x4C41594F55545632ULL;   // "LAYOUTV2"
 std::vector<uint8_t> canonical_layout_encoding(const ABIModule &, const Type &, const std::vector<Field> &);
 Hash128 canonical_layout_hash(const ABIModule &, const Type &, const std::vector<Field> &);
-// Recompute every type's LayoutHash with CLE v1 and mark the module as using
+// Recompute every type's LayoutHash with CLE v2 and mark the module as using
 // that rule. Call after the target facts are final.
 void recompute_layout_hashes(ABIModule &);
 // The single definition of an interface identity: the canonical name, the
