@@ -608,7 +608,8 @@ target_compile_definitions(
         JSON_ERROR_PRINT_ENABLE=0)
 
 add_library(
-    libabix-abi STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Verify.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Compatibility.cpp)
+    libabix-abi STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Verify.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Compatibility.cpp
+                       ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/CallAbi.cpp)
 target_link_libraries(libabix-abi PUBLIC libabix-format)
 set_target_properties(libabix-abi PROPERTIES EXPORT_NAME abi POSITION_INDEPENDENT_CODE ON OUTPUT_NAME abix-abi)
 
@@ -847,6 +848,12 @@ if(AMC_BUILD_TESTS)
     target_link_libraries(amc-lowering-test PRIVATE amc-core amc-pass fmt::fmt)
     set_target_properties(amc-lowering-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-lowering-test COMMAND amc-lowering-test)
+
+    add_executable(amc-call-abi-test ${AMC_SOURCE_DIR}/tests/unit/call_abi_test.cpp)
+    target_include_directories(amc-call-abi-test PRIVATE ${AMC_INCLUDE_DIR})
+    target_link_libraries(amc-call-abi-test PRIVATE amc-core Catch2::Catch2WithMain)
+    set_target_properties(amc-call-abi-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_test(NAME amc-call-abi-test COMMAND amc-call-abi-test)
 
     add_executable(amc-pass-test ${AMC_SOURCE_DIR}/tests/unit/pass_test.cpp)
     target_include_directories(amc-pass-test PRIVATE ${AMC_INCLUDE_DIR})

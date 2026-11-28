@@ -597,6 +597,24 @@ def main() -> int:
             else:
                 report.fail("opaque handles are not given a fake size in Zig/C++ checks")
 
+        variadic = build_case(
+            "p0_variadic",
+            "int sum_values(int count, ...);\n",
+            ["sum_values"],
+        )
+        if variadic is not None:
+            context = run([str(amc), "context", str(variadic), "--format", "json"])
+            if context.returncode == 0:
+                document = json.loads(context.stdout)
+                functions = {item.get("name"): item for item in document.get("functions", [])}
+                flags = functions.get("sum_values", {}).get("flags", 0)
+                if int(flags) & 1:
+                    report.ok("C++ variadic function is recorded on Function::flags")
+                else:
+                    report.fail("C++ variadic function is recorded on Function::flags", str(flags))
+            else:
+                report.fail("amc context reads the variadic artifact", context.stderr[-400:])
+
         renamed_header = p0 / "renamed.hpp"
         renamed_header.write_text("struct Renamed { int x; };\nint use_renamed(Renamed *);\n", encoding="utf-8")
         renamed_config = p0 / "renamed.abic.toml"

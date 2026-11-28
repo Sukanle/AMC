@@ -44,6 +44,7 @@ constexpr uint32_t kIdentityEntrySize = 52;
 constexpr uint32_t kTypeEntrySize = 72;
 constexpr uint32_t kFieldEntrySize = 48;
 constexpr uint32_t kFunctionEntrySize = 72;
+constexpr uint32_t kTypeElementEntrySize = 20;   // type_index(4) + element TypeID(16)
 constexpr uint32_t kParameterEntrySize = 28;
 constexpr uint32_t kSymbolEntrySize = 16;
 constexpr uint32_t kHashDescriptorEntrySize = 16;
@@ -107,7 +108,8 @@ enum Section : uint32_t {
     METHOD_BINDINGS,
     LAYOUT_ENCODING,
     ERROR_SETS,
-    ERROR_CODES
+    ERROR_CODES,
+    TYPE_ELEMENTS
 };
 
 constexpr uint32_t section_required = 1u << 0;
@@ -447,6 +449,9 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
         canonical_u32(bytes, type.size);
         canonical_u32(bytes, type.align);
         canonical_u32(bytes, type.array_count);
+        // Only arrays carry an element identity; keep non-array ABI hashes
+        // stable by omitting the zero sentinel.
+        if (type.element_type.lo != 0 || type.element_type.hi != 0) canonical_hash(bytes, type.element_type);
         canonical_u32(bytes, type.primitive_abi);
         canonical_u32(bytes, type.field_count);
         for (uint32_t i = 0; i < type.field_count; ++i) {
@@ -701,6 +706,14 @@ bool validate(const ABIModule &module, std::string &error) {
         }
         if (type.field_begin > module.fields.size() || type.field_count > module.fields.size() - type.field_begin) {
             error = "type field range is out of bounds: " + type.name;
+            return false;
+        }
+    }
+    for (const auto &type : module.types) {
+        if (type.kind == TypeKind::ARRAY
+            && (type.element_type.lo != 0 || type.element_type.hi != 0)
+            && type_by_id.count(hash_key(type.element_type)) == 0) {
+            error = "array element references an unknown type: " + type.name;
             return false;
         }
     }
@@ -1948,6 +1961,17 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         put_u32(type_table.bytes, type.primitive_abi);
     }
     sections.push_back(std::move(type_table));
+    // Optional element identities keep the fixed Type entry (and format
+    // version) compatible; legacy artifacts simply omit this section.
+    SectionData type_element_table{TYPE_ELEMENTS, 0, kTypeElementEntrySize, 0, {}};
+    for (uint32_t i = 0; i < module.types.size(); ++i) {
+        const auto &type = module.types[i];
+        if (type.element_type.lo == 0 && type.element_type.hi == 0) continue;
+        put_u32(type_element_table.bytes, i);
+        put_hash(type_element_table.bytes, type.element_type);
+        ++type_element_table.count;
+    }
+    if (type_element_table.count != 0) sections.push_back(std::move(type_element_table));
     SectionData field_table{FIELDS, static_cast<uint32_t>(module.fields.size()), kFieldEntrySize, section_required, {}};
     for (const auto &field : module.fields) {
         put_hash(field_table.bytes, field.owner_type);
@@ -2378,6 +2402,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
     const auto *abi_identity = required(Section::IDENTITY, kIdentityEntrySize);
     const auto *target_table = required(Section::TARGET, 12);
     const auto *type_table = required(Section::TYPES, kTypeEntrySize);
+    const auto *type_element_table = optional(Section::TYPE_ELEMENTS, kTypeElementEntrySize);
     const auto *field_table = required(Section::FIELDS, kFieldEntrySize);
     const auto *function_table = required(Section::FUNCTIONS, kFunctionEntrySize);
     const auto *parameter_table = required(Section::PARAMETERS, kParameterEntrySize);
@@ -2491,6 +2516,20 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         }
         type.kind = static_cast<TypeKind>(kind);
         module.types.push_back(std::move(type));
+    }
+    if (type_element_table != nullptr) {
+        size_t element_offset = type_element_table->offset;
+        for (uint32_t i = 0; i < type_element_table->count; ++i) {
+            uint32_t type_index = 0;
+            Hash128 element{};
+            if (!read_u32(bytes, element_offset, type_index, error)
+                || !read_hash(bytes, element_offset, element, error)
+                || type_index >= module.types.size()) {
+                if (error.empty()) error = "type element reference is out of bounds";
+                return false;
+            }
+            module.types[type_index].element_type = element;
+        }
     }
     size_t field_offset = field_table->offset;
     for (uint32_t i = 0; i < field_table->count; ++i) {

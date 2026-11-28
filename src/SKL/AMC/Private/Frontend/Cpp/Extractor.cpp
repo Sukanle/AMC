@@ -562,6 +562,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
     if (const auto *a = llvm::dyn_cast<clang::ConstantArrayType>(qt.getTypePtr())) {
         t.kind = amc::TypeKind::ARRAY;
         t.array_count = uint32_t(a->getSize().getZExtValue());
+        t.element_type = add_type(a->getElementType());
     }
     // Pointer identity is the pointee TypeID plus constness, not the spelling.
     // Resolve the pointee first; a record registers its TypeID before its
@@ -858,6 +859,9 @@ void Extractor::add_function(clang::FunctionDecl *d) {
     f.name = name(d);
     f.calling_convention = calling_convention(d);
     f.flags = access_flags(d->getAccess());
+    if (const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
+        prototype != nullptr && prototype->isVariadic())
+        f.flags |= amc::function_variadic;
     f.return_type = add_type(d->getReturnType());
     for (auto *p : d->parameters()) {
         amc::Parameter q;

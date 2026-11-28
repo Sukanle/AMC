@@ -106,6 +106,10 @@ inline uint32_t primitive_abi(
          | (is_signed ? primitive_signed_bit : 0);
 }
 
+// Function flags. The low byte is reserved for call-shape facts; access
+// visibility lives in the high bits just like field visibility.
+constexpr uint32_t function_variadic = 1u << 0;
+
 // Field flags are part of the AMC semantic ABI, not Clang implementation details.
 constexpr uint32_t field_bitfield = 1;
 constexpr uint32_t field_base = 2;
@@ -129,6 +133,10 @@ struct Type {
     uint32_t size = 0, align = 0, flags = 0;
     uint32_t field_begin = 0, field_count = 0;
     uint32_t array_count = 0;
+    // Element TypeID for `TypeKind::array`; zero for legacy artifacts and
+    // non-array types. Persisted in the optional TYPE_ELEMENTS section so the
+    // fixed Type entry and `.abix` format version stay compatible.
+    Hash128 element_type{};
     // Primitive ABI kind for `TypeKind::primitive` (0 = none); see
     // `PrimitiveABIKind` / `primitive_abi`. Kept out of `flags` so it stays a
     // first-class ABI fact rather than a bitmask.

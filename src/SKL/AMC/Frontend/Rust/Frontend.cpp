@@ -1837,6 +1837,7 @@ private:
             type.kind = amc::TypeKind::ARRAY;
             type.id = amc::hash_text(name, kTypeDomain);
             type.array_count = static_cast<uint32_t>(count);
+            type.element_type = inner.id;
             type.size = static_cast<uint32_t>(inner.size * count);
             type.align = inner.align;
             for (const auto &existing : module_.types) {

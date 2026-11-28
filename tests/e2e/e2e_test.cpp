@@ -522,6 +522,37 @@ void test_abix_roundtrip_primitive(TestResult &r) {
     cleanup(path);
 }
 
+void test_abix_roundtrip_array_element(TestResult &r) {
+    std::cerr << "[abix_roundtrip_array_element]\n";
+    auto path = tmp_path("array_element.abix");
+    cleanup(path);
+
+    skl::amc::ABIModule m;
+    m.package_name = "array_element";
+    const auto i32 = make_primitive("int", 4, 4);
+    m.types.push_back(i32);
+    skl::amc::Type array;
+    array.name = "int[2]";
+    array.kind = skl::amc::TypeKind::ARRAY;
+    array.id = make_type_id("int[2]");
+    array.size = 8;
+    array.align = 4;
+    array.array_count = 2;
+    array.element_type = i32.id;
+    m.types.push_back(array);
+
+    std::string error;
+    AMC_TEST(r, skl::amc::write_abix(m, path, error), "write array element artifact");
+    skl::amc::ABIModule loaded;
+    AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read array element artifact");
+    AMC_CHECK(r, loaded.types.size(), size_t(2), "array module type count");
+    if (loaded.types.size() == 2) {
+        AMC_CHECK(r, loaded.types[1].element_type.lo, i32.id.lo, "array element id.lo round-trip");
+        AMC_CHECK(r, loaded.types[1].element_type.hi, i32.id.hi, "array element id.hi round-trip");
+    }
+    cleanup(path);
+}
+
 void test_abix_roundtrip_enum(TestResult &r) {
     std::cerr << "[abix_roundtrip_enum]\n";
     auto path = tmp_path("enum.abix");
@@ -1631,6 +1662,7 @@ int main() {
     test_error_contract_validation(r);
 
     test_abix_roundtrip_primitive(r);
+    test_abix_roundtrip_array_element(r);
     test_abix_roundtrip_enum(r);
     test_abix_roundtrip_record_with_fields(r);
     test_abix_roundtrip_function(r);
