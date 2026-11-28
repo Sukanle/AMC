@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Query/Query.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Diagnostics/Error.h"
 
 #include <llvm/Support/raw_ostream.h>
@@ -247,12 +248,17 @@ void query_functions_json(
         if (m) out << ",";
         out << fmt::format(
             "{{\"index\":{},\"name\":\"{}\",\"owner_type\":\"{}\",\"owner_name\":\"{}\",\"signature\":\"{}\","
-            "\"return_type\":\"{}\",\"return_type_name\":\"{}\",\"calling_convention\":{},\"flags\":{},"
-            "\"parameters\":[",
+            "\"return_type\":\"{}\",\"return_type_name\":\"{}\",\"calling_convention\":{},\"flags\":{}",
             i, json_escape(function.name), hash_string(function.owner_type),
             json_escape(function.owner_type == Hash128{} ? "" : type_name(index, function.owner_type)),
             hash_string(function.signature), hash_string(function.return_type),
             json_escape(type_name(index, function.return_type)), function.calling_convention, function.flags);
+        if (const auto *record = ir::find_call_abi(module, function.signature))
+            out << fmt::format(
+                ",\"call_abi\":{{\"target\":{},\"hash\":\"{}\"}}", record->target, hash_string(record->call_abi));
+        else
+            out << ",\"call_abi\":null";
+        out << ",\"parameters\":[";
         for (size_t p = 0; p < function.params.size(); ++p) {
             const auto &parameter = function.params[p];
             if (p) out << ",";

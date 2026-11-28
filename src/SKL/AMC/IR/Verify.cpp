@@ -17,6 +17,7 @@
 
 #include "SKL/AMC/Core/Reflect.h"
 #include "SKL/AMC/IR/Reflect.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Diagnostics/Error.h"
 
 #include <map>
@@ -133,6 +134,61 @@ void compare_function(const Function &contract, const Function &match, VerifyRes
             return;
         }
     }
+}
+
+const Type *find_type(const ABIModule &module, Hash128 id) {
+    for (const auto &type : module.types)
+        if (type.id == id) return &type;
+    return nullptr;
+}
+
+bool same_type_layout(const ABIModule &contract, const ABIModule &implementation, Hash128 id) {
+    const Type *before = find_type(contract, id);
+    const Type *after = find_type(implementation, id);
+    if (before == nullptr || after == nullptr) return true;
+    return before->layout_hash.lo == after->layout_hash.lo && before->layout_hash.hi == after->layout_hash.hi;
+}
+
+void compare_call_abi(const ABIModule &contract, const ABIModule &implementation, const Function &contract_function,
+    const Function &implementation_function, VerifyResult &result) {
+    // Signature/calling-convention/parameter differences are already reported
+    // by compare_function. Layout drift is reported by compare_type. Only run
+    // the call-ABI check when those inputs are identical, so the classifier is
+    // an additional gate, not duplicate noise.
+    if (!(contract_function.signature == implementation_function.signature)
+        || contract_function.calling_convention != implementation_function.calling_convention
+        || contract_function.params.size() != implementation_function.params.size()
+        || !same_type_layout(contract, implementation, contract_function.return_type))
+        return;
+    for (size_t i = 0; i < contract_function.params.size(); ++i) {
+        if (!(contract_function.params[i].type_id == implementation_function.params[i].type_id)
+            || !same_type_layout(contract, implementation, contract_function.params[i].type_id))
+            return;
+    }
+    const CallAbiRecord *before_record = ir::find_call_abi(contract, contract_function.signature);
+    const CallAbiRecord *after_record = ir::find_call_abi(implementation, implementation_function.signature);
+    if (before_record != nullptr && after_record != nullptr) {
+        if (before_record->target != after_record->target
+            || before_record->call_abi.lo != after_record->call_abi.lo
+            || before_record->call_abi.hi != after_record->call_abi.hi) {
+            add_change(result, ChangeKind::CALL_ABI_CHANGED,
+                contract_function.owner_type == Hash128{} ? std::string{} : contract_function.name,
+                contract_function.name,
+                fmt::format(
+                    "call ABI {} -> {}", hash_string(before_record->call_abi), hash_string(after_record->call_abi)));
+        }
+        return;
+    }
+    ir::CallAbiTarget target;
+    if (!ir::call_abi_target_for_module(contract, target)) return;
+    const ir::CallAbiSignature before = ir::classify_function(contract, contract_function, target);
+    const ir::CallAbiSignature after = ir::classify_function(implementation, implementation_function, target);
+    const Hash128 before_hash = ir::call_abi_hash(before);
+    const Hash128 after_hash = ir::call_abi_hash(after);
+    if (before_hash.lo == after_hash.lo && before_hash.hi == after_hash.hi) return;
+    add_change(result, ChangeKind::CALL_ABI_CHANGED,
+        contract_function.owner_type == Hash128{} ? std::string{} : contract_function.name, contract_function.name,
+        fmt::format("call ABI {} -> {}", hash_string(before_hash), hash_string(after_hash)));
 }
 
 std::string function_key(const Function &function) {
@@ -346,6 +402,7 @@ bool verify_modules(
                 continue;
             }
             compare_function(*contract_function, *match->second, result);
+            compare_call_abi(contract, implementation, *contract_function, *match->second, result);
         }
         for (const auto *implementation_function : matches)
             if (contract_by_name.find(implementation_function->name) == contract_by_name.end())

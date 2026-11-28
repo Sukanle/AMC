@@ -42,6 +42,12 @@ uint32_t add_scalar(CallAbiTypeTable &table, uint32_t size, ScalarAbiClass scala
     return static_cast<uint32_t>(table.types.size() - 1);
 }
 
+uint32_t add_vector(CallAbiTypeTable &table, uint32_t size) {
+    const uint32_t index = add_scalar(table, size, ScalarAbiClass::Sse);
+    table.types[index].is_vector = true;
+    return index;
+}
+
 uint32_t add_aggregate(CallAbiTypeTable &table, uint32_t size, uint32_t align,
     std::initializer_list<skl::amc::ir::CallAbiField> fields = {}) {
     CallAbiType type;
@@ -115,6 +121,25 @@ TEST_CASE("SysV x86-64 scalar and aggregate eightbyte classes") {
             {1, i32}
     });
     const uint32_t array = add_array(table, 16, 8, f64, 2);
+    const uint32_t narrow_bits = add_aggregate(table, 4, 4,
+        {
+            {0, i32, 0,  4},
+            {0, i32, 4, 20}
+    });
+    const uint32_t packed_bits = add_aggregate(table, 8, 1,
+        {
+            {1, i32, 8, 31}
+    });
+    const uint32_t spanning_bits = add_aggregate(table, 9, 1,
+        {
+            {0, i32,  0, 63},
+            {7, i32, 63,  2}
+    });
+    const uint32_t bits_and_double = add_aggregate(table, 16, 8,
+        {
+            {0, i32, 0, 4},
+            {8, f64, 0, 0}
+    });
 
     SECTION("an eight-byte integer pair uses one GP register") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {pair, i32});
@@ -158,13 +183,47 @@ TEST_CASE("SysV x86-64 scalar and aggregate eightbyte classes") {
     SECTION("more than two eightbytes is memory") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {big});
         REQUIRE(signature.arguments[0].in_memory);
+        REQUIRE(signature.arguments[0].stack_offset == 0);
         REQUIRE(signature.stack_bytes == 24);
         REQUIRE(signature.shadow_space_bytes == 0);
+    }
+
+    SECTION("multiple memory arguments get sequential stack offsets") {
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {big, big});
+        REQUIRE(signature.arguments[0].stack_offset == 0);
+        REQUIRE(signature.arguments[1].stack_offset == 24);
+        REQUIRE(signature.stack_bytes == 48);
     }
 
     SECTION("an unaligned field forces memory") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {misaligned});
         REQUIRE(signature.arguments[0].in_memory);
+    }
+
+    SECTION("bitfields are classified by the bits they occupy") {
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {narrow_bits});
+        REQUIRE(signature.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Integer});
+        REQUIRE(signature.arguments[0].gp_registers == 1);
+    }
+
+    SECTION("a packed bitfield does not make the record MEMORY") {
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {packed_bits});
+        REQUIRE_FALSE(signature.arguments[0].in_memory);
+        REQUIRE(signature.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Integer});
+    }
+
+    SECTION("a bitfield spanning an eightbyte boundary consumes two GP registers") {
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {spanning_bits});
+        REQUIRE_FALSE(signature.arguments[0].in_memory);
+        REQUIRE(signature.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Integer, AbiClass::Integer});
+        REQUIRE(signature.arguments[0].gp_registers == 2);
+    }
+
+    SECTION("bitfields merge as INTEGER next to SSE fields") {
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {bits_and_double});
+        REQUIRE(signature.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Integer, AbiClass::Sse});
+        REQUIRE(signature.arguments[0].gp_registers == 1);
+        REQUIRE(signature.arguments[0].sse_registers == 1);
     }
 
     SECTION("the seventh integer argument spills to the stack") {
@@ -173,6 +232,7 @@ TEST_CASE("SysV x86-64 scalar and aggregate eightbyte classes") {
         REQUIRE(signature.register_exhausted);
         REQUIRE(signature.gp_registers == 6);
         REQUIRE(signature.arguments.back().in_memory);
+        REQUIRE(signature.arguments.back().stack_offset == 0);
         REQUIRE(signature.stack_bytes == 8);
     }
 }
@@ -220,12 +280,14 @@ TEST_CASE("SysV x86-64 return, sret, this and variadic") {
         REQUIRE(signature.sret);
         REQUIRE(signature.has_this);
         REQUIRE(signature.gp_registers == 3);   // sret + this + i32
+        REQUIRE(signature.arguments[0].gp_register_start == 2);
     }
 
     SECTION("long double is x87/stack rather than SSE") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {long_double});
         REQUIRE(signature.arguments[0].x87);
         REQUIRE(signature.arguments[0].in_memory);
+        REQUIRE(signature.arguments[0].stack_offset == 0);
         REQUIRE(signature.stack_bytes == 16);
     }
 
@@ -284,6 +346,29 @@ TEST_CASE("SysV x86-64 return, sret, this and variadic") {
     }
 }
 
+TEST_CASE("vector values follow SysV SSE and Win64 by-reference rules") {
+    CallAbiTypeTable table;
+    const uint32_t i32 = add_scalar(table, 4, ScalarAbiClass::Integer);
+    const uint32_t vec128 = add_vector(table, 16);
+    const uint32_t vec256 = add_vector(table, 32);
+    const uint32_t vec512 = add_vector(table, 64);
+
+    const auto sysv = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {vec128});
+    REQUIRE(sysv.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Vector});
+    REQUIRE(sysv.sse_registers == 1);
+
+    const auto sysv_avx2 = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {vec256});
+    REQUIRE(sysv_avx2.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Vector});
+    REQUIRE(sysv_avx2.sse_registers == 1);
+
+    const auto sysv_wide = skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {vec512});
+    REQUIRE(sysv_wide.arguments[0].in_memory);
+
+    const auto win = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {vec128});
+    REQUIRE(win.arguments[0].indirect);
+    REQUIRE(win.arguments[0].stack_offset == UINT32_MAX);
+}
+
 TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
     CallAbiTypeTable table;
     const uint32_t i32 = add_scalar(table, 4, ScalarAbiClass::Integer);
@@ -299,11 +384,45 @@ TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
             {0, i64},
             {8, i64}
     });
+    const uint32_t vec128 = add_vector(table, 16);
+    const uint32_t vec256 = add_vector(table, 32);
 
     SECTION("scalars use GP or SSE") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, f64});
         REQUIRE(signature.gp_registers == 1);   // first arg
         REQUIRE(signature.sse_registers == 1);
+        REQUIRE(signature.arguments[0].gp_register_start == 0);
+        REQUIRE(signature.arguments[1].sse_register_start == 1);
+    }
+
+    SECTION("mixed GP and SSE arguments keep their positional slots") {
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, f64, i32, f64});
+        REQUIRE(signature.arguments[0].gp_register_start == 0);
+        REQUIRE(signature.arguments[1].sse_register_start == 1);
+        REQUIRE(signature.arguments[2].gp_register_start == 2);
+        REQUIRE(signature.arguments[3].sse_register_start == 3);
+        REQUIRE(signature.gp_registers == 2);
+        REQUIRE(signature.sse_registers == 2);
+        REQUIRE_FALSE(signature.register_exhausted);
+    }
+
+    SECTION("a floating argument in the fifth position spills instead of using XMM0") {
+        const auto signature =
+            skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, i32, i32, i32, f64});
+        REQUIRE(signature.register_exhausted);
+        REQUIRE(signature.sse_registers == 0);
+        REQUIRE(signature.arguments[4].in_memory);
+        REQUIRE(signature.arguments[4].stack_offset == 32);
+        REQUIRE(signature.stack_bytes == 8);
+    }
+
+    SECTION("a by-reference aggregate in the fifth slot stores its pointer on the stack") {
+        const auto signature =
+            skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, i32, i32, i32, big});
+        REQUIRE(signature.arguments[4].in_memory);
+        REQUIRE(signature.arguments[4].indirect);
+        REQUIRE(signature.arguments[4].stack_offset == 32);
+        REQUIRE(signature.stack_bytes == 8);
     }
 
     SECTION("eight-byte aggregate travels in one GP register") {
@@ -315,6 +434,7 @@ TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
     SECTION("sixteen-byte aggregate is passed indirectly") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {big});
         REQUIRE(signature.arguments[0].indirect);
+        REQUIRE(signature.arguments[0].stack_offset == UINT32_MAX);
         REQUIRE(signature.gp_registers == 1);
         REQUIRE(signature.shadow_space_bytes == 32);
     }
@@ -333,12 +453,25 @@ TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
         REQUIRE(signature.sret);
         REQUIRE(signature.has_this);
         REQUIRE(signature.gp_registers == 3);   // sret + this + i32
+        REQUIRE(signature.arguments[0].gp_register_start == 2);
     }
 
     SECTION("an eight-byte aggregate returns in RAX") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, small, {});
         REQUIRE_FALSE(signature.sret);
         REQUIRE(signature.result.eightbytes == std::vector<AbiClass>{AbiClass::Integer});
+    }
+
+    SECTION("128-bit and 256-bit vectors return in XMM0/YMM0, not through sret") {
+        const auto xmm = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, vec128, {});
+        REQUIRE_FALSE(xmm.sret);
+        REQUIRE(xmm.result.eightbytes == std::vector<AbiClass>{AbiClass::Vector});
+        REQUIRE(xmm.result.sse_registers == 1);
+
+        const auto ymm = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, vec256, {});
+        REQUIRE_FALSE(ymm.sret);
+        REQUIRE(ymm.result.eightbytes == std::vector<AbiClass>{AbiClass::Vector});
+        REQUIRE(ymm.result.sse_registers == 1);
     }
 
     SECTION("void return consumes no register") {
@@ -352,7 +485,16 @@ TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
         const auto signature =
             skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, i32, i32, i32, i32});
         REQUIRE(signature.register_exhausted);
+        REQUIRE(signature.arguments.back().stack_offset == 32);
         REQUIRE(signature.stack_bytes == 8);
+    }
+
+    SECTION("multiple spilled arguments use sequential Win64 offsets") {
+        const auto signature =
+            skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, i32, i32, i32, i32, i32});
+        REQUIRE(signature.arguments[4].stack_offset == 32);
+        REQUIRE(signature.arguments[5].stack_offset == 40);
+        REQUIRE(signature.stack_bytes == 16);
     }
 
     SECTION("variadic floating values are duplicated in GP and SSE") {
@@ -361,9 +503,43 @@ TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
         const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {f64}, options);
         REQUIRE(signature.arguments[0].gp_registers == 1);
         REQUIRE(signature.arguments[0].sse_registers == 1);
+        REQUIRE(signature.arguments[0].gp_register_start == 0);
+        REQUIRE(signature.arguments[0].sse_register_start == 0);
         REQUIRE(signature.gp_registers == 1);   // duplicated GP slot
         REQUIRE(signature.sse_registers == 1);
     }
+
+    SECTION("a variadic float in the second slot duplicates RDX and XMM1") {
+        CallAbiOptions options;
+        options.variadic = true;
+        const auto signature = skl::amc::ir::classify_call(table, CallAbiTarget::Win64_x64, i32, {i32, f64}, options);
+        REQUIRE(signature.arguments[1].gp_register_start == 1);
+        REQUIRE(signature.arguments[1].sse_register_start == 1);
+        REQUIRE(signature.gp_registers == 2);
+        REQUIRE(signature.sse_registers == 1);
+    }
+}
+
+TEST_CASE("module target selection is explicit and conservative") {
+    ABIModule module;
+    module.arch = 0;
+    module.os = 0;
+    module.calling_convention = 0;
+    CallAbiTarget target;
+    REQUIRE(skl::amc::ir::call_abi_target_for_module(module, target));
+    REQUIRE(target == CallAbiTarget::SysV_x86_64);
+
+    module.calling_convention = 1;
+    REQUIRE(skl::amc::ir::call_abi_target_for_module(module, target));
+    REQUIRE(target == CallAbiTarget::Win64_x64);
+
+    module.calling_convention = 0;
+    module.os = 1;
+    REQUIRE(skl::amc::ir::call_abi_target_for_module(module, target));
+    REQUIRE(target == CallAbiTarget::Win64_x64);
+
+    module.arch = 1;   // aarch64: not modeled by this classifier
+    REQUIRE_FALSE(skl::amc::ir::call_abi_target_for_module(module, target));
 }
 
 TEST_CASE("call-ABI digest is stable and shape-sensitive") {
@@ -449,4 +625,80 @@ TEST_CASE("AMC module adapter resolves types and fields") {
     REQUIRE(signature.arguments[2].eightbytes == std::vector<AbiClass>{AbiClass::Sse, AbiClass::Sse});
     REQUIRE(signature.gp_registers == 1);
     REQUIRE(signature.sse_registers == 3);
+
+    function.owner_type = pair.id;   // owner alone must not imply `this`
+    const auto owned = skl::amc::ir::classify_function(module, function, CallAbiTarget::SysV_x86_64);
+    REQUIRE(owned.gp_registers == 1);
+
+    function.flags |= skl::amc::function_has_this;
+    const auto with_this = skl::amc::ir::classify_function(module, function, CallAbiTarget::SysV_x86_64);
+    REQUIRE(with_this.gp_registers == 2);
+
+    function.calling_convention = skl::amc::function_cc_win64;
+    const auto explicit_win64 = skl::amc::ir::classify_function(module, function, CallAbiTarget::SysV_x86_64);
+    REQUIRE(explicit_win64.target == CallAbiTarget::Win64_x64);
+    REQUIRE(explicit_win64.shadow_space_bytes == 32);
+}
+
+TEST_CASE("AMC module adapter reads bitfield flags and rejects polymorphic values") {
+    ABIModule module;
+    Type int_type;
+    int_type.name = "unsigned int";
+    int_type.kind = TypeKind::PRIMITIVE;
+    int_type.id = id("prim:u32");
+    int_type.size = 4;
+    int_type.align = 4;
+    int_type.primitive_abi = skl::amc::primitive_abi(4, PrimitiveABIKind::AMC_UINT, skl::amc::FloatFormat::NONE, false);
+    module.types.push_back(int_type);
+
+    Type bits;
+    bits.name = "Bits";
+    bits.kind = TypeKind::RECORD;
+    bits.id = id("Bits");
+    bits.size = 9;
+    bits.align = 1;
+    bits.field_begin = 0;
+    bits.field_count = 2;
+    module.types.push_back(bits);
+    const uint32_t first_width = 63U << skl::amc::field_bit_width_shift;
+    const uint32_t second_width = 2U << skl::amc::field_bit_width_shift;
+    const uint32_t second_offset = 7U << skl::amc::field_bit_offset_shift;
+    module.fields.push_back({bits.id, "a", int_type.id, 0, skl::amc::field_bitfield | first_width});
+    module.fields.push_back({bits.id, "b", int_type.id, 7, skl::amc::field_bitfield | second_offset | second_width});
+
+    Function takes_bits;
+    takes_bits.name = "takes_bits";
+    takes_bits.return_type = int_type.id;
+    takes_bits.params = {
+        {"value", bits.id, 0}
+    };
+    const auto bits_signature = skl::amc::ir::classify_function(module, takes_bits, CallAbiTarget::SysV_x86_64);
+    REQUIRE_FALSE(bits_signature.unsupported);
+    REQUIRE(bits_signature.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Integer, AbiClass::Integer});
+    REQUIRE(bits_signature.arguments[0].gp_registers == 2);
+
+    Type polymorphic;
+    polymorphic.name = "Polymorphic";
+    polymorphic.kind = TypeKind::RECORD;
+    polymorphic.id = id("Polymorphic");
+    polymorphic.size = 8;
+    polymorphic.align = 8;
+    polymorphic.flags = skl::amc::type_polymorphic;
+    module.types.push_back(polymorphic);
+
+    Function takes_polymorphic;
+    takes_polymorphic.name = "takes_polymorphic";
+    takes_polymorphic.return_type = int_type.id;
+    takes_polymorphic.params = {
+        {"value", polymorphic.id, 0}
+    };
+    const auto polymorphic_signature =
+        skl::amc::ir::classify_function(module, takes_polymorphic, CallAbiTarget::SysV_x86_64);
+    REQUIRE(polymorphic_signature.unsupported);
+
+    module.functions.push_back(takes_bits);
+    module.functions.push_back(takes_polymorphic);
+    skl::amc::ir::recompute_call_abi(module);
+    REQUIRE(module.call_abi.size() == 1);
+    REQUIRE(module.call_abi[0].function_signature.lo == takes_bits.signature.lo);
 }

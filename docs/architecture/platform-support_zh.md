@@ -75,6 +75,26 @@ ABIX 记录 type、field、function、symbol、interface、error 和 canonical-l
 
 在此之前，32 位将无限期延后，不属于主线路线图。
 
+## call-ABI 建模范围
+
+分类器建模 x86-64 SysV 与 Windows x64 的寄存器/栈形状，但对无法证明原生调用形状的值有意 fail closed：
+
+- bitfield 按实际占用的 bit 分类，而不是按声明的整数类型。跨 eightbyte 边界的 packed bitfield 会把每个被触碰的 eightbyte 标为 `INTEGER`；bitfield 的字节偏移未对齐不会单独把可走寄存器的聚合类型判成 `MEMORY`。
+- 多态 C++ record（含 vptr 或虚基类）不按原生 vtable 建模。按值使用这类 record 属于不支持：函数不会得到猜测的 `CALL_ABI` record。指向多态 record 的指针/引用仍是普通指针，照常建模。
+- 异常表、RTTI 和原生 vtable 内容不在 call-ABI digest 内。artifact 可以描述函数的值形状，但不声称其 unwind 或 RTTI 元数据可互换。
+
+## Vector 调用 ABI 范围
+
+call-ABI 分类器只建模 x86-64 的 SSE/AVX 寄存器文件，不覆盖完整的编译器 target-feature 矩阵：
+
+- SysV x86-64 的 128-bit vector 使用一个 XMM 寄存器；
+- SysV x86-64 的 256-bit vector 使用一个 YMM 寄存器（AVX2）；
+- Win64 的 128/256-bit vector 参数按引用传递，返回值放在 XMM0/YMM0；
+- Win64 有四个按位置分配的实参槽：按位置使用 RCX/RDX/R8/R9 或 XMM0-XMM3，而不是两个独立寄存器文件。第五个及之后的槽在栈上；
+- 512-bit vector 有意不建模，按 memory 处理，不宣称 AVX-512 兼容。
+
+开发机为 **Intel Core i7-14700K（Raptor Lake）**，支持 AVX2，但**不支持 AVX-512**，因此 AVX-512 不在当前测试矩阵内。分类器不在运行时探测 CPU 特性； 256-bit vector 类型隐含目标支持 AVX2。跨目标测试使用 Zig + Wine 覆盖 Windows x64，使用宿主工具链覆盖 SysV x86-64。
+
 ## 相关文档
 
 - [ABIX lease ABI](https://github.com/Sukanle/ABIX/blob/main/docs/abix/lease.md)

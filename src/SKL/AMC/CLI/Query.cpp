@@ -20,6 +20,7 @@
 #include "SKL/AMC/Diagnostics/Error.h"
 #include "SKL/AMC/Artifact/Metadata.h"
 #include "SKL/AMC/Query/Query.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Query/Compatibility.h"
 #include "SKL/AMC/Util/Error.h"
 
@@ -101,9 +102,31 @@ int cmd_inspect(bool validate) {
     std::string error;
     if (!amc::load_module_source(artifact_input, module, error))
         return fail(read_error_category(error), "read_abix", error, artifact_input);
-    if (!validate)
+    if (!validate) {
         fmt::print("package={} types={} fields={} functions={}\n", module.package_name, module.types.size(),
             module.fields.size(), module.functions.size());
+        return 0;
+    }
+
+    // Stored call-ABI digests are derived data. Validate them against the
+    // current classifier so a stale/tampered section cannot silently pass.
+    amc::ir::CallAbiTarget target;
+    if (amc::ir::call_abi_target_for_module(module, target)) {
+        amc::ABIModule expected = module;
+        amc::ir::recompute_call_abi(expected);
+        for (const auto &record : module.call_abi) {
+            if (record.reserved != amc::ir::call_abi_record_version)
+                return fail(
+                    amc::ErrorCategory::VALIDATION, "validate", "unsupported call-ABI record version", artifact_input);
+            const auto *wanted = amc::ir::find_call_abi(expected, record.function_signature);
+            if (wanted == nullptr
+                || wanted->target != record.target
+                || wanted->call_abi.lo != record.call_abi.lo
+                || wanted->call_abi.hi != record.call_abi.hi)
+                return fail(amc::ErrorCategory::VALIDATION, "validate", "call-ABI record does not match the artifact",
+                    artifact_input);
+        }
+    }
     return 0;
 }
 

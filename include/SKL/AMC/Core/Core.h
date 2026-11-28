@@ -50,6 +50,9 @@ constexpr uint32_t type_template_primary = 1;
 // sized blob, never the fields. The producer still owns the real definition, so
 // "layout is describable" and "fields are accessible" stay separate.
 constexpr uint32_t type_opaque = 2;
+// A polymorphic C++ record has a vptr/vtable and, often, virtual-base offsets.
+// AMC does not model native vtables; call-ABI classification fails closed.
+constexpr uint32_t type_polymorphic = 4;
 
 // Runtime ABI kind for primitive types, independent of the source spelling.
 // It captures how the type behaves at the binary boundary: signed/unsigned
@@ -78,6 +81,7 @@ enum class PrimitiveABIKind : uint32_t {
     AMC_SINT,
     AMC_UINT,
     AMC_FLOAT,
+    AMC_VECTOR,
 };
 
 constexpr uint32_t primitive_width_shift = 8;
@@ -109,6 +113,20 @@ inline uint32_t primitive_abi(
 // Function flags. The low byte is reserved for call-shape facts; access
 // visibility lives in the high bits just like field visibility.
 constexpr uint32_t function_variadic = 1u << 0;
+constexpr uint32_t function_has_this = 1u << 1;   // non-static C++ member / receiver
+
+// Function calling-convention encodings recorded in `Function::calling_convention`.
+// 0 means "unspecified"; the module-level target decides the default.
+constexpr uint32_t function_cc_unspecified = 0;
+constexpr uint32_t function_cc_c = 1;
+constexpr uint32_t function_cc_stdcall = 2;
+constexpr uint32_t function_cc_fastcall = 3;
+constexpr uint32_t function_cc_thiscall = 4;
+constexpr uint32_t function_cc_aarch64_sve = 5;
+constexpr uint32_t function_cc_sysv64 = 6;
+constexpr uint32_t function_cc_win64 = 7;
+constexpr uint32_t function_cc_vectorcall = 8;
+constexpr uint32_t function_cc_regcall = 9;
 
 // Field flags are part of the AMC semantic ABI, not Clang implementation details.
 constexpr uint32_t field_bitfield = 1;
@@ -160,6 +178,15 @@ struct Function {
     Hash128 return_type{};
     std::vector<Parameter> params;
     uint32_t calling_convention = 0, flags = 0;
+};
+// Derived call-ABI digest, keyed by the function signature so it survives
+// projection/reordering. Optional; artifacts without this section fall back to
+// recomputing the classifier. Not part of ABIHash.
+struct CallAbiRecord {
+    Hash128 function_signature{};
+    uint32_t target = 0;   // ir::CallAbiTarget
+    uint32_t reserved = 0;
+    Hash128 call_abi{};
 };
 enum class SymbolKind : uint32_t {
     TYPE,
@@ -506,10 +533,12 @@ struct ABIModule {
     std::vector<InstantiationRecord> instantiations;   // instantiation request identity -> concrete type
     // Non-intrusive polymorphism. Independent contracts, not layout facts, so
     // they are excluded from ABI identity.
-    std::vector<InterfaceRecord> interfaces;                // interface identity registry
+    std::vector<InterfaceRecord> interfaces;
     std::vector<InterfaceMethod> interface_methods;         // interface method contracts
     std::vector<InterfaceImplementation> implementations;   // concrete type -> interface
     std::vector<MethodBinding> method_bindings;             // method slot -> native adapter
+    // Derived per-function call-ABI digests. Optional; excluded from ABIHash.
+    std::vector<CallAbiRecord> call_abi;
     // Optional, debug-only: where each type was declared. Not part of ABI
     // identity (excluded from the artifact hash) — it exists so tools can
     // implement go-to-definition TypeID -> source declaration.

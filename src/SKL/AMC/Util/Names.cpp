@@ -63,6 +63,10 @@ std::string function_calling_convention_name(uint32_t value) {
         case 3:  return "fastcall";
         case 4:  return "thiscall";
         case 5:  return "aarch64_sve";
+        case 6:  return "sysv64";
+        case 7:  return "win64";
+        case 8:  return "vectorcall";
+        case 9:  return "regcall";
         default: return "unknown";
     }
 }

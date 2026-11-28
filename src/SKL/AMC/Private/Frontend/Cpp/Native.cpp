@@ -61,6 +61,11 @@ amc::PrimitiveABIKind signedness_kind(
 }   // namespace
 
 std::string primitive_abi_key(clang::ASTContext &ctx, clang::QualType qt, uint32_t &abi) {
+    if (qt->isVectorType()) {
+        const uint32_t bytes = uint32_t(ctx.getTypeSize(qt) / 8);
+        abi = amc::primitive_abi(bytes, amc::PrimitiveABIKind::AMC_VECTOR);
+        return "prim:vec" + std::to_string(bytes * 8);
+    }
     const auto *bt = qt->getAs<clang::BuiltinType>();
     if (bt == nullptr) return {};
     const uint32_t bytes = uint32_t(ctx.getTypeSize(qt) / 8);

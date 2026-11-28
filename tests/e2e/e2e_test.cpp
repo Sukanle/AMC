@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include <cassert>
 #include <stdio.h>
 #include <string.h>
@@ -549,6 +550,46 @@ void test_abix_roundtrip_array_element(TestResult &r) {
     if (loaded.types.size() == 2) {
         AMC_CHECK(r, loaded.types[1].element_type.lo, i32.id.lo, "array element id.lo round-trip");
         AMC_CHECK(r, loaded.types[1].element_type.hi, i32.id.hi, "array element id.hi round-trip");
+    }
+    cleanup(path);
+}
+
+void test_abix_roundtrip_call_abi(TestResult &r) {
+    std::cerr << "[abix_roundtrip_call_abi]\n";
+    auto path = tmp_path("call_abi.abix");
+    cleanup(path);
+
+    skl::amc::ABIModule m;
+    m.package_name = "call_abi";
+    m.arch = 0;
+    m.os = 0;
+    m.calling_convention = 0;
+    const auto i32 = make_primitive("int", 4, 4);
+    m.types.push_back(i32);
+    m.functions.push_back(make_func("call_abi_fn", i32.id,
+        {
+            {"x", i32.id, 0}
+    }));
+    skl::amc::ir::recompute_call_abi(m);
+
+    AMC_CHECK(r, m.call_abi.size(), size_t(1), "call ABI record generated");
+    if (m.call_abi.size() == 1) {
+        AMC_CHECK(r, m.call_abi[0].target, uint32_t(skl::amc::ir::CallAbiTarget::SysV_x86_64), "call ABI target");
+        const auto expected = skl::amc::ir::call_abi_hash(
+            skl::amc::ir::classify_function(m, m.functions[0], skl::amc::ir::CallAbiTarget::SysV_x86_64));
+        AMC_CHECK(r, m.call_abi[0].call_abi.lo, expected.lo, "call ABI digest lo");
+        AMC_CHECK(r, m.call_abi[0].call_abi.hi, expected.hi, "call ABI digest hi");
+    }
+
+    std::string error;
+    AMC_TEST(r, skl::amc::write_abix(m, path, error), "write call ABI artifact");
+    skl::amc::ABIModule loaded;
+    AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read call ABI artifact");
+    AMC_CHECK(r, loaded.call_abi.size(), size_t(1), "call ABI record round-trip");
+    if (loaded.call_abi.size() == 1) {
+        AMC_CHECK(r, loaded.call_abi[0].function_signature.lo, m.functions[0].signature.lo,
+            "call ABI signature lo round-trip");
+        AMC_CHECK(r, loaded.call_abi[0].call_abi.lo, m.call_abi[0].call_abi.lo, "call ABI digest lo round-trip");
     }
     cleanup(path);
 }
@@ -1663,6 +1704,7 @@ int main() {
 
     test_abix_roundtrip_primitive(r);
     test_abix_roundtrip_array_element(r);
+    test_abix_roundtrip_call_abi(r);
     test_abix_roundtrip_enum(r);
     test_abix_roundtrip_record_with_fields(r);
     test_abix_roundtrip_function(r);

@@ -565,8 +565,12 @@ def main() -> int:
 
         bits = build_case(
             "p0_bits",
-            "struct Bits { unsigned a : 1; unsigned b : 1; };\nint use_bits(Bits *);\n",
-            ["Bits", "use_bits"],
+            "struct Bits { unsigned a : 1; unsigned b : 1; };\n"
+            "struct __attribute__((packed)) PackedBits { unsigned long long a : 63; unsigned long long b : 2; };\n"
+            "int use_bits(Bits *);\n"
+            "int use_bits_value(Bits);\n"
+            "int use_packed_bits(PackedBits);\n",
+            ["Bits", "PackedBits", "use_bits", "use_bits_value", "use_packed_bits"],
         )
         if bits is not None:
             zig_out = p0 / "p0_bits_zig"
@@ -579,6 +583,19 @@ def main() -> int:
                 report.ok("bitfields keep the native 4-byte layout (opaque blob)")
             else:
                 report.fail("bitfields keep the native 4-byte layout (opaque blob)")
+            context = run([str(amc), "context", str(bits), "--format", "json"])
+            if context.returncode == 0:
+                document = json.loads(context.stdout)
+                functions = {item.get("name"): item for item in document.get("functions", [])}
+                value_call = functions.get("use_bits_value", {}).get("call_abi")
+                packed_call = functions.get("use_packed_bits", {}).get("call_abi")
+                if isinstance(value_call, dict) and isinstance(packed_call, dict):
+                    report.ok("by-value bitfields keep a call-ABI record, including packed eightbyte crossings")
+                else:
+                    report.fail("by-value bitfields keep a call-ABI record, including packed eightbyte crossings",
+                                f"use_bits_value={value_call} use_packed_bits={packed_call}")
+            else:
+                report.fail("amc context reads the bitfield artifact", context.stderr[-400:])
 
         opaque = build_case(
             "p0_opaque",
@@ -597,6 +614,51 @@ def main() -> int:
             else:
                 report.fail("opaque handles are not given a fake size in Zig/C++ checks")
 
+        vector = build_case(
+            "p0_vector",
+            "typedef int v4si __attribute__((vector_size(16)));\nv4si vadd(v4si a, v4si b);\n",
+            ["v4si", "vadd"],
+        )
+        if vector is not None:
+            context = run([str(amc), "context", str(vector), "--format", "json"])
+            if context.returncode == 0:
+                document = json.loads(context.stdout)
+                aliases = {item.get("name"): item for item in document.get("types", [])}
+                alias = aliases.get("v4si", {})
+                if alias.get("size") == 16 and alias.get("align") == 16:
+                    report.ok("C++ vector typedef keeps its 16-byte ABI layout")
+                else:
+                    report.fail("C++ vector typedef keeps its 16-byte ABI layout", str(alias))
+            else:
+                report.fail("amc context reads the vector artifact", context.stderr[-400:])
+
+        thiscc = build_case(
+            "p0_thiscc",
+            "struct S { int v; int get() const; static int make(); };\n"
+            "__attribute__((ms_abi)) int ms_fn(int x);\n",
+            ["S", "get", "make", "ms_fn"],
+        )
+        if thiscc is not None:
+            context = run([str(amc), "context", str(thiscc), "--format", "json"])
+            if context.returncode == 0:
+                document = json.loads(context.stdout)
+                functions = {item.get("name"): item for item in document.get("functions", [])}
+                get = functions.get("S::get", {})
+                make = functions.get("S::make", {})
+                ms = functions.get("ms_fn", {})
+                if int(get.get("flags", 0)) & 2 and not (int(make.get("flags", 0)) & 2):
+                    report.ok("non-static methods carry has_this and static methods do not")
+                else:
+                    report.fail("non-static methods carry has_this and static methods do not",
+                                f"get={get.get('flags')} make={make.get('flags')}")
+                call_abi = ms.get("call_abi") or {}
+                if ms.get("calling_convention") == 7 and call_abi.get("target") == 1:
+                    report.ok("ms_abi overrides the module call-ABI target")
+                else:
+                    report.fail("ms_abi overrides the module call-ABI target", str(ms))
+            else:
+                report.fail("amc context reads the this/CC artifact", context.stderr[-400:])
+
         variadic = build_case(
             "p0_variadic",
             "int sum_values(int count, ...);\n",
@@ -612,8 +674,81 @@ def main() -> int:
                     report.ok("C++ variadic function is recorded on Function::flags")
                 else:
                     report.fail("C++ variadic function is recorded on Function::flags", str(flags))
+                call_abi = functions.get("sum_values", {}).get("call_abi")
+                if isinstance(call_abi, dict) and call_abi.get("target") is not None and call_abi.get("hash"):
+                    report.ok("amc context exposes the stored call-ABI record")
+                else:
+                    report.fail("amc context exposes the stored call-ABI record", str(call_abi))
+
+                valid = run([str(amc), "validate", str(variadic)])
+                if valid.returncode == 0:
+                    report.ok("amc validate accepts the stored call-ABI record")
+                else:
+                    report.fail("amc validate accepts the stored call-ABI record", valid.stderr[-400:])
+
+                tampered = p0 / "p0_variadic_tampered.abix"
+                data = bytearray(variadic.read_bytes())
+                count = int.from_bytes(data[12:16], "little")
+                directory = int.from_bytes(data[16:20], "little")
+                for index in range(count):
+                    entry = directory + index * 24
+                    section = int.from_bytes(data[entry:entry + 4], "little")
+                    offset = int.from_bytes(data[entry + 4:entry + 8], "little")
+                    if section == 32:
+                        data[offset + 24] ^= 0xFF
+                        break
+                tampered.write_bytes(data)
+                rejected = run([str(amc), "validate", str(tampered)])
+                if rejected.returncode != 0 and "call-ABI record" in (rejected.stdout + rejected.stderr):
+                    report.ok("amc validate rejects a tampered call-ABI record")
+                else:
+                    report.fail("amc validate rejects a tampered call-ABI record",
+                                (rejected.stdout + rejected.stderr)[-400:])
             else:
                 report.fail("amc context reads the variadic artifact", context.stderr[-400:])
+
+        poly = build_case(
+            "p0_polymorphic",
+            "struct V { virtual ~V(); int value; virtual int get() const; };\n"
+            "int use_v(V *v);\nV make_v(int value);\n",
+            ["V", "use_v", "make_v"],
+        )
+        if poly is not None:
+            context = run([str(amc), "context", str(poly), "--format", "json"])
+            if context.returncode == 0:
+                document = json.loads(context.stdout)
+                functions = {item.get("name"): item for item in document.get("functions", [])}
+                pointer_call = functions.get("use_v", {}).get("call_abi")
+                value_call = functions.get("make_v", {}).get("call_abi")
+                if isinstance(pointer_call, dict) and value_call is None:
+                    report.ok("by-value polymorphic records fail closed while pointers stay modeled")
+                else:
+                    report.fail("by-value polymorphic records fail closed while pointers stay modeled",
+                                f"use_v={pointer_call} make_v={value_call}")
+                valid = run([str(amc), "validate", str(poly)])
+                if valid.returncode == 0:
+                    report.ok("amc validate accepts an artifact without CALL_ABI for unsupported values")
+                else:
+                    report.fail("amc validate accepts an artifact without CALL_ABI for unsupported values",
+                                valid.stderr[-400:])
+
+                zig_out = p0 / "p0_polymorphic_zig"
+                rust_out = p0 / "p0_polymorphic_rust"
+                cpp_out = p0 / "p0_polymorphic_cpp"
+                run([str(amc), "generate", str(poly), "-l", "zig", "-o", str(zig_out)])
+                run([str(amc), "generate", str(poly), "-l", "rust", "-o", str(rust_out)])
+                run([str(amc), "generate", str(poly), "-l", "cpp", "-o", str(cpp_out)])
+                zig_text = (zig_out / "amc_generated.zig").read_text(encoding="utf-8")
+                rust_text = (rust_out / "amc_generated.rs").read_text(encoding="utf-8")
+                check_text = (cpp_out / "amc_abi_check.hpp").read_text(encoding="utf-8")
+                if ("bytes: [16]u8 align(8)" in zig_text
+                        and "pub struct V([u8; 16])" in rust_text
+                        and "offsetof(V, value)" not in check_text):
+                    report.ok("polymorphic records project as opaque blobs, not bogus field structs")
+                else:
+                    report.fail("polymorphic records project as opaque blobs, not bogus field structs")
+            else:
+                report.fail("amc context reads the polymorphic artifact", context.stderr[-400:])
 
         renamed_header = p0 / "renamed.hpp"
         renamed_header.write_text("struct Renamed { int x; };\nint use_renamed(Renamed *);\n", encoding="utf-8")

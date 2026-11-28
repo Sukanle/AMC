@@ -23,6 +23,7 @@
 #include "SKL/AMC/Artifact/Metadata.h"
 #include "SKL/AMC/Artifact/Reflect.h"
 #include "SKL/AMC/IR/Verify.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Diagnostics/Verify.h"
 #include "SKL/AMC/Pass/Compatibility.h"
 #include "SKL/AMC/Util/Error.h"
@@ -153,6 +154,7 @@ int cmd_verify(const fs::path &provider) {
                 if (!amc::project_symbols(full, spec.symbols, projected, error))
                     return fail(amc::ErrorCategory::VALIDATION, "project_symbols", error, config_path.string());
                 const fs::path fresh = base / ".amc" / fmt::format("verify-{}-{}.abix", process_suffix, index);
+                amc::ir::recompute_call_abi(projected);
                 if (!amc::write_abix(projected, fresh.string(), error))
                     return fail(amc::ErrorCategory::IO, "write_abix", error, fresh.string());
 

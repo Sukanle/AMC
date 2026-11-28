@@ -75,6 +75,26 @@ If 32-bit is revisited, it needs a design proposal covering:
 
 Until then, 32-bit remains indefinitely deferred and is not part of the mainline roadmap.
 
+## Call-ABI modeling scope
+
+The classifier models the register/stack shape of x86-64 SysV and Windows x64 calls, but it deliberately fails closed for values whose native call shape it cannot prove:
+
+- Bitfields are classified by the bits they actually occupy, not by their declared integer type. Packed bitfields that cross an eightbyte boundary mark every touched eightbyte as `INTEGER`; a bitfield does not make an otherwise register-passable aggregate `MEMORY` just because its byte offset is unaligned.
+- A polymorphic C++ record (one with a vptr, or with virtual bases) is not laid out as a native vtable. By-value use of such a record is unsupported: the function gets no `CALL_ABI` record instead of a guessed digest. Pointers and references to polymorphic records are ordinary pointers and remain modeled.
+- Exception tables, RTTI and native vtable contents are outside the call-ABI digest. An artifact can describe the value shape of a function without claiming that its unwinding or RTTI metadata is interchangeable.
+
+## Vector call ABI scope
+
+The call-ABI classifier models the x86-64 SSE/AVX register files, not the full compiler target-feature matrix:
+
+- 128-bit vectors use one XMM register on SysV x86-64;
+- 256-bit vectors use one YMM register on SysV x86-64 (AVX2);
+- Win64 passes 128/256-bit vector values by reference but returns them in XMM0/YMM0;
+- Win64 has four positional argument slots: RCX/RDX/R8/R9 or XMM0-XMM3 by position, not two independent register files. The fifth and later slots are on the stack;
+- 512-bit vectors are intentionally not modeled. They fail closed to memory and no AVX-512 compatibility claim is made.
+
+The development host is an **Intel Core i7-14700K (Raptor Lake)**. It supports AVX2 but **not AVX-512**, so AVX-512 is out of scope for the current test matrix. The classifier does not probe CPU features at run time; a 256-bit vector type is assumed to imply an AVX2-capable target. Cross-target tests use Zig and Wine for Windows x64 and the host toolchain for SysV x86-64.
+
 ## Related
 
 - [ABIX lease ABI](https://github.com/Sukanle/ABIX/blob/main/docs/abix/lease.md)

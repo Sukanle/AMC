@@ -601,11 +601,16 @@ uint32_t Extractor::calling_convention(clang::FunctionDecl *d) {
     const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
     if (!prototype) return 0;
     switch (prototype->getCallConv()) {
-        case clang::CC_C:           return 1;
-        case clang::CC_X86StdCall:  return 2;
-        case clang::CC_X86FastCall: return 3;
-        case clang::CC_X86ThisCall: return 4;
-        default:                    return d->hasAttr<clang::AArch64SVEPcsAttr>() ? 5 : 0;
+        case clang::CC_C:             return amc::function_cc_c;
+        case clang::CC_X86StdCall:    return amc::function_cc_stdcall;
+        case clang::CC_X86FastCall:   return amc::function_cc_fastcall;
+        case clang::CC_X86ThisCall:   return amc::function_cc_thiscall;
+        case clang::CC_X86_64SysV:    return amc::function_cc_sysv64;
+        case clang::CC_Win64:         return amc::function_cc_win64;
+        case clang::CC_X86VectorCall: return amc::function_cc_vectorcall;
+        case clang::CC_X86RegCall:    return amc::function_cc_regcall;
+        default:
+            return d->hasAttr<clang::AArch64SVEPcsAttr>() ? amc::function_cc_aarch64_sve : amc::function_cc_unspecified;
     }
 }
 
@@ -619,6 +624,7 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
     t.name = record_name;
     t.kind = amc::TypeKind::RECORD;
     if (d->getDescribedClassTemplate()) t.flags |= amc::type_template_primary;
+    if (d->isPolymorphic() || d->getNumVBases() != 0) t.flags |= amc::type_polymorphic;
     t.id = amc::hash_text(t.name, 0x54595045);
     auto &l = ctx.getASTRecordLayout(d);
     auto qt = ctx.getCanonicalTagType(d);
@@ -859,6 +865,8 @@ void Extractor::add_function(clang::FunctionDecl *d) {
     f.name = name(d);
     f.calling_convention = calling_convention(d);
     f.flags = access_flags(d->getAccess());
+    if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d); method != nullptr && !method->isStatic())
+        f.flags |= amc::function_has_this;
     if (const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
         prototype != nullptr && prototype->isVariadic())
         f.flags |= amc::function_variadic;

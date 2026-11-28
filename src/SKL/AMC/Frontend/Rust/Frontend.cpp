@@ -16,6 +16,7 @@
 #include "SKL/AMC/Frontend/Rust/Rust.h"
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Semantic/Identity.h"
 #include "SKL/AMC/Semantic/Serialize.h"
 #include "SKL/AMC/Semantic/Sync.h"
@@ -2093,7 +2094,8 @@ private:
             || (raw.return_type.size() == 2 && raw.return_type[0] == "(" && raw.return_type[1] == ")");
         amc::Function function;
         function.name = raw.name;
-        function.calling_convention = 1;   // C
+        function.calling_convention = amc::function_cc_c;
+        if (raw.has_receiver) function.flags |= amc::function_has_this;
         if (void_return) {
             const int void_index =
                 add_primitive(amc::PrimitiveABIKind::AMC_VOID, 0, amc::FloatFormat::NONE, false, "prim:void", "void");
@@ -2907,6 +2909,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         fmt::print(stderr, "{}\n", builder.error());
         return EXIT_FAILURE;
     }
+    amc::ir::recompute_call_abi(module);
     if (!amc::write_abix(module, output_path, error)) {
         fmt::print(stderr, "{}\n", error);
         return EXIT_FAILURE;

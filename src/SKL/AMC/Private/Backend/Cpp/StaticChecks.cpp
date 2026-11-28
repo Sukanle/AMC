@@ -83,6 +83,10 @@ int Emit::static_checks(const char *output) {
             "static_assert(alignof({0}) == ::skl::amc::generated::{1}::align, "
             "\"ABIX ABI check: align mismatch for {0}\");\n",
             type.name, id);
+        // `offsetof` on a polymorphic class is conditionally-supported and its
+        // field list does not describe the vptr/virtual-base layout. Keep the
+        // size/alignment checks, but do not claim field offsets for it.
+        if ((type.flags & amc::type_polymorphic) != 0) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = _m.fields[type.field_begin + i];
             if (!is_cpp_identifier(field.name)) continue;

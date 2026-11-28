@@ -45,6 +45,7 @@ constexpr uint32_t kTypeEntrySize = 72;
 constexpr uint32_t kFieldEntrySize = 48;
 constexpr uint32_t kFunctionEntrySize = 72;
 constexpr uint32_t kTypeElementEntrySize = 20;   // type_index(4) + element TypeID(16)
+constexpr uint32_t kCallAbiEntrySize = 40;       // signature(16) + target(4) + reserved(4) + digest(16)
 constexpr uint32_t kParameterEntrySize = 28;
 constexpr uint32_t kSymbolEntrySize = 16;
 constexpr uint32_t kHashDescriptorEntrySize = 16;
@@ -109,7 +110,8 @@ enum Section : uint32_t {
     LAYOUT_ENCODING,
     ERROR_SETS,
     ERROR_CODES,
-    TYPE_ELEMENTS
+    TYPE_ELEMENTS,
+    CALL_ABI
 };
 
 constexpr uint32_t section_required = 1u << 0;
@@ -714,6 +716,23 @@ bool validate(const ABIModule &module, std::string &error) {
             && (type.element_type.lo != 0 || type.element_type.hi != 0)
             && type_by_id.count(hash_key(type.element_type)) == 0) {
             error = "array element references an unknown type: " + type.name;
+            return false;
+        }
+    }
+    for (const auto &record : module.call_abi) {
+        if (record.target > 1) {
+            error = "invalid call-ABI target";
+            return false;
+        }
+        bool found = false;
+        for (const auto &function : module.functions)
+            if (function.signature.lo == record.function_signature.lo
+                && function.signature.hi == record.function_signature.hi) {
+                found = true;
+                break;
+            }
+        if (!found) {
+            error = "call-ABI record references an unknown function";
             return false;
         }
     }
@@ -1972,6 +1991,14 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         ++type_element_table.count;
     }
     if (type_element_table.count != 0) sections.push_back(std::move(type_element_table));
+    SectionData call_abi_table{CALL_ABI, static_cast<uint32_t>(module.call_abi.size()), kCallAbiEntrySize, 0, {}};
+    for (const auto &record : module.call_abi) {
+        put_hash(call_abi_table.bytes, record.function_signature);
+        put_u32(call_abi_table.bytes, record.target);
+        put_u32(call_abi_table.bytes, record.reserved);
+        put_hash(call_abi_table.bytes, record.call_abi);
+    }
+    if (call_abi_table.count != 0) sections.push_back(std::move(call_abi_table));
     SectionData field_table{FIELDS, static_cast<uint32_t>(module.fields.size()), kFieldEntrySize, section_required, {}};
     for (const auto &field : module.fields) {
         put_hash(field_table.bytes, field.owner_type);
@@ -2403,6 +2430,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
     const auto *target_table = required(Section::TARGET, 12);
     const auto *type_table = required(Section::TYPES, kTypeEntrySize);
     const auto *type_element_table = optional(Section::TYPE_ELEMENTS, kTypeElementEntrySize);
+    const auto *call_abi_table = optional(Section::CALL_ABI, kCallAbiEntrySize);
     const auto *field_table = required(Section::FIELDS, kFieldEntrySize);
     const auto *function_table = required(Section::FUNCTIONS, kFunctionEntrySize);
     const auto *parameter_table = required(Section::PARAMETERS, kParameterEntrySize);
@@ -2529,6 +2557,18 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
                 return false;
             }
             module.types[type_index].element_type = element;
+        }
+    }
+    if (call_abi_table != nullptr) {
+        size_t call_abi_offset = call_abi_table->offset;
+        for (uint32_t i = 0; i < call_abi_table->count; ++i) {
+            CallAbiRecord record;
+            if (!read_hash(bytes, call_abi_offset, record.function_signature, error)
+                || !read_u32(bytes, call_abi_offset, record.target, error)
+                || !read_u32(bytes, call_abi_offset, record.reserved, error)
+                || !read_hash(bytes, call_abi_offset, record.call_abi, error))
+                return false;
+            module.call_abi.push_back(record);
         }
     }
     size_t field_offset = field_table->offset;

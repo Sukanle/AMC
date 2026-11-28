@@ -465,7 +465,12 @@ void emit_constants(Output &o, const Projector &p, const amc::Type &type, bool i
     o.print("}}\n");
 }
 
-static bool has_bitfield(const amc::ABIModule &module, const amc::Type &type) {
+static bool needs_opaque_blob(const amc::ABIModule &module, const amc::Type &type) {
+    // A polymorphic record stores a native vptr/vtable and possibly virtual
+    // base offsets that are not in the field list. Bit-fields likewise have no
+    // portable Rust representation. In both cases an exact byte blob is safer
+    // than a struct whose size/offsets would be wrong.
+    if ((type.flags & amc::type_polymorphic) != 0) return true;
     for (uint32_t i = 0; i < type.field_count; ++i)
         if ((module.fields[type.field_begin + i].flags & amc::field_bitfield) != 0) return true;
     return false;
@@ -481,11 +486,12 @@ void emit_record(Output &o, const Projector &p, const amc::Type &type) {
         emit_constants(o, p, type);
         return;
     }
-    // Bit-fields have no portable Rust representation. Keep the whole record
-    // as an opaque byte blob so size/alignment stay exact instead of emitting
-    // one bogus integer per bit-field.
-    if (has_bitfield(p.m, type)) {
-        o.print("// Bit-field layout is preserved as an opaque blob; field access is not projected.\n");
+    // Bit-fields have no portable Rust representation, and a polymorphic
+    // record hides a native vptr/vtable. Keep the whole record as an opaque
+    // byte blob so size/alignment stay exact instead of emitting fields that
+    // do not describe the native object.
+    if (needs_opaque_blob(p.m, type)) {
+        o.print("// Opaque layout is preserved as a byte blob; field access is not projected.\n");
         o.print("#[repr(C, align({}))]\n", type.align == 0 ? 1 : type.align);
         o.print("pub struct {}([u8; {}]);\n", name, type.size == 0 ? 1 : type.size);
         emit_constants(o, p, type);
@@ -1908,6 +1914,7 @@ void emit_abi_checks(Output &o, const Projector &p) {
         const std::string &name = p.name_of(type.id);
         o.print("const _: () = assert!(core::mem::size_of::<{}>() == {});\n", name, type.size);
         o.print("const _: () = assert!(core::mem::align_of::<{}>() == {});\n", name, type.align == 0 ? 1 : type.align);
+        if (needs_opaque_blob(p.m, type)) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = p.m.fields[type.field_begin + i];
             if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;

@@ -143,7 +143,9 @@ amc verify contract.abix implementation.abix --format diagnostics-json
 
 Pass、verify 与 build 诊断共用同一聚合模型；`--error-format json` 仍保持 `abix.error/1` 单错误信封。
 
-verify 也会报告调用约定、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。
+verify 也会报告调用约定、call ABI、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`call_abi_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。
+
+call ABI 是独立的兼容维度。它的 digest 存在可选的 `CALL_ABI` section 中，以函数签名为键，包含寄存器/栈形状（sret、`this`、variadic、eightbyte 分类、vector 寄存器与 spill slot）。它有意不并入 `signature_hash`：两个函数可以有相同的名义签名，但跨边界仍可能不可调用。`verify`、`diff` 和 `compatibility` 在记录缺失时会重新计算 digest，因此缺少 `CALL_ABI` 的 artifact 不会被当成自动兼容。
 
 ### `amc target`
 

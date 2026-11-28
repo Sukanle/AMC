@@ -51,6 +51,9 @@ void append_value(std::string &bytes, const CallAbiValue &value) {
     append_u32(bytes, flags);
     append_u32(bytes, value.gp_registers);
     append_u32(bytes, value.sse_registers);
+    append_u32(bytes, value.gp_register_start);
+    append_u32(bytes, value.sse_register_start);
+    append_u32(bytes, value.stack_offset);
     append_u32(bytes, static_cast<uint32_t>(value.eightbytes.size()));
     for (const AbiClass cls : value.eightbytes)
         bytes.push_back(static_cast<char>(cls));
@@ -70,6 +73,7 @@ ScalarAbiClass primitive_scalar(uint32_t abi) {
         if (format == static_cast<uint32_t>(FloatFormat::X87_80)) return ScalarAbiClass::X87;
         return ScalarAbiClass::Sse;
     }
+    if (kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_VECTOR)) return ScalarAbiClass::Sse;
     return ScalarAbiClass::Integer;
 }
 
@@ -86,6 +90,7 @@ AbiClass merge_class(AbiClass left, AbiClass right) {
 struct Classified {
     bool memory = false;
     bool x87 = false;
+    bool unsupported = false;
     std::vector<AbiClass> eightbytes;
 };
 
@@ -94,6 +99,17 @@ Classified classify_type(const CallAbiTypeTable &table, CallAbiTarget target, ui
 Classified classify_scalar(const CallAbiType &type, CallAbiTarget target) {
     Classified result;
     if (type.size == 0) return result;
+    if (type.is_vector) {
+        // Win64 passes vector values by reference. SysV x86-64 uses one XMM
+        // register for 128-bit vectors and one YMM register for 256-bit
+        // vectors. AVX-512 is deliberately not modeled (see platform-support).
+        if (target == CallAbiTarget::Win64_x64 || type.size > 32) {
+            result.memory = true;
+            return result;
+        }
+        result.eightbytes.push_back(AbiClass::Vector);
+        return result;
+    }
     if (type.size > 16) {
         result.memory = true;
         return result;
@@ -149,6 +165,27 @@ Classified classify_aggregate(
             result.memory = true;
             return result;
         }
+        if (field.bit_width != 0) {
+            // SysV classifies a bitfield by the bits it actually occupies, not
+            // by the alignment or size of its declared type. Packed bitfields
+            // may straddle an eightbyte boundary and must mark every touched
+            // eightbyte as INTEGER.
+            const uint64_t start_bit = field.bit_offset;
+            const uint64_t end_bit = start_bit + field.bit_width;
+            if (end_bit > static_cast<uint64_t>(type.size) * 8) {
+                result.memory = true;
+                return result;
+            }
+            const size_t first = static_cast<size_t>(start_bit / 64);
+            const size_t last = static_cast<size_t>((end_bit - 1) / 64);
+            if (last >= result.eightbytes.size()) {
+                result.memory = true;
+                return result;
+            }
+            for (size_t i = first; i <= last; ++i)
+                result.eightbytes[i] = merge_class(result.eightbytes[i], AbiClass::Integer);
+            continue;
+        }
         const auto &field_type = table.types[field.type];
         if (field_type.align > 1 && field.offset % field_type.align != 0) {
             result.memory = true;
@@ -156,6 +193,10 @@ Classified classify_aggregate(
         }
         if (field.offset >= type.size) continue;
         const Classified field_class = classify_type(table, target, field.type, depth + 1);
+        if (field_class.unsupported) {
+            result.unsupported = true;
+            return result;
+        }
         if (field_class.memory) {
             result.memory = true;
             return result;
@@ -181,6 +222,10 @@ Classified classify_type(const CallAbiTypeTable &table, CallAbiTarget target, ui
     }
     const auto &type = table.types[index];
     if (type.size == 0) return result;
+    if (type.is_opaque || type.is_polymorphic) {
+        result.unsupported = true;
+        return result;
+    }
     if (type.scalar != ScalarAbiClass::None) return classify_scalar(type, target);
     if (type.element_type != kInvalidType) {
         if (index >= table.types.size() || type.element_type >= table.types.size()) {
@@ -202,6 +247,10 @@ Classified classify_type(const CallAbiTypeTable &table, CallAbiTarget target, ui
             const uint32_t offset = i * element.size;
             if (offset >= type.size) break;
             const Classified element_class = classify_type(table, target, type.element_type, depth + 1);
+            if (element_class.unsupported) {
+                result.unsupported = true;
+                return result;
+            }
             if (element_class.memory) {
                 result.memory = true;
                 return result;
@@ -226,6 +275,14 @@ uint32_t count_class(const Classified &value, AbiClass cls) {
     return static_cast<uint32_t>(std::count(value.eightbytes.begin(), value.eightbytes.end(), cls));
 }
 
+void assign_sysv_stack(CallAbiSignature &signature, CallAbiValue &value) {
+    const uint32_t alignment = value.align >= 16 ? 16 : 8;
+    signature.stack_bytes = align_up(signature.stack_bytes, alignment);
+    value.stack_offset = signature.stack_bytes;
+    value.in_memory = true;
+    signature.stack_bytes += align_up(value.size == 0 ? 8 : value.size, 8);
+}
+
 CallAbiSignature classify_sysv(const CallAbiTypeTable &table, uint32_t return_type,
     const std::vector<uint32_t> &parameters, const CallAbiOptions &options) {
     CallAbiSignature signature;
@@ -239,15 +296,20 @@ CallAbiSignature classify_sysv(const CallAbiTypeTable &table, uint32_t return_ty
         signature.result.size = table.types[return_type].size;
         signature.result.align = table.types[return_type].align;
     }
-    if (result.memory) {
+    if (result.unsupported) {
+        signature.unsupported = true;
+    } else if (result.memory) {
         signature.sret = true;
         signature.result.indirect = true;
-        signature.gp_registers = 1;   // hidden return pointer in RDI
+        signature.gp_registers = 1;               // hidden return pointer in RDI
+        signature.result.gp_register_start = 0;   // hidden pointer in RDI
     } else if (result.x87) {
         signature.result.x87 = true;
         signature.x87_registers = 1;
     } else {
         signature.result.eightbytes = result.eightbytes;
+        signature.result.gp_register_start = 0;
+        signature.result.sse_register_start = 0;
     }
     if (options.has_this) ++signature.gp_registers;
 
@@ -259,21 +321,25 @@ CallAbiSignature classify_sysv(const CallAbiTypeTable &table, uint32_t return_ty
             value.align = table.types[parameter].align;
         }
         const Classified classified = classify_type(table, signature.target, parameter, 0);
+        if (classified.unsupported) {
+            signature.unsupported = true;
+            signature.arguments.push_back(std::move(value));
+            continue;
+        }
         if (classified.memory || classified.x87) {
-            value.in_memory = true;
             value.x87 = classified.x87;
-            value.indirect = classified.memory;
             value.eightbytes = classified.eightbytes;
-            signature.stack_bytes += align_up(value.size == 0 ? 8 : value.size, 8);
+            assign_sysv_stack(signature, value);
         } else {
             const uint32_t gp = count_class(classified, AbiClass::Integer);
-            const uint32_t sse = count_class(classified, AbiClass::Sse);
+            const uint32_t sse = count_class(classified, AbiClass::Sse) + count_class(classified, AbiClass::Vector);
             if (signature.gp_registers + gp > 6 || signature.sse_registers + sse > 8) {
-                value.in_memory = true;
                 value.eightbytes = classified.eightbytes;
                 signature.register_exhausted = true;
-                signature.stack_bytes += align_up(value.size == 0 ? 8 : value.size, 8);
+                assign_sysv_stack(signature, value);
             } else {
+                value.gp_register_start = signature.gp_registers;
+                value.sse_register_start = signature.sse_registers;
                 signature.gp_registers += gp;
                 signature.sse_registers += sse;
                 value.gp_registers = gp;
@@ -301,21 +367,42 @@ CallAbiSignature classify_win64(const CallAbiTypeTable &table, uint32_t return_t
         signature.result.size = table.types[return_type].size;
         signature.result.align = table.types[return_type].align;
     }
-    if (result.memory || result.x87 || result.eightbytes.size() > 1) {
+    // Win64 allocates four positional argument slots. A hidden sret pointer and
+    // `this` consume slots too, so the first visible argument may start at RCX,
+    // RDX or R8 rather than always at RCX.
+    uint32_t argument_slot = 0;
+    const bool vector_return =
+        return_type < table.types.size() && table.types[return_type].is_vector && table.types[return_type].size <= 32;
+    if (result.unsupported) {
+        signature.unsupported = true;
+    } else if (vector_return) {
+        // __m128/__m256 values are passed by reference but returned in XMM0 or
+        // YMM0. AVX2 is assumed for 256-bit vectors (see platform-support).
+        signature.result.eightbytes = {AbiClass::Vector};
+        signature.result.sse_registers = 1;
+        signature.result.sse_register_start = 0;
+    } else if (result.memory || result.x87 || result.eightbytes.size() > 1) {
         signature.sret = true;
         signature.result.indirect = true;
         signature.gp_registers = 1;   // hidden return pointer in RCX
+        signature.result.gp_register_start = 0;
+        argument_slot = 1;
     } else if (!result.eightbytes.empty() && result.eightbytes.front() == AbiClass::Sse) {
         // XMM0 returns a scalar; it does not consume an argument register.
         signature.result.eightbytes = result.eightbytes;
         signature.result.sse_registers = 1;
+        signature.result.sse_register_start = 0;
     } else if (!result.eightbytes.empty()) {
         // RAX returns a scalar/aggregate; it does not consume an argument
         // register. Only sret above adds a hidden argument pointer.
         signature.result.eightbytes = result.eightbytes;
         signature.result.gp_registers = 1;
+        signature.result.gp_register_start = 0;
     }
-    if (options.has_this) ++signature.gp_registers;
+    if (options.has_this) {
+        ++signature.gp_registers;
+        ++argument_slot;
+    }
 
     for (const uint32_t parameter : parameters) {
         CallAbiValue value;
@@ -324,27 +411,48 @@ CallAbiSignature classify_win64(const CallAbiTypeTable &table, uint32_t return_t
             value.size = table.types[parameter].size;
             value.align = table.types[parameter].align;
         }
+        const uint32_t slot = argument_slot++;
         const Classified classified = classify_type(table, signature.target, parameter, 0);
-        if (classified.memory || classified.x87 || classified.eightbytes.size() > 1) {
+        if (classified.unsupported) {
+            signature.unsupported = true;
+            signature.arguments.push_back(std::move(value));
+            continue;
+        }
+        const bool by_reference = classified.memory || classified.x87 || classified.eightbytes.size() > 1;
+        const bool in_sse =
+            !by_reference && !classified.eightbytes.empty() && classified.eightbytes.front() == AbiClass::Sse;
+        if (slot >= 4) {
+            // The fifth and later slots are stack slots. A by-reference value
+            // stores its pointer there; a scalar stores its value.
+            signature.register_exhausted = true;
+            value.in_memory = true;
+            value.indirect = by_reference;
+            value.eightbytes = classified.eightbytes;
+            value.stack_offset = signature.shadow_space_bytes + signature.stack_bytes;
+            signature.stack_bytes += 8;
+        } else if (by_reference) {
             value.indirect = true;
             value.eightbytes = classified.eightbytes;
-            ++signature.gp_registers;   // pointer to the caller temporary
-        } else if (!classified.eightbytes.empty() && classified.eightbytes.front() == AbiClass::Sse) {
+            value.gp_register_start = slot;
+            ++signature.gp_registers;
+            value.gp_registers = 1;
+        } else if (in_sse) {
+            value.sse_register_start = slot;
             ++signature.sse_registers;
             value.sse_registers = 1;
             value.eightbytes = classified.eightbytes;
             if (options.variadic) {
+                // Variadic floating-point values are duplicated in the
+                // positional GP register as well as the XMM register.
+                value.gp_register_start = slot;
                 ++signature.gp_registers;
                 value.gp_registers = 1;
             }
         } else {
+            value.gp_register_start = slot;
             ++signature.gp_registers;
             value.gp_registers = 1;
             value.eightbytes = classified.eightbytes;
-        }
-        if (signature.gp_registers > 4 || signature.sse_registers > 4) {
-            signature.register_exhausted = true;
-            signature.stack_bytes += 8;
         }
         signature.arguments.push_back(std::move(value));
     }
@@ -362,6 +470,7 @@ CallAbiTypeTable build_call_abi_types(const ABIModule &module) {
         entry.size = type.size;
         entry.align = type.align == 0 ? 1 : type.align;
         entry.is_opaque = (type.flags & type_opaque) != 0;
+        entry.is_polymorphic = (type.flags & type_polymorphic) != 0;
         switch (type.kind) {
             case TypeKind::PRIMITIVE: entry.scalar = primitive_scalar(type.primitive_abi); break;
             case TypeKind::POINTER:
@@ -369,7 +478,14 @@ CallAbiTypeTable build_call_abi_types(const ABIModule &module) {
             case TypeKind::RECORD:
                 for (uint32_t field_index = 0; field_index < type.field_count; ++field_index) {
                     const auto &field = module.fields[type.field_begin + field_index];
-                    entry.fields.push_back({field.offset, type_index(module, field.type_id)});
+                    CallAbiField abi_field;
+                    abi_field.offset = field.offset;
+                    abi_field.type = type_index(module, field.type_id);
+                    if ((field.flags & field_bitfield) != 0) {
+                        abi_field.bit_offset = field.offset * 8 + ((field.flags >> field_bit_offset_shift) & 0xFF);
+                        abi_field.bit_width = (field.flags >> field_bit_width_shift) & 0xFF;
+                    }
+                    entry.fields.push_back(abi_field);
                 }
                 break;
             case TypeKind::ALIAS:
@@ -434,6 +550,33 @@ CallAbiSignature classify_call(const CallAbiTypeTable &table, CallAbiTarget targ
     return classify_sysv(table, return_type, parameters, options);
 }
 
+bool call_abi_target_for_module(const ABIModule &module, CallAbiTarget &target) {
+    // AMC arch encoding: 0 = x86_64. Other architectures are out of scope for
+    // these two classifiers.
+    if (module.arch != 0) return false;
+    if (module.calling_convention == 1) {   // ms_abi
+        target = CallAbiTarget::Win64_x64;
+        return true;
+    }
+    if (module.calling_convention == 0 && module.os == 1) {   // Windows default
+        target = CallAbiTarget::Win64_x64;
+        return true;
+    }
+    target = CallAbiTarget::SysV_x86_64;
+    return true;
+}
+
+bool call_abi_target_for_function(const ABIModule &module, const Function &function, CallAbiTarget &target) {
+    if (module.arch != 0) return false;
+    switch (function.calling_convention) {
+        case function_cc_sysv64:     target = CallAbiTarget::SysV_x86_64; return true;
+        case function_cc_win64:      target = CallAbiTarget::Win64_x64; return true;
+        case function_cc_vectorcall:
+        case function_cc_regcall:    return false;
+        default:                     return call_abi_target_for_module(module, target);
+    }
+}
+
 CallAbiSignature classify_function(
     const ABIModule &module, const Function &function, CallAbiTarget target, CallAbiOptions options) {
     const CallAbiTypeTable table = build_call_abi_types(module);
@@ -442,9 +585,42 @@ CallAbiSignature classify_function(
     parameters.reserve(function.params.size());
     for (const auto &parameter : function.params)
         parameters.push_back(type_index(module, parameter.type_id));
-    if (function.owner_type.lo != 0 || function.owner_type.hi != 0) options.has_this = true;
+    if ((function.flags & function_has_this) != 0) options.has_this = true;
     if ((function.flags & function_variadic) != 0) options.variadic = true;
+    CallAbiTarget function_target;
+    if (call_abi_target_for_function(module, function, function_target)) target = function_target;
     return classify_call(table, target, return_type, parameters, options);
+}
+
+void recompute_call_abi(ABIModule &module) {
+    module.call_abi.clear();
+    CallAbiTarget target;
+    if (!call_abi_target_for_module(module, target)) return;
+    const CallAbiTypeTable table = build_call_abi_types(module);
+    for (const auto &function : module.functions) {
+        const uint32_t function_return = type_index(module, function.return_type);
+        std::vector<uint32_t> parameters;
+        parameters.reserve(function.params.size());
+        for (const auto &parameter : function.params)
+            parameters.push_back(type_index(module, parameter.type_id));
+        CallAbiTarget function_target;
+        if (!call_abi_target_for_function(module, function, function_target)) continue;
+        CallAbiOptions options;
+        options.has_this = (function.flags & function_has_this) != 0;
+        options.variadic = (function.flags & function_variadic) != 0;
+        const CallAbiSignature signature = classify_call(table, function_target, function_return, parameters, options);
+        if (signature.unsupported) continue;
+        module.call_abi.push_back({function.signature, static_cast<uint32_t>(function_target), call_abi_record_version,
+            call_abi_hash(signature)});
+    }
+}
+
+const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_signature) {
+    for (const auto &record : module.call_abi)
+        if (record.function_signature.lo == function_signature.lo
+            && record.function_signature.hi == function_signature.hi)
+            return &record;
+    return nullptr;
 }
 
 Hash128 call_abi_hash(const CallAbiSignature &signature) {
@@ -458,6 +634,7 @@ Hash128 call_abi_hash(const CallAbiSignature &signature) {
     if (signature.has_this) flags |= 1u << 1;
     if (signature.variadic) flags |= 1u << 2;
     if (signature.register_exhausted) flags |= 1u << 3;
+    if (signature.unsupported) flags |= 1u << 4;
     append_u32(bytes, flags);
     append_u32(bytes, signature.gp_registers);
     append_u32(bytes, signature.sse_registers);
@@ -486,6 +663,7 @@ const char *call_abi_class_name(AbiClass value) {
         case AbiClass::Integer: return "integer";
         case AbiClass::Sse:     return "sse";
         case AbiClass::X87:     return "x87";
+        case AbiClass::Vector:  return "vector";
         case AbiClass::Memory:  return "memory";
     }
     return "unknown";

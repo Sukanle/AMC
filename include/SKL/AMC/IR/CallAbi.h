@@ -38,6 +38,7 @@ enum class AbiClass : uint8_t {
     Integer,
     Sse,
     X87,
+    Vector,
     Memory,
 };
 
@@ -49,8 +50,13 @@ enum class ScalarAbiClass : uint8_t {
 };
 
 struct CallAbiField {
+    // Byte offset of the field, or of the first byte touched by a bitfield.
     uint32_t offset = 0;
     uint32_t type = UINT32_MAX;
+    // Absolute bit offset from the start of the record and the number of bits
+    // occupied. `bit_width == 0` means an ordinary, byte-aligned field.
+    uint32_t bit_offset = 0;
+    uint32_t bit_width = 0;
 };
 
 // A structural type shape consumed by the classifier. The table is intentionally
@@ -60,7 +66,9 @@ struct CallAbiType {
     uint32_t size = 0;
     uint32_t align = 1;
     ScalarAbiClass scalar = ScalarAbiClass::None;
+    bool is_vector = false;
     bool is_opaque = false;
+    bool is_polymorphic = false;
     // Array element type, or the underlying type of an alias.
     uint32_t element_type = UINT32_MAX;
     uint32_t array_count = 0;
@@ -89,6 +97,14 @@ struct CallAbiValue {
     std::vector<AbiClass> eightbytes;
     uint32_t gp_registers = 0;
     uint32_t sse_registers = 0;
+    // First argument register index (RDI/RCX family or XMM family), or
+    // UINT32_MAX when this value does not consume that register file.
+    uint32_t gp_register_start = UINT32_MAX;
+    uint32_t sse_register_start = UINT32_MAX;
+    // Byte offset from the caller's pre-call stack pointer when the value is
+    // passed on the stack; UINT32_MAX when it travels only in registers.
+    // Win64 offsets start after the 32-byte shadow space.
+    uint32_t stack_offset = UINT32_MAX;
 };
 
 struct CallAbiSignature {
@@ -96,6 +112,9 @@ struct CallAbiSignature {
     bool sret = false;
     bool has_this = false;
     bool variadic = false;
+    // A value in the signature has no modeled call ABI (e.g. a polymorphic
+    // by-value record). No CALL_ABI record is emitted for such functions.
+    bool unsupported = false;
     uint32_t gp_registers = 0;
     uint32_t sse_registers = 0;
     uint32_t x87_registers = 0;
@@ -121,11 +140,29 @@ CallAbiTypeTable build_call_abi_types(const ABIModule &module);
 CallAbiSignature classify_call(const CallAbiTypeTable &table, CallAbiTarget target, uint32_t return_type,
     const std::vector<uint32_t> &parameters, const CallAbiOptions &options = {});
 
+// Select the call-ABI target from the module's recorded platform. Only
+// x86-64 SysV and Windows x64 are modeled; other targets return false.
+bool call_abi_target_for_module(const ABIModule &module, CallAbiTarget &target);
+
+// Per-function target. Explicit sysv64/win64 attributes override the module
+// default; vectorcall/regcall are rejected until their register rules exist.
+bool call_abi_target_for_function(const ABIModule &module, const Function &function, CallAbiTarget &target);
+
 // Convenience adapter for an AMC function. A non-zero owner type is treated as
 // an implicit `this` pointer; variadic must be supplied by the caller because
 // the artifact currently does not carry that flag in `Function::flags`.
 CallAbiSignature classify_function(
     const ABIModule &module, const Function &function, CallAbiTarget target, CallAbiOptions options = {});
+
+// Populate `module.call_abi` with one digest per function. Safe to call on a
+// projected module; it clears stale records first. Unsupported targets leave the
+// vector empty.
+constexpr uint32_t call_abi_record_version = 1;
+
+void recompute_call_abi(ABIModule &module);
+
+// Find the stored digest for a function signature, or nullptr.
+const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_signature);
 
 // Stable digest of the classified call shape (not the nominal function name).
 // The encoding is versioned, big-endian and intended for metadata/verify; it is

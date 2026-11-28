@@ -17,6 +17,7 @@
 
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Core/Generated.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Lang/Lang.h"
 #include "SKL/AMC/Private/Frontend/Cpp/Extractor.h"
 #include "SKL/AMC/Private/Frontend/Cpp/Thunks.h"
@@ -272,6 +273,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     // by spelling.
     amc::semantic::synchronize_from_abi(module, semantic);
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
+    amc::ir::recompute_call_abi(module);
     if (!amc::write_abix(module, output_path, e)) {
         fmt::print(stderr, "{}\n", e);
         return EXIT_FAILURE;

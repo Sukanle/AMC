@@ -979,6 +979,10 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-feature-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/feature_test.py
                                       ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(
+        NAME amc-windows-call-abi-test COMMAND ${AMC_PYTHON_EXECUTABLE}
+                                               ${AMC_SOURCE_DIR}/tests/cross/windows_call_abi_test.py ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-windows-call-abi-test PROPERTIES TIMEOUT 240)
+    add_test(
         NAME amc-rust-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/conformance_test.py
                                    ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(

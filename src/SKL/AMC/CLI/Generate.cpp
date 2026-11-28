@@ -21,6 +21,7 @@
 #include "SKL/AMC/Core/Adapter.h"
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Diagnostics/Error.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Support/CommandLine.h"
 #include "SKL/AMC/Private/Support/File.h"
 #include "SKL/AMC/Support/Language.h"
@@ -161,6 +162,7 @@ int cmd_frontend(const fs::path &provider) {
         if (!amc::read_abix(output_path.string(), module, error))
             return fail(read_error_category(error), "read_abix", error, output_path.string());
         amc::compilation::apply_target_and_layout(config, module);
+        amc::ir::recompute_call_abi(module);
         if (!amc::write_abix(module, output_path.string(), error))
             return fail(amc::ErrorCategory::IO, "write_abix", error, output_path.string());
     } catch (const toml::parse_error &e) {

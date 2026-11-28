@@ -854,6 +854,30 @@ int main() {
         check(!verify.consistent && has_change(verify, skl::amc::ChangeKind::CALLING_CONVENTION_CHANGED),
             "calling convention change is reported as drift");
 
+        skl::amc::ABIModule variadic_before = base;
+        skl::amc::ABIModule variadic_after = base;
+        skl::amc::Function variadic_fn;
+        variadic_fn.name = "widget_variadic";
+        variadic_fn.return_type = i32;
+        variadic_fn.calling_convention = 1;
+        variadic_fn.signature = skl::amc::signature_hash(variadic_fn);
+        variadic_before.functions.push_back(variadic_fn);
+        variadic_after.functions.push_back(variadic_fn);
+        variadic_after.functions[0].flags |= skl::amc::function_variadic;
+        check(skl::amc::verify_modules(variadic_before, variadic_after, verify, error), "matrix call ABI verify");
+        check(!verify.consistent && has_change(verify, skl::amc::ChangeKind::CALL_ABI_CHANGED),
+            "variadic call-shape change is reported as call ABI drift");
+
+        skl::amc::ABIModule stored_before = base;
+        skl::amc::ABIModule stored_after = base;
+        stored_before.functions.push_back(variadic_fn);
+        stored_after.functions.push_back(variadic_fn);
+        stored_before.call_abi.push_back({variadic_fn.signature, 0, 0, skl::amc::hash_text("before", 0x1)});
+        stored_after.call_abi.push_back({variadic_fn.signature, 0, 0, skl::amc::hash_text("after", 0x1)});
+        check(skl::amc::verify_modules(stored_before, stored_after, verify, error), "stored call ABI records verify");
+        check(!verify.consistent && has_change(verify, skl::amc::ChangeKind::CALL_ABI_CHANGED),
+            "stored call ABI record difference is reported");
+
         skl::amc::ABIModule owned_before = base;
         skl::amc::ABIModule owned_after = base;
         skl::amc::Function use;

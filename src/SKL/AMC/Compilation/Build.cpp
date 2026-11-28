@@ -24,6 +24,7 @@
 #include "SKL/AMC/Compilation/Provider.h"
 #include "SKL/AMC/Diagnostics/Diagnostics.h"
 #include "SKL/AMC/IR/Artifact.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/IR/LoweringJson.h"
 #include "SKL/AMC/Pass/Lowering.h"
 #include "SKL/AMC/Pass/Pipeline.h"
@@ -1312,6 +1313,7 @@ int build_command(const fs::path &provider) {
                 amc::ABIModule projected;
                 if (!amc::project_symbols(full, spec.symbols, projected, error))
                     return fail(amc::ErrorCategory::VALIDATION, "project_symbols", error, config_path.string());
+                amc::ir::recompute_call_abi(projected);
                 if (!amc::write_abix(projected, output.string(), error))
                     return fail(amc::ErrorCategory::IO, "write_abix", error, output.string());
                 // AI-PM: emit the `.abix.meta` sidecar for symbol-server/CI indexing.
