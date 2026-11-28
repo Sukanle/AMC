@@ -68,7 +68,7 @@ my-project/
 ### AMC 生成
 
 - owner handle（`abix_owner_<T>`）及其 destroy trampoline；
-- `OwnerOf<T>`，带 `as_ref` / `as_mut`、`Drop` 与安全工厂；
+- raw `OwnerOf<T>`（带 `as_ref` / `as_mut`），以及作为 owning 路径、在有效 lease 下执行 destroy 的 `LeaseGuard<T>`；
 - Rust bridge 的 `extern "C"` thunks；
 - `amc_generated.*` 与对应语言的布局检查；
 - 借用参数 `&T` / `&mut T` 以及 `&str` / `&[T]` 视图的安全 facade。

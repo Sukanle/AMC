@@ -198,31 +198,41 @@ void Emit::owner_views() {
             const std::string wrapper = "OwnerOf" + wrapper_suffix;
             any = true;
             _o.print(
-                "\n// ABIX owner handle `{0}`: move-only RAII, released through the\n"
-                "// creator-provided destroy entry.\n"
+                "\n// ABIX owner handle `{0}`: raw, non-owning wrapper. Dropping it does\n"
+                "// not call destroy; LeaseGuard marks it leased and owns the release.\n"
                 "class {1} {{\npublic:\n"
                 "    {1}() = default;\n"
                 "    explicit {1}({0} raw) : _raw(raw) {{}}\n"
                 "    {1}(const {1} &) = delete;\n"
                 "    {1} &operator=(const {1} &) = delete;\n"
-                "    {1}({1} &&other) noexcept : _raw(other._raw) {{ other._raw = {{}}; }}\n"
+                "    {1}({1} &&other) noexcept : _raw(other._raw), _leased(other._leased) {{\n"
+                "        other._raw = {{}}; other._leased = false;\n    }}\n"
                 "    {1} &operator=({1} &&other) noexcept {{\n"
-                "        if (this != &other) {{ reset(); _raw = other._raw; other._raw = {{}}; }}\n"
+                "        if (this != &other) {{ reset(); _raw = other._raw; _leased = other._leased;\n"
+                "            other._raw = {{}}; other._leased = false; }}\n"
                 "        return *this;\n    }}\n"
                 "    ~{1}() {{ reset(); }}\n"
-                "    void reset() {{\n"
+                "    // A raw handle is non-owning by default: dropping it never calls a\n"
+                "    // destroy entry that may live in an unloaded module. LeaseGuard marks\n"
+                "    // the owner when it holds the matching lease.\n"
+                "    void mark_leased() noexcept {{ _leased = true; }}\n"
+                "    bool leased() const noexcept {{ return _leased; }}\n"
+                "    // Explicit destruction for a raw handle. The caller must hold the\n"
+                "    // module lease for `module_instance` while this runs.\n"
+                "    void destroy() noexcept {{\n"
                 "        if (_raw.object != nullptr && (_raw.mode == 1 || _raw.mode == 2)\n"
                 "            && _raw.destroy != nullptr)\n"
                 "            reinterpret_cast<void (*)(void *)>(_raw.destroy)(_raw.object);\n"
-                "        _raw = {{}};\n    }}\n"
+                "        _raw = {{}}; _leased = false;\n    }}\n"
+                "    void reset() noexcept {{ if (_leased) destroy(); else _raw = {{}}; }}\n"
                 "    void *object() const {{ return _raw.object; }}\n"
                 "    uint64_t module_instance() const {{ return _raw.module_instance; }}\n"
                 "    {0} native_handle() const {{ return _raw; }}\n"
-                "    {0} release() {{ auto raw = _raw; _raw = {{}}; return raw; }}\n"
+                "    {0} release() {{ auto raw = _raw; _raw = {{}}; _leased = false; return raw; }}\n"
                 "    explicit operator bool() const {{\n"
                 "        return _raw.object != nullptr && (_raw.mode == 1 || _raw.mode == 2)\n"
                 "            && _raw.destroy != nullptr;\n    }}\n"
-                "private:\n    {0} _raw{{}};\n}};\n",
+                "private:\n    {0} _raw{{}};\n    bool _leased = false;\n}};\n",
                 raw_name, wrapper);
         } else {
             const amc::Field *view = visible_field(_m, *type, "view");
@@ -287,6 +297,9 @@ void Emit::owner_views() {
                 "            && _raw.owner.destroy != nullptr)\n"
                 "            reinterpret_cast<void (*)(void *)>(_raw.owner.destroy)(_raw.owner.object);\n"
                 "        _raw = {{}};\n    }}\n"
+                "    // Owned views keep their current RAII destruction; the hook exists so\n"
+                "    // the same LeaseGuard template can mark owner handles and views.\n"
+                "    void mark_leased() noexcept {{}}\n"
                 "    const {2} &view() const {{ return _raw.view; }}\n"
                 "    uint64_t module_instance() const {{ return _raw.owner.module_instance; }}\n"
                 "{3}"
@@ -361,6 +374,7 @@ public:
         guard._api = api;
         guard._registry = registry;
         guard._lease = lease;
+        owner.mark_leased();
         guard._owner = static_cast<Owner &&>(owner);
         return guard;
     }
@@ -376,6 +390,7 @@ public:
         guard._api = api;
         guard._registry = registry;
         guard._lease = lease;
+        owner.mark_leased();
         guard._owner = static_cast<Owner &&>(owner);
         return guard;
     }

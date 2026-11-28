@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -121,6 +122,19 @@ def toml_include_flags(source_root: str) -> str:
 if "--keep-artifacts" in sys.argv:
     os.environ["KEEP_ARTIFACTS"] = "1"
 KEEP_ARTIFACTS = os.environ.get("KEEP_ARTIFACTS", "") == "1"
+
+
+def abix_runtime_link(bin_dir: str) -> list:
+    """Link the split ABIX runtime state libraries for manual fixtures."""
+    lib_dir = Path(bin_dir).resolve().parent / "lib"
+    names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-diagnostics")
+    for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
+        if all((lib_dir / (("lib" + n + suffix) if suffix != ".lib" else (n + suffix))).is_file() for n in names):
+            args = ["-L" + str(lib_dir)] + ["-l" + n for n in names]
+            if suffix in (".so", ".dylib"):
+                args.append("-Wl,-rpath," + str(lib_dir))
+            return args
+    return []
 
 
 def main() -> int:
@@ -336,7 +350,8 @@ def main() -> int:
     # that keeps the module loaded while the object is alive.
     cpp_consumer = os.path.join(work, exe_name("cpp_consumer"))
     r = run(
-        [cxx, "-std=c++17", os.path.join(work, "cpp_consumer.cpp"), *include_flags(source_root), "-o", cpp_consumer]
+        [cxx, "-std=c++17", os.path.join(work, "cpp_consumer.cpp"), *include_flags(source_root),
+         *abix_runtime_link(bin_dir), "-o", cpp_consumer]
     )
     if not check(r.returncode == 0, "the registry consumer compiles", r.stderr[-400:]):
         return 1

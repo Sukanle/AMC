@@ -9,7 +9,7 @@ Rust is ABIX's first non-C++ provider. `amc-rust` has a source-level frontend an
 ## What you get
 
 - `amc_generated.rs` with `#[repr(C)]` records, `extern "C"` entries and `const assert!` layout checks.
-- `Owned*`, `OwnerOf*`, `OwnedString*` and `OwnedSpan*` RAII wrappers that release through the recorded entry point.
+- `Owned*`, `OwnedString*` and `OwnedSpan*` RAII wrappers plus the raw `OwnerOf*` handle; `LeaseGuard` is the owning path for `OwnerOf*`.
 - A `pub mod safe` facade that a consumer crate can use with `#![deny(unsafe_code)]`.
 - Typed `Result` wrappers for recorded error boundaries.
 

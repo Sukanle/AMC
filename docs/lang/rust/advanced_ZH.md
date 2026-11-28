@@ -296,7 +296,7 @@ let guard = host.guard(module, || box_widget_make(7).ok())?;
 assert!(!guard.owner().object().is_null());
 ```
 
-`LeaseHost::new` 校验 ABI 版本、struct size 以及 `acquire` / `release` 入口。`LeaseGuard::acquire` / `adopt` 继续作为裸指针逃生口保留，`LeaseError` 区分无效 API、无效 registry、acquire 失败和 create 失败。
+`LeaseHost::new` 校验 ABI 版本、struct size 以及 `acquire` / `release` 入口。`LeaseGuard::acquire` / `adopt` 继续作为裸指针逃生口保留，`LeaseError` 区分无效 API、无效 registry、acquire 失败和 create 失败。raw `OwnerOf*` 是非 owning 的：直接 drop 不会调用 `destroy`；只有 guard 会把它标记为 leased，并执行先 destroy 后 release 的顺序。
 
 ## 完整示例
 

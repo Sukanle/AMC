@@ -296,7 +296,7 @@ let guard = host.guard(module, || box_widget_make(7).ok())?;
 assert!(!guard.owner().object().is_null());
 ```
 
-`LeaseHost::new` validates the ABI version, struct size and `acquire`/`release` entries. `LeaseGuard::acquire` / `adopt` stay as the raw-pointer escape hatch, and `LeaseError` distinguishes an invalid API, an invalid registry, a failed acquire and a failed create.
+`LeaseHost::new` validates the ABI version, struct size and `acquire`/`release` entries. `LeaseGuard::acquire` / `adopt` stay as the raw-pointer escape hatch, and `LeaseError` distinguishes an invalid API, an invalid registry, a failed acquire and a failed create. A raw `OwnerOf*` is non-owning: dropping it never calls `destroy`; only the guard marks it leased and performs the destroy-before-release sequence.
 
 ## Full example
 

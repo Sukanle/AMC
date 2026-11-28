@@ -68,7 +68,7 @@ Use this path when the native library already exists and you cannot change its b
 ### AMC generates
 
 - the owner handle (`abix_owner_<T>`) and its destroy trampoline;
-- `OwnerOf<T>` with `as_ref` / `as_mut`, `Drop` and the safe factory;
+- raw `OwnerOf<T>` with `as_ref` / `as_mut`, plus `LeaseGuard<T>` as the owning path that destroys under a live lease;
 - `extern "C"` thunks for the Rust bridge;
 - `amc_generated.*` and the language-specific layout checks;
 - a safe facade for borrowed `&T` / `&mut T` parameters and `&str` / `&[T]` views.

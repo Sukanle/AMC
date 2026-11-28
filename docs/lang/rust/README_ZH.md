@@ -9,7 +9,7 @@ Rust 是 ABIX 的第一个非 C++ provider。`amc-rust` 包含源码级前端与
 ## 你会得到什么
 
 - `amc_generated.rs`：`#[repr(C)]` 记录、`extern "C"` 入口与 `const assert!` 布局检查。
-- `Owned*`、`OwnerOf*`、`OwnedString*`、`OwnedSpan*` RAII 包装，通过记录的入口释放。
+- `Owned*`、`OwnedString*`、`OwnedSpan*` RAII 包装，以及 raw `OwnerOf*` handle；`OwnerOf*` 的 owning 路径是 `LeaseGuard`。
 - `pub mod safe` 安全 facade；消费者 crate 可启用 `#![deny(unsafe_code)]`。
 - 错误边界对应的带类型 `Result` 包装。
 

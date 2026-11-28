@@ -821,8 +821,8 @@ void emit_owner_views(Output &o, const Projector &p) {
         if (raw_name.empty() || !emitted.emplace(raw_name).second) continue;
         if (!header) {
             o.print(
-                "\n// ABIX owner handles and owned views: value wrappers that\n"
-                "// release through the owner destroy entry exactly once.\n");
+                "\n// ABIX owner handles and owned views. OwnerOf* is a raw, non-owning\n"
+                "// wrapper; LeaseGuard marks it leased and owns the destroy call.\n");
             header = true;
         }
         if (kind == amc::LoweringKind::OWNER) {
@@ -834,14 +834,30 @@ void emit_owner_views(Output &o, const Projector &p) {
             const std::string prefix = "abix_owner_";
             if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
             const std::string wrapper = "OwnerOf" + pascal_ident(suffix);
-            o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
+            o.print("pub struct {} {{\n    raw: {},\n    leased: bool,\n}}\n", wrapper, raw_name);
             o.print("impl {} {{\n", wrapper);
             o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
             o.print(
                 "        if raw.object.is_null() || (raw.mode != 1 && raw.mode != 2) || raw.destroy.is_null() {{\n");
-            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print(
+                "            None\n        }} else {{\n            Some(Self {{ raw, leased: false }})\n        }}\n   "
+                " }}\n");
             o.print("    /// Escape hatch: the caller must guarantee the raw handle is valid.\n");
             o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{ Self::from_handle(raw) }}\n", raw_name);
+            o.print("    /// Marks this handle as covered by a live lease. Only `LeaseGuard`\n");
+            o.print("    /// does this; a raw handle drops without calling `destroy`.\n");
+            o.print("    pub fn mark_leased(&mut self) {{ self.leased = true; }}\n");
+            o.print("    /// Explicit destruction for a raw handle. The caller must hold the\n");
+            o.print("    /// module lease for `module_instance` while this runs.\n");
+            o.print("    pub fn destroy(&mut self) {{\n");
+            o.print("        if !self.raw.object.is_null()\n");
+            o.print("            && (self.raw.mode == 1 || self.raw.mode == 2)\n");
+            o.print("            && !self.raw.destroy.is_null()\n        {{\n");
+            o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
+            o.print("                unsafe {{ core::mem::transmute(self.raw.destroy) }};\n");
+            o.print("            unsafe {{ destroy(self.raw.object); }}\n        }}\n");
+            o.print("        self.raw.object = core::ptr::null_mut();\n");
+            o.print("        self.leased = false;\n    }}\n");
             const std::string payload = pascal_ident(suffix);
             o.print("    pub fn as_ref(&self) -> Option<&{}> {{\n", payload);
             o.print(
@@ -864,11 +880,11 @@ void emit_owner_views(Output &o, const Projector &p) {
             o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n}}\n", raw_name);
             o.print("impl Drop for {} {{\n", wrapper);
             o.print("    fn drop(&mut self) {{\n");
-            o.print("        if !self.raw.destroy.is_null() && (self.raw.mode == 1 || self.raw.mode == 2) {{\n");
-            o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
-            o.print("                unsafe {{ core::mem::transmute(self.raw.destroy) }};\n");
-            o.print("            if !self.raw.object.is_null() {{ unsafe {{ destroy(self.raw.object); }} }}\n");
-            o.print("        }}\n        self.raw.object = core::ptr::null_mut();\n    }}\n}}\n");
+            o.print("        if self.leased {{\n            self.destroy();\n");
+            o.print(
+                "        }} else {{\n            self.raw.object = core::ptr::null_mut();\n        }}\n    }}\n}}\n");
+            o.print("impl LeaseMarked for {} {{\n", wrapper);
+            o.print("    fn mark_leased(&mut self) {{ Self::mark_leased(self); }}\n}}\n");
         } else {
             const amc::Field *view = find_visible_field(p.m, type, "view");
             const amc::Field *owner = find_visible_field(p.m, type, "owner");
@@ -940,6 +956,8 @@ void emit_owner_views(Output &o, const Projector &p) {
             o.print(
                 "            if !self.raw.owner.object.is_null() {{ unsafe {{ destroy(self.raw.owner.object); }} }}\n");
             o.print("        }}\n        self.raw.owner.object = core::ptr::null_mut();\n    }}\n}}\n");
+            o.print("impl LeaseMarked for {} {{\n", wrapper);
+            o.print("    fn mark_leased(&mut self) {{}}\n}}\n");
         }
     }
 }
@@ -1026,19 +1044,25 @@ pub use amc_lease::{
     ABIX_LEASE_INVALID, ABIX_SUCCESS,
 };
 
+/// Marker implemented by generated owner/owned-view wrappers. `LeaseGuard`
+/// calls it after the lease is acquired; raw wrappers remain non-owning.
+pub trait LeaseMarked {
+    fn mark_leased(&mut self);
+}
+
 /// Lease-aware owner guard: acquire -> create -> destroy -> release.
 ///
 /// The consumer supplies the Host function table and registry. Dropping the
 /// guard destroys the owner first, then releases the lease. It is move-only and
 /// deliberately not `Clone`.
-pub struct LeaseGuard<O> {
+pub struct LeaseGuard<O: LeaseMarked> {
     owner: Option<O>,
     api: *const abix_lease_api,
     registry: *mut abix_lease_registry,
     lease: abix_lease,
 }
 
-impl<O> LeaseGuard<O> {
+impl<O: LeaseMarked> LeaseGuard<O> {
     pub unsafe fn acquire<F>(
         api: *const abix_lease_api,
         registry: *mut abix_lease_registry,
@@ -1059,12 +1083,15 @@ impl<O> LeaseGuard<O> {
             return None;
         }
         match create() {
-            Some(owner) => Some(Self {
-                owner: Some(owner),
-                api,
-                registry,
-                lease,
-            }),
+            Some(mut owner) => {
+                owner.mark_leased();
+                Some(Self {
+                    owner: Some(owner),
+                    api,
+                    registry,
+                    lease,
+                })
+            }
             None => {
                 Self::release_lease(api, registry, lease);
                 None
@@ -1089,6 +1116,8 @@ impl<O> LeaseGuard<O> {
                 return None;
             }
         };
+        let mut owner = owner;
+        owner.mark_leased();
         Some(Self {
             owner: Some(owner),
             api,
@@ -1134,7 +1163,7 @@ impl<O> LeaseGuard<O> {
     }
 }
 
-impl<O> Drop for LeaseGuard<O> {
+impl<O: LeaseMarked> Drop for LeaseGuard<O> {
     fn drop(&mut self) {
         drop(self.owner.take());
         unsafe { Self::release_lease(self.api, self.registry, self.lease) };
@@ -1191,7 +1220,7 @@ impl LeaseHost {
         self.api
     }
 
-    pub fn guard<O, F>(
+    pub fn guard<O: LeaseMarked, F>(
         &self,
         module: abix_module_instance,
         create: F,
@@ -1213,12 +1242,15 @@ impl LeaseHost {
             return Err(LeaseError::AcquireFailed(status));
         }
         match create() {
-            Some(owner) => Ok(LeaseGuard {
-                owner: Some(owner),
-                api: self.api as *const abix_lease_api,
-                registry: self.registry.as_ptr(),
-                lease,
-            }),
+            Some(mut owner) => {
+                owner.mark_leased();
+                Ok(LeaseGuard {
+                    owner: Some(owner),
+                    api: self.api as *const abix_lease_api,
+                    registry: self.registry.as_ptr(),
+                    lease,
+                })
+            }
             None => {
                 unsafe { LeaseGuard::<O>::release_lease(self.api, self.registry.as_ptr(), lease) };
                 Err(LeaseError::CreateFailed)

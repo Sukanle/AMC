@@ -31,6 +31,7 @@ Host runtime (AMC)                         Consumer wrapper
 
 - `LeaseRegistry` is the Host: it owns the registry, the module table, the lease count and the `abix_lease_api` function table.
 - `LeaseGuard` is the consumer policy: it holds the owner handle, the registry handle and the lease token, and enforces `acquire -> create -> destroy -> release`.
+- A generated `OwnerOf*` is a **raw, non-owning wrapper**. Dropping it never calls the creator's `destroy`; `LeaseGuard` marks it leased after a successful acquire, and only a leased owner destroys during Drop. API-07's dangling-destroy path is therefore not expressible through the safe guard.
 
 The guard does not implement a registry, and the runtime does not know any generated owner type. The only shared contract is the ABIX C ABI.
 

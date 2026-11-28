@@ -50,6 +50,18 @@ def main():
         if candidate.is_file():
             runtime_archive = str(candidate)
             break
+    # ABIX runtime state is split into three shared libraries. Manual test links
+    # that pull in libabix-format.a must also carry them.
+    runtime_link = []
+    runtime_lib_dir = bin_dir.parent / "lib"
+    runtime_names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-diagnostics")
+    for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
+        if all((runtime_lib_dir / ("lib" + name + suffix if not suffix == ".lib" else name + suffix)).is_file()
+               for name in runtime_names):
+            runtime_link = ["-L" + str(runtime_lib_dir)] + ["-l" + name for name in runtime_names]
+            if suffix in (".so", ".dylib"):
+                runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
+            break
     rustc = shutil.which("rustc")
     if not rustc:
         print("  [SKIP] rustc is required for the Box adaptation test")
@@ -377,8 +389,8 @@ fn main() {
     // into_handle transfers the raw handle without a second drop.
     let owner = box_widget_make(1).expect("owner");
     let raw = owner.into_handle();
-    let owner = OwnerOfBoxWidget::from_handle(raw).expect("revalidated handle");
-    drop(owner);
+    let mut owner = OwnerOfBoxWidget::from_handle(raw).expect("revalidated handle");
+    owner.destroy();
     assert_eq!(box_widget_live(), 0);
 
     // Invalid handles fail closed instead of adopting foreign memory.
@@ -467,7 +479,7 @@ int main() {
     if (box_widget_live() != 0) return 4;
     {
         auto second = ::skl::amc::generated::OwnerOfBoxWidget(box_widget_make(9));
-        (void)second;
+        second.destroy();
     }
     if (box_widget_live() != 0) return 5;
     return 0;
@@ -595,7 +607,7 @@ int main() {
 """)
                         cpp_lease_bin = os.path.join(owner_dir, exe("lease_guard_cpp"))
                         link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir,
-                                "-pthread", runtime_archive]
+                                "-pthread", runtime_archive] + runtime_link
                         result = run([cxx, "-std=c++17"] + include_flags + [cpp_lease, "-o", cpp_lease_bin] + link)
                         if check(result.returncode == 0, "C++ lease guard consumer linked", output(result)[-600:]):
                             env = dict(os.environ)
@@ -672,7 +684,8 @@ uint32_t amc_test_lease_count(uint64_t module) {
 """)
                         lease_host_lib = module_path(owner_dir, "lease_host")
                         result = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", "-pthread",
-                                      lease_host, "-o", lease_host_lib] + include_flags + [runtime_archive])
+                                      lease_host, "-o", lease_host_lib] + include_flags + [runtime_archive] +
+                                   runtime_link)
                         if check(result.returncode == 0, "Rust lease host linked", output(result)[-500:]):
                             lease_rs = os.path.join(owner_dir, "lease_guard.rs")
                             with open(lease_rs, "w", encoding="utf-8") as handle:
@@ -807,8 +820,8 @@ fn main() {
         assert_eq!(box_widget_value(owner.into_raw()), 7);
         assert_eq!(box_widget_live(), 0);
 
-        let owner = OwnerOfBoxWidget::from_raw(box_widget_make(9)).expect("owner");
-        drop(owner);
+        let mut owner = OwnerOfBoxWidget::from_raw(box_widget_make(9)).expect("owner");
+        owner.destroy();
         assert_eq!(box_widget_live(), 0);
     }
     println!("owner box raii: OK");

@@ -76,6 +76,19 @@ def env_for(work):
     return env
 
 
+def abix_runtime_link(bin_dir: Path) -> list:
+    """Link the split ABIX runtime state libraries for manual fixtures."""
+    lib_dir = bin_dir.parent / "lib"
+    names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-diagnostics")
+    for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
+        if all((lib_dir / (("lib" + n + suffix) if suffix != ".lib" else (n + suffix))).is_file() for n in names):
+            args = ["-L" + str(lib_dir)] + ["-l" + n for n in names]
+            if suffix in (".so", ".dylib"):
+                args.append("-Wl,-rpath," + str(lib_dir))
+            return args
+    return []
+
+
 def main():
     argv = [a for a in sys.argv[1:] if a != "--keep-artifacts"]
     if len(argv) < 2:
@@ -133,7 +146,7 @@ def main():
         bridge_link = [] if sys.platform != "linux" else ["-ldl"]
         r = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", os.path.join(work, "lease_bridge.cpp"),
                  "-I", work, *include_flags(str(source_root)), "-o", bridge, *bridge_link,
-                 *module_flags(work, "m7bridge")])
+                 *module_flags(work, "m7bridge"), *abix_runtime_link(bin_dir)])
         check(r.returncode == 0, "ABIX lease bridge built", failure_detail(r))
 
         config = os.path.join(work, "api.abic.toml")

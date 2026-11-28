@@ -124,6 +124,17 @@ def main():
         if runtime_archive is None:
             print("  [FAIL] libabix-format archive not found next to the bin dir", file=sys.stderr)
             return 1
+        # libabix-format.a references the split ABIX runtime state libraries.
+        runtime_link = []
+        runtime_lib_dir = build_dir / "lib"
+        runtime_names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-diagnostics")
+        for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
+            if all((runtime_lib_dir / ("lib" + name + suffix if suffix != ".lib" else name + suffix)).is_file()
+                   for name in runtime_names):
+                runtime_link = ["-L" + str(runtime_lib_dir)] + ["-l" + name for name in runtime_names]
+                if suffix in (".so", ".dylib"):
+                    runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
+                break
 
         includes = include_flags(str(source_root))
         provider = module_path(work, "lease_provider")
@@ -146,7 +157,7 @@ def main():
         r = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", "-pthread",
                  os.path.join(work, "lease_bridge.cpp"),
                  "-I", work, *includes, "-o", bridge, *bridge_link,
-                 *module_flags(work, "lease_bridge"), runtime_archive])
+                 *module_flags(work, "lease_bridge"), runtime_archive] + runtime_link)
         check(r.returncode == 0, "Host lease bridge built", failure_detail(r))
 
         takeover = module_path(work, "rust_takeover")
@@ -158,7 +169,7 @@ def main():
         host_test = os.path.join(work, exe("host_lease_test"))
         r = run([cxx, "-std=c++17", "-O2", "-Wall", "-Wextra", "-pthread",
                  os.path.join(work, "host_lease_test.cpp"),
-                 "-I", work, *includes, "-o", host_test, runtime_archive])
+                 "-I", work, *includes, "-o", host_test, runtime_archive] + runtime_link)
         if check(r.returncode == 0, "Host lease contract test compiled", failure_detail(r)):
             r = run([host_test])
             check(r.returncode == 0 and "lease host: OK" in output(r),
