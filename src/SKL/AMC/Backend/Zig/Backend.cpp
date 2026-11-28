@@ -188,6 +188,10 @@ public:
         }
         if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
             return is_const ? "?*const anyopaque" : "?*anyopaque";
+        const auto spelled = by_spelling.find(normalise_type_spelling(pointee));
+        if (spelled != by_spelling.end()
+            && (m.types[static_cast<size_t>(spelled->second)].flags & amc::type_opaque) != 0)
+            return is_const ? "?*const anyopaque" : "?*anyopaque";
         const std::string base = resolve_spelling(pointee);
         // Zig 0.16 rejects `[*c]anyopaque`; opaque pointees use a nullable pointer.
         if (base.empty() || base == "void" || base == "anyopaque")
@@ -244,12 +248,14 @@ std::string enum_underlying(uint32_t size) {
     }
 }
 
-void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
+void emit_constants(Output &o, const Projector &p, const amc::Type &type, bool include_layout = true) {
     const std::string name = p.decl_name(type.id);
     o.print("pub const {}_ABIX_TYPE_ID_LO: u64 = 0x{:x};\n", p.raw_name(type.id), type.id.lo);
     o.print("pub const {}_ABIX_TYPE_ID_HI: u64 = 0x{:x};\n", p.raw_name(type.id), type.id.hi);
-    o.print("pub const {}_ABIX_SIZE: usize = {};\n", p.raw_name(type.id), type.size);
-    o.print("pub const {}_ABIX_ALIGN: usize = {};\n", p.raw_name(type.id), type.align);
+    if (include_layout) {
+        o.print("pub const {}_ABIX_SIZE: usize = {};\n", p.raw_name(type.id), type.size);
+        o.print("pub const {}_ABIX_ALIGN: usize = {};\n", p.raw_name(type.id), type.align);
+    }
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const auto &field = p.m.fields[type.field_begin + i];
         if (field.name.empty()) continue;
@@ -257,8 +263,24 @@ void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
     }
 }
 
+static bool has_bitfield(const amc::ABIModule &module, const amc::Type &type) {
+    for (uint32_t i = 0; i < type.field_count; ++i)
+        if ((module.fields[type.field_begin + i].flags & amc::field_bitfield) != 0) return true;
+    return false;
+}
+
 void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     if (type.field_count == 0) {
+        o.print("pub const {} = extern struct {{\n", p.decl_name(type.id));
+        o.print("    bytes: [{}]u8 align({}),\n", type.size == 0 ? 1 : type.size, type.align == 0 ? 1 : type.align);
+        o.print("}};\n");
+        emit_constants(o, p, type);
+        return;
+    }
+    // Bit-fields have no portable Zig representation; keep the record as an
+    // exact byte blob instead of emitting one integer per bit-field.
+    if (has_bitfield(p.m, type)) {
+        o.print("// Bit-field layout is preserved as an opaque blob; field access is not projected.\n");
         o.print("pub const {} = extern struct {{\n", p.decl_name(type.id));
         o.print("    bytes: [{}]u8 align({}),\n", type.size == 0 ? 1 : type.size, type.align == 0 ? 1 : type.align);
         o.print("}};\n");
@@ -311,11 +333,19 @@ void emit_opaque(Output &o, const Projector &p, const amc::Type &type) {
     emit_constants(o, p, type);
 }
 
+void emit_opaque_handle(Output &o, const Projector &p, const amc::Type &type) {
+    // A forward declaration / exposed handle has no known size or alignment.
+    // `opaque {}` keeps pointers usable while making construction and size
+    // queries impossible.
+    o.print("pub const {} = opaque {{}};\n", p.decl_name(type.id));
+    emit_constants(o, p, type, false);
+}
+
 void emit_type(Output &o, const Projector &p, const amc::Type &type) {
     switch (type.kind) {
         case amc::TypeKind::RECORD:
             if ((type.flags & amc::type_opaque) != 0)
-                emit_opaque(o, p, type);
+                emit_opaque_handle(o, p, type);
             else
                 emit_record(o, p, type);
             break;
@@ -478,7 +508,7 @@ void emit_interface_proxies(Output &o, const Projector &p) {
         "    entry: usize,\n    slot: u32,\n    flags: u32,\n}};\n");
     o.print(
         "pub const InterfaceBindError = error{{\n    InterfaceNotFound,\n    VersionMismatch,\n    MethodMissing,\n"
-        "    SignatureMismatch,\n}};\n");
+        "    SignatureMismatch,\n    NullObject,\n}};\n");
     o.print("/// Opaque module/loader lease held by an interface proxy.\n");
     o.print(
         "pub const InterfaceLease = struct {{\n    raw: ?*anyopaque,\n"
@@ -523,9 +553,10 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             o.print("    pub const {}_signature_hi: u64 = 0x{:x};\n", zig_ident(name), method->signature.hi);
         }
         o.print(
-            "    pub fn bind(interface_id_lo: u64, interface_id_hi: u64, version: u32, object: *anyopaque,\n"
+            "    pub fn bind(interface_id_lo: u64, interface_id_hi: u64, version: u32, object: ?*anyopaque,\n"
             "        methods: []const InterfaceMethodEntry, lease: ?InterfaceLease) InterfaceBindError!{} {{\n",
             type);
+        o.print("        const object_ptr = object orelse return error.NullObject;\n");
         o.print("        if (interface_id_lo != ID_LO or interface_id_hi != ID_HI) return error.InterfaceNotFound;\n");
         o.print("        if (version != VERSION) return error.VersionMismatch;\n");
         o.print("        var entries: [SLOT_CAPACITY]usize = undefined;\n");
@@ -549,7 +580,7 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             o.print("        if (signatures_lo[{}] != {} or signatures_hi[{}] != {}) return error.SignatureMismatch;\n",
                 slot, sig_lo, slot, sig_hi);
         }
-        o.print("        return .{{\n            .object = object,\n            .lease = lease,\n");
+        o.print("        return .{{\n            .object = object_ptr,\n            .lease = lease,\n");
         for (const auto *method : by_slot) {
             if (method == nullptr) continue;
             const std::string field = zig_ident("fn_" + method->name);
@@ -730,6 +761,8 @@ void emit_layout_checks(Output &o, const Projector &p) {
     bool any = false;
     for (const auto &type : p.m.types) {
         if (type.kind != amc::TypeKind::RECORD || type.name.empty()) continue;
+        // `opaque {}` has no size or alignment; skip the whole type.
+        if ((type.flags & amc::type_opaque) != 0) continue;
         if (!any) {
             o.print("\n// Compile-time ABI assertions: a layout drift is a compile error.\n");
             o.print("comptime {{\n");
@@ -739,7 +772,6 @@ void emit_layout_checks(Output &o, const Projector &p) {
         o.print("    if (@sizeOf({}) != {}) @compileError(\"{} size mismatch\");\n", name, type.size, type.name);
         o.print("    if (@alignOf({}) != {}) @compileError(\"{} align mismatch\");\n", name,
             type.align == 0 ? 1 : type.align, type.name);
-        if ((type.flags & amc::type_opaque) != 0) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = p.m.fields[type.field_begin + i];
             if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;

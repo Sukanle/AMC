@@ -108,7 +108,7 @@ inline uint32_t primitive_abi(
 
 // Field flags are part of the AMC semantic ABI, not Clang implementation details.
 constexpr uint32_t field_bitfield = 1;
-constexpr uint32_t field_base = 1;
+constexpr uint32_t field_base = 2;
 constexpr uint32_t field_visibility_shift = 8;
 constexpr uint32_t field_visibility_mask = 3U << field_visibility_shift;
 constexpr uint32_t field_bit_offset_shift = 16;

@@ -447,13 +447,15 @@ std::string enum_underlying(uint32_t size) {
     }
 }
 
-void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
+void emit_constants(Output &o, const Projector &p, const amc::Type &type, bool include_layout = true) {
     const std::string &name = p.name_of(type.id);
     o.print("impl {} {{\n", name);
     o.print("    pub const ABIX_TYPE_ID_LO: u64 = {};\n", hex_u64(type.id.lo));
     o.print("    pub const ABIX_TYPE_ID_HI: u64 = {};\n", hex_u64(type.id.hi));
-    o.print("    pub const ABIX_SIZE: usize = {};\n", type.size);
-    o.print("    pub const ABIX_ALIGN: usize = {};\n", type.align);
+    if (include_layout) {
+        o.print("    pub const ABIX_SIZE: usize = {};\n", type.size);
+        o.print("    pub const ABIX_ALIGN: usize = {};\n", type.align);
+    }
     o.print("    pub const ABIX_FIELD_COUNT: u32 = {};\n", type.field_count);
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const auto &field = p.m.fields[type.field_begin + i];
@@ -463,11 +465,27 @@ void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
     o.print("}}\n");
 }
 
+static bool has_bitfield(const amc::ABIModule &module, const amc::Type &type) {
+    for (uint32_t i = 0; i < type.field_count; ++i)
+        if ((module.fields[type.field_begin + i].flags & amc::field_bitfield) != 0) return true;
+    return false;
+}
+
 void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     const std::string &name = p.name_of(type.id);
     // A record with no fields is opaque (a forward declaration): emit an
     // explicitly sized, aligned byte blob instead of an empty struct.
     if (type.field_count == 0) {
+        o.print("#[repr(C, align({}))]\n", type.align == 0 ? 1 : type.align);
+        o.print("pub struct {}([u8; {}]);\n", name, type.size == 0 ? 1 : type.size);
+        emit_constants(o, p, type);
+        return;
+    }
+    // Bit-fields have no portable Rust representation. Keep the whole record
+    // as an opaque byte blob so size/alignment stay exact instead of emitting
+    // one bogus integer per bit-field.
+    if (has_bitfield(p.m, type)) {
+        o.print("// Bit-field layout is preserved as an opaque blob; field access is not projected.\n");
         o.print("#[repr(C, align({}))]\n", type.align == 0 ? 1 : type.align);
         o.print("pub struct {}([u8; {}]);\n", name, type.size == 0 ? 1 : type.size);
         emit_constants(o, p, type);
@@ -540,11 +558,22 @@ void emit_opaque(Output &o, const Projector &p, const amc::Type &type) {
     emit_constants(o, p, type);
 }
 
+void emit_opaque_handle(Output &o, const Projector &p, const amc::Type &type) {
+    // A forward declaration / exposed handle is never constructed by the
+    // consumer and has no known layout. An uninhabited zero-sized struct is
+    // the bindgen-style opaque type: pointers to it are valid, but nothing can
+    // instantiate or size it by accident.
+    o.print("#[repr(C)]\n");
+    o.print("pub struct {} {{ _private: [u8; 0] }}\n", p.name_of(type.id));
+    emit_constants(o, p, type, false);
+}
+
 void emit_type(Output &o, const Projector &p, const amc::Type &type) {
-    // An exposed type is an opaque handle for consumers: emit a sized blob so
-    // the fields are not accessible, even though the producer keeps the layout.
+    // An exposed type is an opaque handle for consumers: emit a zero-sized
+    // opaque type so size/alignment are not claimed, even though the producer
+    // keeps the real layout.
     if ((type.flags & amc::type_opaque) != 0) {
-        emit_opaque(o, p, type);
+        emit_opaque_handle(o, p, type);
         return;
     }
     switch (type.kind) {
@@ -1837,6 +1866,9 @@ void emit_abi_checks(Output &o, const Projector &p) {
         if (type.kind != amc::TypeKind::RECORD || type.name.empty()) continue;
         if (!is_projectable_name(type.name)) continue;
         if (!is_rust_identifier(p.name_of(type.id))) continue;
+        // An opaque handle has no consumed layout: do not assert a size or
+        // alignment that the artifact cannot know.
+        if ((type.flags & amc::type_opaque) != 0) continue;
         if (!any) {
             o.print("\n// Compile-time ABI assertions: a layout drift is a compile error.\n");
             any = true;
@@ -1844,9 +1876,6 @@ void emit_abi_checks(Output &o, const Projector &p) {
         const std::string &name = p.name_of(type.id);
         o.print("const _: () = assert!(core::mem::size_of::<{}>() == {});\n", name, type.size);
         o.print("const _: () = assert!(core::mem::align_of::<{}>() == {});\n", name, type.align == 0 ? 1 : type.align);
-        // An opaque handle is projected as a byte blob, so its fields have no
-        // Rust names to assert against.
-        if ((type.flags & amc::type_opaque) != 0) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = p.m.fields[type.field_begin + i];
             if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;

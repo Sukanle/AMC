@@ -102,8 +102,10 @@ amc context file.abix --format json --no-names
 
 ```bash
 amc diff v1.abix v2.abix [-o report.abix]
-amc compatibility v1.abix v2.abix        # 不兼容退出 1
+amc compatibility v1.abix v2.abix        # ABI 不完全一致时退出 1
 ```
+
+`diff` 与 `compatibility` 使用和 `verify` 相同的变更模型：类型/字段删除或新增、布局变化、函数签名变化都会报告，任何漂移都会退出 1。`diff -o` 仍会写出 map-compatible 报告，但 map 只是 adapter 的输入，不是二进制兼容结论；真正需要映射时请使用 `amc adapter`。
 
 ### verify
 

@@ -207,7 +207,10 @@ def main() -> int:
     if not check(r.returncode == 0, "amc generate -l rust", (r.stdout + r.stderr)[-400:]):
         return 1
     generated = open(os.path.join(gen, "amc_generated.rs"), encoding="utf-8").read()
-    check("pub struct Counter([u8; 4])" in generated, "the class projects as an opaque handle")
+    check(
+        "pub struct Counter { _private: [u8; 0] }" in generated,
+        "the class projects as an opaque handle",
+    )
     check("pub struct OwnedCounter" in generated, "an owner wrapper was generated")
     check(
         "pub fn get(&mut self)" in generated and "pub fn add(&mut self" in generated,
@@ -290,7 +293,7 @@ def main() -> int:
         if check(r.returncode == 0, "amc generate -l zig", (r.stdout + r.stderr)[-400:]):
             zig_header = open(os.path.join(zig_gen, "amc_generated.zig"), encoding="utf-8").read()
             check(
-                "pub const CounterHandle" in zig_header and "bytes: [4]u8" in zig_header,
+                "pub const Counter = opaque {};" in zig_header and "pub const CounterHandle" in zig_header,
                 "the Zig projection emits an opaque handle and RAII wrapper",
             )
             zig_src = os.path.join(work, "zig_handle_consumer.zig")

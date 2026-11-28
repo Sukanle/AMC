@@ -65,6 +65,15 @@ int Emit::static_checks(const char *output) {
         "#include <stddef.h>\n\n");
     for (const auto &type : _m.types) {
         if (!is_cpp_qualified_name(type.name)) continue;
+        // Primitives are ABI-normalised in the artifact and may be spelled in
+        // the source language (`i32`, `u32`) rather than a valid C++ type.
+        // Their width is already implied by the enclosing record's field
+        // width checks, so do not emit a standalone assertion for them.
+        if (type.kind == amc::TypeKind::PRIMITIVE) continue;
+        // An exposed/forward-declared handle is opaque: the translation unit
+        // that includes this check may only see `struct Foo;`, so `sizeof`
+        // and `alignof` are ill-formed here.
+        if ((type.flags & amc::type_opaque) != 0) continue;
         const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
         check.print(
             "static_assert(sizeof({0}) == ::skl::amc::generated::{1}::size, "
@@ -74,9 +83,6 @@ int Emit::static_checks(const char *output) {
             "static_assert(alignof({0}) == ::skl::amc::generated::{1}::align, "
             "\"ABIX ABI check: align mismatch for {0}\");\n",
             type.name, id);
-        // An exposed type is opaque and may hold private members, for which
-        // `offsetof` is ill-formed.
-        if ((type.flags & amc::type_opaque) != 0) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = _m.fields[type.field_begin + i];
             if (!is_cpp_identifier(field.name)) continue;

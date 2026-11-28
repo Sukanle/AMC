@@ -19,6 +19,7 @@
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Diagnostics/Error.h"
 #include "SKL/AMC/Artifact/Metadata.h"
+#include "SKL/AMC/IR/Verify.h"
 #include "SKL/AMC/Pass/TypeMapping.h"
 #include "SKL/AMC/Util/Error.h"
 
@@ -60,30 +61,38 @@ int cmd_diff(bool compatibility) {
     const std::string output = diff_output.getValue();
     {
         if (compatibility && !output.empty()) return usage_error("compatibility does not accept -o; use diff");
-        amc::ABIModule source, target, report;
+        amc::ABIModule source, target;
         std::string error;
         if (!amc::load_module_source(source_path, source, error))
             return fail(read_error_category(error), "read_abix", error, source_path);
         if (!amc::load_module_source(target_path, target, error))
             return fail(read_error_category(error), "read_abix", error, target_path);
-        amc::pass::Context context;
-        context.strict = false;
-        amc::diagnostics::DiagnosticList diagnostics;
-        if (!amc::pass::build_compatibility_report(source, target, report, context, diagnostics)) {
-            const std::string message = diagnostics.empty() ? error : diagnostics.front().message;
-            return fail(amc::ErrorCategory::COMPATIBILITY, "build_compatibility", message);
+        if (!amc::validate(source, error) || !amc::validate(target, error))
+            return fail(amc::ErrorCategory::VALIDATION, "validate", error);
+
+        // `diff` and `compatibility` are binary-compatibility gates, not
+        // "can an adapter be generated" reports. Use the same change model as
+        // `verify` so removed/added entries cannot disappear from the output.
+        amc::VerifyResult verdict;
+        if (!amc::verify_modules(source, target, verdict, error))
+            return fail(amc::ErrorCategory::INTERNAL, "verify_modules", error);
+        verdict.contract_path = source_path;
+        verdict.implementation_path = target_path;
+        fmt::print("{}", amc::verify_result_to_text(verdict));
+
+        if (!output.empty()) {
+            amc::ABIModule report;
+            amc::pass::Context context;
+            context.strict = false;
+            amc::diagnostics::DiagnosticList diagnostics;
+            if (!amc::pass::build_compatibility_report(source, target, report, context, diagnostics)) {
+                const std::string message = diagnostics.empty() ? error : diagnostics.front().message;
+                return fail(amc::ErrorCategory::COMPATIBILITY, "build_compatibility", message);
+            }
+            if (!amc::write_abix(report, output, error))
+                return fail(amc::ErrorCategory::IO, "write_abix", error, output);
         }
-        bool incompatible = false;
-        for (const auto &record : report.compatibility) {
-            fmt::print("{} {}:{} -> {}:{}", amc::compatibility_name(record.kind), record.source_type.lo,
-                record.source_type.hi, record.target_type.lo, record.target_type.hi);
-            if (record.map_index != UINT32_MAX) fmt::print(" map={}", record.map_index);
-            fmt::print("\n");
-            incompatible = incompatible || record.kind == amc::CompatibilityKind::INCOMP;
-        }
-        if (!output.empty() && !amc::write_abix(report, output, error))
-            return fail(amc::ErrorCategory::IO, "write_abix", error, output);
-        return compatibility && incompatible ? 1 : 0;
+        return verdict.consistent ? 0 : 1;
     }
 }
 

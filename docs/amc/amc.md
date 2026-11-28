@@ -140,8 +140,10 @@ amc context file.abix --format json --no-names
 
 ```bash
 amc diff v1.abix v2.abix [-o report.abix]
-amc compatibility v1.abix v2.abix        # exit 1 when incompatible
+amc compatibility v1.abix v2.abix        # exit 1 when the ABI is not identical
 ```
+
+`diff` and `compatibility` use the same change model as `verify`: removed/added types, layout changes, field changes and function-signature changes are all reported, and the command exits 1 on any drift. `-o` still writes the map-compatible report for `diff`, but a map is an adapter input, not a binary compatibility verdict; use `amc adapter` when a mapping is actually wanted.
 
 ### `amc verify`
 

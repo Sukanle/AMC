@@ -466,6 +466,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         t.id = amc::hash_text(type_name, 0x54595045);
         t.size = 1;
         t.align = 1;
+        t.flags = amc::type_opaque;
         ids.emplace(s, t.id);
         if (alias_named) ids.emplace(original, t.id);
         module.types.push_back(std::move(t));
@@ -512,6 +513,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         t.id = amc::hash_text(opaque_name, 0x54595045);
         t.size = 1;
         t.align = 1;
+        t.flags = amc::type_opaque;
         ids.emplace(s, t.id);
         ids.emplace(opaque_name, t.id);
         module.types.push_back(std::move(t));

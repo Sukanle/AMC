@@ -540,6 +540,84 @@ def main() -> int:
                 report.fail(
                     f"one .abix drives all four backends (got {sorted(generated)})")
 
+        # --- F. P0 regressions: bitfields, opaque handles, CLI gates -----
+        p0 = work / "p0"
+        p0.mkdir()
+
+        def build_case(name: str, header: str, symbols: list[str]) -> Path | None:
+            case = p0 / name
+            case.mkdir()
+            (case / f"{name}.hpp").write_text(header, encoding="utf-8")
+            config = case / f"{name}.abic.toml"
+            config.write_text(
+                f'[package]\nname = "{name}"\nversion = "1.0"\n'
+                f'[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+                f'files = ["{name}.hpp"]\nsymbols = {json.dumps(symbols)}\n'
+                f'[[export]]\noutput = "{name}.abix"\n',
+                encoding="utf-8",
+            )
+            built = run([str(amc), "build", "-c", str(config), "-B", str(case / "out")])
+            artifact = case / "out" / f"{name}.abix"
+            if built.returncode != 0 or not artifact.is_file():
+                report.fail(f"P0 fixture {name} builds", built.stdout + built.stderr)
+                return None
+            return artifact
+
+        bits = build_case(
+            "p0_bits",
+            "struct Bits { unsigned a : 1; unsigned b : 1; };\nint use_bits(Bits *);\n",
+            ["Bits", "use_bits"],
+        )
+        if bits is not None:
+            zig_out = p0 / "p0_bits_zig"
+            rust_out = p0 / "p0_bits_rust"
+            run([str(amc), "generate", str(bits), "-l", "zig", "-o", str(zig_out)])
+            run([str(amc), "generate", str(bits), "-l", "rust", "-o", str(rust_out)])
+            zig_text = (zig_out / "amc_generated.zig").read_text(encoding="utf-8")
+            rust_text = (rust_out / "amc_generated.rs").read_text(encoding="utf-8")
+            if "bytes: [4]u8 align(4)" in zig_text and "pub struct Bits([u8; 4])" in rust_text:
+                report.ok("bitfields keep the native 4-byte layout (opaque blob)")
+            else:
+                report.fail("bitfields keep the native 4-byte layout (opaque blob)")
+
+        opaque = build_case(
+            "p0_opaque",
+            "struct Session;\nint session_open(Session **out);\nint session_get(const Session *s);\n",
+            ["Session", "session_open", "session_get"],
+        )
+        if opaque is not None:
+            zig_out = p0 / "p0_opaque_zig"
+            cpp_out = p0 / "p0_opaque_cpp"
+            run([str(amc), "generate", str(opaque), "-l", "zig", "-o", str(zig_out)])
+            run([str(amc), "generate", str(opaque), "-l", "cpp", "-o", str(cpp_out)])
+            zig_text = (zig_out / "amc_generated.zig").read_text(encoding="utf-8")
+            check_text = (cpp_out / "amc_abi_check.hpp").read_text(encoding="utf-8")
+            if "pub const Session = opaque {};" in zig_text and "sizeof(Session)" not in check_text:
+                report.ok("opaque handles are not given a fake size in Zig/C++ checks")
+            else:
+                report.fail("opaque handles are not given a fake size in Zig/C++ checks")
+
+        renamed_header = p0 / "renamed.hpp"
+        renamed_header.write_text("struct Renamed { int x; };\nint use_renamed(Renamed *);\n", encoding="utf-8")
+        renamed_config = p0 / "renamed.abic.toml"
+        renamed_config.write_text(
+            '[package]\nname = "p0_renamed"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            'files = ["renamed.hpp"]\nsymbols = ["Renamed", "use_renamed"]\n'
+            '[[export]]\noutput = "renamed.abix"\n',
+            encoding="utf-8",
+        )
+        run([str(amc), "build", "-c", str(renamed_config), "-B", str(p0 / "renamed_out")])
+        if bits is not None:
+            renamed_artifact = p0 / "renamed_out" / "renamed.abix"
+            if renamed_artifact.is_file():
+                diff = run([str(amc), "diff", str(bits), str(renamed_artifact)])
+                combined = diff.stdout + diff.stderr
+                if diff.returncode != 0 and "type_removed" in combined and "type_added" in combined:
+                    report.ok("amc diff reports removed/added types and exits non-zero")
+                else:
+                    report.fail("amc diff reports removed/added types and exits non-zero", combined)
+
         print(f"\nAMC feature set: {report.passed} passed, {report.failed} failed, "
               f"{report.skipped} skipped")
         return 0 if report.failed == 0 else 1
