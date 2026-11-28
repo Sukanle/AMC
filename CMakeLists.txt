@@ -52,9 +52,10 @@ set(AMC_ABIX_REF "v0.4.0"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 
-# The Rust semantic helper is an isolated rustc_driver process with its own
-# Cargo.lock and rustc-dev requirement, so it stays opt-in. Tests build it
-# themselves when Cargo is available; this target is for release packaging.
+# The Rust semantic helper is an isolated stable-probe process with its own
+# Cargo.lock, so it stays opt-in. It uses public Rust syntax plus a generated
+# size_of/align_of/offset_of! probe; it does not link rustc_driver. Tests build
+# it themselves when Cargo is available; this target is for release packaging.
 if(AMC_BUILD_RUST_HELPER)
     find_program(AMC_CARGO_EXECUTABLE cargo)
     if(NOT AMC_CARGO_EXECUTABLE)
@@ -63,16 +64,10 @@ if(AMC_BUILD_RUST_HELPER)
     set(AMC_RUST_HELPER_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/tools/rustc-helper/Cargo.toml")
     set(AMC_RUST_HELPER_TARGET_DIR "${CMAKE_BINARY_DIR}/rustc-helper")
     set(AMC_RUST_HELPER_BINARY "${AMC_RUST_HELPER_TARGET_DIR}/release/amc-rustc-helper${CMAKE_EXECUTABLE_SUFFIX}")
-    # rustc_private is unstable on stable toolchains; the helper is pinned to a
-    # rustc version and only ever runs as an isolated process.
     add_custom_target(
         amc-rustc-helper
         ALL
         COMMAND
-            ${CMAKE_COMMAND}
-            -E
-            env
-            RUSTC_BOOTSTRAP=1
             ${AMC_CARGO_EXECUTABLE}
             build
             --release

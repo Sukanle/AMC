@@ -22,6 +22,7 @@ flowchart TD
 
 - `rustc_driver` / `rustc_interface` are compiler-internal and version-coupled.
 - AMC must not link `rustc` into its process or expose rustc types.
+- The helper uses stable syntax (`syn`), stable target facts and a generated `size_of` / `align_of` / `offset_of!` probe; it does not link rustc internals.
 - v0.3.x only prepares target facts, probes, export handoff and this schema.
 - v0.4.0 implements the helper and consumes the schema.
 
@@ -265,7 +266,7 @@ v0.4.0  amc-rustc-helper producer: target/crate envelope, types, functions,
         generics, traits and errors
 ```
 
-The v0.4.0 helper implements the process boundary with `rustc_driver`, emits the `target` / `crate` / `provenance` envelope, walks all free items including nested modules, and extracts `repr` records, concrete generic instances, public `extern "C"` functions, impl methods, generic declarations, traits/impls and `Result` error enums. It also reads workspace facts from `cargo metadata` when a manifest is available. The helper is a Cargo project under `tools/rustc-helper/` and is built with `rustc-dev`; `build.rs` supplies the sysroot search paths and rpath.
+The v0.4.0 helper is a stable-probe process: it parses public syntax with `syn`, asks `rustc -vV` / `rustc --print cfg` for target facts, and compiles a generated `size_of` / `align_of` / `offset_of!` probe for the authoritative layout. It emits the `target` / `crate` / `provenance` envelope, walks nested modules, and extracts `repr` records, concrete generic instances, public `extern "C"` functions, impl methods, generic declarations, traits/impls and `Result` error enums. It also reads workspace facts from `cargo metadata` when a manifest is available. The helper is a Cargo project under `tools/rustc-helper/` and builds with a stable toolchain; no `rustc-dev` component or `RUSTC_BOOTSTRAP` is required. Cross-target layout probing is not available; cross-target builds use `[target]` plus the AMC parser.
 
 `amc-rust` invokes it through `[rust] helper`, imports the helper's types and functions into ABIX/Semantic IR, cross-checks their layouts against the source parser, and writes the semantic sidecar. The parser/probe remains the fallback when the helper is unavailable; parser errors for syntax the helper already proved are downgraded to warnings.
 

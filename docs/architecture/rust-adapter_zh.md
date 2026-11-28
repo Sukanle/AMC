@@ -22,6 +22,7 @@ flowchart TD
 
 - `rustc_driver` / `rustc_interface` 是编译器内部接口，和 Rust 版本强绑定；
 - AMC 不能把 rustc 链进自己的进程，也不能暴露 rustc 类型；
+- helper 使用稳定语法解析（`syn`）、稳定的 target facts 和生成的 `size_of` / `align_of` / `offset_of!` probe，不链接 rustc 内部库；
 - v0.3.x 只准备 target facts、probe、导出交接和这份 schema；
 - v0.4.0 实现 helper 并消费该 schema。
 
@@ -265,7 +266,7 @@ v0.4.0  amc-rustc-helper 输出 target/crate envelope、types、functions、
         generics、traits 和 errors
 ```
 
-v0.4.0 的 helper 用 `rustc_driver` 实现进程边界，输出 `target` / `crate` / `provenance` envelope，遍历所有 free items（含嵌套 module），并提取 `repr` 记录、具体泛型实例、public `extern "C"` 函数、impl 方法、泛型声明、 traits/impls 和 `Result` error enum。存在 manifest 时还会读取 `cargo metadata` 的 workspace 事实。helper 是 `tools/rustc-helper/` 下的 Cargo 项目，构建需要 `rustc-dev`；`build.rs` 负责 sysroot 搜索路径和 rpath。
+v0.4.0 的 helper 是 stable-probe 进程：用 `syn` 解析公开语法，用 `rustc -vV` / `rustc --print cfg` 获取 target facts，并编译生成的 `size_of` / `align_of` / `offset_of!` probe 获取权威布局。它输出 `target` / `crate` / `provenance` envelope，遍历嵌套 module，并提取 `repr` 记录、具体泛型实例、public `extern "C"` 函数、impl 方法、泛型声明、traits/impls 和 `Result` error enum。存在 manifest 时还会读取 `cargo metadata` 的 workspace 事实。helper 是 `tools/rustc-helper/` 下的 Cargo 项目，使用 stable toolchain 构建；不需要 `rustc-dev` 或 `RUSTC_BOOTSTRAP`。跨 target 布局 probe 不可用；跨 target 构建使用 `[target]` + AMC parser。
 
 `amc-rust` 通过 `[rust] helper` 调用它，将 helper 的 types/functions 导入 ABIX/Semantic IR，与源码 parser 交叉校验布局，并写出 semantic sidecar。 helper 不可用时 parser/probe 仍是回退路径；helper 已证明的语法如果 parser 无法建模，parser 错误会降级为 warning。
 

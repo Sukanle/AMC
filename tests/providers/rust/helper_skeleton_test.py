@@ -67,18 +67,6 @@ def main():
         print("  [FAIL] helper manifest or fixture missing", file=sys.stderr)
         return 1
 
-    version = subprocess.run([rustc, "-vV"], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace")
-    sysroot = subprocess.run([rustc, "--print", "sysroot"], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace")
-    sysroot_text = sysroot.stdout.strip() if sysroot.returncode == 0 else ""
-    driver_lib = os.path.join(sysroot_text, "lib")
-    has_driver = any(name.startswith("librustc_driver") for name in os.listdir(driver_lib)) \
-        if sysroot_text and os.path.isdir(driver_lib) else False
-    if not has_driver:
-        print("  [SKIP] rustc-dev component is not installed (librustc_driver missing)")
-        return 0
-
     work = tempfile.mkdtemp(prefix="amc-rustc-helper.")
     passed = failed = 0
 
@@ -101,14 +89,12 @@ def main():
 
     try:
         helper = os.path.join(helper_target, "release", exe("amc-rustc-helper"))
-        build_env = dict(os.environ)
-        build_env["RUSTC_BOOTSTRAP"] = "1"
         result = run([cargo, "build", "--release", "--locked",
                       "--manifest-path", str(helper_manifest),
                       "--target-dir", str(helper_target)],
-                     cwd=str(helper_manifest.parent), env=build_env)
+                     cwd=str(helper_manifest.parent))
         if not check(result.returncode == 0 and os.path.isfile(helper),
-                     "helper compiled with cargo and rustc_driver", output(result)[-600:]):
+                     "helper compiled with cargo (stable probe)", output(result)[-600:]):
             return 1
 
         version = run([helper, "--version"])
