@@ -69,7 +69,7 @@ void write_json_operations(const std::vector<amc::MapOperation> &operations, std
 void write_json(const amc::ABIModule &module, std::string &output) {
     output += "{\n";
     indent(output, 1);
-    output += "\"artifact\": {\"format_version\": 4, \"hash_algorithm\": 0, \"layout_encoding_version\": ";
+    output += "\"artifact\": {\"format_version\": 5, \"hash_algorithm\": 0, \"layout_encoding_version\": ";
     output += fmt::to_string(module.layout_encoding_version);
     output +=
         ", \"sections\": [\"strings\", \"identity\", \"target\", \"types\", \"fields\", "

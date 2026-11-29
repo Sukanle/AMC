@@ -36,7 +36,7 @@ struct Hash128Hash {
     }
 };
 
-constexpr uint16_t kFormatVersion = 4;
+constexpr uint16_t kFormatVersion = 5;
 constexpr uint16_t kHashAlgorithm = 0;
 constexpr uint32_t kHeaderSize = 20;
 constexpr uint32_t kDirectoryEntrySize = 24;
@@ -345,11 +345,19 @@ void recompute_layout_hashes(ABIModule &module) {
 }
 
 Hash128 signature_hash(const Function &function) {
-    std::string input =
-        function.name + std::to_string(function.return_type.lo) + std::to_string(function.return_type.hi);
+    // Length-prefixed and field-counted so two different (return, parameter)
+    // splits can never concatenate to the same byte string.
+    std::vector<uint8_t> bytes;
+    constexpr char magic[] = "AMC-SIG";
+    bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
+    append_u16(bytes, signature_encoding_version);
+    append_u32(bytes, static_cast<uint32_t>(function.name.size()));
+    bytes.insert(bytes.end(), function.name.begin(), function.name.end());
+    append_u32(bytes, static_cast<uint32_t>(function.params.size()));
+    append_hash(bytes, function.return_type);
     for (const auto &parameter : function.params)
-        input += std::to_string(parameter.type_id.lo) + std::to_string(parameter.type_id.hi);
-    return hash_text(input, 0x5349474e41545552ULL);
+        append_hash(bytes, parameter.type_id);
+    return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), signature_domain);
 }
 
 Hash128 error_set_identity(std::string_view name) { return hash_text(name, 0x45525253ULL); }   // "ERRS"
@@ -364,10 +372,18 @@ Hash128 method_signature_hash(const InterfaceMethod &method) {
 
 Hash128 interface_identity(
     const std::string &name, uint32_t version, const std::vector<Hash128> &ordered_method_signatures) {
-    std::string input = "ABIX-INTERFACE:" + name + ":" + std::to_string(version);
+    std::vector<uint8_t> bytes;
+    constexpr char magic[] = "AMC-IFACE";
+    bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
+    append_u16(bytes, interface_identity_encoding_version);
+    append_u32(bytes, static_cast<uint32_t>(name.size()));
+    bytes.insert(bytes.end(), name.begin(), name.end());
+    append_u32(bytes, version);
+    append_u32(bytes, static_cast<uint32_t>(ordered_method_signatures.size()));
     for (const Hash128 &signature : ordered_method_signatures)
-        input += ":" + std::to_string(signature.lo) + ":" + std::to_string(signature.hi);
-    return hash_text(input, 0x494e544552464143ULL);
+        append_hash(bytes, signature);
+    return hash_text(
+        std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), interface_identity_domain);
 }
 
 Hash128 interface_hash(const InterfaceRecord &interface, const std::vector<InterfaceMethod> &methods) {
@@ -794,6 +810,10 @@ bool validate(const ABIModule &module, std::string &error) {
                 return false;
             }
         }
+        if (!(function.signature == signature_hash(function))) {
+            error = "function signature is stale: " + function.name;
+            return false;
+        }
     }
     for (const auto &symbol : module.symbols) {
         if (!valid_symbol_kind(static_cast<uint32_t>(symbol.kind)) || symbol.name.empty()) {
@@ -1047,10 +1067,18 @@ bool validate(const ABIModule &module, std::string &error) {
                     error = "interface method parameter references an unknown type";
                     return false;
                 }
+            if (!(method.signature == method_signature_hash(method))) {
+                error = "interface method signature is stale: " + method.name;
+                return false;
+            }
             if (!slots.insert(method.slot).second) {
                 error = "duplicate interface method slot: " + record.name;
                 return false;
             }
+        }
+        if (!(record.id == interface_hash(record, module.interface_methods))) {
+            error = "interface identity is stale: " + record.name;
+            return false;
         }
     }
     uint32_t claimed_methods = 0;

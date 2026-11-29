@@ -546,6 +546,13 @@ struct ABIModule {
 };
 
 Hash128 hash_text(std::string_view text, uint64_t domain);
+// Function/method identity. The canonical input is versioned and
+// length-prefixed: magic + version + name length + name + parameter count +
+// return TypeID + parameter TypeIDs. It deliberately excludes parameter names,
+// the owner type and call-ABI facts; those are separate compatibility
+// dimensions.
+constexpr uint64_t signature_domain = 0x5349474E41545552ULL;   // "SIGNATUR"
+constexpr uint16_t signature_encoding_version = 2;
 Hash128 signature_hash(const Function &);
 // Canonical pointer identity: the pointee TypeID plus constness, never the
 // source-language spelling. `Node*` and `*mut Node` therefore agree.
@@ -562,10 +569,12 @@ Hash128 canonical_layout_hash(const ABIModule &, const Type &, const std::vector
 // that rule. Call after the target facts are final.
 void recompute_layout_hashes(ABIModule &);
 // The single definition of an interface identity: the canonical name, the
-// version and the ordered method signatures, hashed with `hash_text` over the
-// canonical form "ABIX-INTERFACE:" + name + ":" + version + per-slot
-// signature. Both producers (the [[interface]] builder and the C++ backend) use
-// this, so a runtime helper and AMC derive the same id.
+// version and the ordered method signatures, hashed with `hash_text` over a
+// versioned, length-prefixed encoding. Both producers (the [[interface]]
+// builder and the C++ backend) use this, so a runtime helper and AMC derive the
+// same id.
+constexpr uint64_t interface_identity_domain = 0x494e544552464143ULL;   // "INTERFAC"
+constexpr uint16_t interface_identity_encoding_version = 2;
 Hash128 interface_identity(
     const std::string &name, uint32_t version, const std::vector<Hash128> &ordered_method_signatures);
 // Stable interface identity: canonical name + version + ordered method

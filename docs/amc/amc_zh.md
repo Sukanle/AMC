@@ -78,6 +78,8 @@ amc validate file.abix      # 结构与 hash 校验
 amc inspect  libfoo.so      # 解码内嵌 Metadata Region
 ```
 
+`validate` 还会重算函数签名、interface method 签名和 interface identity。过期或被篡改的签名会被拒绝，而不会作为 provider 自证值直接信任。
+
 ### query
 
 ```bash

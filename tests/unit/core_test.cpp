@@ -1495,6 +1495,25 @@ int main() {
 
         std::string error;
         check(skl::amc::validate(m, error), "interface module validates");
+
+        skl::amc::ABIModule stale_function = m;
+        stale_function.functions[0].name = "draw_renamed";
+        check(!skl::amc::validate(stale_function, error)
+                  && error.find("function signature is stale") != std::string::npos,
+            "validate rejects a stale function signature");
+
+        skl::amc::ABIModule stale_method = m;
+        stale_method.interface_methods[0].signature = skl::amc::hash_text("stale", 0x5349474e41545552ULL);
+        check(!skl::amc::validate(stale_method, error)
+                  && error.find("interface method signature is stale") != std::string::npos,
+            "validate rejects a stale interface method signature");
+
+        skl::amc::ABIModule stale_interface = m;
+        stale_interface.interfaces[0].name = "IOther";
+        check(!skl::amc::validate(stale_interface, error)
+                  && error.find("interface identity is stale") != std::string::npos,
+            "validate rejects a stale interface identity");
+
         // Identity depends on name+version+signatures, so a rename is a new
         // interface even though the shape is identical.
         skl::amc::InterfaceRecord renamed = iface;
@@ -1581,12 +1600,35 @@ int main() {
             check(
                 hello.lo == 0xC9CDDAA0A1F90676ULL && hello.hi == 0x277729AABE607CC7ULL, "canonical hash hello vector");
 
+            // The old decimal concatenation mapped both functions to
+            // "f123123". Length prefixes and the parameter count keep them
+            // distinct.
+            skl::amc::Function collision_a;
+            collision_a.name = "f";
+            collision_a.return_type = {12, 3};
+            collision_a.params = {
+                {"x", {1, 23}, 0}
+            };
+            skl::amc::Function collision_b;
+            collision_b.name = "f";
+            collision_b.return_type = {1, 23};
+            collision_b.params = {
+                {"x", {12, 3}, 0}
+            };
+            const skl::amc::Hash128 hash_a = skl::amc::signature_hash(collision_a);
+            const skl::amc::Hash128 hash_b = skl::amc::signature_hash(collision_b);
+            check(!(hash_a == hash_b), "signature hash is length-prefixed and field-counted");
+
+            skl::amc::Function collision_a_copy = collision_a;
+            const skl::amc::Hash128 hash_a_copy = skl::amc::signature_hash(collision_a_copy);
+            check(hash_a == hash_a_copy, "signature hash is stable across equal inputs");
+
             const std::vector<skl::amc::Hash128> fixed_signatures = {
                 {0x1111111111111111ULL, 0x2222222222222222ULL},
                 {0x3333333333333333ULL, 0x4444444444444444ULL},
             };
             const skl::amc::Hash128 amc_fixed = skl::amc::interface_identity("IRenderer", 1, fixed_signatures);
-            check(amc_fixed.lo == 0xB25E9B1A9FDB63AFULL && amc_fixed.hi == 0xB903D3C743AFC513ULL,
+            check(amc_fixed.lo == 0x1622687E13E6BBACULL && amc_fixed.hi == 0xD1FD582659B74634ULL,
                 "interface identity fixed vector (AMC)");
             const skl::mics::util::array abix_fixed = {
                 skl::abix::poly::InterfaceMethodHash{0x1111111111111111ULL, 0x2222222222222222ULL},
@@ -1594,7 +1636,7 @@ int main() {
             };
             const skl::abix::poly::InterfaceId abix_fixed_id =
                 skl::abix::poly::interface_id("IRenderer", 1, abix_fixed);
-            check(abix_fixed_id.lo == 0xB25E9B1A9FDB63AFULL && abix_fixed_id.hi == 0xB903D3C743AFC513ULL,
+            check(abix_fixed_id.lo == 0x1622687E13E6BBACULL && abix_fixed_id.hi == 0xD1FD582659B74634ULL,
                 "interface identity fixed vector (ABIX)");
 
             // `canonical_type_id` and `method_signature` reproduce AMC's
@@ -1606,7 +1648,7 @@ int main() {
             check(i32_type.lo == amc_i32.lo && i32_type.hi == amc_i32.hi, "canonical_type_id matches AMC");
             const skl::abix::poly::InterfaceMethodHash area_sig =
                 skl::abix::poly::method_signature("area", i32_type, nullptr, 0);
-            check(area_sig.lo == 0x5EFD5F6CF43E3493ULL && area_sig.hi == 0x374FF9C63FC19092ULL,
+            check(area_sig.lo == 0xB97E9E6BAF5BA003ULL && area_sig.hi == 0x2F8B46BCBEE33D1CULL,
                 "method signature no-parameter fixed vector");
 
             const skl::abix::model::TypeId resize_parameters[] = {i32_type, i32_type};
@@ -1622,7 +1664,7 @@ int main() {
             const skl::amc::Hash128 amc_resize = skl::amc::signature_hash(resize_function);
             check(resize_sig.lo == amc_resize.lo && resize_sig.hi == amc_resize.hi,
                 "ABIX method_signature matches AMC signature_hash");
-            check(resize_sig.lo == 0x505E76C01A417017ULL && resize_sig.hi == 0x45A2B8E20BE7E96EULL,
+            check(resize_sig.lo == 0x9E52DED739B86F72ULL && resize_sig.hi == 0x345D3C16C5DD8059ULL,
                 "method signature fixed vector");
         }
 

@@ -31,7 +31,7 @@ using namespace skl::amc::util;
 
 void write_text(const amc::ABIModule &module, std::string &output) {
     output +=
-        "artifact: format_version=4 hash_algorithm=0 sections="
+        "artifact: format_version=5 hash_algorithm=0 sections="
         "strings,identity,target,types,fields,functions,parameters,symbols,hash_descriptor,hash_table,"
         "compatibility,maps,map_operations,layout_encoding\n";
     output += "package: ";

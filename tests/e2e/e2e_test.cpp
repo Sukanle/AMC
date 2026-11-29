@@ -851,22 +851,22 @@ void test_abix_nonexistent(TestResult &r) {
     AMC_TEST(r, !skl::amc::read_abix("/tmp/amc_e2e_nonexistent_42.abix", m, e), "nonexistent file rejected");
 }
 
-void test_abix_v4_section_directory(TestResult &r) {
-    std::cerr << "[abix_v4_section_directory]\n";
-    const auto path = tmp_path("v4_sections.abix");
+void test_abix_v5_section_directory(TestResult &r) {
+    std::cerr << "[abix_v5_section_directory]\n";
+    const auto path = tmp_path("v5_sections.abix");
     cleanup(path);
 
     skl::amc::ABIModule module;
-    module.package_name = "v4";
+    module.package_name = "v5";
     module.package_version = "1";
     module.types.push_back(make_primitive("int", 4, 4));
     std::string error;
-    AMC_TEST(r, skl::amc::write_abix(module, path, error), "write v4 artifact");
+    AMC_TEST(r, skl::amc::write_abix(module, path, error), "write v5 artifact");
 
     const auto bytes = read_bytes(path);
-    AMC_TEST(r, bytes.size() >= 20 + 14 * 24, "v4 artifact has header and directory");
+    AMC_TEST(r, bytes.size() >= 20 + 14 * 24, "v5 artifact has header and directory");
     if (bytes.size() >= 20 + 14 * 24) {
-        AMC_CHECK(r, uint32_t(bytes[4]) | (uint32_t(bytes[5]) << 8), uint32_t(4), "format version is v4");
+        AMC_CHECK(r, uint32_t(bytes[4]) | (uint32_t(bytes[5]) << 8), uint32_t(5), "format version is v5");
         AMC_CHECK(r, read_le_u32(bytes, 12), uint32_t(14), "section count");
         AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(20), "directory follows header");
         const uint32_t expected_ids[] = {1, 2, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 28};
@@ -885,7 +885,7 @@ void test_abix_v4_section_directory(TestResult &r) {
     }
 
     skl::amc::ABIModule loaded;
-    AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read v4 artifact");
+    AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read v5 artifact");
     AMC_CHECK(r, loaded.symbols.size(), size_t(1), "symbols auto-generated");
     if (!loaded.symbols.empty()) {
         AMC_CHECK(r, loaded.symbols[0].name, std::string("int"), "generated symbol name");
@@ -893,7 +893,7 @@ void test_abix_v4_section_directory(TestResult &r) {
     }
     auto extended = bytes;
     write_le_u32(extended, 20 + 10 * 24, 99);
-    const auto extended_path = tmp_path("v4_unknown_optional.abix");
+    const auto extended_path = tmp_path("v5_unknown_optional.abix");
     write_bytes(extended_path, extended);
     AMC_TEST(r, skl::amc::read_abix(extended_path, loaded, error), "unknown optional section is skipped");
     cleanup(extended_path);
@@ -1112,15 +1112,15 @@ void test_compatibility_matches_primitives_by_abi(TestResult &r) {
     }
 }
 
-void test_abix_v4_rejects_invalid_references(TestResult &r) {
-    std::cerr << "[abix_v4_rejects_invalid_references]\n";
-    const auto source_path = tmp_path("v4_source.abix");
-    const auto bad_path = tmp_path("v4_bad.abix");
+void test_abix_v5_rejects_invalid_references(TestResult &r) {
+    std::cerr << "[abix_v5_rejects_invalid_references]\n";
+    const auto source_path = tmp_path("v5_source.abix");
+    const auto bad_path = tmp_path("v5_bad.abix");
     cleanup(source_path);
     cleanup(bad_path);
 
     skl::amc::ABIModule module;
-    module.package_name = "v4";
+    module.package_name = "v5";
     module.types.push_back(make_primitive("int", 4, 4));
     std::string error;
     AMC_TEST(r, skl::amc::write_abix(module, source_path, error), "write source artifact");
@@ -1715,13 +1715,13 @@ int main() {
     test_abix_truncated(r);
     test_abix_nonexistent(r);
     test_abix_write_cannot_open(r);
-    test_abix_v4_section_directory(r);
+    test_abix_v5_section_directory(r);
     test_abix_interface_sections(r);
     test_compatibility_and_map_ir(r);
     test_layout_compatible_by_structure(r);
     test_primitive_identity_is_abi_based(r);
     test_compatibility_matches_primitives_by_abi(r);
-    test_abix_v4_rejects_invalid_references(r);
+    test_abix_v5_rejects_invalid_references(r);
     test_validate_v2_model_invariants(r);
 
     test_pointer_and_array_types(r);

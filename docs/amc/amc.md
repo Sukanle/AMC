@@ -114,6 +114,8 @@ amc validate file.abix      # structural + hash validation
 amc inspect  libfoo.so      # decode the embedded Metadata Region
 ```
 
+`validate` also recomputes function signatures, interface method signatures and interface identities. A stale or tampered signature is rejected instead of being trusted as an opaque provider value.
+
 ### `amc query`
 
 Structured queries for humans and agents. Accepts `.abix` or a compiled binary.

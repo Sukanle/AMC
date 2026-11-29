@@ -86,12 +86,12 @@ skl::amc::ABIModule make_module(size_t count) {
         const std::string name = "perf::fn" + std::to_string(i);
         skl::amc::Function function;
         function.name = name;
-        function.signature = skl::amc::hash_text(name + ":signature", 0x5349474eULL);
         function.return_type = int_type.id;
         skl::amc::Parameter parameter;
         parameter.name = "value";
         parameter.type_id = int_type.id;
         function.params.push_back(std::move(parameter));
+        function.signature = skl::amc::signature_hash(function);
         module.functions.push_back(std::move(function));
     }
 
