@@ -50,7 +50,13 @@ amc generate build/package.abix -l cpp -o gen/
 #include "amc_abi_check.hpp"
 ```
 
-它断言 `sizeof`、`alignof`、逐字段 `offsetof` 与逐字段宽度。位域与隐式命名的类型会被跳过，因为 `offsetof` / `sizeof` 对它们没有定义。
+它断言 `sizeof`、`alignof`、逐字段 `offsetof` 与逐字段宽度。位域与隐式命名的类型会被跳过，因为 `offsetof` / `sizeof` 对它们没有定义。非 standard-layout 记录，或包含 private/protected 非静态成员的记录，只保留 `sizeof`/`alignof` 断言：这类类型的 `offsetof` 只是 conditionally-supported，且成员名在当前上下文中不可访问。
+
+## C++ 重载
+
+`symbols` 选择的是源码实体，而不是单个 ABI 条目：列出 `f` 会导入 `f` 的所有重载。每个条目保留源码名用于诊断，同时单独记录 Clang 的 mangled linker symbol。这覆盖普通重载（`f(int)` 与 `f(double)`）以及 call-shape 变体（`f(int)` 与 `f(int, ...)`、不同调用约定或 `this`）。
+
+Rust 与 Zig 投影在名字唯一时使用逻辑名，重名时使用稳定的 `name_<identity>` 形式，并通过记录的 symbol 绑定原始入口（Rust 的 `#[link_name = "..."]`、Zig 的 `extern fn` symbol）。C++ 投影直接使用原生声明。逻辑 `signature` 仍是 ABIX 兼容的 method signature；call-shape 变体由 `function_identity` 与 call-ABI record 承载。
 
 ## 限制与说明
 
@@ -59,3 +65,4 @@ amc generate build/package.abix -l cpp -o gen/
 - 接口层不要求继承或虚函数；普通 `struct` 即可。
 - 生成的 C++ header 面向 C++17。
 - Clang 前端需要 LLVM / Clang 开发库；Rust 与 Zig provider 不需要。
+- 重载集只有在每个条目都有不同的 linker symbol 时才可投影。C++ 前端会记录 mangled symbol；手写 artifact 必须设置 `Function::symbol`，不能依赖源码名。

@@ -240,8 +240,10 @@ amc::Json tool_list_functions(const amc::Json &args, std::string &error) {
         amc::Json item = amc::Json::object();
         item.set("index", static_cast<long long>(i));
         item.set("name", function.name);
+        item.set("symbol", function.symbol);
         item.set("owner_name", owner != nullptr ? owner->name : std::string());
         item.set("signature", hash_hex(function.signature));
+        item.set("identity", hash_hex(amc::function_identity(function)));
         item.set("return_type_name", result_type != nullptr ? result_type->name : std::string());
         item.set("calling_convention", static_cast<long long>(function.calling_convention));
         item.set("calling_convention_name", function_calling_convention_name(function.calling_convention));

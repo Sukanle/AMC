@@ -729,6 +729,7 @@ struct RawItem {
 
 struct RawFunction {
     std::string name;
+    std::string symbol;   // #[export_name] / #[link_name], empty = name
     std::vector<RawField> parameters;
     std::vector<std::string> return_type;
     bool extern_c = true;
@@ -1143,6 +1144,10 @@ struct Attrs {
     bool transparent = false;
     uint32_t align = 0;
     uint32_t int_size = 0;
+    // `#[export_name = "..."]` on a definition and `#[link_name = "..."]` on an
+    // extern declaration both override the source name as the linker symbol.
+    std::string export_name;
+    std::string link_name;
 };
 
 class Parser {
@@ -1292,6 +1297,15 @@ private:
                         attrs.int_size = 8;
                 }
             }
+            // Attribute names may be wrapped in `unsafe(...)` in edition 2024,
+            // so scan the token list rather than assuming index zero.
+            for (size_t i = 0; i + 2 < inner.size(); ++i) {
+                if (inner[i + 1] != "=") continue;
+                if (inner[i] == "export_name")
+                    attrs.export_name = inner[i + 2];
+                else if (inner[i] == "link_name")
+                    attrs.link_name = inner[i + 2];
+            }
         }
         return attrs;
     }
@@ -1329,11 +1343,11 @@ private:
             return;
         }
         if (accept("extern")) {
-            parse_extern();
+            parse_extern(attrs);
             return;
         }
         if (accept("fn")) {
-            parse_function(false, is_unsafe);
+            parse_function(false, is_unsafe, attrs);
             return;
         }
         // Unrecognised item (module, impl, use, macro, ...): skip one token.
@@ -1468,7 +1482,7 @@ private:
         items_.push_back(std::move(item));
     }
 
-    void parse_extern() {
+    void parse_extern(const Attrs &attrs) {
         bool is_c = true;
         if (check_kind(Tok::STRING)) {
             is_c = peek().text == "C" || peek().text == "c";
@@ -1476,7 +1490,7 @@ private:
         }
         if (accept("{")) {
             while (!at_end() && !check("}")) {
-                parse_attributes();
+                const Attrs function_attrs = parse_attributes();
                 skip_visibility();
                 bool is_unsafe = false;
                 while (check("unsafe") || check("const")) {
@@ -1484,7 +1498,7 @@ private:
                     advance();
                 }
                 if (accept("fn")) {
-                    parse_extern_function_signature(is_c, is_unsafe);
+                    parse_extern_function_signature(is_c, is_unsafe, function_attrs);
                 } else {
                     advance();
                 }
@@ -1498,14 +1512,15 @@ private:
             if (check("unsafe")) is_unsafe = true;
             advance();
         }
-        if (accept("fn")) parse_function(is_c, is_unsafe);
+        if (accept("fn")) parse_function(is_c, is_unsafe, attrs);
     }
 
     // A function declaration inside an `extern` block: `fn name(args) -> ret;`
-    void parse_extern_function_signature(bool is_c, bool is_unsafe) {
+    void parse_extern_function_signature(bool is_c, bool is_unsafe, const Attrs &attrs) {
         RawFunction function;
         function.extern_c = is_c;
         function.is_unsafe = is_unsafe;
+        function.symbol = attrs.export_name.empty() ? attrs.link_name : attrs.export_name;
         if (check_kind(Tok::IDENT)) {
             function.name = peek().text;
             advance();
@@ -1517,10 +1532,11 @@ private:
         if (!function.name.empty()) functions_.push_back(std::move(function));
     }
 
-    void parse_function(bool is_c = false, bool is_unsafe = false) {
+    void parse_function(bool is_c = false, bool is_unsafe = false, const Attrs &attrs = Attrs{}) {
         RawFunction function;
         function.extern_c = is_c;
         function.is_unsafe = is_unsafe;
+        function.symbol = attrs.export_name.empty() ? attrs.link_name : attrs.export_name;
         if (check_kind(Tok::IDENT)) {
             function.name = peek().text;
             advance();
@@ -2100,6 +2116,7 @@ private:
             || (raw.return_type.size() == 2 && raw.return_type[0] == "(" && raw.return_type[1] == ")");
         amc::Function function;
         function.name = raw.name;
+        function.symbol = raw.symbol.empty() ? raw.name : raw.symbol;
         function.calling_convention = amc::function_cc_c;
         if (raw.has_receiver) function.flags |= amc::function_has_this;
         if (void_return) {
@@ -2247,6 +2264,7 @@ void merge_helper_functions(const HelperDocument &document, std::vector<RawFunct
         if (!seen.emplace(function.name, true).second) continue;
         RawFunction raw;
         raw.name = function.name;
+        raw.symbol = function.symbol;
         raw.extern_c = true;
         for (const HelperField &parameter : function.parameters) {
             RawField field;

@@ -44,8 +44,9 @@ constexpr uint32_t kIdentityEntrySize = 52;
 constexpr uint32_t kTypeEntrySize = 72;
 constexpr uint32_t kFieldEntrySize = 48;
 constexpr uint32_t kFunctionEntrySize = 72;
-constexpr uint32_t kTypeElementEntrySize = 20;   // type_index(4) + element TypeID(16)
-constexpr uint32_t kCallAbiEntrySize = 40;       // signature(16) + target(4) + reserved(4) + digest(16)
+constexpr uint32_t kFunctionSymbolEntrySize = 8;   // name_offset(4) + name_length(4)
+constexpr uint32_t kTypeElementEntrySize = 20;     // type_index(4) + element TypeID(16)
+constexpr uint32_t kCallAbiEntrySize = 40;         // signature(16) + target(4) + reserved(4) + digest(16)
 constexpr uint32_t kParameterEntrySize = 28;
 constexpr uint32_t kSymbolEntrySize = 16;
 constexpr uint32_t kHashDescriptorEntrySize = 16;
@@ -111,7 +112,8 @@ enum Section : uint32_t {
     ERROR_SETS,
     ERROR_CODES,
     TYPE_ELEMENTS,
-    CALL_ABI
+    CALL_ABI,
+    FUNCTION_SYMBOLS
 };
 
 constexpr uint32_t section_required = 1u << 0;
@@ -360,6 +362,21 @@ Hash128 signature_hash(const Function &function) {
     return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), signature_domain);
 }
 
+Hash128 function_identity(const Function &function) {
+    // The logical signature is already a hash, so the identity only has to add
+    // the call-shape dimensions. Keep the encoding versioned for a future
+    // change to the shape fields.
+    std::vector<uint8_t> bytes;
+    constexpr char magic[] = "AMC-FID";
+    bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
+    append_u16(bytes, function_identity_encoding_version);
+    append_hash(bytes, function.signature);
+    append_u32(bytes, function.calling_convention);
+    append_u32(bytes, function.flags & (function_variadic | function_has_this));
+    return hash_text(
+        std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), function_identity_domain);
+}
+
 Hash128 error_set_identity(std::string_view name) { return hash_text(name, 0x45525253ULL); }   // "ERRS"
 
 Hash128 method_signature_hash(const InterfaceMethod &method) {
@@ -431,9 +448,10 @@ std::vector<Symbol> effective_symbols(const ABIModule &module) {
         // A source name is not an ABI entry identity: overloads share it. Keep
         // the human-readable prefix and append a short signature key so tools
         // and generated manifests have a unique symbol per ABI entry.
-        if (function_name_counts[function.name] > 1)
-            symbol += fmt::format(
-                "#{:08x}{:04x}", function.signature.lo, static_cast<uint32_t>(function.signature.hi & 0xffff));
+        if (function_name_counts[function.name] > 1) {
+            const Hash128 identity = function_identity(function);
+            symbol += fmt::format("#{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0xffff));
+        }
         result.push_back({std::move(symbol), SymbolKind::FUNC, i});
     }
     return result;
@@ -487,7 +505,12 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
     std::sort(function_indices.begin(), function_indices.end(), [&](uint32_t a, uint32_t b) {
         const auto &x = module.functions[a];
         const auto &y = module.functions[b];
-        return x.signature.lo == y.signature.lo ? x.signature.hi < y.signature.hi : x.signature.lo < y.signature.lo;
+        const Hash128 x_identity = function_identity(x);
+        const Hash128 y_identity = function_identity(y);
+        if (!(x_identity == y_identity)) {
+            return x_identity.lo == y_identity.lo ? x_identity.hi < y_identity.hi : x_identity.lo < y_identity.lo;
+        }
+        return x.symbol < y.symbol;
     });
     canonical_u32(bytes, static_cast<uint32_t>(function_indices.size()));
     for (const auto index : function_indices) {
@@ -497,6 +520,7 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
         canonical_hash(bytes, function.return_type);
         canonical_u32(bytes, function.calling_convention);
         canonical_u32(bytes, function.flags);
+        canonical_string(bytes, function.symbol);
         canonical_u32(bytes, static_cast<uint32_t>(function.params.size()));
         for (const auto &parameter : function.params) {
             canonical_hash(bytes, parameter.type_id);
@@ -741,12 +765,16 @@ bool validate(const ABIModule &module, std::string &error) {
             return false;
         }
         bool found = false;
-        for (const auto &function : module.functions)
-            if (function.signature.lo == record.function_signature.lo
-                && function.signature.hi == record.function_signature.hi) {
+        for (const auto &function : module.functions) {
+            const Hash128 identity = function_identity(function);
+            if (record.function_identity == identity
+                || (record.function_identity == function.signature
+                    && (function.flags & (function_variadic | function_has_this)) == 0
+                    && function.calling_convention == 0)) {
                 found = true;
                 break;
             }
+        }
         if (!found) {
             error = "call-ABI record references an unknown function";
             return false;
@@ -792,6 +820,7 @@ bool validate(const ABIModule &module, std::string &error) {
         }
     }
     std::unordered_set<std::string> function_identities;
+    std::unordered_map<std::string, const Function *> function_symbols;
     for (const auto &function : module.functions) {
         if (function.name.empty()) {
             error = "function has no name";
@@ -815,19 +844,27 @@ bool validate(const ABIModule &module, std::string &error) {
             error = "function signature is stale: " + function.name;
             return false;
         }
-        // The ABI signature is the function's logical identity: name, return
-        // type and parameter types. `variadic`, `this` and the calling
-        // convention are call-shape facts and are not part of it, so two
-        // entries that differ only there would share a signature (and a
-        // CallAbiRecord key). A backend cannot project both under one symbol,
-        // so fail closed instead of emitting duplicate declarations.
-        const std::string identity = fmt::format("{:016x}{:016x}:{:016x}{:016x}", function.owner_type.lo,
-            function.owner_type.hi, function.signature.lo, function.signature.hi);
-        if (!function_identities.insert(identity).second) {
+        // The logical signature plus the call shape is the function's identity.
+        // Overloads and variadic/non-variadic variants are distinct; only a
+        // true duplicate (same owner, signature and call shape) is rejected.
+        const Hash128 identity = function_identity(function);
+        const std::string identity_key = fmt::format(
+            "{:016x}{:016x}:{:016x}{:016x}", function.owner_type.lo, function.owner_type.hi, identity.lo, identity.hi);
+        if (!function_identities.insert(identity_key).second) {
             error = "duplicate function identity: "
                   + function.name
-                  + " (same owner and signature; variadic, this and calling-convention differences are not part of"
-                    " the signature)";
+                  + " (same owner, signature and call shape; assign distinct extern \"C\" entries or thunks)";
+            return false;
+        }
+        // A projection binds each function to one linker symbol. Overloads and
+        // call-shape variants must carry distinct symbols (the C++ frontend
+        // records the mangled name); an empty symbol falls back to the source
+        // name.
+        const std::string symbol = function.symbol.empty() ? function.name : function.symbol;
+        if (!function_symbols.emplace(symbol, &function).second) {
+            error = "duplicate function symbol: "
+                  + symbol
+                  + " (two ABI entries would bind the same linker symbol; record the mangled symbol instead)";
             return false;
         }
     }
@@ -1952,6 +1989,7 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
     std::vector<uint32_t> parameter_begins;
     for (const auto &function : module.functions) {
         intern(function.name);
+        if (!function.symbol.empty()) intern(function.symbol);
         parameter_begins.push_back(static_cast<uint32_t>(all_parameters.size()));
         for (const auto &parameter : function.params) {
             intern(parameter.name);
@@ -2037,7 +2075,7 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
     if (type_element_table.count != 0) sections.push_back(std::move(type_element_table));
     SectionData call_abi_table{CALL_ABI, static_cast<uint32_t>(module.call_abi.size()), kCallAbiEntrySize, 0, {}};
     for (const auto &record : module.call_abi) {
-        put_hash(call_abi_table.bytes, record.function_signature);
+        put_hash(call_abi_table.bytes, record.function_identity);
         put_u32(call_abi_table.bytes, record.target);
         put_u32(call_abi_table.bytes, record.reserved);
         put_hash(call_abi_table.bytes, record.call_abi);
@@ -2068,6 +2106,18 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         put_u32(function_table.bytes, function.flags);
     }
     sections.push_back(std::move(function_table));
+    // Optional link-symbol table. A legacy artifact omits it and falls back to
+    // `Function::name`; a C++ projection records the mangled symbol so
+    // overloads and call-shape variants bind to distinct entries.
+    SectionData function_symbol_table{
+        FUNCTION_SYMBOLS, static_cast<uint32_t>(module.functions.size()), kFunctionSymbolEntrySize, 0, {}};
+    bool has_function_symbol = false;
+    for (const auto &function : module.functions) {
+        put_u32(function_symbol_table.bytes, function.symbol.empty() ? 0 : string_offsets.at(function.symbol));
+        put_u32(function_symbol_table.bytes, static_cast<uint32_t>(function.symbol.size()));
+        if (!function.symbol.empty()) has_function_symbol = true;
+    }
+    if (has_function_symbol) sections.push_back(std::move(function_symbol_table));
     SectionData parameter_table{
         PARAMETERS, static_cast<uint32_t>(all_parameters.size()), kParameterEntrySize, section_required, {}};
     for (const auto &parameter : all_parameters) {
@@ -2477,6 +2527,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
     const auto *call_abi_table = optional(Section::CALL_ABI, kCallAbiEntrySize);
     const auto *field_table = required(Section::FIELDS, kFieldEntrySize);
     const auto *function_table = required(Section::FUNCTIONS, kFunctionEntrySize);
+    const auto *function_symbol_table = optional(Section::FUNCTION_SYMBOLS, kFunctionSymbolEntrySize);
     const auto *parameter_table = required(Section::PARAMETERS, kParameterEntrySize);
     const auto *symbol_table = required(Section::SYMBOLS, kSymbolEntrySize);
     const auto *descriptor_table = required(Section::HASH_DESCRIPTOR, kHashDescriptorEntrySize);
@@ -2607,7 +2658,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         size_t call_abi_offset = call_abi_table->offset;
         for (uint32_t i = 0; i < call_abi_table->count; ++i) {
             CallAbiRecord record;
-            if (!read_hash(bytes, call_abi_offset, record.function_signature, error)
+            if (!read_hash(bytes, call_abi_offset, record.function_identity, error)
                 || !read_u32(bytes, call_abi_offset, record.target, error)
                 || !read_u32(bytes, call_abi_offset, record.reserved, error)
                 || !read_hash(bytes, call_abi_offset, record.call_abi, error))
@@ -2664,6 +2715,37 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         function.params.insert(function.params.end(), all_parameters.begin() + parameter_begin,
             all_parameters.begin() + parameter_begin + parameter_count);
         module.functions.push_back(std::move(function));
+    }
+    if (function_symbol_table != nullptr) {
+        if (function_symbol_table->count != module.functions.size()) {
+            error = "function symbol table does not match the function table";
+            return false;
+        }
+        size_t function_symbol_offset = function_symbol_table->offset;
+        for (auto &function : module.functions) {
+            uint32_t symbol_offset = 0, symbol_length = 0;
+            if (!read_u32(bytes, function_symbol_offset, symbol_offset, error)
+                || !read_u32(bytes, function_symbol_offset, symbol_length, error))
+                return false;
+            if (symbol_length != 0 && !read_string(symbol_offset, symbol_length, function.symbol)) return false;
+        }
+    }
+    // Older artifacts keyed the optional call-ABI records by the logical
+    // signature. Migrate them to the full identity so a later call-shape
+    // variant does not collide. New artifacts already store the identity.
+    for (auto &record : module.call_abi) {
+        bool exact = false;
+        for (const auto &function : module.functions)
+            if (record.function_identity == function_identity(function)) {
+                exact = true;
+                break;
+            }
+        if (exact) continue;
+        for (const auto &function : module.functions)
+            if (record.function_identity == function.signature) {
+                record.function_identity = function_identity(function);
+                break;
+            }
     }
     size_t symbol_offset = symbol_table->offset;
     for (uint32_t i = 0; i < symbol_table->count; ++i) {

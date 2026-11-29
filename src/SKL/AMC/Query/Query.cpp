@@ -248,12 +248,14 @@ void query_functions_json(
         if (m) out << ",";
         out << fmt::format(
             "{{\"index\":{},\"name\":\"{}\",\"owner_type\":\"{}\",\"owner_name\":\"{}\",\"signature\":\"{}\","
+            "\"identity\":\"{}\",\"symbol\":\"{}\","
             "\"return_type\":\"{}\",\"return_type_name\":\"{}\",\"calling_convention\":{},\"flags\":{}",
             i, json_escape(function.name), hash_string(function.owner_type),
             json_escape(function.owner_type == Hash128{} ? "" : type_name(index, function.owner_type)),
-            hash_string(function.signature), hash_string(function.return_type),
-            json_escape(type_name(index, function.return_type)), function.calling_convention, function.flags);
-        if (const auto *record = ir::find_call_abi(module, function.signature))
+            hash_string(function.signature), hash_string(function_identity(function)), json_escape(function.symbol),
+            hash_string(function.return_type), json_escape(type_name(index, function.return_type)),
+            function.calling_convention, function.flags);
+        if (const auto *record = ir::find_call_abi(module, function_identity(function)))
             out << fmt::format(
                 ",\"call_abi\":{{\"target\":{},\"hash\":\"{}\"}}", record->target, hash_string(record->call_abi));
         else

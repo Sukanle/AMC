@@ -32,8 +32,9 @@ comptime {
 - `[[owned]]` 类型只投影为裸 `extern fn` 的 create/destroy 对；还没有生成的 owner 包装或 `deinit` 生命周期。`[[expose]]` handle 会得到 `*Handle`，但不覆盖 `[[owned]]`。
 - 没有 `build.zig` / `build.zig.zon` 集成：消费方需手动把 `amc_generated.zig` 加入模块并链接 provider。
 - 生成面使用扁平全局命名（`Widget_ABIX_TYPE_ID_LO`、`ShapeProxy`、`@"struct S*"`）。在 v0.5.x 清理前，这些命名应视为不稳定。
+- C++ 重载会投影为不同条目：源码名重复时使用稳定的 `name_<identity>` 别名，`extern fn` 使用记录的 mangled symbol。
 - 导出面仍必须能用原生 ABI 表达；Zig 内部类型与 allocator 留在模块内部。
 - 记录的 ABI 是 target 相关的；Zig 消费方必须按与 provider 相同的 target 与 C ABI 构建。
 - `[*c]` 指针保留 C 指针语义，`extern struct` 与 `comptime` 检查则把布局钉死。
-- 错误边界尚未投影为 Zig error set / 错误联合；当前只保留普通 status/payload 参数。
+- 错误边界投影为生成的 tagged union `AmcResult(T, E)`，不是 Zig `error{}` / error-set union；原生 Zig 错误映射延后。
 - ABIX IR 中没有加入任何 Zig 专属概念；投影完全由 artifact 推导。

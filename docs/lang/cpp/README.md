@@ -11,6 +11,7 @@ C++ is ABIX's first host language and the reference provider. It uses Clang/LLVM
 - `amc_generated.hpp`: layout-compatible C++17 types, ABI constants, ownership/error helpers and interface contracts.
 - `amc_abi_check.hpp`: compile-time `sizeof` / `alignof` / `offsetof` assertions.
 - A header-only interface layer with proxies, registries and leases.
+- Full overload support: every overload keeps its source name and gets the Clang-mangled linker symbol, including `variadic` / `this` / calling-convention variants.
 
 ## Role
 

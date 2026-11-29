@@ -48,6 +48,8 @@ symbols = ["math::add", "math::Point"]
 output = "build/math_api.abix"
 ```
 
+`symbols` 选择的是源码实体：列出 `math::add` 会导入 `add` 的所有重载。每个 ABI 条目保留源码名并单独记录 Clang mangled linker symbol；Rust 与 Zig 使用唯一生成名加该 symbol。
+
 完整参考见 [`abic_zh.md`](../abic/abic_zh.md)。
 
 ## 命令

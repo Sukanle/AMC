@@ -222,6 +222,16 @@ public:
         return nullptr;
     }
 
+    std::string function_projection(const amc::Function &function) const {
+        const std::string base = zig_ident(function.name);
+        size_t count = 0;
+        for (const auto &candidate : m.functions)
+            if (candidate.owner_type == function.owner_type && zig_ident(candidate.name) == base) ++count;
+        if (count <= 1) return base;
+        const amc::Hash128 identity = amc::function_identity(function);
+        return base + fmt::format("_{:08x}", identity.lo);
+    }
+
     const amc::ABIModule &m;
 
 private:
@@ -386,11 +396,17 @@ void emit_functions(Output &o, const Projector &p) {
                                && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
                                       == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+        const std::string projection = p.function_projection(*function);
+        const std::string link_symbol = function->symbol.empty() ? function->name : function->symbol;
+        const std::string extern_name = zig_ident(link_symbol);
+        const bool separate_symbol = !link_symbol.empty() && extern_name != projection;
+        const std::string declaration = separate_symbol ? extern_name : projection;
         if (returns_void)
-            o.print("pub extern fn {}({}) void;\n", zig_ident(function->name), params);
+            o.print("{}extern fn {}({}) void;\n", separate_symbol ? "" : "pub ", declaration, params);
         else
-            o.print(
-                "pub extern fn {}({}) {};\n", zig_ident(function->name), params, p.field_type(function->return_type));
+            o.print("{}extern fn {}({}) {};\n", separate_symbol ? "" : "pub ", declaration, params,
+                p.field_type(function->return_type));
+        if (separate_symbol) o.print("pub const {} = {};\n", projection, declaration);
     }
 }
 
@@ -428,7 +444,7 @@ void emit_exposed_handles(Output &o, const Projector &p) {
                 args += fmt::format("{}{}", i == 0 ? "" : ", ", name);
             }
             o.print("    pub fn create({}) ?{} {{\n", params, handle);
-            o.print("        const raw = {}({});\n", zig_ident(create->name), args);
+            o.print("        const raw = {}({});\n", p.function_projection(*create), args);
             o.print("        if (raw == null) return null;\n");
             o.print("        return .{{ .ptr = raw }};\n");
             o.print("    }}\n");
@@ -436,7 +452,7 @@ void emit_exposed_handles(Output &o, const Projector &p) {
         if (destroy != nullptr) {
             o.print("    pub fn deinit(self: *{}) void {{\n", handle);
             o.print("        if (self.ptr != null) {{\n");
-            o.print("            {}(self.ptr);\n", zig_ident(destroy->name));
+            o.print("            {}(self.ptr);\n", p.function_projection(*destroy));
             o.print("            self.ptr = null;\n");
             o.print("        }}\n");
             o.print("    }}\n");
@@ -444,8 +460,15 @@ void emit_exposed_handles(Output &o, const Projector &p) {
         for (const auto &method : record.methods) {
             const amc::Function *function = p.function_by_signature(method.abi);
             if (function == nullptr || function->params.empty()) continue;
-            const std::string name = zig_ident(method.name);
+            std::string name = zig_ident(method.name);
             if (name == "create" || name == "deinit") continue;
+            size_t same_name = 0;
+            for (const auto &candidate : record.methods)
+                if (candidate.name == method.name) ++same_name;
+            if (same_name > 1) {
+                const amc::Hash128 identity = amc::function_identity(*function);
+                name += fmt::format("_{:08x}", identity.lo);
+            }
             std::string params, args;
             for (size_t i = 1; i < function->params.size(); ++i) {
                 const auto &parameter = function->params[i];
@@ -461,10 +484,10 @@ void emit_exposed_handles(Output &o, const Projector &p) {
                                           == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             if (returns_void)
                 o.print("    pub fn {}(self: *{}{}) void {{ {}(self.ptr{}); }}\n", name, handle, params,
-                    zig_ident(function->name), args);
+                    p.function_projection(*function), args);
             else
                 o.print("    pub fn {}(self: *{}{}) {} {{ return {}(self.ptr{}); }}\n", name, handle, params,
-                    p.field_type(function->return_type), zig_ident(function->name), args);
+                    p.field_type(function->return_type), p.function_projection(*function), args);
         }
         o.print("}};\n");
     }
@@ -757,14 +780,14 @@ void emit_error_wrappers(Output &o, const Projector &p) {
             continue;
         }
 
-        o.print(
-            "pub fn {}_result({}) AmcResult({}, {}) {{\n", zig_ident(function.name), params, value_type, status_type);
+        o.print("pub fn {}_result({}) AmcResult({}, {}) {{\n", p.function_projection(function), params, value_type,
+            status_type);
         if (record.status_source == amc::StatusSource::RETURN_VALUE)
             o.print("    var value: {} = undefined;\n", value_type);
         if (record.status_source == amc::StatusSource::RETURN_FIELD)
-            o.print("    const raw = {}({});\n", zig_ident(function.name), call_args);
+            o.print("    const raw = {}({});\n", p.function_projection(function), call_args);
         else
-            o.print("    const status = {}({});\n", zig_ident(function.name), call_args);
+            o.print("    const status = {}({});\n", p.function_projection(function), call_args);
         if (record.status_source == amc::StatusSource::RETURN_FIELD)
             o.print("    if (raw.{} == @as({}, {})) return .{{ .ok = raw.{} }};\n", status_access, status_type,
                 record.success_value, value_access);

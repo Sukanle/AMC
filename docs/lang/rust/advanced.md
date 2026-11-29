@@ -39,6 +39,8 @@ The frontend is intentionally a preliminary extractor: it understands the subset
 
 `[[rust.expose]]` selects the functions that cross the boundary. The source function does not have to be `extern "C"`: AMC records the exported symbol and emits a `#[export_name = "<symbol>"] pub extern "C"` forwarding wrapper in the `[thunks]` output.
 
+For a function that is already exported (for example `#[no_mangle] pub extern "C" fn`), an explicit `#[export_name = "..."]` or `#[link_name = "..."]` on the declaration is recorded as `Function.symbol`; generated Rust uses that value for `#[link_name]` instead of the Rust source name.
+
 ```toml
 [[rust.expose]]
 function = "internal_add"
@@ -230,6 +232,8 @@ amc generate build/package.abix -l rust -o gen/
 The default projection embeds the ABIX metadata parser, so a generated file copied to another project stays self-contained and compiles with plain `rustc`. `--rust-shared-metadata` opts into the local `tools/skl-abix-metadata` crate instead, removing roughly 900 lines of parser from every artifact; that crate is a local, unpublished experiment, so it is not the default until it is published. `--rust-embedded-metadata` names the standalone default explicitly. `--rust-module` omits crate-level inner attributes so the generated file can be included from a Cargo `build.rs` / `OUT_DIR` directory.
 
 C-ABI scalars project to `core::ffi::c_*` aliases (`c_int`, `c_double`, ...) derived from the ABI-normalised primitive identity, rather than fixed-width spellings, so the alias encodes the target's C ABI.
+
+C++ overloads become distinct entries: when a source name is shared, the wrapper gets a stable `name_<identity>` suffix and the raw declaration carries `#[link_name = "<mangled symbol>"]`. Ordinary overloads and call-shape variants (`f(int)` / `f(int, ...)`, `this`, different calling conventions) therefore compile and link.
 
 ## Ownership and errors
 

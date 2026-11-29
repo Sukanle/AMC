@@ -1,5 +1,5 @@
 #pragma author AMC
-#pragma description ABIX v4 artifact (.abix) produced by AMC
+#pragma description ABIX v5 artifact (.abix) produced by AMC
 #pragma endian little
 
 // ABIX artifact container
@@ -48,7 +48,10 @@ enum SectionId : u32 {
     MethodBindings = 27,
     LayoutEncoding = 28,
     ErrorSets = 29,
-    ErrorCodes = 30
+    ErrorCodes = 30,
+    TypeElements = 31,
+    CallAbi = 32,
+    FunctionSymbols = 33
 };
 
 enum TypeKind : u32 {
@@ -129,6 +132,13 @@ struct TypeRecord {
         char name[name_length] @ strings_data + name_offset;
 };
 
+// Section 31: sparse element TypeID for array types. Only entries with a
+// non-zero element identity are written.
+struct TypeElementRecord {
+    u32 type_index;
+    Hash128 element_type;
+};
+
 struct FieldRecord {
     Hash128 owner_type;
     u32 name_offset;
@@ -150,6 +160,15 @@ struct FunctionRecord {
     u32 parameter_count;
     u32 calling_convention;
     u32 flags;
+    if (name_length > 0)
+        char name[name_length] @ strings_data + name_offset;
+};
+
+// Section 33: optional linker symbol per function (same index order as
+// FUNCTIONS). Empty when the source name is also the linker symbol.
+struct FunctionSymbolRecord {
+    u32 name_offset;
+    u32 name_length;
     if (name_length > 0)
         char name[name_length] @ strings_data + name_offset;
 };
@@ -227,9 +246,11 @@ struct MapOperationRecord {
 struct SourceRecord {
     Hash128 type_id;
     u32 file_offset;
+    u32 file_length;
     u32 line;
     u32 column;
-    u32 reserved;
+    if (file_length > 0)
+        char file[file_length] @ strings_data + file_offset;
 };
 
 struct OwnedRecord {
@@ -257,6 +278,16 @@ struct ErrorRecord {
     u64 domain;
     u32 condition;
     Hash128 error_set;
+};
+
+// Section 32: derived call-ABI digest, keyed by the full function identity
+// (logical signature + variadic/this/calling convention), not the bare
+// signature, so overloads and call-shape variants keep distinct records.
+struct CallAbiRecord {
+    Hash128 function_identity;
+    u32 target;
+    u32 reserved;
+    Hash128 call_abi;
 };
 
 struct PlatformRecord {
@@ -391,11 +422,17 @@ struct DirectoryEntry {
         (SectionId::Types): {
             TypeRecord records[count] @ offset;
         }
+        (SectionId::TypeElements): {
+            TypeElementRecord records[count] @ offset;
+        }
         (SectionId::Fields): {
             FieldRecord records[count] @ offset;
         }
         (SectionId::Functions): {
             FunctionRecord records[count] @ offset;
+        }
+        (SectionId::FunctionSymbols): {
+            FunctionSymbolRecord records[count] @ offset;
         }
         (SectionId::Parameters): {
             ParameterRecord records[count] @ offset;
@@ -472,6 +509,9 @@ struct DirectoryEntry {
         (SectionId::ErrorCodes): {
             ErrorCodeRecord records[count] @ offset;
         }
+        (SectionId::CallAbi): {
+            CallAbiRecord records[count] @ offset;
+        }
         (_): {
             u8 raw[byte_length] @ offset;
         }
@@ -487,7 +527,7 @@ struct AbixArtifact {
     u32 directory_offset;
 
     bool valid =
-        version == 4 &&
+        (version == 5 || version == 4) &&
         section_count < 0x100000 &&
         directory_offset >= 20 &&
         directory_offset + section_count * 24 <= std::mem::size();

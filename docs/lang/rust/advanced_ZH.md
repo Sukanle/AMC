@@ -39,6 +39,8 @@ output = "demo.abix"
 
 `[[rust.expose]]` 选择要跨边界的函数。源函数不必是 `extern "C"`：AMC 记录导出符号，并在 `[thunks]` 输出中生成 `#[export_name = "<symbol>"] pub extern "C"` 转发 wrapper。
 
+对于已经导出的函数（例如 `#[no_mangle] pub extern "C" fn`），声明上的 `#[export_name = "..."]` 或 `#[link_name = "..."]` 会记录为 `Function.symbol`；生成的 Rust 使用该值作为 `#[link_name]`，而不是 Rust 源码名。
+
 ```toml
 [[rust.expose]]
 function = "internal_add"
@@ -230,6 +232,8 @@ amc generate build/package.abix -l rust -o gen/
 默认投影内嵌 ABIX metadata parser，因此复制到其他项目的生成文件可独立用 `rustc` 编译。`--rust-shared-metadata` 改为依赖本地 `tools/skl-abix-metadata` crate，每个 artifact 因此少约 900 行 parser；该 crate 是本地、未发布的实验，所以在发布前不作为默认值。`--rust-embedded-metadata` 是默认 standalone 模式的显式拼写。`--rust-module` 省略 crate 级 inner attribute，便于在 Cargo `build.rs` / `OUT_DIR` 中 `include!`。
 
 C ABI 标量会投影为 `core::ffi::c_*` 别名 (`c_int`、`c_double` 等)，这些别名由 ABI 归一化后的 primitive 身份推导，而不是固定宽度拼写，因此别名本身编码了目标平台的 C ABI。
+
+C++ 重载会成为不同条目：源码名重复时，包装函数使用稳定的 `name_<identity>` 后缀，raw 声明带 `#[link_name = "<mangled symbol>"]`。因此普通重载与 call-shape 变体（`f(int)` / `f(int, ...)`、`this`、不同调用约定）都能编译并正确链接。
 
 ## 所有权与错误
 

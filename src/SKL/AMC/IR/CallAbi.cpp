@@ -584,15 +584,14 @@ void recompute_call_abi(ABIModule &module) {
         options.variadic = (function.flags & function_variadic) != 0;
         const CallAbiSignature signature = classify_call(table, function_target, function_return, parameters, options);
         if (signature.unsupported) continue;
-        module.call_abi.push_back({function.signature, static_cast<uint32_t>(function_target), call_abi_record_version,
-            call_abi_hash(signature)});
+        module.call_abi.push_back({function_identity(function), static_cast<uint32_t>(function_target),
+            call_abi_record_version, call_abi_hash(signature)});
     }
 }
 
-const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_signature) {
+const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_identity) {
     for (const auto &record : module.call_abi)
-        if (record.function_signature.lo == function_signature.lo
-            && record.function_signature.hi == function_signature.hi)
+        if (record.function_identity.lo == function_identity.lo && record.function_identity.hi == function_identity.hi)
             return &record;
     return nullptr;
 }

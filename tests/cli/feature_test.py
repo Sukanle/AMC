@@ -659,6 +659,44 @@ def main() -> int:
             else:
                 report.fail("amc context reads the this/CC artifact", context.stderr[-400:])
 
+        overloads = build_case(
+            "p0_overloads",
+            "int overload_call(int x);\n"
+            "int overload_call(int x, ...);\n"
+            "double overload_call(double x, double y);\n",
+            ["overload_call"],
+        )
+        if overloads is not None:
+            rust_out = p0 / "p0_overloads_rust"
+            zig_out = p0 / "p0_overloads_zig"
+            run([str(amc), "generate", str(overloads), "-l", "rust", "-o", str(rust_out)])
+            run([str(amc), "generate", str(overloads), "-l", "zig", "-o", str(zig_out)])
+            rust_text = (rust_out / "amc_generated.rs").read_text(encoding="utf-8")
+            zig_text = (zig_out / "amc_generated.zig").read_text(encoding="utf-8")
+            rust_names = set(re.findall(r"pub fn (overload_call\w*)\(", rust_text))
+            rust_links = re.findall(r'#\[link_name = "([^"]+)"\]', rust_text)
+            zig_names = set(re.findall(r"pub const (overload_call\w*) =", zig_text))
+            if len(rust_names) >= 3 and len(rust_links) >= 3 and len(zig_names) >= 3:
+                report.ok("C++ overloads keep distinct Rust/Zig names and linker symbols")
+            else:
+                report.fail("C++ overloads keep distinct Rust/Zig names and linker symbols",
+                            f"rust={sorted(rust_names)} links={rust_links} zig={sorted(zig_names)}")
+            if rustc:
+                compile_result = run([rustc, "--edition", "2021", "--crate-type", "lib",
+                                      str(rust_out / "amc_generated.rs"), "-o", str(work / "overloads.rlib")])
+                if compile_result.returncode == 0:
+                    report.ok("the overloaded Rust binding compiles")
+                else:
+                    report.fail("the overloaded Rust binding compiles", compile_result.stderr)
+            if zig:
+                compile_result = run([zig, "build-obj", str(zig_out / "amc_generated.zig"),
+                                      "-femit-bin=" + str(work / "overloads.o")])
+                if compile_result.returncode == 0:
+                    report.ok("the overloaded Zig binding compiles")
+                else:
+                    report.fail("the overloaded Zig binding compiles", compile_result.stderr)
+
+
         variadic = build_case(
             "p0_variadic",
             "int sum_values(int count, ...);\n",

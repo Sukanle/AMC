@@ -46,6 +46,44 @@
 #include "SKL/AMC/Compilation/Cache.h"
 
 namespace skl::amc::compilation {
+namespace {
+
+// A name-based configuration reference is only safe when it names one ABI
+// entry. Overloads share the source name, so selecting the first match would
+// silently bind an arbitrary call shape; fail closed with the same diagnostic
+// used by [[interface]] / [[implements]].
+const amc::Function *find_unique_function(
+    const amc::ABIModule &module, const std::string &name, const char *what, std::string &error) {
+    const amc::Function *found = nullptr;
+    size_t count = 0;
+    for (const auto &function : module.functions)
+        if (function.name == name) {
+            if (found == nullptr) found = &function;
+            ++count;
+        }
+    if (count == 0) {
+        error = std::string(what) + " references unknown function: " + name;
+        return nullptr;
+    }
+    if (count > 1) {
+        error = std::string(what)
+              + " is ambiguous over overloads: "
+              + name
+              + " (reference a unique symbol or thunk, not the overloaded source name)";
+        return nullptr;
+    }
+    return found;
+}
+
+int find_unique_function_index(
+    const amc::ABIModule &module, const std::string &name, const char *what, std::string &error) {
+    const amc::Function *function = find_unique_function(module, name, what, error);
+    if (function == nullptr) return -1;
+    return static_cast<int>(function - module.functions.data());
+}
+
+}   // namespace
+
 namespace fs = std::filesystem;
 using amc::util::fail;
 using amc::util::read_error_category;
@@ -62,11 +100,6 @@ bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::s
     const auto find_type = [&](const std::string &name) -> const amc::Type * {
         for (const auto &type : module.types)
             if (type.name == name) return &type;
-        return nullptr;
-    };
-    const auto find_function = [&](const std::string &name) -> const amc::Function * {
-        for (const auto &function : module.functions)
-            if (function.name == name) return &function;
         return nullptr;
     };
     for (auto &&entry : *owned) {
@@ -89,19 +122,13 @@ bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::s
         if (create == "auto") create = amc::support::auto_create_name(type_name);
         if (destroy == "auto") destroy = amc::support::auto_destroy_name(type_name);
         if (!create.empty()) {
-            const amc::Function *function = find_function(create);
-            if (!function) {
-                error = "[[owned]] references unknown create function: " + create;
-                return false;
-            }
+            const amc::Function *function = find_unique_function(module, create, "[[owned]] create", error);
+            if (!function) return false;
             record.create = function->signature;
         }
         if (!destroy.empty()) {
-            const amc::Function *function = find_function(destroy);
-            if (!function) {
-                error = "[[owned]] references unknown destroy function: " + destroy;
-                return false;
-            }
+            const amc::Function *function = find_unique_function(module, destroy, "[[owned]] destroy", error);
+            if (!function) return false;
             record.destroy = function->signature;
         }
         if (destroy.empty()) {
@@ -135,11 +162,6 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
         parameter_base[i] = running;
         running += static_cast<uint32_t>(module.functions[i].params.size());
     }
-    const auto function_index = [&](const std::string &name) -> int {
-        for (size_t i = 0; i < module.functions.size(); ++i)
-            if (module.functions[i].name == name) return static_cast<int>(i);
-        return -1;
-    };
     for (auto &&entry : *contracts) {
         const auto *table = entry.as_table();
         if (!table) continue;
@@ -148,11 +170,8 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
             error = "[[contract]] requires a function";
             return false;
         }
-        const int index = function_index(function_name);
-        if (index < 0) {
-            error = "[[contract]] references unknown function: " + function_name;
-            return false;
-        }
+        const int index = find_unique_function_index(module, function_name, "[[contract]]", error);
+        if (index < 0) return false;
         const amc::Function &function = module.functions[static_cast<size_t>(index)];
         const std::string returns = (*table)["returns"].value_or("");
         if (!returns.empty()) {
@@ -188,11 +207,8 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
                 }
                 contract.release = owned->destroy;
             } else if (!release.empty()) {
-                const int release_index = function_index(release);
-                if (release_index < 0) {
-                    error = "[[contract]] references unknown release function: " + release;
-                    return false;
-                }
+                const int release_index = find_unique_function_index(module, release, "[[contract]] release", error);
+                if (release_index < 0) return false;
                 contract.release = module.functions[static_cast<size_t>(release_index)].signature;
             }
             if (contract.mode == amc::OwnershipMode::OWNED && release.empty()) {
@@ -419,11 +435,6 @@ bool resolve_errors(const toml::table &config, amc::ABIModule &module, const amc
     if (!resolve_error_sets(config, module, error)) return false;
     const auto *errors = config["error"].as_array();
     if (!errors) return true;
-    const auto function_index = [&](const std::string &name) -> int {
-        for (size_t i = 0; i < module.functions.size(); ++i)
-            if (module.functions[i].name == name) return static_cast<int>(i);
-        return -1;
-    };
     for (auto &&entry : *errors) {
         const auto *table = entry.as_table();
         if (!table) continue;
@@ -432,11 +443,8 @@ bool resolve_errors(const toml::table &config, amc::ABIModule &module, const amc
             error = "[[error]] requires a function";
             return false;
         }
-        const int index = function_index(function_name);
-        if (index < 0) {
-            error = "[[error]] references unknown function: " + function_name;
-            return false;
-        }
+        const int index = find_unique_function_index(module, function_name, "[[error]]", error);
+        if (index < 0) return false;
         amc::ErrorContract contract;
         contract.function_index = static_cast<uint32_t>(index);
         if (!parse_error_domain(*table, function_name, contract.domain, error)) return false;
@@ -515,13 +523,20 @@ bool resolve_interfaces(const toml::table &config, amc::ABIModule &module, std::
             for (auto &&value : *methods) {
                 const std::string method_name = value.value_or("");
                 const amc::Function *function = nullptr;
+                size_t matches = 0;
                 for (const auto &candidate : module.functions)
                     if (candidate.name == method_name) {
-                        function = &candidate;
-                        break;
+                        if (function == nullptr) function = &candidate;
+                        ++matches;
                     }
-                if (!function) {
+                if (matches == 0) {
                     error = "[[interface]] method references an unknown function: " + method_name;
+                    return false;
+                }
+                if (matches > 1) {
+                    error = "[[interface]] method is ambiguous over overloads: "
+                          + method_name
+                          + " (give each overload a distinct exported name or thunk)";
                     return false;
                 }
                 amc::InterfaceMethod method;
@@ -586,13 +601,20 @@ bool resolve_interfaces(const toml::table &config, amc::ABIModule &module, std::
             for (auto &&value : *methods) {
                 const std::string function_name = value.value_or("");
                 const amc::Function *function = nullptr;
+                size_t matches = 0;
                 for (const auto &candidate : module.functions)
                     if (candidate.name == function_name) {
-                        function = &candidate;
-                        break;
+                        if (function == nullptr) function = &candidate;
+                        ++matches;
                     }
-                if (!function) {
+                if (matches == 0) {
                     error = "[[implements]] method references an unknown function: " + function_name;
+                    return false;
+                }
+                if (matches > 1) {
+                    error = "[[implements]] method is ambiguous over overloads: "
+                          + function_name
+                          + " (bind a distinct thunk symbol instead)";
                     return false;
                 }
                 amc::MethodBinding binding;

@@ -53,6 +53,7 @@ v0.5.0 syncs with ABIX v0.5: the process-level runtime C ABI, CLE v2 structural 
 
 - The optional Rust helper is covered on Linux: source, build and `-DAMC_BUILD_RUST_HELPER=ON` install. Windows/macOS helper validation and prebuilt distribution remain later work; the frontend keeps the parser/probe fallback.
 - The default Rust projection embeds the metadata parser and is standalone. The shared `skl-abix-metadata` crate is opt-in (`--rust-shared-metadata`) until it is published.
+- C++ overloads are supported end to end: the frontend records the mangled symbol, call-shape variants (`variadic` / `this` / calling convention) have a distinct `function_identity`, and Rust/Zig use unique names plus the recorded linker symbol.
 - `repr(C, packed)` / union backend emission is not part of v0.5.0. AMC validates the layout but does not emit packed/union bindings.
 - Zig remains a **backend-only experimental** projection: there is no Zig frontend, no `build.zig`/`build.zig.zon` integration and no `[[owned]]` RAII. Full Zig AST/toolchain support is deferred beyond v0.5.0.
 - 32-bit platforms are unsupported and deferred indefinitely.

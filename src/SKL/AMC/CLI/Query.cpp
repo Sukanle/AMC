@@ -118,7 +118,7 @@ int cmd_inspect(bool validate) {
             if (record.reserved != amc::ir::call_abi_record_version)
                 return fail(
                     amc::ErrorCategory::VALIDATION, "validate", "unsupported call-ABI record version", artifact_input);
-            const auto *wanted = amc::ir::find_call_abi(expected, record.function_signature);
+            const auto *wanted = amc::ir::find_call_abi(expected, record.function_identity);
             if (wanted == nullptr
                 || wanted->target != record.target
                 || wanted->call_abi.lo != record.call_abi.lo

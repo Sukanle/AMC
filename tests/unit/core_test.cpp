@@ -868,31 +868,42 @@ int main() {
         check(!verify.consistent && has_change(verify, skl::amc::ChangeKind::CALL_ABI_CHANGED),
             "variadic call-shape change is reported as call ABI drift");
 
-        // The same owner + signature is one identity. A variadic overload has
-        // the same signature as its non-variadic form, so the module must fail
-        // closed instead of projecting two declarations under one symbol.
-        skl::amc::ABIModule duplicate_identity = base;
+        // A variadic overload shares the logical signature with its
+        // non-variadic form, but the call shape is part of the function
+        // identity and the mangled symbol is distinct, so both entries are
+        // valid and projectable.
+        skl::amc::ABIModule overloads = base;
         skl::amc::Function plain_overload;
         plain_overload.name = "widget_overload";
+        plain_overload.symbol = "widget_overload";
         plain_overload.return_type = i32;
         plain_overload.calling_convention = 1;
         plain_overload.signature = skl::amc::signature_hash(plain_overload);
         skl::amc::Function variadic_overload = plain_overload;
+        variadic_overload.symbol = "widget_overload_variadic";
         variadic_overload.flags |= skl::amc::function_variadic;
         check(
             variadic_overload.signature == plain_overload.signature, "variadic does not change the logical signature");
+        check(!(skl::amc::function_identity(plain_overload) == skl::amc::function_identity(variadic_overload)),
+            "variadic does change the full function identity");
+        overloads.functions.push_back(plain_overload);
+        overloads.functions.push_back(variadic_overload);
+        check(skl::amc::validate(overloads, error), "variadic overload with distinct symbols validates");
+
+        skl::amc::ABIModule duplicate_identity = base;
         duplicate_identity.functions.push_back(plain_overload);
-        duplicate_identity.functions.push_back(variadic_overload);
-        check(!skl::amc::validate(duplicate_identity, error), "duplicate function identity fails validation");
-        check(error.find("duplicate function identity") != std::string::npos,
+        duplicate_identity.functions.push_back(plain_overload);
+        check(!skl::amc::validate(duplicate_identity, error), "true duplicate function identity fails validation");
+        check(error.find("duplicate function") != std::string::npos,
             "duplicate function identity is named in the diagnostic");
 
         skl::amc::ABIModule stored_before = base;
         skl::amc::ABIModule stored_after = base;
         stored_before.functions.push_back(variadic_fn);
         stored_after.functions.push_back(variadic_fn);
-        stored_before.call_abi.push_back({variadic_fn.signature, 0, 0, skl::amc::hash_text("before", 0x1)});
-        stored_after.call_abi.push_back({variadic_fn.signature, 0, 0, skl::amc::hash_text("after", 0x1)});
+        const skl::amc::Hash128 variadic_identity = skl::amc::function_identity(variadic_fn);
+        stored_before.call_abi.push_back({variadic_identity, 0, 0, skl::amc::hash_text("before", 0x1)});
+        stored_after.call_abi.push_back({variadic_identity, 0, 0, skl::amc::hash_text("after", 0x1)});
         check(skl::amc::verify_modules(stored_before, stored_after, verify, error), "stored call ABI records verify");
         check(!verify.consistent && has_change(verify, skl::amc::ChangeKind::CALL_ABI_CHANGED),
             "stored call ABI record difference is reported");

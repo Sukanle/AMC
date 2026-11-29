@@ -180,16 +180,21 @@ struct Parameter {
 struct Function {
     Hash128 owner_type{};   // zero for a namespace/free function
     std::string name;
+    // Linker symbol. Empty means the projection may use `name`; the C++
+    // frontend records the mangled name so overloads (including call-shape
+    // variants) bind to distinct symbols.
+    std::string symbol;
     Hash128 signature{};
     Hash128 return_type{};
     std::vector<Parameter> params;
     uint32_t calling_convention = 0, flags = 0;
 };
-// Derived call-ABI digest, keyed by the function signature so it survives
-// projection/reordering. Optional; artifacts without this section fall back to
-// recomputing the classifier. Not part of ABIHash.
+// Derived call-ABI digest, keyed by the full function identity (logical
+// signature plus variadic/this/calling-convention call shape) so overloads that
+// share a signature can carry distinct records. Optional; artifacts without
+// this section fall back to recomputing the classifier. Not part of ABIHash.
 struct CallAbiRecord {
-    Hash128 function_signature{};
+    Hash128 function_identity{};
     uint32_t target = 0;   // ir::CallAbiTarget
     uint32_t reserved = 0;
     Hash128 call_abi{};
@@ -556,12 +561,21 @@ Hash128 hash_text(std::string_view text, uint64_t domain);
 // length-prefixed: magic + version + name length + name + parameter count +
 // return TypeID + parameter TypeIDs. It deliberately excludes parameter names,
 // the owner type and call-ABI facts; those are separate compatibility
-// dimensions. `validate` rejects two functions with the same owner and
-// signature, because variadic/`this`/calling-convention differences cannot be
-// projected under one symbol.
+// dimensions. `validate` uses `function_identity` (signature + call shape) to
+// reject true duplicates while allowing overloads and call-shape variants with
+// distinct linker symbols.
 constexpr uint64_t signature_domain = 0x5349474E41545552ULL;   // "SIGNATUR"
 constexpr uint16_t signature_encoding_version = 2;
 Hash128 signature_hash(const Function &);
+// Full function identity: the logical signature plus the call-shape facts
+// (`variadic`, `this`) and the calling convention. Two functions that share a
+// signature but differ only in call shape get distinct identities, so the
+// call-ABI record, verification matching and generated names remain unique.
+// This is deliberately separate from `signature_hash`: ABIX's
+// `poly::method_signature` contract is the logical signature.
+constexpr uint64_t function_identity_domain = 0x46554E434944454EULL;   // "FUNCIDEN"
+constexpr uint16_t function_identity_encoding_version = 1;
+Hash128 function_identity(const Function &);
 // Canonical pointer identity: the pointee TypeID plus constness, never the
 // source-language spelling. `Node*` and `*mut Node` therefore agree.
 Hash128 pointer_type_id(Hash128 pointee, bool is_const);

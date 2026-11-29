@@ -50,6 +50,8 @@ symbols = ["math::add", "math::Point"]
 output = "build/math_api.abix"
 ```
 
+A `symbols` entry selects a source entity, so listing `math::add` imports every overload of `add`. Each ABI entry keeps the source name and separately records the Clang-mangled linker symbol; Rust and Zig use unique generated names plus that symbol.
+
 A module may also declare optional **contracts**. They are semantic contracts, not layout facts, and never change `TypeID`/`LayoutHash`:
 
 ```toml

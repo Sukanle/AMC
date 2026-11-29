@@ -336,6 +336,7 @@ bool ThunkEmitter::run(std::string &error) {
                                         const std::vector<std::pair<std::string, amc::Hash128>> &params) {
             amc::Function function;
             function.name = name;
+            function.symbol = name;
             function.calling_convention = 1;   // cdecl
             function.return_type = ret;
             for (const auto &parameter : params) {
@@ -412,8 +413,8 @@ bool ThunkEmitter::run(std::string &error) {
             }
             const auto overload_suffix = [&](const amc::Function &function) {
                 if (matches.size() <= 1) return std::string{};
-                return fmt::format(
-                    "_{:08x}{:04x}", function.signature.lo, static_cast<uint32_t>(function.signature.hi & 0xffff));
+                const amc::Hash128 identity = amc::function_identity(function);
+                return fmt::format("_{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0xffff));
             };
             for (const auto &candidate : matches) {
                 const amc::Function *found = &candidate;

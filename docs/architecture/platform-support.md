@@ -16,6 +16,18 @@ AMC and ABIX target **64-bit platforms only**.
 
 32-bit support is not part of the current roadmap. It is not planned for v0.4.x or v0.5.0, and AMC does not treat a 32-bit target as a best-effort configuration. The Rust frontend rejects `[target] pointer_bits != 64` with an explicit diagnostic before it projects any ABI.
 
+### Layout support vs call-ABI support
+
+"64-bit supported" is a **layout/metadata** statement, not a claim that every 64-bit calling convention is modeled. The call-ABI classifier currently covers x86-64 only:
+
+| Architecture | Layout / metadata / projections | Call-ABI classifier                   |
+| ------------ | ------------------------------- | ------------------------------------- |
+| x86-64       | supported                       | SysV x86-64 and Win64 x64             |
+| AArch64      | supported                       | not implemented; no `CALL_ABI` record |
+| RISC-V 64    | supported                       | not implemented; no `CALL_ABI` record |
+
+For a non-x86-64 artifact, AMC still records and verifies layout, types and projections, but `recompute_call_abi` emits no records and `amc verify` must not claim call-ABI compatibility. AArch64 AAPCS64/HFA classification is a separate feature; do not infer it from "64-bit supported".
+
 ## Why 32-bit is out of scope
 
 ### 64-bit and 128-bit identity hashes are structural

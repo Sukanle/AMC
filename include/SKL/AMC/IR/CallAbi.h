@@ -167,8 +167,8 @@ constexpr uint32_t call_abi_record_version = 2;
 
 void recompute_call_abi(ABIModule &module);
 
-// Find the stored digest for a function signature, or nullptr.
-const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_signature);
+// Find the stored digest for a full function identity, or nullptr.
+const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_identity);
 
 // Stable digest of the classified call shape (not the nominal function name).
 // The encoding is versioned, big-endian and intended for metadata/verify; it is

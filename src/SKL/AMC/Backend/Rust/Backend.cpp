@@ -384,6 +384,19 @@ public:
         return nullptr;
     }
 
+    // A source name is not a Rust identifier: overloads share it. Append a
+    // stable identity suffix only when the owner actually has several entries
+    // with the same projected name.
+    std::string function_projection(const amc::Function &function) const {
+        const std::string base = rust_ident(function.name);
+        size_t count = 0;
+        for (const auto &candidate : m.functions)
+            if (candidate.owner_type == function.owner_type && rust_ident(candidate.name) == base) ++count;
+        if (count <= 1) return base;
+        const amc::Hash128 identity = amc::function_identity(function);
+        return base + fmt::format("_{:08x}", identity.lo);
+    }
+
     // A value can cross the generated API without the caller proving a raw
     // pointer contract: primitives, enums and records composed only of those.
     bool is_safe_value(amc::Hash128 id) const {
@@ -612,6 +625,7 @@ void emit_functions(Output &o, const Projector &p) {
     const bool linkable = !library.empty() && library.find_first_of(" \t\"\\") == std::string::npos;
 
     struct Signature {
+        std::string projection;
         std::string params;
         std::string args;
         bool returns_void = false;
@@ -629,6 +643,7 @@ void emit_functions(Output &o, const Projector &p) {
     o.print("#[doc(hidden)]\npub mod raw {{\n    use super::*;\n");
     for (const auto *function : free_functions) {
         Signature signature;
+        signature.projection = p.function_projection(*function);
         for (size_t i = 0; i < function->params.size(); ++i) {
             const auto &parameter = function->params[i];
             const std::string parameter_name =
@@ -646,13 +661,17 @@ void emit_functions(Output &o, const Projector &p) {
                               && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
                                      == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
         signature.safe = p.is_safe_function(*function);
+        const std::string link_symbol = function->symbol.empty() ? function->name : function->symbol;
         if (linkable) o.print("    #[cfg_attr(abix_link, link(name = {}))]\n", rust_string(library));
+        o.print("    unsafe extern \"C\" {{\n");
+        if (!link_symbol.empty() && link_symbol != signature.projection)
+            o.print("        #[link_name = {}]\n", rust_string(link_symbol));
         if (signature.returns_void)
-            o.print(
-                "    unsafe extern \"C\" {{ pub fn {}({}) -> (); }}\n", rust_ident(function->name), signature.params);
+            o.print("        pub fn {}({}) -> ();\n", signature.projection, signature.params);
         else
-            o.print("    unsafe extern \"C\" {{ pub fn {}({}) -> {}; }}\n", rust_ident(function->name),
-                signature.params, p.field_type(function->return_type));
+            o.print("        pub fn {}({}) -> {};\n", signature.projection, signature.params,
+                p.field_type(function->return_type));
+        o.print("    }}\n");
         signatures.push_back(std::move(signature));
     }
     o.print("}}\n\n");
@@ -671,18 +690,18 @@ void emit_functions(Output &o, const Projector &p) {
         const Signature &signature = signatures[index];
         if (signature.safe) {
             o.print("/// Safe wrapper for the `{}` ABI entry point.\n", function->name);
-            o.print("#[inline]\npub fn {}({})", rust_ident(function->name), signature.params);
+            o.print("#[inline]\npub fn {}({})", signature.projection, signature.params);
         } else {
             o.print("/// Wrapper for the `{}` ABI entry point.\n", function->name);
             o.print("///\n/// The caller must uphold the raw pointer / owner contract.\n");
-            o.print("#[inline]\npub unsafe fn {}({})", rust_ident(function->name), signature.params);
+            o.print("#[inline]\npub unsafe fn {}({})", signature.projection, signature.params);
         }
         if (!signature.returns_void) o.print(" -> {}", p.field_type(function->return_type));
         o.print(" {{\n");
         if (signature.returns_void)
-            o.print("    amc_ffi!({}({}));\n", rust_ident(function->name), signature.args);
+            o.print("    amc_ffi!({}({}));\n", signature.projection, signature.args);
         else
-            o.print("    amc_ffi!({}({}))\n", rust_ident(function->name), signature.args);
+            o.print("    amc_ffi!({}({}))\n", signature.projection, signature.args);
         o.print("}}\n");
     }
 }
@@ -724,7 +743,7 @@ void emit_owned(Output &o, const Projector &p) {
             }
             o.print("    /// Call `{}` and take ownership of the result.\n", create->name);
             o.print("    pub fn create({}) -> Option<Self> {{\n", params);
-            o.print("        Self::from_ptr(amc_ffi!({}({})))\n", rust_ident(create->name), args);
+            o.print("        Self::from_ptr(amc_ffi!({}({})))\n", p.function_projection(*create), args);
             o.print("    }}\n");
         }
         o.print("    pub fn as_ptr(&self) -> *mut {} {{ self.ptr }}\n", type_name);
@@ -738,7 +757,7 @@ void emit_owned(Output &o, const Projector &p) {
             for (const auto &method : exposed->methods) {
                 const amc::Function *function = p.function_by_signature(method.abi);
                 if (function == nullptr || function->params.empty()) continue;
-                const std::string method_name = rust_field_ident(method.name);
+                std::string method_name = rust_field_ident(method.name);
                 if (method_name == "create"
                     || method_name == "destroy"
                     || method_name == "from_raw"
@@ -746,6 +765,13 @@ void emit_owned(Output &o, const Projector &p) {
                     || method_name == "as_ref"
                     || method_name == "into_raw")
                     continue;
+                size_t same_name = 0;
+                for (const auto &candidate : exposed->methods)
+                    if (candidate.name == method.name) ++same_name;
+                if (same_name > 1) {
+                    const amc::Hash128 identity = amc::function_identity(*function);
+                    method_name += fmt::format("_{:08x}", identity.lo);
+                }
                 std::string params, args;
                 for (size_t i = 1; i < function->params.size(); ++i) {
                     const auto &parameter = function->params[i];
@@ -761,15 +787,15 @@ void emit_owned(Output &o, const Projector &p) {
                                               == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
                 if (returns_void)
                     o.print("    pub fn {}(&mut self{}) {{ amc_ffi!({}(self.ptr{})); }}\n", method_name, params,
-                        rust_ident(function->name), args);
+                        p.function_projection(*function), args);
                 else
                     o.print("    pub fn {}(&mut self{}) -> {} {{ amc_ffi!({}(self.ptr{})) }}\n", method_name, params,
-                        p.field_type(function->return_type), rust_ident(function->name), args);
+                        p.field_type(function->return_type), p.function_projection(*function), args);
             }
         }
         o.print("}}\n");
         o.print("impl Drop for {} {{\n    fn drop(&mut self) {{\n", wrapper);
-        o.print("        if !self.ptr.is_null() {{ amc_ffi!({}(self.ptr)); }}\n", rust_ident(destroy->name));
+        o.print("        if !self.ptr.is_null() {{ amc_ffi!({}(self.ptr)); }}\n", p.function_projection(*destroy));
         o.print("    }}\n}}\n");
     }
 }
@@ -1626,7 +1652,7 @@ void emit_safe_facade(Output &o, const Projector &p) {
             }
         }
         if (!has_wrapper) {
-            if (p.is_safe_function(function)) reexports.push_back(rust_ident(function.name));
+            if (p.is_safe_function(function)) reexports.push_back(p.function_projection(function));
             continue;
         }
         functions.push_back(std::move(entry));
@@ -1657,7 +1683,7 @@ void emit_safe_facade(Output &o, const Projector &p) {
             "    impl core::error::Error for OwnerError {{}}\n");
     for (const auto &entry : functions) {
         const amc::Function &function = *entry.function;
-        const std::string name = rust_ident(function.name);
+        const std::string name = p.function_projection(function);
         o.print("    /// Safe wrapper for `{}`: raw pointers stay hidden and owners are validated.\n", function.name);
         o.print("    #[inline]\n    pub fn {}(", name);
         for (size_t i = 0; i < entry.params.size(); ++i) {
@@ -1938,7 +1964,7 @@ void emit_errors(Output &o, const Projector &p) {
     for (const auto &record : p.m.errors) {
         if (record.function_index >= p.m.functions.size()) continue;
         const amc::Function &function = p.m.functions[record.function_index];
-        const std::string function_rust = rust_ident(function.name);
+        const std::string function_rust = p.function_projection(function);
         const amc::ErrorSet *set = find_error_set(p.m, record.error_set);
         const std::string error_type = set != nullptr ? pascal_ident(set->name) : pascal_ident(function.name) + "Error";
         if (record.status_source == amc::StatusSource::RETURN_FIELD) {
@@ -2085,7 +2111,7 @@ void emit_view_adapters(Output &o, const Projector &p) {
         o.print("\n// ABIX-STD container adapter: {} -> {} via accessors.\n", source_name, target_name);
         o.print("pub unsafe fn {}_view(value: *const {}) -> {} {{\n", source_name, source_name, target_name);
         o.print("    {} {{ {}: {}(value), {}: {}(value) as _ }}\n", target_name, rust_field_ident(target_data.name),
-            rust_ident(data->name), rust_field_ident(target_len.name), rust_ident(size->name));
+            p.function_projection(*data), rust_field_ident(target_len.name), p.function_projection(*size));
         o.print("}}\n");
     }
 }
@@ -2101,10 +2127,10 @@ void emit_range_adapters(Output &o, const Projector &p) {
         const std::string source_name = p.name_of(adapter.source_type);
         o.print("\n// ABIX-STD range adapter: {} (length + indexed access).\n", source_name);
         o.print("pub unsafe fn {}_len(value: *const {}) -> u64 {{\n", source_name, source_name);
-        o.print("    {}(value) as _\n}}\n", rust_ident(size->name));
+        o.print("    {}(value) as _\n}}\n", p.function_projection(*size));
         o.print("pub unsafe fn {}_at(value: *const {}, index: u64) -> {} {{\n", source_name, source_name,
             p.field_type(at->return_type));
-        o.print("    {}(value, index as _)\n}}\n", rust_ident(at->name));
+        o.print("    {}(value, index as _)\n}}\n", p.function_projection(*at));
     }
 }
 

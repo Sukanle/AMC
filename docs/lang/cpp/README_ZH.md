@@ -11,6 +11,7 @@ C++ 是 ABIX 的第一个宿主语言，也是参考 provider。它使用 Clang/
 - `amc_generated.hpp`：布局兼容的 C++17 类型、ABI 常量、所有权/错误辅助代码与接口契约。
 - `amc_abi_check.hpp`：编译期 `sizeof` / `alignof` / `offsetof` 断言。
 - header-only 的接口层，包含 proxy、registry 与 lease。
+- 完整重载支持：每个重载保留源码名并记录 Clang mangled linker symbol，包括 `variadic` / `this` / calling convention 变体。
 
 ## 角色
 

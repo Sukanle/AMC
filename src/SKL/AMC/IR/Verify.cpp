@@ -21,6 +21,7 @@
 #include "SKL/AMC/Diagnostics/Error.h"
 
 #include <map>
+#include <set>
 #include <utility>
 
 #include <fmt/format.h>
@@ -121,6 +122,13 @@ void compare_function(const Function &contract, const Function &match, VerifyRes
             fmt::format("signature {} -> {}", hash_string(contract.signature), hash_string(match.signature)));
         return;
     }
+    const std::string contract_symbol = contract.symbol.empty() ? contract.name : contract.symbol;
+    const std::string match_symbol = match.symbol.empty() ? match.name : match.symbol;
+    if (contract_symbol != match_symbol) {
+        add_change(result, ChangeKind::FUNCTION_SYMBOL_CHANGED,
+            match.owner_type == Hash128{} ? std::string{} : match.name, match.name,
+            fmt::format("link symbol {} -> {}", contract_symbol, match_symbol));
+    }
     if (contract.params.size() != match.params.size()) {
         add_change(result, ChangeKind::FUNCTION_PARAMETER_CHANGED, {}, match.name,
             fmt::format("parameter count {} -> {}", contract.params.size(), match.params.size()));
@@ -165,8 +173,8 @@ void compare_call_abi(const ABIModule &contract, const ABIModule &implementation
             || !same_type_layout(contract, implementation, contract_function.params[i].type_id))
             return;
     }
-    const CallAbiRecord *before_record = ir::find_call_abi(contract, contract_function.signature);
-    const CallAbiRecord *after_record = ir::find_call_abi(implementation, implementation_function.signature);
+    const CallAbiRecord *before_record = ir::find_call_abi(contract, function_identity(contract_function));
+    const CallAbiRecord *after_record = ir::find_call_abi(implementation, function_identity(implementation_function));
     if (before_record != nullptr && after_record != nullptr) {
         if (before_record->target != after_record->target
             || before_record->call_abi.lo != after_record->call_abi.lo
@@ -192,7 +200,12 @@ void compare_call_abi(const ABIModule &contract, const ABIModule &implementation
 }
 
 std::string function_key(const Function &function) {
-    return function.name + "#" + hash_string(function.signature) + "#" + hash_string(function.owner_type);
+    return function.name + "#" + hash_string(function_identity(function)) + "#" + hash_string(function.owner_type);
+}
+
+std::string function_label(const Function &function) {
+    const std::string symbol = function.symbol.empty() ? function.name : function.symbol;
+    return fmt::format("{} [symbol {}, identity {}]", function.name, symbol, hash_string(function_identity(function)));
 }
 
 const char *ownership_mode_name(OwnershipMode mode) { return reflect::enum_name(mode, "unknown"); }
@@ -384,30 +397,50 @@ bool verify_modules(
 
     const auto compare_function_set = [&](const std::vector<const Function *> &contracts,
                                           const std::vector<const Function *> &matches, const std::string &owner_name) {
-        // Functions belonging to one owner are compared by name. Index the
-        // contract side once so a free-function-heavy module does not degrade
-        // to O(n²) inside this set comparison.
-        std::map<std::string, const Function *> contract_by_name;
-        std::map<std::string, const Function *> implementation_by_name;
+        // Group by source name first. A unique name keeps the old
+        // "signature changed" diagnostic; a name shared by overloads is
+        // matched by full function identity so each overload is compared
+        // independently.
+        std::map<std::string, std::vector<const Function *>> contract_by_name;
+        std::map<std::string, std::vector<const Function *>> implementation_by_name;
         for (const auto *contract_function : contracts)
-            contract_by_name.emplace(contract_function->name, contract_function);
+            contract_by_name[contract_function->name].push_back(contract_function);
         for (const auto *implementation_function : matches)
-            implementation_by_name.emplace(implementation_function->name, implementation_function);
+            implementation_by_name[implementation_function->name].push_back(implementation_function);
 
-        for (const auto *contract_function : contracts) {
-            const auto match = implementation_by_name.find(contract_function->name);
-            if (match == implementation_by_name.end()) {
-                add_change(
-                    result, ChangeKind::FUNCTION_REMOVED, owner_name, contract_function->name, "function removed");
+        std::set<const Function *> matched;
+        for (const auto &[name, contract_group] : contract_by_name) {
+            const auto found = implementation_by_name.find(name);
+            const std::vector<const Function *> empty;
+            const auto &implementation_group = found == implementation_by_name.end() ? empty : found->second;
+            if (contract_group.size() == 1 && implementation_group.size() == 1) {
+                compare_function(*contract_group.front(), *implementation_group.front(), result);
+                compare_call_abi(
+                    contract, implementation, *contract_group.front(), *implementation_group.front(), result);
+                matched.insert(implementation_group.front());
                 continue;
             }
-            compare_function(*contract_function, *match->second, result);
-            compare_call_abi(contract, implementation, *contract_function, *match->second, result);
+            for (const auto *contract_function : contract_group) {
+                const Function *match = nullptr;
+                for (const auto *candidate : implementation_group)
+                    if (function_identity(*contract_function) == function_identity(*candidate)) {
+                        match = candidate;
+                        break;
+                    }
+                if (match == nullptr) {
+                    add_change(result, ChangeKind::FUNCTION_REMOVED, owner_name, contract_function->name,
+                        "function removed: " + function_label(*contract_function));
+                    continue;
+                }
+                compare_function(*contract_function, *match, result);
+                compare_call_abi(contract, implementation, *contract_function, *match, result);
+                matched.insert(match);
+            }
         }
         for (const auto *implementation_function : matches)
-            if (contract_by_name.find(implementation_function->name) == contract_by_name.end())
-                add_change(
-                    result, ChangeKind::FUNCTION_ADDED, owner_name, implementation_function->name, "function added");
+            if (!matched.count(implementation_function))
+                add_change(result, ChangeKind::FUNCTION_ADDED, owner_name, implementation_function->name,
+                    "function added: " + function_label(*implementation_function));
     };
 
     // Compare every owner that appears in either module.

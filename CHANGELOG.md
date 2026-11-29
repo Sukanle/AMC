@@ -2,11 +2,17 @@
 
 ## Unreleased — v0.5.0
 
+### Added
+
+- C++ overloads are first-class ABI entries. The frontend records the Clang-mangled linker symbol for each function, `function_identity` adds the call shape (`variadic` / `this` / calling convention), and the call-ABI record is keyed by that identity. Rust and Zig use a stable `name_<identity>` form when a source name is shared and bind the recorded symbol (`#[link_name]` / Zig extern), so `f(int)`, `f(int, ...)` and `f(double)` coexist and link correctly.
+- The Rust provider records `#[export_name = "..."]` and `#[link_name = "..."]` as `Function.symbol`, so a Rust `extern "C"` function exported under a different name links through the generated `#[link_name]` instead of the source name.
+- Name-based `[[owned]]`, `[[contract]]` and `[[error]]` references now reject an overloaded source name with the same ambiguity diagnostic as `[[interface]]` / `[[implements]]`.
+- `amc verify` / `diff` match overloads by identity and include the linker symbol and identity in added/removed details; a link-symbol change reports `FUNCTION_SYMBOL_CHANGED`.
+
 ### Breaking
 
 - Sync with ABIX v0.5: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked/raw interface binding are required. `find_package(ABIX 0.5.0)` is now the floor; the default `AMC_ABIX_REF` is pinned to the v0.5.0 release commit.
 - `amc_abi_check.hpp` no longer emits `offsetof`/field-width assertions for a non-standard-layout record or a record with a private/protected non-static member. Such a record keeps only the size/alignment checks, because naming the member is ill-formed and `offsetof` is conditionally-supported there.
-- A module with two functions that share the same owner and signature is rejected at build and load time. `variadic`, `this` and the calling convention are call-shape facts, not part of the signature, so `f(int)` and `f(int, ...)` can no longer collide into one identity and produce duplicate Rust/Zig declarations.
 - The default Rust projection is standalone again: it embeds the metadata parser. `--rust-shared-metadata` opts into the local `skl-abix-metadata` crate, which remains unpublished; `--rust-embedded-metadata` names the default explicitly.
 - Generated `OwnerOf*::destroy` is now `unsafe`: the caller asserts the provider module lease is still live. `LeaseGuard<OwnerOf*>` remains the safe destruction path. `OwnedString*::as_str` now rejects a non-UTF-8 `encoding` tag and a non-zero `reserved` field before validating the payload.
 - Generated error types (`LeaseError`, `BindError`, `OwnerError`, `OwnedStringViewError`, named error sets and function-specific status wrappers) implement `core::fmt::Display` and `core::error::Error`; the unit enums are `#[non_exhaustive]`.

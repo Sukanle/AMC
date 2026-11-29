@@ -713,7 +713,7 @@ TEST_CASE("AMC module adapter reads bitfield flags and rejects polymorphic value
     module.functions.push_back(takes_polymorphic);
     skl::amc::ir::recompute_call_abi(module);
     REQUIRE(module.call_abi.size() == 1);
-    REQUIRE(module.call_abi[0].function_signature.lo == takes_bits.signature.lo);
+    REQUIRE(module.call_abi[0].function_identity.lo == skl::amc::function_identity(takes_bits).lo);
 }
 
 TEST_CASE("array call ABI requires an explicit element identity") {

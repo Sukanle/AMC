@@ -1,10 +1,13 @@
 #include "SKL/AMC/Private/Frontend/Cpp/Extractor.h"
 
+#include <llvm/Support/raw_ostream.h>
+
 namespace skl::amc::lang::frontend::cpp {
 
 Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
     const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s)
     : ctx(c)
+    , mangle(c.createMangleContext())
     , wanted(wanted)
     , module(m)
     , adapts(a)
@@ -90,6 +93,25 @@ bool Extractor::VisitDecl(clang::Decl *d) {
 }
 
 std::string Extractor::name(const clang::NamedDecl *d) const { return d->getQualifiedNameAsString(); }
+
+std::string Extractor::symbol(const clang::FunctionDecl *d) const {
+    if (d == nullptr || mangle == nullptr) return {};
+    // A C-linkage declaration is exported under its source name; mangling it
+    // would produce an internal C++ name that no provider exports.
+    if (!mangle->shouldMangleDeclName(d)) return d->getNameAsString();
+    // C++ overloads share a source name; the mangled name is the linker
+    // identity the generated Rust/Zig externs must bind.
+    std::string text;
+    llvm::raw_string_ostream stream(text);
+    if (const auto *ctor = llvm::dyn_cast<clang::CXXConstructorDecl>(d))
+        mangle->mangleName(clang::GlobalDecl(ctor, clang::Ctor_Complete), stream);
+    else if (const auto *dtor = llvm::dyn_cast<clang::CXXDestructorDecl>(d))
+        mangle->mangleName(clang::GlobalDecl(dtor, clang::Dtor_Complete), stream);
+    else
+        mangle->mangleName(clang::GlobalDecl(d), stream);
+    stream.flush();
+    return text;
+}
 
 bool Extractor::plain_identifier(const std::string &s) {
     if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;
@@ -868,6 +890,7 @@ void Extractor::add_function(clang::FunctionDecl *d) {
         }
     }
     f.name = name(d);
+    f.symbol = symbol(d);
     f.calling_convention = calling_convention(d);
     f.flags = access_flags(d->getAccess());
     if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d); method != nullptr && !method->isStatic())

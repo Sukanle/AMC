@@ -50,7 +50,13 @@ amc generate build/package.abix -l cpp -o gen/
 #include "amc_abi_check.hpp"
 ```
 
-It asserts `sizeof`, `alignof`, per-field `offsetof` and per-field width. Bit-fields and implicitly named types are skipped because `offsetof` / `sizeof` are not defined for them.
+It asserts `sizeof`, `alignof`, per-field `offsetof` and per-field width. Bit-fields and implicitly named types are skipped because `offsetof` / `sizeof` are not defined for them. A non-standard-layout record, or a record with a private/protected non-static member, keeps only the `sizeof`/`alignof` assertions: `offsetof` is conditionally-supported there and the member name is not accessible.
+
+## C++ overloads
+
+`symbols` selects source entities, not individual ABI entries: listing `f` imports every overload of `f`. Each entry keeps the source name for diagnostics and records the Clang-mangled linker symbol separately. This covers ordinary overloads (`f(int)` vs `f(double)`) and call-shape variants (`f(int)` vs `f(int, ...)`, different calling conventions or `this`).
+
+The Rust and Zig projections use the logical name when it is unique and a stable `name_<identity>` form when it is shared, and bind the raw entry through the recorded symbol (`#[link_name = "..."]` in Rust, an `extern fn` symbol in Zig). The C++ projection consumes the native declarations directly. The logical `signature` remains the ABIX-compatible method signature; the call-shape variant is carried by `function_identity` and the call-ABI record.
 
 ## Limits and notes
 
@@ -58,4 +64,5 @@ It asserts `sizeof`, `alignof`, per-field `offsetof` and per-field width. Bit-fi
 - The recorded ABI is target-specific. Use the same target, compiler ABI and calling convention on both sides.
 - The interface layer does not require inheritance or virtual functions; a plain `struct` works.
 - The generated C++ header targets C++17.
+- An overload set is only projectable when every entry has a distinct linker symbol. The C++ frontend records the mangled symbol; a hand-written artifact must set `Function::symbol` instead of relying on the source name.
 - The Clang frontend requires LLVM / Clang development libraries; the Rust and Zig providers do not.

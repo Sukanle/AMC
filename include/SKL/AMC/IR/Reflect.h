@@ -32,6 +32,7 @@ SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FIELD_TYPE_CHANGED, "field_type_changed
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_ADDED, "function_added")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_REMOVED, "function_removed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_SIGNATURE_CHANGED, "function_signature_changed")
+SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_SYMBOL_CHANGED, "function_symbol_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_PARAMETER_CHANGED, "function_parameter_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::CALLING_CONVENTION_CHANGED, "calling_convention_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::CALL_ABI_CHANGED, "call_abi_changed")

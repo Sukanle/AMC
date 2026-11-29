@@ -2,11 +2,17 @@
 
 ## 未发布 — v0.5.0
 
+### 新增
+
+- C++ 重载成为一等 ABI 条目。前端为每个函数记录 Clang mangled linker symbol，`function_identity` 把 call shape（`variadic` / `this` / calling convention）纳入身份，call-ABI record 也按该身份索引。Rust 与 Zig 在源码名重复时使用稳定的 `name_<identity>` 形式，并绑定记录的 symbol（`#[link_name]` / Zig extern），因此 `f(int)`、`f(int, ...)` 与 `f(double)` 可以共存并正确链接。
+- Rust provider 把 `#[export_name = "..."]` 与 `#[link_name = "..."]` 记录为 `Function.symbol`；Rust `extern "C"` 函数即使以不同名称导出，生成的 `#[link_name]` 也会指向真实符号，而不是源码名。
+- `[[owned]]`、`[[contract]]`、`[[error]]` 的 name-based 引用现在与 `[[interface]]` / `[[implements]]` 一样，对重载名报歧义错误。
+- `amc verify` / `diff` 按 identity 匹配重载，并在 added/removed detail 中带上 linker symbol 与 identity；link symbol 变化报告 `FUNCTION_SYMBOL_CHANGED`。
+
 ### 破坏性变更
 
 - 与 ABIX v0.5 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.5.0)` 成为最低版本；默认 `AMC_ABIX_REF` 固定到 v0.5.0 发布提交。
 - `amc_abi_check.hpp` 不再为非 standard-layout 记录或含 private/protected 非静态成员的记录生成 `offsetof`/字段宽度断言；这类记录只保留 size/alignment 检查，因为成员名在该上下文中不可用，且 `offsetof` 只是 conditionally-supported。
-- 同一个 owner + signature 的两个函数会在 build/load 阶段被拒绝。`variadic`、`this` 与 calling convention 是 call-shape 事实而非 signature 的一部分，因此 `f(int)` 与 `f(int, ...)` 不再合并成同一个身份并生成重复的 Rust/Zig 声明。
 - Rust 默认投影恢复 standalone：内嵌 metadata parser。`--rust-shared-metadata` 才依赖本地 `skl-abix-metadata` crate（仍未发布）；`--rust-embedded-metadata` 显式指定默认行为。
 - 生成代码的 `OwnerOf*::destroy` 改为 `unsafe`：调用者需声明 provider 模块 lease 仍然有效；`LeaseGuard<OwnerOf*>` 仍是安全销毁路径。`OwnedString*::as_str` 现在会先拒绝非 UTF-8 的 `encoding` 标记和非零 `reserved` 字段，再校验 payload。
 - 生成的错误类型（`LeaseError`、`BindError`、`OwnerError`、`OwnedStringViewError`、命名错误集与函数级 status 包装）实现 `core::fmt::Display` 与 `core::error::Error`；单元枚举标记 `#[non_exhaustive]`。

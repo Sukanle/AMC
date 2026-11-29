@@ -100,10 +100,12 @@ void context_to_llm(const ABIModule &module, bool include_names, llvm::raw_ostre
         const auto &function = module.functions[i];
         out << fmt::format("  P{}", i);
         if (include_names && !function.name.empty()) out << fmt::format(" {}", function.name);
-        out << fmt::format(" owner={} signature={} returns={} cc={} flags={} params={}",
+        out << fmt::format(" owner={} signature={} identity={} returns={} cc={} flags={} params={}",
             type_ref(function.owner_type, index), hash_string(function.signature),
-            type_ref(function.return_type, index), function.calling_convention, function.flags, function.params.size());
-        if (const auto *record = ir::find_call_abi(module, function.signature))
+            hash_string(function_identity(function)), type_ref(function.return_type, index),
+            function.calling_convention, function.flags, function.params.size());
+        if (!function.symbol.empty()) out << fmt::format(" symbol={}", function.symbol);
+        if (const auto *record = ir::find_call_abi(module, function_identity(function)))
             out << fmt::format(" call_abi={}:{}", record->target, hash_string(record->call_abi));
         out << "\n";
         for (size_t p = 0; p < function.params.size(); ++p) {
@@ -188,11 +190,12 @@ void context_to_json(const ABIModule &module, bool include_names, llvm::raw_ostr
             out << string(function.name);
         }
         out << fmt::format(
-            ",\"owner\":{},\"signature\":\"{}\",\"return_type\":\"{}\",\"calling_convention\":{},\"flags\":{}",
+            ",\"owner\":{},\"signature\":\"{}\",\"identity\":\"{}\",\"symbol\":\"{}\","
+            "\"return_type\":\"{}\",\"calling_convention\":{},\"flags\":{}",
             function.owner_type == Hash128{} ? "null" : "\"" + hash_string(function.owner_type) + "\"",
-            hash_string(function.signature), hash_string(function.return_type), function.calling_convention,
-            function.flags);
-        if (const auto *record = ir::find_call_abi(module, function.signature))
+            hash_string(function.signature), hash_string(function_identity(function)), json_escape(function.symbol),
+            hash_string(function.return_type), function.calling_convention, function.flags);
+        if (const auto *record = ir::find_call_abi(module, function_identity(function)))
             out << fmt::format(
                 ",\"call_abi\":{{\"target\":{},\"hash\":\"{}\"}}", record->target, hash_string(record->call_abi));
         else

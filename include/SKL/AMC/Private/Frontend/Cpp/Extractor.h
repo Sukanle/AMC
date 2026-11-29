@@ -9,6 +9,8 @@
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclTemplate.h>
+#include <clang/AST/GlobalDecl.h>
+#include <clang/AST/Mangle.h>
 #include <clang/AST/RecordLayout.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/TemplateBase.h>
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -40,6 +43,7 @@ public:
 
 private:
     clang::ASTContext &ctx;
+    std::unique_ptr<clang::MangleContext> mangle;
     const std::set<std::string> &wanted;
     amc::ABIModule &module;
     const std::vector<amc::lang::AdaptDecl> &adapts;
@@ -54,6 +58,7 @@ private:
     // `long` / `long long`) collapse onto one type record with one TypeID.
     std::unordered_map<std::string, amc::Hash128> primitive_ids;
     std::string name(const clang::NamedDecl *d) const;
+    std::string symbol(const clang::FunctionDecl *d) const;
     static bool plain_identifier(const std::string &s);
     void record_source(amc::Hash128 type_id, clang::SourceLocation location);
 

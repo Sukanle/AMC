@@ -4,7 +4,7 @@ These [ImHex Pattern Language](https://docs.werwolv.net/imhex/patterns) files de
 
 | Pattern                | Input                | Purpose                                                   |
 | ---------------------- | -------------------- | --------------------------------------------------------- |
-| `abix_artifact.hexpat` | `.abix` artifact     | ABIX v4 header, section directory and every known section |
+| `abix_artifact.hexpat` | `.abix` artifact     | ABIX v5 header, section directory and every known section |
 | `abix_metadata.hexpat` | ABIX Metadata Region | embedded `.abix.metadata` / `AMC_METADATA_REGION` bytes   |
 
 JSON sidecars (`.abix.meta`, `.abix.semantic`, `.abix.lowering`) are text and should be opened as JSON, not with a binary pattern.
@@ -14,7 +14,7 @@ JSON sidecars (`.abix.meta`, `.abix.semantic`, `.abix.lowering`) are text and sh
 1. Open the binary in ImHex.
 2. `File → Import → Pattern` (or drag the `.hexpat` file onto the pattern editor), then run the pattern.
 
-`abix_artifact.hexpat` expects the ABIX artifact at file offset `0`. It resolves the section directory and displays the type, field, function, parameter, symbol, ownership, error, interface and ABIX-STD lowering tables, including names from the string table.
+`abix_artifact.hexpat` expects the ABIX artifact at file offset `0`. It resolves the section directory and displays the type, field, function, parameter, symbol, ownership, error, interface and ABIX-STD lowering tables, including names from the string table. It also covers the v5 additions: sparse array element identities (`TypeElements`), derived call-ABI digests (`CallAbi`) and per-function linker symbols (`FunctionSymbols`). The header check accepts v4 and v5 so older artifacts still open.
 
 `abix_metadata.hexpat` expects a Metadata Region at file offset `0`. For a region embedded in an ELF/PE/Mach-O binary, set `metadata_base` to the section offset:
 

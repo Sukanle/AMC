@@ -587,8 +587,8 @@ void test_abix_roundtrip_call_abi(TestResult &r) {
     AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read call ABI artifact");
     AMC_CHECK(r, loaded.call_abi.size(), size_t(1), "call ABI record round-trip");
     if (loaded.call_abi.size() == 1) {
-        AMC_CHECK(r, loaded.call_abi[0].function_signature.lo, m.functions[0].signature.lo,
-            "call ABI signature lo round-trip");
+        AMC_CHECK(r, loaded.call_abi[0].function_identity.lo, skl::amc::function_identity(m.functions[0]).lo,
+            "call ABI identity lo round-trip");
         AMC_CHECK(r, loaded.call_abi[0].call_abi.lo, m.call_abi[0].call_abi.lo, "call ABI digest lo round-trip");
     }
     cleanup(path);

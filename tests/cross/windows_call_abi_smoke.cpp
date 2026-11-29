@@ -20,6 +20,11 @@ Hash128 hash_text(std::string_view text, uint64_t domain) {
     }
     return {lo, hi};
 }
+
+// `recompute_call_abi` references the full identity helper, but this smoke test
+// exercises the classifier directly and never calls it. The logical signature
+// is a sufficient stand-in for linkage in this standalone probe.
+Hash128 function_identity(const Function &function) { return function.signature; }
 }   // namespace skl::amc
 
 using namespace skl::amc::ir;

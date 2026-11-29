@@ -499,18 +499,31 @@ fn has_attr(attrs: &[syn::Attribute], name: &str) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident(name))
 }
 
+fn export_name_from_meta(meta: &syn::Meta) -> Option<String> {
+    match meta {
+        syn::Meta::NameValue(value) if value.path.is_ident("export_name") => {
+            if let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(text),
+                ..
+            }) = &value.value
+            {
+                return Some(text.value());
+            }
+            None
+        }
+        // Edition 2024 spells it as `#[unsafe(export_name = "...")]`.
+        syn::Meta::List(list) if list.path.is_ident("unsafe") => list
+            .parse_args::<syn::Meta>()
+            .ok()
+            .and_then(|nested| export_name_from_meta(&nested)),
+        _ => None,
+    }
+}
+
 fn export_name(attrs: &[syn::Attribute], fallback: &str) -> String {
     for attr in attrs {
-        if attr.path().is_ident("export_name") {
-            if let syn::Meta::NameValue(value) = &attr.meta {
-                if let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(text),
-                    ..
-                }) = &value.value
-                {
-                    return text.value();
-                }
-            }
+        if let Some(name) = export_name_from_meta(&attr.meta) {
+            return name;
         }
     }
     fallback.to_string()
