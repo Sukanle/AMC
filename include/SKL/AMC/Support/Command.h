@@ -24,6 +24,7 @@ enum class Command : unsigned {
     TARGET,
     DIFF,
     COMPATIBILITY,
+    COVERAGE,
     CACHE,
     GENERATE,
     BACKEND,

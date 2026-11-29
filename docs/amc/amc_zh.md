@@ -163,6 +163,36 @@ amc target libfoo.so --expect arch=1 --format json
 
 `platform` / `layout` / `calling_convention` **独立报告**；未知事实为 `unverifiable`，绝不降级为 `compatible`。任一被检查维度为 `incompatible` 时退出码为 `1`。
 
+### `amc coverage`
+
+导出面覆盖门禁：把编译产物真实导出的符号与 artifact 声明的面进行比较。`amc diff` 只能比较两个 `.abix`，因此“从未声明过”的符号——`[[import]].files` 漏了整个头文件、`[[import]].symbols` 漏了类型、忘了 `[[expose]]`——对它完全不可见。动态符号表才是“ABI 实际是什么”的基准。
+
+```bash
+amc coverage file.abix --binary libfoo.so
+amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
+amc coverage libfoo.so --binary libfoo.so --dwarf      # 声明与检查同一个二进制
+```
+
+| 选项            | 含义                                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `--binary`      | 要检查的二进制（可重复）。支持共享库、可执行文件、可重定位对象与 `.a` 归档                |
+| `--format`      | `text`（默认）或 `json`（`abix.surface/1`）                                               |
+| `--dwarf`       | 同时读取 `.debug_info` 中带 linkage name 的函数，可发现 hidden visibility 导出（需 `-g`） |
+| `--include-std` | 保留 `std::` / `__gnu_cxx::` / `__cxxabiv1::` 符号，而不是当作工具链实例化忽略            |
+| `--ignore`      | 丢弃原始名或 demangle 名包含该子串的符号（可重复）                                        |
+| `--strict`      | 声明的函数在二进制中不存在时也返回失败                                                    |
+
+证据来自 `.dynsym`（`dlsym` 能看到的集合），并用 `vtable` / `typeinfo` 符号作为类型证据。已声明的类型覆盖其成员，因此声明了 `ns::Foo` 时不会报告 `ns::Foo::bar`。前端记录了 mangled `Function.symbol` 时按它匹配。
+
+报告区分：
+
+- **undeclared** —— 二进制导出、artifact 未声明。这是门禁要抓的漂移，返回 `1`。
+- **missing** —— artifact 声明、二进制中未观察到。属于信息项：inline 或从未发射的函数会落在这里；`--strict` 时同样失败。
+
+变量不在 `.abix` 模型中，因此数据符号除类型证据外都会被忽略。当 artifact 输入是内嵌 Metadata Region 的二进制时，声明面从该 region 读取。
+
+与 `amc verify` 互补：coverage 回答“二进制里的东西是否都声明了”，`verify` 回答“声明的契约是否变了”。
+
 ### generate
 
 ```bash

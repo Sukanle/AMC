@@ -203,6 +203,36 @@ amc target libfoo.so --expect arch=1 --format json
 
 `platform`, `layout` and `calling_convention` are reported independently; an unknown fact is `unverifiable`, never `compatible`. The exit status is `1` when any checked dimension is `incompatible`.
 
+### `amc coverage`
+
+Surface coverage gate: compares the exports a compiled binary actually carries with the surface the artifact declares. `amc diff` can only compare two `.abix` files, so a symbol that was never declared — a header missing from `[[import]].files`, a type missing from `[[import]].symbols`, a forgotten `[[expose]]` — is invisible to it. The dynamic symbol table is the ground truth for "what the ABI actually is".
+
+```bash
+amc coverage file.abix --binary libfoo.so
+amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
+amc coverage libfoo.so --binary libfoo.so --dwarf      # declare and inspect the same binary
+```
+
+| Option          | Meaning                                                                                                         |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `--binary`      | Binary to inspect (`--binary` may repeat). Shared libraries, executables, relocatable objects and `.a` archives |
+| `--format`      | `text` (default) or `json` (`abix.surface/1`)                                                                   |
+| `--dwarf`       | Also read linkage-named functions from `.debug_info`; finds hidden-visibility exports (needs a `-g` build)      |
+| `--include-std` | Keep `std::` / `__gnu_cxx::` / `__cxxabiv1::` symbols instead of treating them as toolchain instantiations      |
+| `--ignore`      | Drop symbols whose raw or demangled name contains the substring (repeatable)                                    |
+| `--strict`      | Also fail when a declared function is not observed in the binary                                                |
+
+Evidence comes from `.dynsym` (the set `dlsym` can see), plus `vtable` / `typeinfo` symbols as type evidence. A declared type covers its own members, so `ns::Foo::bar` is not reported when `ns::Foo` is declared. Function and type names are matched through the mangled `Function.symbol` when the frontend recorded one.
+
+The report separates:
+
+- **undeclared** — exported by the binary, absent from the artifact. This is the drift the gate exists for and it exits `1`.
+- **missing** — declared by the artifact but not observed in the binary. Informational: inline and never-emitted functions land here. `--strict` makes it fail too.
+
+Variables are not part of the `.abix` model, so data symbols are ignored except as type evidence. When the artifact input is a binary with an embedded Metadata Region, the declared surface is read from that region.
+
+The command composes with `amc verify`: coverage answers "is everything in the binary declared", `verify` answers "did the declared contract change".
+
 ### `amc generate`
 
 ```bash

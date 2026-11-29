@@ -511,7 +511,10 @@ else()
 endif()
 
 find_package(LLVM CONFIG REQUIRED)
-llvm_map_components_to_libnames(AMC_LLVM_SUPPORT_LIBS support)
+# Component libraries for the static fallback. `object`, `debuginfodwarf` and
+# `demangle` are what the surface-coverage reader (amc coverage) needs; the
+# shared `LLVM` library already carries them.
+llvm_map_components_to_libnames(AMC_LLVM_COMPONENT_LIBS support object debuginfodwarf demangle)
 # LLVM's cxxflags include -D_GNU_SOURCE, but GCC/Clang on Linux already define
 # it for C++, which produces a redefinition warning on every provider TU.
 separate_arguments(AMC_LLVM_DEFINITIONS NATIVE_COMMAND "${LLVM_DEFINITIONS}")
@@ -524,7 +527,7 @@ endif()
 # has no dylib target (notably MSVC builds, where LLVM_BUILD_LLVM_DYLIB is
 # unsupported).
 option(AMC_LLVM_DYNAMIC "Link AMC providers against the shared LLVM library when available" ON)
-set(AMC_LLVM_LINK_LIBRARIES ${AMC_LLVM_SUPPORT_LIBS})
+set(AMC_LLVM_LINK_LIBRARIES ${AMC_LLVM_COMPONENT_LIBS})
 if(AMC_LLVM_DYNAMIC AND TARGET LLVM AND LLVM_LINK_LLVM_DYLIB)
     set(AMC_LLVM_LINK_LIBRARIES LLVM)
     message(STATUS "LLVM providers: dynamic LLVM (${LLVM_PACKAGE_VERSION})")
@@ -707,7 +710,8 @@ add_library(
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Artifact/Materialize.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Context.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Query.cpp
-    ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Compatibility.cpp)
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Compatibility.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Coverage.cpp)
 # The query/context public headers expose llvm::raw_ostream, so the artifact
 # library needs LLVM's include paths (and LLVM Support at link time) both for
 # its own translation units and for anything that consumes AMC::metadata.
@@ -837,6 +841,7 @@ add_executable(
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Symbols.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Verify.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Diff.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Coverage.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Generate.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Cache.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Support.cpp)
@@ -1113,6 +1118,11 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-feature-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/feature_test.py
                                       ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    # Surface coverage gate: undeclared exports and vtable/typeinfo evidence.
+    add_test(
+        NAME amc-surface-coverage-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/surface_coverage_test.py ${CMAKE_BINARY_DIR}/bin
+                ${AMC_SOURCE_DIR})
     # Only the shared build has a reviewable C++ ABI; the static build reports
     # SKIP from inside the script.
     add_test(
@@ -1232,5 +1242,6 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         amc-elf-pe-metadata-test
         amc-bootstrap-test
         amc-provider-path-test
+        amc-surface-coverage-test
         PROPERTIES ENVIRONMENT "${_amc_test_env}" TIMEOUT 180)
 endif()

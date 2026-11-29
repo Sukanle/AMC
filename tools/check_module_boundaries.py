@@ -91,7 +91,7 @@ def module_for_path(path: Path, root: Path) -> str:
         cli_name = Path(rel).name
         if cli_name in {"Support.cpp", "Support.h"}:
             return "Support"
-        if cli_name in {"Query.cpp", "Context.cpp", "Metadata.cpp", "Symbols.cpp"}:
+        if cli_name in {"Query.cpp", "Context.cpp", "Metadata.cpp", "Symbols.cpp", "Coverage.cpp"}:
             return "Query"
         if cli_name in {"Verify.cpp", "Diff.cpp", "Adapter.cpp", "Generate.cpp", "Cache.cpp"}:
             return "Compilation"

@@ -22,6 +22,7 @@
 - 生成 `Owned*::create` 改用内部 `from_ptr` helper，生成模块允许 `unused_unsafe`，投影不再产生嵌套 unsafe 警告。
 - `examples/rust/ffi-workspace/`：一个真实 Cargo workspace（provider cdylib + consumer bin），端到端运行 `amc build`、Cargo、`amc generate` 和 `#![deny(unsafe_code)]` consumer。`amc-rust-workspace-example-test` 会在临时副本中运行同一流程。
 - `tests/interop/opencv/`：可选的 OpenCV 桥接测试。Rust provider 调用 C++ `cv::Mat` shim，AMC 管理 `Box<OpencvMat>` owner handle，`#![deny(unsafe_code)]` consumer 通过安全 facade 读写数值并调用 `cv::sum`。OpenCV 或 pkg-config 不可用时 CTest 会跳过。
+- `amc coverage <artifact.abix> --binary <path>` 是导出面覆盖门禁：把二进制的导出符号与 artifact 声明的面比较，报告“二进制里有、artifact 里没有”的项——`.dynsym` 中的函数，以及作为类型证据的 vtable/typeinfo 符号。`amc diff` 只比较两个 artifact，因此 `[[import]].files` 漏掉的头文件、`[[import]].symbols` 漏掉的类型此前完全不可见。`--dwarf` 还会读取 `.debug_info` 中带 linkage name 的函数（可发现 hidden visibility 导出），`--format json` 输出 `abix.surface/1`，出现漂移时返回 1。已声明的类型覆盖其成员；变量不在 `.abix` 模型中，因此不参与比较。
 
 ### 破坏性变更
 

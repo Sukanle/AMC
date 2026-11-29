@@ -23,6 +23,7 @@
 - `examples/rust/ffi-workspace/`: a real Cargo workspace (provider cdylib + consumer bin) that runs `amc build`, Cargo, `amc generate` and a `#![deny(unsafe_code)]` consumer end to end. `amc-rust-workspace-example-test` runs the workflow in a temporary copy.
 - `tests/interop/opencv/`: an optional OpenCV bridge test. A Rust provider calls a C++ `cv::Mat` shim, AMC owns the `Box<OpencvMat>` handle, and a `#![deny(unsafe_code)]` consumer reads values and a `cv::sum` through the safe facade. The CTest is skipped when OpenCV or pkg-config is unavailable.
 - Provider tests run dedicated `#![deny(unsafe_code)]` consumers for Box and container projections.
+- `amc coverage <artifact.abix> --binary <path>` is the surface coverage gate. It compares the binary's exported symbols with the artifact's declared surface and reports what the binary exports that the artifact does not declare — functions from `.dynsym`, plus vtable/typeinfo symbols as type evidence. `amc diff` only compares two artifacts, so a header missing from `[[import]].files` or a type missing from `[[import]].symbols` was previously invisible. `--dwarf` also reads linkage-named functions from `.debug_info` (hidden-visibility exports), `--format json` emits `abix.surface/1`, and the command exits 1 on drift. Declared types cover their own members; variables are out of scope because the `.abix` model has no variable table.
 
 ### Breaking
 
