@@ -33,6 +33,11 @@ struct ProviderManifestEntry {
     std::vector<std::string> roles;
     std::string protocol;
     std::string contract;
+    // Optional stability marker: "stable" (default when absent) or
+    // "experimental". A backend-only projection that is still missing a
+    // frontend or toolchain integration advertises this so `--describe-language`
+    // does not read as a complete implementation.
+    std::string maturity;
     std::vector<std::string> features;
 };
 

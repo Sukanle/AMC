@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <stdint.h>
 #include <iterator>
 #include <stdexcept>
@@ -244,6 +245,8 @@ public:
             if (m.types[i].kind != amc::TypeKind::POINTER)
                 by_spelling.emplace(normalise_type_spelling(m.types[i].name), static_cast<int>(i));
     }
+
+    const amc::ir::LoweringResult *lowering_result() const { return lowering; }
 
     int index_of(amc::Hash128 id) const {
         // Prefer the lowered contract: it already resolved the semantic entity
@@ -780,7 +783,7 @@ const amc::Field *find_visible_field(const amc::ABIModule &module, const amc::Ty
     return nullptr;
 }
 
-std::string safe_wrapper_name(const Projector &p, amc::Hash128 id) {
+std::string safe_wrapper_name(const Projector &p, amc::Hash128 id, bool borrowed = false) {
     for (const auto &lowering : p.m.lowerings) {
         if (lowering.type_id.lo != id.lo || lowering.type_id.hi != id.hi) continue;
         const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
@@ -796,7 +799,7 @@ std::string safe_wrapper_name(const Projector &p, amc::Hash128 id) {
         std::string wrapper_prefix;
         if (kind == amc::LoweringKind::OWNER) {
             prefix = "abix_owner_";
-            wrapper_prefix = "OwnerOf";
+            wrapper_prefix = borrowed ? "BorrowedOwnerOf" : "OwnerOf";
         } else if (kind == amc::LoweringKind::OWNED_STRING) {
             prefix = "abix_owned_str_";
             wrapper_prefix = "OwnedString";
@@ -810,8 +813,59 @@ std::string safe_wrapper_name(const Projector &p, amc::Hash128 id) {
     return {};
 }
 
+// A returned owner handle is borrowed when the lowering contract says the
+// interaction is BORROWED; otherwise it is an owned handle. Backends without a
+// lowering sidecar keep the owned default.
+bool returns_borrowed_owner(const Projector &p, const amc::Function &function) {
+    if (p.lowering_result() == nullptr) return false;
+    for (const auto &record : p.lowering_result()->ownership)
+        if (record.abi == function.signature && record.interaction == amc::semantic::InteractionKind::RETURN)
+            return record.ownership == amc::semantic::OwnershipKind::BORROWED;
+    return false;
+}
+
+bool parameter_is_borrowed_owner(const Projector &p, const amc::Function &function, uint32_t index) {
+    if (p.lowering_result() == nullptr) return false;
+    for (const auto &record : p.lowering_result()->ownership)
+        if (record.abi == function.signature
+            && record.interaction == amc::semantic::InteractionKind::PARAM
+            && record.index == index)
+            return record.ownership == amc::semantic::OwnershipKind::BORROWED;
+    return false;
+}
+
 void emit_owner_views(Output &o, const Projector &p) {
     if (p.m.lowerings.empty()) return;
+    bool has_owned_string = false;
+    for (const auto &lowering : p.m.lowerings)
+        if (static_cast<amc::LoweringKind>(lowering.kind) == amc::LoweringKind::OWNED_STRING) {
+            has_owned_string = true;
+            break;
+        }
+    if (has_owned_string) {
+        o.print(
+            "\n/// Error returned by a generated owned-string view.\n"
+            "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n"
+            "#[non_exhaustive]\n"
+            "pub enum OwnedStringViewError {{\n"
+            "    /// The ABI view does not declare UTF-8 encoding.\n"
+            "    Encoding,\n"
+            "    /// A reserved byte or word is non-zero; the view is not valid.\n"
+            "    Reserved,\n"
+            "    /// The payload is not valid UTF-8.\n"
+            "    Utf8(core::str::Utf8Error),\n"
+            "}}\n"
+            "impl core::fmt::Display for OwnedStringViewError {{\n"
+            "    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n"
+            "        match self {{\n"
+            "            Self::Encoding => f.write_str(\"owned string view is not UTF-8\"),\n"
+            "            Self::Reserved => f.write_str(\"owned string view has a non-zero reserved field\"),\n"
+            "            Self::Utf8(error) => core::fmt::Display::fmt(error, f),\n"
+            "        }}\n"
+            "    }}\n"
+            "}}\n"
+            "impl core::error::Error for OwnedStringViewError {{}}\n");
+    }
     std::set<std::string> emitted;
     bool header = false;
     for (const auto &lowering : p.m.lowerings) {
@@ -827,8 +881,15 @@ void emit_owner_views(Output &o, const Projector &p) {
         if (raw_name.empty() || !emitted.emplace(raw_name).second) continue;
         if (!header) {
             o.print(
-                "\n// ABIX owner handles and owned views. OwnerOf* is a raw, non-owning\n"
-                "// wrapper; LeaseGuard marks it leased and owns the destroy call.\n");
+                "\n// ABIX owner handles and owned views. BorrowedOwnerOf* proves a\n"
+                "// borrowed handle and never destroys; OwnerOf* proves ownership and\n"
+                "// destroys only through `destroy` or `LeaseGuard`; Owned* views own\n"
+                "// their allocation and destroy on Drop.\n");
+            o.print(
+                "#[doc(hidden)]\n"
+                "pub mod __amc_private {{\n"
+                "    pub trait Sealed {{}}\n"
+                "}}\n");
             header = true;
         }
         if (kind == amc::LoweringKind::OWNER) {
@@ -836,26 +897,62 @@ void emit_owner_views(Output &o, const Projector &p) {
             const amc::Field *mode = find_visible_field(p.m, type, "mode");
             const amc::Field *destroy = find_visible_field(p.m, type, "destroy");
             if (!object || !mode || !destroy) continue;
+            const std::string null_destroy =
+                p.field_type(destroy->type_id).rfind("Option<", 0) == 0 ? "None" : "core::ptr::null_mut()";
             std::string suffix = raw_name;
             const std::string prefix = "abix_owner_";
             if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
             const std::string wrapper = "OwnerOf" + pascal_ident(suffix);
-            o.print("pub struct {} {{\n    raw: {},\n    leased: bool,\n}}\n", wrapper, raw_name);
+            const std::string borrowed_wrapper = "BorrowedOwnerOf" + pascal_ident(suffix);
+            const std::string payload = pascal_ident(suffix);
+            const std::string object_type = p.field_type(object->type_id);
+            const auto emit_common_accessors = [&](const std::string &name, bool mutable_access) {
+                o.print("    pub fn as_ref(&self) -> Option<&{}> {{\n", payload);
+                o.print(
+                    "        if self.raw.object.is_null() {{ None }} else {{ Some(unsafe {{ &*(self.raw.object as "
+                    "*const {}) }}) }}\n",
+                    payload);
+                o.print("    }}\n");
+                if (mutable_access) {
+                    o.print("    pub fn as_mut(&mut self) -> Option<&mut {}> {{\n", payload);
+                    o.print(
+                        "        if self.raw.object.is_null() {{ None }} else {{ Some(unsafe {{ &mut *(self.raw.object "
+                        "as *mut {}) }}) }}\n",
+                        payload);
+                    o.print("    }}\n");
+                }
+                o.print("    pub fn object(&self) -> {} {{ self.raw.object }}\n", object_type);
+                o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.module_instance as u64 }}\n");
+                o.print("    pub fn into_handle(self) -> {} {{\n", raw_name);
+                o.print("        let this = core::mem::ManuallyDrop::new(self);\n");
+                o.print("        unsafe {{ core::ptr::read(&this.raw) }}\n    }}\n");
+                o.print("    /// Escape hatch: transfers the raw handle without validation.\n");
+                o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n", raw_name);
+                o.print("}}\n");
+                (void)name;
+            };
+
+            // Owned typestate: construction proves mode 1/2, destruction is
+            // explicit or owned by LeaseGuard. Dropping the wrapper only leaks.
+            o.print("#[must_use = \"owner handles must be destroyed or transferred explicitly\"]\n");
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
             o.print("impl {} {{\n", wrapper);
             o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
             o.print(
                 "        if raw.object.is_null() || (raw.mode != 1 && raw.mode != 2) || raw.destroy.is_null() {{\n");
-            o.print(
-                "            None\n        }} else {{\n            Some(Self {{ raw, leased: false }})\n        }}\n   "
-                " }}\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
             o.print("    /// Escape hatch: the caller must guarantee the raw handle is valid.\n");
             o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{ Self::from_handle(raw) }}\n", raw_name);
-            o.print("    /// Marks this handle as covered by a live lease. Only `LeaseGuard`\n");
-            o.print("    /// does this; a raw handle drops without calling `destroy`.\n");
-            o.print("    pub fn mark_leased(&mut self) {{ self.leased = true; }}\n");
-            o.print("    /// Explicit destruction for a raw handle. The caller must hold the\n");
-            o.print("    /// module lease for `module_instance` while this runs.\n");
-            o.print("    pub fn destroy(&mut self) {{\n");
+            o.print("    /// Explicit destruction for an owned handle. The handle validates on\n");
+            o.print("    /// construction and is nulled after this call, so repeated destruction\n");
+            o.print("    /// is a no-op.\n");
+            o.print("    ///\n");
+            o.print("    /// # Safety\n");
+            o.print("    /// The caller must hold the module lease for `module_instance` while\n");
+            o.print("    /// this runs; prefer `LeaseGuard<Self>`, which proves the lease and\n");
+            o.print("    /// calls this from `Drop`. The destroy entry must be\n");
+            o.print("    /// `noexcept`/`nounwind`: an exception or panic must not cross the C ABI.\n");
+            o.print("    pub unsafe fn destroy(&mut self) {{\n");
             o.print("        if !self.raw.object.is_null()\n");
             o.print("            && (self.raw.mode == 1 || self.raw.mode == 2)\n");
             o.print("            && !self.raw.destroy.is_null()\n        {{\n");
@@ -863,34 +960,25 @@ void emit_owner_views(Output &o, const Projector &p) {
             o.print("                unsafe {{ core::mem::transmute(self.raw.destroy) }};\n");
             o.print("            unsafe {{ destroy(self.raw.object); }}\n        }}\n");
             o.print("        self.raw.object = core::ptr::null_mut();\n");
-            o.print("        self.leased = false;\n    }}\n");
-            const std::string payload = pascal_ident(suffix);
-            o.print("    pub fn as_ref(&self) -> Option<&{}> {{\n", payload);
-            o.print(
-                "        if self.raw.object.is_null() {{ None }} else {{ Some(unsafe {{ &*(self.raw.object as *const "
-                "{}) }}) }}\n",
-                payload);
+            o.print("        self.raw.mode = 0;\n");
+            o.print("        self.raw.destroy = {};\n", null_destroy);
             o.print("    }}\n");
-            o.print("    pub fn as_mut(&mut self) -> Option<&mut {}> {{\n", payload);
+            emit_common_accessors(wrapper, true);
+            o.print("impl __amc_private::Sealed for {} {{}}\n", wrapper);
             o.print(
-                "        if self.raw.object.is_null() {{ None }} else {{ Some(unsafe {{ &mut *(self.raw.object as *mut "
-                "{}) }}) }}\n",
-                payload);
-            o.print("    }}\n");
-            o.print("    pub fn object(&self) -> {} {{ self.raw.object }}\n", p.field_type(object->type_id));
-            o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.module_instance as u64 }}\n");
-            o.print("    pub fn into_handle(self) -> {} {{\n", raw_name);
-            o.print("        let this = core::mem::ManuallyDrop::new(self);\n");
-            o.print("        unsafe {{ core::ptr::read(&this.raw) }}\n    }}\n");
-            o.print("    /// Escape hatch: transfers the raw handle without validation.\n");
-            o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n}}\n", raw_name);
-            o.print("impl Drop for {} {{\n", wrapper);
-            o.print("    fn drop(&mut self) {{\n");
-            o.print("        if self.leased {{\n            self.destroy();\n");
-            o.print(
-                "        }} else {{\n            self.raw.object = core::ptr::null_mut();\n        }}\n    }}\n}}\n");
-            o.print("impl LeaseMarked for {} {{\n", wrapper);
-            o.print("    fn mark_leased(&mut self) {{ Self::mark_leased(self); }}\n}}\n");
+                "impl LeaseOwned for {} {{\n    fn destroy_handle(&mut self) {{ unsafe {{ self.destroy(); }} }}\n}}\n",
+                wrapper);
+
+            // Borrowed typestate: mode 0, no destroy rune and no Drop.
+            o.print("#[must_use = \"borrowed owner handles must be transferred explicitly\"]\n");
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", borrowed_wrapper, raw_name);
+            o.print("impl {} {{\n", borrowed_wrapper);
+            o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
+            o.print("        if raw.object.is_null() || raw.mode != 0 {{\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print("    /// Escape hatch: the caller must guarantee the raw handle is valid.\n");
+            o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{ Self::from_handle(raw) }}\n", raw_name);
+            emit_common_accessors(borrowed_wrapper, false);
         } else {
             const amc::Field *view = find_visible_field(p.m, type, "view");
             const amc::Field *owner = find_visible_field(p.m, type, "owner");
@@ -901,6 +989,7 @@ void emit_owner_views(Output &o, const Projector &p) {
             const std::string wrapper =
                 (kind == amc::LoweringKind::OWNED_STRING ? "OwnedString" : "OwnedSpan") + pascal_ident(suffix);
             const std::string view_type = p.field_type(view->type_id);
+            o.print("#[must_use = \"owned views must be dropped or converted explicitly\"]\n");
             o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
             o.print("impl {} {{\n", wrapper);
             o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
@@ -913,11 +1002,16 @@ void emit_owner_views(Output &o, const Projector &p) {
             o.print("    pub fn view(&self) -> &{} {{ &self.raw.view }}\n", view_type);
             o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.owner.module_instance as u64 }}\n");
             const int view_index = p.index_of(view->type_id);
+            const amc::Field *encoding = nullptr;
+            const amc::Field *reserved = nullptr;
             const amc::Field *data = nullptr;
             const amc::Field *length = nullptr;
             if (view_index >= 0) {
-                data = find_visible_field(p.m, p.m.types[static_cast<size_t>(view_index)], "data");
-                length = find_visible_field(p.m, p.m.types[static_cast<size_t>(view_index)], "len");
+                const amc::Type &view_type_record = p.m.types[static_cast<size_t>(view_index)];
+                encoding = find_visible_field(p.m, view_type_record, "encoding");
+                reserved = find_visible_field(p.m, view_type_record, "reserved");
+                data = find_visible_field(p.m, view_type_record, "data");
+                length = find_visible_field(p.m, view_type_record, "len");
             }
             if (data != nullptr && length != nullptr) {
                 const int data_index = p.index_of(data->type_id);
@@ -927,15 +1021,31 @@ void emit_owner_views(Output &o, const Projector &p) {
                 if (kind == amc::LoweringKind::OWNED_STRING) {
                     o.print("    /// Borrowed bytes of the owned string; the length comes from the ABI view.\n");
                     o.print("    pub fn as_bytes(&self) -> &[{}] {{\n", element);
-                    o.print("        let data = self.raw.view.{}.cast::<{}>();\n", data->name, element);
-                    o.print("        let len = self.raw.view.{} as usize;\n", length->name);
+                    o.print("        let data = self.raw.{}.{}.cast::<{}>();\n", view->name, data->name, element);
+                    o.print("        let len = self.raw.{}.{} as usize;\n", view->name, length->name);
                     o.print(
                         "        if data.is_null() || len == 0 {{ &[] }} else {{ unsafe {{ "
                         "core::slice::from_raw_parts(data, len) }} }}\n    }}\n");
-                    o.print("    /// Validated UTF-8 view of the owned string.\n");
-                    o.print(
-                        "    pub fn as_str(&self) -> Result<&str, core::str::Utf8Error> {{ "
-                        "core::str::from_utf8(self.as_bytes()) }}\n");
+                    if (encoding != nullptr && reserved != nullptr) {
+                        // ABI-SPEC requires a UTF-8 view to carry encoding 0
+                        // and zero reserved bits. `from_utf8` alone would accept
+                        // a differently encoded payload whose bytes happen to be
+                        // valid UTF-8, so refuse the view before reading it.
+                        o.print("    /// Validated UTF-8 view of the owned string. Rejects a non-UTF-8\n");
+                        o.print("    /// encoding tag and a non-zero reserved field before checking the payload.\n");
+                        o.print("    pub fn as_str(&self) -> Result<&str, OwnedStringViewError> {{\n");
+                        o.print("        if self.raw.{}.{} != 0 {{ return Err(OwnedStringViewError::Encoding); }}\n",
+                            view->name, encoding->name);
+                        o.print("        if self.raw.{}.{} != 0 {{ return Err(OwnedStringViewError::Reserved); }}\n",
+                            view->name, reserved->name);
+                        o.print("        core::str::from_utf8(self.as_bytes()).map_err(OwnedStringViewError::Utf8)\n");
+                        o.print("    }}\n");
+                    } else {
+                        o.print("    /// Validated UTF-8 view of the owned string.\n");
+                        o.print(
+                            "    pub fn as_str(&self) -> Result<&str, core::str::Utf8Error> {{ "
+                            "core::str::from_utf8(self.as_bytes()) }}\n");
+                    }
                 } else {
                     o.print("    /// Borrowed elements of the owned span; the length comes from the ABI view.\n");
                     o.print("    pub fn as_slice(&self) -> &[{}] {{\n", element);
@@ -952,18 +1062,20 @@ void emit_owner_views(Output &o, const Projector &p) {
             o.print("        let this = core::mem::ManuallyDrop::new(self);\n");
             o.print("        unsafe {{ core::ptr::read(&this.raw) }}\n    }}\n");
             o.print("    /// Escape hatch: transfers the raw handle without validation.\n");
-            o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n}}\n", raw_name);
-            o.print("impl Drop for {} {{\n", wrapper);
-            o.print("    fn drop(&mut self) {{\n");
+            o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n", raw_name);
+            o.print("    fn release(&mut self) {{\n");
             o.print("        if !self.raw.owner.destroy.is_null()\n");
             o.print("            && (self.raw.owner.mode == 1 || self.raw.owner.mode == 2)\n        {{\n");
             o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
             o.print("                unsafe {{ core::mem::transmute(self.raw.owner.destroy) }};\n");
             o.print(
                 "            if !self.raw.owner.object.is_null() {{ unsafe {{ destroy(self.raw.owner.object); }} }}\n");
-            o.print("        }}\n        self.raw.owner.object = core::ptr::null_mut();\n    }}\n}}\n");
-            o.print("impl LeaseMarked for {} {{\n", wrapper);
-            o.print("    fn mark_leased(&mut self) {{}}\n}}\n");
+            o.print("        }}\n        self.raw.owner.object = core::ptr::null_mut();\n");
+            o.print("        self.raw.owner.mode = 0;\n");
+            o.print("        self.raw.owner.destroy = core::ptr::null_mut();\n    }}\n}}\n");
+            o.print("impl Drop for {} {{\n    fn drop(&mut self) {{ self.release(); }}\n}}\n", wrapper);
+            o.print("impl __amc_private::Sealed for {} {{}}\n", wrapper);
+            o.print("impl LeaseOwned for {} {{\n    fn destroy_handle(&mut self) {{ self.release(); }}\n}}\n", wrapper);
         }
     }
 }
@@ -1050,10 +1162,11 @@ pub use amc_lease::{
     ABIX_LEASE_INVALID, ABIX_SUCCESS,
 };
 
-/// Marker implemented by generated owner/owned-view wrappers. `LeaseGuard`
-/// calls it after the lease is acquired; raw wrappers remain non-owning.
-pub trait LeaseMarked {
-    fn mark_leased(&mut self);
+/// Owner wrappers a `LeaseGuard` can hold. `destroy_handle` destroys the
+/// owner before the guard releases the module lease; borrowed handles do not
+/// implement it, so `LeaseGuard<BorrowedOwnerOf*>` does not type-check.
+pub trait LeaseOwned: __amc_private::Sealed {
+    fn destroy_handle(&mut self);
 }
 
 /// Releases a lease unless disarmed. `acquire`/`adopt` use it while calling
@@ -1090,14 +1203,15 @@ impl Drop for LeaseReleaseGuard {
 /// The consumer supplies the Host function table and registry. Dropping the
 /// guard destroys the owner first, then releases the lease. It is move-only and
 /// deliberately not `Clone`.
-pub struct LeaseGuard<O: LeaseMarked> {
+#[must_use = "LeaseGuard releases the module lease on drop"]
+pub struct LeaseGuard<O: LeaseOwned> {
     owner: Option<O>,
     api: *const abix_lease_api,
     registry: *mut abix_lease_registry,
     lease: abix_lease,
 }
 
-impl<O: LeaseMarked> LeaseGuard<O> {
+impl<O: LeaseOwned> LeaseGuard<O> {
     pub unsafe fn acquire<F>(
         api: *const abix_lease_api,
         registry: *mut abix_lease_registry,
@@ -1124,8 +1238,7 @@ impl<O: LeaseMarked> LeaseGuard<O> {
             lease: token,
         };
         match create() {
-            Some(mut owner) => {
-                owner.mark_leased();
+            Some(owner) => {
                 release.disarm();
                 Some(Self {
                     owner: Some(owner),
@@ -1160,8 +1273,6 @@ impl<O: LeaseMarked> LeaseGuard<O> {
             registry,
             lease,
         };
-        let mut owner = owner;
-        owner.mark_leased();
         release.disarm();
         Some(Self {
             owner: Some(owner),
@@ -1208,7 +1319,7 @@ impl<O: LeaseMarked> LeaseGuard<O> {
     }
 }
 
-impl<O: LeaseMarked> Drop for LeaseGuard<O> {
+impl<O: LeaseOwned> Drop for LeaseGuard<O> {
     fn drop(&mut self) {
         // Release through a guard so an owner's Drop cannot skip the lease
         // release if it unwinds.
@@ -1218,7 +1329,9 @@ impl<O: LeaseMarked> Drop for LeaseGuard<O> {
             lease: self.lease,
         };
         self.lease = ABIX_LEASE_INVALID;
-        drop(self.owner.take());
+        if let Some(mut owner) = self.owner.take() {
+            owner.destroy_handle();
+        }
         self.api = core::ptr::null();
         self.registry = core::ptr::null_mut();
     }
@@ -1226,12 +1339,26 @@ impl<O: LeaseMarked> Drop for LeaseGuard<O> {
 
 /// Error returned by the safe lease API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LeaseError {
     InvalidApi,
     InvalidRegistry,
     AcquireFailed(abix_status),
     CreateFailed,
 }
+
+impl core::fmt::Display for LeaseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidApi => f.write_str("invalid ABIX lease API"),
+            Self::InvalidRegistry => f.write_str("invalid ABIX lease registry"),
+            Self::AcquireFailed(status) => core::write!(f, "ABIX lease acquire failed with status {}", status),
+            Self::CreateFailed => f.write_str("owner creation failed"),
+        }
+    }
+}
+
+impl core::error::Error for LeaseError {}
 
 /// Validated lease Host for safe consumers.
 ///
@@ -1271,7 +1398,7 @@ impl LeaseHost {
         self.api
     }
 
-    pub fn guard<O: LeaseMarked, F>(
+    pub fn guard<O: LeaseOwned, F>(
         &self,
         module: abix_module_instance,
         create: F,
@@ -1299,8 +1426,7 @@ impl LeaseHost {
             lease: token,
         };
         match create() {
-            Some(mut owner) => {
-                owner.mark_leased();
+            Some(owner) => {
                 release.disarm();
                 Ok(LeaseGuard {
                     owner: Some(owner),
@@ -1432,7 +1558,8 @@ void emit_safe_facade(Output &o, const Projector &p) {
             const auto &parameter = function.params[i];
             const std::string parameter_name =
                 parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
-            const std::string wrapper = safe_wrapper_name(p, parameter.type_id);
+            const std::string wrapper = safe_wrapper_name(
+                p, parameter.type_id, parameter_is_borrowed_owner(p, function, static_cast<uint32_t>(i)));
             if (!wrapper.empty()) {
                 entry.params.push_back({parameter_name, wrapper, parameter_name + ".into_handle()", {}});
                 has_wrapper = true;
@@ -1487,7 +1614,7 @@ void emit_safe_facade(Output &o, const Projector &p) {
                 && (result.primitive_abi & 0xffu) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
         }
         if (!entry.returns_void) {
-            const std::string wrapper = safe_wrapper_name(p, function.return_type);
+            const std::string wrapper = safe_wrapper_name(p, function.return_type, returns_borrowed_owner(p, function));
             if (!wrapper.empty()) {
                 entry.wrapper_return = wrapper;
                 entry.return_type = wrapper;
@@ -1520,7 +1647,14 @@ void emit_safe_facade(Output &o, const Projector &p) {
     if (!functions.empty())
         o.print(
             "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
-            "    pub enum OwnerError {{ InvalidHandle }}\n");
+            "    #[non_exhaustive]\n"
+            "    pub enum OwnerError {{ InvalidHandle }}\n"
+            "    impl core::fmt::Display for OwnerError {{\n"
+            "        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n"
+            "            f.write_str(\"owner handle failed validation\")\n"
+            "        }}\n"
+            "    }}\n"
+            "    impl core::error::Error for OwnerError {{}}\n");
     for (const auto &entry : functions) {
         const amc::Function &function = *entry.function;
         const std::string name = rust_ident(function.name);
@@ -1603,9 +1737,19 @@ void emit_interface_proxies(Output &o, const Projector &p) {
         "pub struct InterfaceMethodEntry {{\n    pub signature_lo: u64,\n    pub signature_hi: u64,\n"
         "    pub entry: usize,\n    pub slot: u32,\n    pub flags: u32,\n}}\n");
     o.print("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\n");
+    o.print("#[non_exhaustive]\n");
     o.print(
         "pub enum BindError {{\n    InterfaceNotFound,\n    VersionMismatch,\n    MethodMissing,\n"
         "    SignatureMismatch,\n}}\n");
+    o.print("impl core::fmt::Display for BindError {{\n");
+    o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+    o.print("        f.write_str(match self {{\n");
+    o.print("            Self::InterfaceNotFound => \"interface not found\",\n");
+    o.print("            Self::VersionMismatch => \"interface version mismatch\",\n");
+    o.print("            Self::MethodMissing => \"interface method missing\",\n");
+    o.print("            Self::SignatureMismatch => \"interface method signature mismatch\",\n");
+    o.print("        }})\n    }}\n}}\n");
+    o.print("impl core::error::Error for BindError {{}}\n");
     o.print("/// Opaque module/loader lease held by an interface proxy.\n");
     o.print("pub struct InterfaceLease {{\n    raw: *mut core::ffi::c_void,\n");
     o.print("    release: unsafe extern \"C\" fn(*mut core::ffi::c_void),\n}}\n");
@@ -1775,6 +1919,13 @@ void emit_error_sets(Output &o, const Projector &p) {
             o.print("            {} => \"{}\",\n", condition,
                 amc::generic_condition_name(static_cast<amc::GenericCondition>(condition)));
         o.print("            _ => \"unknown\",\n        }}\n    }}\n}}\n");
+        o.print("impl core::fmt::Display for {} {{\n", type);
+        o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+        o.print(
+            "        core::write!(f, \"{{}} (code {{}}, condition {{}})\", self.name(), self.0, "
+            "self.condition_name())\n");
+        o.print("    }}\n}}\n");
+        o.print("impl core::error::Error for {} {{}}\n", type);
     }
 }
 
@@ -1822,6 +1973,11 @@ void emit_errors(Output &o, const Projector &p) {
                 o.print("pub struct {}(pub {});\n", error_type, status_rust);
                 o.print(
                     "impl {} {{\n    pub const SUCCESS: {} = {};\n}}\n", error_type, status_rust, record.success_value);
+                o.print("impl core::fmt::Display for {} {{\n", error_type);
+                o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+                o.print("        core::write!(f, \"ABI error status {{}}\", self.0)\n");
+                o.print("    }}\n}}\n");
+                o.print("impl core::error::Error for {} {{}}\n", error_type);
             }
             o.print("pub fn {}({}) -> Result<{}, {}> {{\n", function_rust + "_result", params, value_rust, error_type);
             o.print("    let result = amc_ffi!({}({}));\n", function_rust, call_args);
@@ -1863,6 +2019,11 @@ void emit_errors(Output &o, const Projector &p) {
             o.print("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\n");
             o.print("pub struct {}(pub {});\n", error_type, status_rust);
             o.print("impl {} {{\n    pub const SUCCESS: {} = {};\n}}\n", error_type, status_rust, record.success_value);
+            o.print("impl core::fmt::Display for {} {{\n", error_type);
+            o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+            o.print("        core::write!(f, \"ABI error status {{}}\", self.0)\n");
+            o.print("    }}\n}}\n");
+            o.print("impl core::error::Error for {} {{}}\n", error_type);
         }
         o.print("pub fn {}({}) -> Result<{}, {}> {{\n", function_rust + "_result", params, value_rust, error_type);
         o.print("    let mut value: {} = core::default::Default::default();\n", value_rust);
@@ -2060,10 +2221,14 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     o.print(AMC_GENERATED_FILE_WARNING("//"));
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
         module.os, module.target_abi);
-    o.print(
-        "#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_imports, "
-        "unsafe_code)]\n");
-    o.print("#![allow(unexpected_cfgs, unknown_lints)]\n");
+    const char *module_mode = std::getenv("AMC_RUST_MODULE");
+    const bool rust_module = module_mode != nullptr && *module_mode != '\0' && std::string(module_mode) != "0";
+    if (!rust_module) {
+        o.print(
+            "#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_imports, "
+            "unsafe_code)]\n");
+        o.print("#![allow(unexpected_cfgs, unknown_lints)]\n");
+    }
     o.print("use core::ffi;\n\n");
     o.print("pub const ABIX_PACKAGE_NAME: &str = {};\n", rust_string(module.package_name));
     o.print("pub const ABIX_PACKAGE_VERSION: &str = {};\n", rust_string(module.package_version));
@@ -2097,12 +2262,24 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     std::string error;
     if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
 
-    // A zero-allocation reader for the embedded ABIX Metadata Region. Emitted as a
-    // nested `metadata` module so a consumer can inspect the ABI facts the library
-    // was described with (type ids, layout hashes, sizes, calling conventions)
-    // without any C++ toolchain and without parsing `.abix` offline.
-
-    o.print("{}", amc::backend::read_codein_text("Rust/MetaData.rs"));
+    // A zero-allocation reader for the ABIX Metadata Region. The default
+    // projection embeds the parser so a generated file is self-contained:
+    // `skl-abix-metadata` is a local, unpublished crate. Consumers that have
+    // the crate can opt into the small shared form with
+    // `--rust-shared-metadata`; `--rust-embedded-metadata` names the default.
+    const char *embedded_metadata = std::getenv("AMC_RUST_EMBEDDED_METADATA");
+    const bool force_embedded =
+        embedded_metadata != nullptr && *embedded_metadata != '\0' && std::string(embedded_metadata) != "0";
+    const char *shared_metadata = std::getenv("AMC_RUST_SHARED_METADATA");
+    const bool use_shared_metadata = !force_embedded
+                                  && shared_metadata != nullptr
+                                  && *shared_metadata != '\0'
+                                  && std::string(shared_metadata) != "0";
+    if (use_shared_metadata) {
+        o.print("pub use skl_abix_metadata::metadata;\n");
+    } else {
+        o.print("{}", amc::backend::read_codein_text("Rust/MetaData.rs"));
+    }
     return fmt::to_string(buffer);
 }
 

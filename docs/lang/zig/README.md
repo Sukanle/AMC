@@ -6,6 +6,8 @@
 
 Zig is a **backend-only** ABIX target: ABIX consumes an existing `.abix` artifact and projects it to Zig. There is no Zig frontend and no Zig-specific model in AMC.
 
+> **Status: experimental (backend-only).** There is no Zig frontend, no `build.zig`/`build.zig.zon` integration and no `[[owned]]` RAII yet. Full Zig AST/toolchain support is deferred beyond v0.5.0. The generated names and shapes may change.
+
 ## What you get
 
 - `extern struct` records with layout-compatible fields.

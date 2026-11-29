@@ -121,7 +121,7 @@ AMC synthesizes the boundary record, emits the matching `#[repr(C)]` struct in t
 
 `Option<T>` returns are supported as value contracts: the wrapper turns `Some` into `{ discriminant: 1, value: MaybeUninit::new(value) }` and `None` into `{ discriminant: 0, value: MaybeUninit::uninit() }`. `Box<dyn Trait>` is a fat pointer and is rejected; use an opaque handle contract instead.
 
-`Box<T>` can target the ABIX owner handle `abix_owner_<T>`: the wrapper stores `Box::into_raw` in `owner.object`, sets `mode = owned` and puts an `Box::from_raw` trampoline in `owner.destroy`. The consumer releases through the handle. The older explicit `*mut T` + `[[owned]]` path remains available:
+`Box<T>` can target the ABIX owner handle `abix_owner_<T>`: the wrapper stores `Box::into_raw` in `owner.object`, sets `mode = owned` and puts an `Box::from_raw` trampoline in `owner.destroy`. The consumer releases through the handle. Generated Rust destroy trampolines install a `catch_unwind` barrier, so a panicking `Drop` cannot unwind across the C ABI; the allocation leaks instead of aborting the process. A foreign destroy entry must be `noexcept`/`nounwind`. The older explicit `*mut T` + `[[owned]]` path remains available:
 
 ```toml
 [[adapt]]
@@ -227,6 +227,8 @@ amc generate build/package.abix -l rust -o gen/
 - `const _: () = assert!(core::mem::size_of::<T>() == ...)` / `align_of` / `offset_of!` checks;
 - an optional metadata-region module for run-time inspection.
 
+The default projection embeds the ABIX metadata parser, so a generated file copied to another project stays self-contained and compiles with plain `rustc`. `--rust-shared-metadata` opts into the local `tools/skl-abix-metadata` crate instead, removing roughly 900 lines of parser from every artifact; that crate is a local, unpublished experiment, so it is not the default until it is published. `--rust-embedded-metadata` names the standalone default explicitly. `--rust-module` omits crate-level inner attributes so the generated file can be included from a Cargo `build.rs` / `OUT_DIR` directory.
+
 C-ABI scalars project to `core::ffi::c_*` aliases (`c_int`, `c_double`, ...) derived from the ABI-normalised primitive identity, rather than fixed-width spellings, so the alias encodes the target's C ABI.
 
 ## Ownership and errors
@@ -256,7 +258,7 @@ macro_rules! amc_ffi {
 
 `Owned*` RAII methods and typed `Result` wrappers also use `amc_ffi!`, so the generated unsafe block is centralised. The ABI itself is still explicit: the `raw` module and `ABIX_*` constants remain available to advanced consumers.
 
-The projection also emits an additive `pub mod safe` facade. It validates owner handles, accepts `OwnerOf*` / `OwnedString*` / `OwnedSpan*` wrappers instead of raw handles, and returns `Result<_, OwnerError>` for owner-producing calls. A consumer crate can therefore compile with `#![deny(unsafe_code)]` and still call the generated API:
+The projection also emits an additive `pub mod safe` facade. It validates owner handles, accepts `OwnerOf*` / `BorrowedOwnerOf*` / `OwnedString*` / `OwnedSpan*` wrappers instead of raw handles, and returns `Result<_, OwnerError>` for owner-producing calls. Borrowed owner returns use `BorrowedOwnerOf*`; owned returns use `OwnerOf*`. A consumer crate can therefore compile with `#![deny(unsafe_code)]` and call the generated API. Creating and borrowing an owner stays safe; destroying a bare `OwnerOf*` requires `unsafe` (or a `LeaseGuard`), because the provider module lease must still be live:
 
 ```rust
 #![deny(unsafe_code)]
@@ -276,7 +278,7 @@ let points = container_owned_points(5)?;
 assert_eq!(points.as_slice()[0].x, 5);
 ```
 
-The root API is unchanged for v0.4.0 consumers. `from_raw` / `into_raw` remain as `pub unsafe` escape hatches on the owner and owned-view wrappers; the safe facade uses `from_handle` / `into_handle` internally. The generated module carries `#![allow(unsafe_code)]`, so the consumer's `deny(unsafe_code)` does not fire on the generated implementation.
+The raw API keeps the same shape, but `OwnerOf*::destroy` is now `unsafe`; v0.4.0 consumers that called it from safe code must use a `LeaseGuard` or add the explicit unsafe block. `from_raw` / `into_raw` remain as `pub unsafe` escape hatches on the owner and owned-view wrappers; the safe facade uses `from_handle` / `into_handle` internally. The generated module carries `#![allow(unsafe_code)]`, so the consumer's `deny(unsafe_code)` does not fire on the generated implementation.
 
 Borrowed ABIX-STD views are rebuilt from safe Rust borrows, so string and slice parameters also disappear from the unsafe surface:
 
@@ -286,7 +288,7 @@ assert_eq!(container_vec_sum(&[1, 2, 3]), 6);
 assert_eq!(container_points_sum(&[ContainerPoint { x: 1, y: 2 }]), 3);
 ```
 
-`&str` becomes `abix_str_utf8` with UTF-8 encoding, and `&[T]` becomes `abix_span_<T>`; the length comes from the Rust slice and empty slices are passed as a zero-length view. A source `&T` / `&mut T` record parameter also stays a Rust borrow, and `OwnerOf*::as_ref` / `as_mut` borrows the owned payload without exposing `object()`. A returned borrowed view and any raw pointer contract stay `unsafe`, because their lifetime is not proven by the signature.
+`&str` becomes `abix_str_utf8` with UTF-8 encoding, and `&[T]` becomes `abix_span_<T>`; the length comes from the Rust slice and empty slices are passed as a zero-length view. `OwnedString*::as_str` checks the ABI view's `encoding` and `reserved` fields before validating UTF-8 and returns `OwnedStringViewError::{Encoding, Reserved, Utf8}`, so a differently encoded payload is rejected even when its bytes happen to be valid UTF-8. A source `&T` / `&mut T` record parameter also stays a Rust borrow, and `OwnerOf*::as_ref` / `as_mut` borrows the owned payload without exposing `object()`. A returned borrowed view and any raw pointer contract stay `unsafe`, because their lifetime is not proven by the signature.
 
 Lease users get a validated `LeaseHost`, so the guard no longer takes raw pointers:
 
@@ -296,7 +298,7 @@ let guard = host.guard(module, || box_widget_make(7).ok())?;
 assert!(!guard.owner().object().is_null());
 ```
 
-`LeaseHost::new` validates the ABI version, struct size and `acquire`/`release` entries. `LeaseGuard::acquire` / `adopt` stay as the raw-pointer escape hatch, and `LeaseError` distinguishes an invalid API, an invalid registry, a failed acquire and a failed create. A raw `OwnerOf*` is non-owning: dropping it never calls `destroy`; only the guard marks it leased and performs the destroy-before-release sequence.
+`LeaseHost::new` validates the ABI version, struct size and `acquire`/`release` entries. `LeaseGuard::acquire` / `adopt` stay as the raw-pointer escape hatch, and `LeaseError` distinguishes an invalid API, an invalid registry, a failed acquire and a failed create. The generated owner surface is split by typestate: `BorrowedOwnerOf*` proves mode `borrowed` and never destroys; `OwnerOf*` proves `owned`/`copied` and destroys only through the **`unsafe`** `destroy` or a `LeaseGuard<OwnerOf*>`; `OwnedString*` / `OwnedSpan*` are owning RAII views. `LeaseGuard<O: LeaseOwned>` takes ownership of `O` and calls `destroy_handle` before releasing the lease, so `LeaseGuard<BorrowedOwnerOf*>` does not type-check. Dropping a bare `OwnerOf*` without a guard leaks rather than calling `destroy` without a live lease. `OwnerOf*::destroy` nulls the handle afterwards and is a no-op when repeated; calling it from safe code requires an `unsafe` block that asserts the module lease is still held.
 
 ## Full example
 
@@ -332,7 +334,7 @@ The Rust file still needs to link the native library; the projection provides `#
 
 - The source parser is not a full `rustc` AST: only `#[repr(C)]` / `extern "C"` surfaces are extracted; generics, traits, lifetimes and bit-fields stay inside the module. The optional helper supplies the rustc view for generic instances, traits, lifetimes and standard containers.
 - `repr(C)` layout is validated against a generated rustc probe in the provider conformance test (`amc-rust-layout-probe-test`); the probe currently covers the Host target only.
-- `repr(C, packed)` / `repr(C, packed(N))` and `repr(C)` unions are layout-validated only. Backend emission is deferred to v0.4.x/v0.5.0, together with the first-class union/packed/transparent model; v0.4.0 does not emit packed/union bindings.
+- `repr(C, packed)` / `repr(C, packed(N))` and `repr(C)` unions are layout-validated only. Backend emission is deferred beyond v0.5.0, together with the first-class union/packed/transparent model; AMC validates the layout but does not emit packed/union bindings.
 - `repr(transparent)` currently requires exactly one field; extra zero-sized fields are not modelled in v0.3.x.
 - The recorded ABI is target-specific; compile the Rust consumer for the same target and C ABI as the provider.
 - `isize` / `usize` keep their Rust spelling in the projection; `c_long` / `c_ulong` map to `core::ffi::c_long` / `c_ulong`. Other primitives use the ABI-width mapping.

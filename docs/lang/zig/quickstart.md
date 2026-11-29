@@ -6,6 +6,8 @@
 
 Zig consumes an artifact built from another language. Build a C++ or Rust provider first, then generate the Zig projection.
 
+> **Status: experimental (backend-only).** No Zig frontend, `build.zig` integration or `[[owned]]` RAII yet. See [advanced topics](advanced.md#limits-and-notes).
+
 ## Prerequisites
 
 - A built AMC tree

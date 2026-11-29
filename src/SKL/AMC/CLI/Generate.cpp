@@ -27,6 +27,7 @@
 #include "SKL/AMC/Support/Language.h"
 #include "SKL/AMC/Util/Error.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -53,6 +54,15 @@ llvm::cl::opt<std::string> generate_language("l", llvm::cl::desc("Projection lan
     llvm::cl::value_desc("cpp|lua|rust|zig"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<std::string> generate_output("o", llvm::cl::desc("Output directory or file"),
     llvm::cl::value_desc("path"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_rust_shared_metadata("rust-shared-metadata",
+    llvm::cl::desc("Use the separate `skl-abix-metadata` crate instead of embedding the ABIX metadata parser"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_rust_embedded_metadata("rust-embedded-metadata",
+    llvm::cl::desc("Embed the ABIX metadata parser in the Rust projection (the standalone default)"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_rust_module("rust-module",
+    llvm::cl::desc("Emit a module-safe Rust projection (no crate-level inner attributes) for build.rs / OUT_DIR"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 
 llvm::cl::SubCommand frontend_subcommand("frontend", "Run one language frontend");
 llvm::cl::opt<std::string> frontend_language("l", llvm::cl::desc("Source language"),
@@ -106,6 +116,33 @@ int generate_cpp(const fs::path &provider, const fs::path &input, const fs::path
 }
 
 int generate_rust(const fs::path &provider, const fs::path &input, const fs::path &output, bool backend) {
+    // The standalone parser is the default: the shared crate is a local,
+    // unpublished experiment, so a copied projection must not depend on it.
+    // `--rust-shared-metadata` opts into the crate; `--rust-embedded-metadata`
+    // remains accepted as an explicit spelling of the default.
+    if (generate_rust_embedded_metadata) {
+#if defined(_WIN32)
+        _putenv_s("AMC_RUST_EMBEDDED_METADATA", "1");
+#else
+        setenv("AMC_RUST_EMBEDDED_METADATA", "1", 1);
+#endif
+    }
+    if (generate_rust_shared_metadata) {
+#if defined(_WIN32)
+        _putenv_s("AMC_RUST_EMBEDDED_METADATA", "");
+        _putenv_s("AMC_RUST_SHARED_METADATA", "1");
+#else
+        unsetenv("AMC_RUST_EMBEDDED_METADATA");
+        setenv("AMC_RUST_SHARED_METADATA", "1", 1);
+#endif
+    }
+    if (generate_rust_module) {
+#if defined(_WIN32)
+        _putenv_s("AMC_RUST_MODULE", "1");
+#else
+        setenv("AMC_RUST_MODULE", "1", 1);
+#endif
+    }
     return generate_provider(Language::RUST, provider, input, output, backend);
 }
 

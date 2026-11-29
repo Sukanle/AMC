@@ -53,6 +53,12 @@ constexpr uint32_t type_opaque = 2;
 // A polymorphic C++ record has a vptr/vtable and, often, virtual-base offsets.
 // AMC does not model native vtables; call-ABI classification fails closed.
 constexpr uint32_t type_polymorphic = 4;
+// A C++ record that is not standard-layout (mixed member access, multiple
+// bases with members, a base with a non-standard-layout member, ...).
+// `offsetof` on such a type is conditionally-supported, and naming a
+// non-public member in an expression is ill-formed, so generated check
+// headers keep only the size/alignment assertions for it.
+constexpr uint32_t type_non_standard_layout = 8;
 
 // Runtime ABI kind for primitive types, independent of the source spelling.
 // It captures how the type behaves at the binary boundary: signed/unsigned
@@ -550,7 +556,9 @@ Hash128 hash_text(std::string_view text, uint64_t domain);
 // length-prefixed: magic + version + name length + name + parameter count +
 // return TypeID + parameter TypeIDs. It deliberately excludes parameter names,
 // the owner type and call-ABI facts; those are separate compatibility
-// dimensions.
+// dimensions. `validate` rejects two functions with the same owner and
+// signature, because variadic/`this`/calling-convention differences cannot be
+// projected under one symbol.
 constexpr uint64_t signature_domain = 0x5349474E41545552ULL;   // "SIGNATUR"
 constexpr uint16_t signature_encoding_version = 2;
 Hash128 signature_hash(const Function &);

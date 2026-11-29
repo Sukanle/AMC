@@ -6,6 +6,8 @@
 
 布局校验、跨语言互操作与当前限制。
 
+> **状态：实验性（backend-only）。** Zig 投影还不是完整的工具链集成：没有 Zig 前端、没有 `build.zig`/`build.zig.zon` 辅助，也还没有 `[[owned]]` RAII 包装。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
+
 ## 布局检查
 
 `comptime` 块会把布局不匹配变成构建失败：
@@ -26,7 +28,10 @@ comptime {
 
 ## 限制与说明
 
-- 目前 Zig 是 backend-only：没有 Zig 源码提取器，因此 Zig provider 必须通过其他前端或生成的 artifact 暴露 ABI 兼容边界。
+- 目前 Zig 是实验性且 backend-only：没有 Zig 源码提取器，因此 Zig provider 必须通过其他前端或生成的 artifact 暴露 ABI 兼容边界。
+- `[[owned]]` 类型只投影为裸 `extern fn` 的 create/destroy 对；还没有生成的 owner 包装或 `deinit` 生命周期。`[[expose]]` handle 会得到 `*Handle`，但不覆盖 `[[owned]]`。
+- 没有 `build.zig` / `build.zig.zon` 集成：消费方需手动把 `amc_generated.zig` 加入模块并链接 provider。
+- 生成面使用扁平全局命名（`Widget_ABIX_TYPE_ID_LO`、`ShapeProxy`、`@"struct S*"`）。在 v0.5.x 清理前，这些命名应视为不稳定。
 - 导出面仍必须能用原生 ABI 表达；Zig 内部类型与 allocator 留在模块内部。
 - 记录的 ABI 是 target 相关的；Zig 消费方必须按与 provider 相同的 target 与 C ABI 构建。
 - `[*c]` 指针保留 C 指针语义，`extern struct` 与 `comptime` 检查则把布局钉死。

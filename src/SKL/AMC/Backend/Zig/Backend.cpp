@@ -880,6 +880,9 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     fmt::memory_buffer buffer;
     Output o{buffer};
     o.print(AMC_GENERATED_FILE_WARNING("//"));
+    o.print("// EXPERIMENTAL: this is a backend-only Zig projection. There is no Zig\n");
+    o.print("// frontend, build.zig integration or owner RAII yet; full Zig AST/toolchain\n");
+    o.print("// support is deferred beyond v0.5.0. Treat the names and shape as unstable.\n");
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
         module.os, module.target_abi);
     o.print("pub const ABIX_PACKAGE_NAME = {};\n", zig_string(module.package_name));

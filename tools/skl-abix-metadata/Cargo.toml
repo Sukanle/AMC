@@ -1,0 +1,10 @@
+[package]
+name = "skl-abix-metadata"
+version = "0.1.0"
+edition = "2021"
+# Publication is indefinitely deferred; this is a local AMC experiment.
+publish = false
+description = "Experimental shared ABIX metadata-region reader for AMC Rust projections"
+
+[lib]
+path = "src/lib.rs"

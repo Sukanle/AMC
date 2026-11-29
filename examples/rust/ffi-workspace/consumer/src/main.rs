@@ -12,6 +12,8 @@ mod skl {
     pub use crate::abix;
 }
 
+use amc_demo_provider as _;
+
 use skl::abix::safe::*;
 
 fn main() {

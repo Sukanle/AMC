@@ -54,12 +54,12 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix /opt/amc
 ```
 
-ABIX 与 EPCD 会自动获取。当 `find_package(ABIX 0.4.0 ...)` 或 `find_package(EPCD 0.1 ...)` 失败时，CMake 会把缺失的依赖克隆到项目内的 `dependencies/` 目录中并作为子项目配置：
+ABIX 与 EPCD 会自动获取。当 `find_package(ABIX 0.5.0 ...)` 或 `find_package(EPCD 0.1 ...)` 失败时，CMake 会把缺失的依赖克隆到项目内的 `dependencies/` 目录中并作为子项目配置：
 
 ```bash
 cmake -S . -B build \
   -DCMAKE_PREFIX_PATH="/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus" \
-  -DAMC_ABIX_REF=v0.4.0
+  -DAMC_ABIX_REF=v0.5.0
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
@@ -70,7 +70,7 @@ ctest --test-dir build --output-on-failure
 
 **必需的依赖包：**
 
-- ABIX 0.4.0 运行时及 MICS（若未安装则自动获取）
+- ABIX 0.5.0 运行时及 MICS（若未安装则自动获取）
 - EPCD 0.1 Core/Interface（若未安装则自动获取）
 - LLVM 与 Clang（`clang-cpp`）；providers 优先链接共享 `libLLVM`，可用 `-DAMC_LLVM_DYNAMIC=OFF` 回退静态组件
 - fmt 11.2 及更高版本
@@ -78,7 +78,7 @@ ctest --test-dir build --output-on-failure
 - C++ 测试所需的 Catch2 v3（可选）
 - 用于可选 Aue 兼容性测试的 Lua 5.4
 
-AMC 自行实现并维护工具层库（`format`、`abi`、`metadata`、`tools`），并将它们以 `AMC::format`、`AMC::abi`、`AMC::metadata`、`AMC::tools` 的形式导出。这些库是在本地编译的，而非从 ABIX 获取，因为它们的公共头文件及命名空间属于 AMC 的 `SKL/AMC/Core` API。ABIX 运行时仅提供头文件；AMC 作为工具链依赖 LLVM/Clang，并拥有自身的异常处理/RTTI 机制。
+AMC 自行实现并维护工具层库（`format`、`abi`、`metadata`、`tools`），并将它们以 `AMC::format`、`AMC::abi`、`AMC::metadata`、`AMC::tools` 的形式导出。这些库是在本地编译的，而非从 ABIX 获取，因为它们的公共头文件及命名空间属于 AMC 的 `SKL/AMC/Core` API。ABIX 提供进程级运行时 C ABI（RCU 与 pool 共享库）以及头文件形式的接口层；AMC 作为工具链依赖 LLVM/Clang，并拥有自身的异常处理/RTTI 机制。
 
 独立的 CTest 组合测试涵盖了 C++ 核心/端到端测试、已安装包的消费者测试、功能测试、Rust 提供程序/恐慌处理测试、取消机制测试、互操作性测试、能力生成测试、元数据段验证测试、AMC 核心引导测试，以及独立的 CMake 集成测试。若安装了 Lua 5.4，还会构建 Aue 并运行其 L0/L1 兼容性测试及对应测试用例。随着项目拆分，旧有的仅适用于单模块仓库的 `amc-integration-test` 和 `amc-cmdly-interop-test` 已被废弃。
 

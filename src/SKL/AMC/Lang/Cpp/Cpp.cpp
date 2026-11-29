@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
           {skl::amc::support::Capability::FRONTEND, skl::amc::lang::cpp::run_frontend},
           {skl::amc::support::Capability::BACKEND, skl::amc::lang::cpp::run_backend},
           },
-        "0.4.0",
+        "0.5.0",
         {"templates", "interfaces"},
     };
     return skl::amc::lang::run_provider(argc, argv, provider);

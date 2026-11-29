@@ -67,8 +67,10 @@ int main(int argc, char **argv) {
     }
 
     {
-        // Bind once; the lease keeps the module loaded for the call scope.
-        auto bound = bind_interface(*binding, object);
+        // Raw discovery binding: the exposed class has no declared Traits
+        // contract, so this path intentionally does not compare signatures.
+        // The lease still keeps the module loaded for the call scope.
+        auto bound = bind_interface_raw(*binding, object);
         if (!bound.valid()) {
             fprintf(stderr, "bind failed\n");
             return 1;

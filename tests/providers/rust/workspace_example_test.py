@@ -44,7 +44,13 @@ def main():
 
     work = Path(tempfile.mkdtemp(prefix="amc-rust-workspace."))
     shutil.copytree(example, work, dirs_exist_ok=True)
+    # Never validate against the example's checked-out target directory.
+    shutil.rmtree(work / "target", ignore_errors=True)
+    # The example is intentionally standalone: it has no path dependency on
+    # AMC's tools/ directory, so a copy outside the checkout still builds.
     env = dict(os.environ)
+    env.pop("AMC_RUST_EMBEDDED_METADATA", None)
+    env.pop("AMC_RUST_SHARED_METADATA", None)
     env["AMC"] = str(amc)
     env["CARGO_TARGET_DIR"] = str(work / "target")
     env["CARGO_NET_OFFLINE"] = "true"

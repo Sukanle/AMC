@@ -22,4 +22,8 @@ The script:
 3. runs `amc generate -l rust` into `consumer/src/generated`;
 4. builds and runs the consumer.
 
-Set `AMC=/path/to/amc` when AMC is not on `PATH`. Generated files and `target/` are ignored.
+Set `AMC=/path/to/amc` when AMC is not on `PATH`. The default Rust projection embeds the ABIX metadata reader, so the workspace has no path dependency on the AMC checkout and can be copied elsewhere. Generated files and `target/` are ignored.
+
+## Cargo `links` / `DEP_*`
+
+The provider package declares a `links = "amc_demo_provider"` key and a small `provider/build.rs`. The consumer depends on the provider and reads `DEP_AMC_DEMO_PROVIDER_LIB_DIR` / `DEP_AMC_DEMO_PROVIDER_LIB_NAME` in its own build script, so the native library location and name come from Cargo metadata instead of being hard-coded in the consumer.

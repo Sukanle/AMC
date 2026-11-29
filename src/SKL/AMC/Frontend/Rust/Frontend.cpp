@@ -1048,9 +1048,15 @@ std::string owner_destroyer_name(const std::string &payload) {
 }
 
 std::string owner_destroyer_definition(const std::string &payload) {
+    // A panic in the payload Drop must not unwind across the C ABI. Catch it
+    // here; the handle is already consumed, so a panicking destructor leaks the
+    // allocation instead of aborting the process.
     return fmt::format(
         "#[allow(non_snake_case)]\nunsafe extern \"C\" fn {}(object: *mut core::ffi::c_void) {{\n"
-        "    if !object.is_null() {{\n        unsafe {{ drop(Box::from_raw(object as *mut {})); }}\n    }}\n}}\n\n",
+        "    if object.is_null() {{ return; }}\n"
+        "    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {{\n"
+        "        drop(Box::from_raw(object as *mut {}));\n"
+        "    }}));\n}}\n\n",
         owner_destroyer_name(payload), payload);
 }
 
@@ -2405,7 +2411,11 @@ int run_frontend(const char *config_path, const char *output_path) {
             const std::string item_name = sanitize_ident(name);
             wrapper_source += fmt::format(
                 "#[export_name = \"{}\"]\npub extern \"C\" fn {}(ptr: *mut {}) {{\n"
-                "    if !ptr.is_null() {{\n        unsafe {{ drop(Box::from_raw(ptr)); }}\n    }}\n}}\n\n",
+                "    if !ptr.is_null() {{\n"
+                "        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {{\n"
+                "            drop(Box::from_raw(ptr));\n"
+                "        }}));\n"
+                "    }}\n}}\n\n",
                 name, item_name, owned.type);
             RawFunction function;
             function.name = name;
@@ -2737,6 +2747,24 @@ int run_frontend(const char *config_path, const char *output_path) {
                                                           : spell_type(source->return_type);
             }
             wrapper_source += " {\n";
+            const std::string return_spelling =
+                void_return ? std::string()
+                            : (return_adapt != nullptr ? spell_type(tokens_of(return_adapt->target))
+                                                       : spell_type(source->return_type));
+            const auto invalid_owner_return = [&]() -> std::string {
+                if (void_return) return "        return;\n";
+                if (return_spelling.rfind("abix_result_", 0) == 0)
+                    return fmt::format(
+                        "        return {} {{ status: 0x7fffffff, reserved: 0, value: unsafe {{ "
+                        "core::mem::zeroed() }} }};\n",
+                        return_spelling);
+                if (return_spelling == "abix_status") return "        return 1;\n";
+                // A zeroed owner handle is an all-null handle for both the
+                // Option<fn> and *mut c_void destroy field spellings.
+                if (return_spelling.rfind("*mut ", 0) == 0) return "        return core::ptr::null_mut();\n";
+                if (return_spelling.rfind("*const ", 0) == 0) return "        return core::ptr::null();\n";
+                return "        return unsafe { core::mem::zeroed() };\n";
+            }();
             for (size_t i = 0; i < source->parameters.size(); ++i) {
                 const auto *adapt = parameter_adapts[i];
                 if (adapt == nullptr) continue;
@@ -2746,10 +2774,10 @@ int run_frontend(const char *config_path, const char *output_path) {
                         adapt->element.empty() ? type.element : compact_spelling(adapt->element);
                     wrapper_source += fmt::format(
                         "    if p{0}.object.is_null() || (p{0}.mode != 1 && p{0}.mode != 2) {{\n"
-                        "        panic!(\"AMC: owner handle parameter must be owned or copied\");\n"
+                        "{1}"
                         "    }}\n"
-                        "    let p{0} = unsafe {{ Box::from_raw(p{0}.object as *mut {1}) }};\n",
-                        i, element);
+                        "    let p{0} = unsafe {{ Box::from_raw(p{0}.object as *mut {2}) }};\n",
+                        i, invalid_owner_return, element);
                 } else {
                     wrapper_source += fmt::format("    let p{} = {};\n", i,
                         container_adapter_expression(*adapt, type.kind, fmt::format("p{}", i)));

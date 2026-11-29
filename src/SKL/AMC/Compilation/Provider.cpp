@@ -125,6 +125,7 @@ bool load_provider_manifest(const fs::path &executable_dir, ProviderManifest &ma
             if (const auto executable = (*spec)["executable"].value<std::string>()) provider.executable = *executable;
             if (const auto protocol = (*spec)["protocol"].value<std::string>()) provider.protocol = *protocol;
             if (const auto contract = (*spec)["contract"].value<std::string>()) provider.contract = *contract;
+            if (const auto maturity = (*spec)["maturity"].value<std::string>()) provider.maturity = *maturity;
 
             if (!read_string_array(*spec, "roles", provider.roles, error)
                 || !read_string_array(*spec, "features", provider.features, error)) {
@@ -192,6 +193,7 @@ std::string describe_provider(const ProviderManifestEntry &provider) {
         line += " " + role;
     line += " protocol=" + provider.protocol;
     if (!provider.contract.empty()) line += " contract=" + provider.contract;
+    if (!provider.maturity.empty()) line += " maturity=" + provider.maturity;
     return line;
 }
 

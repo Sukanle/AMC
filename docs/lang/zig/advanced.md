@@ -6,6 +6,8 @@
 
 Layout verification, cross-language interop and current limits.
 
+> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: there is no Zig frontend, no `build.zig`/`build.zig.zon` helper and no `[[owned]]` RAII wrapper yet. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+
 ## Layout checks
 
 The `comptime` block turns a layout mismatch into a build failure:
@@ -26,7 +28,10 @@ The same artifact that drives the Rust projection drives the Zig projection. `te
 
 ## Limits and notes
 
-- Zig is backend-only today: there is no Zig source extractor, so a Zig provider must expose an ABI-compatible boundary through another frontend or a generated artifact.
+- Zig is experimental and backend-only today: there is no Zig source extractor, so a Zig provider must expose an ABI-compatible boundary through another frontend or a generated artifact.
+- `[[owned]]` types project as raw `extern fn` create/destroy pairs; there is no generated owner wrapper or `deinit` lifecycle yet. `[[expose]]` handles get a `*Handle`, but that does not cover `[[owned]]`.
+- There is no `build.zig` / `build.zig.zon` integration: a consumer adds `amc_generated.zig` to the module graph and links the provider manually.
+- The generated surface uses flat global names (`Widget_ABIX_TYPE_ID_LO`, `ShapeProxy`, `@"struct S*"`). Treat that naming as unstable until the v0.5.x cleanup.
 - The exported surface still has to be representable in the native ABI; internal Zig types and allocators stay inside the module.
 - The recorded ABI is target-specific; build the Zig consumer for the same target and C ABI as the provider.
 - `[*c]` pointers keep C pointer semantics, while `extern struct` and `comptime` checks pin the layout.

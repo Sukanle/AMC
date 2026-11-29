@@ -251,10 +251,12 @@ output = "rust_box_owner.abix"
             if check(result.returncode == 0, "owner Box Rust projection generated", output(result)[-400:]):
                 owner_projection = open(os.path.join(owner_gen, "amc_generated.rs"), encoding="utf-8").read()
                 check("pub struct OwnerOfBoxWidget" in owner_projection
-                      and "impl Drop for OwnerOfBoxWidget" in owner_projection
+                      and "pub struct BorrowedOwnerOfBoxWidget" in owner_projection
+                      and "impl LeaseOwned for OwnerOfBoxWidget" in owner_projection
+                      and "impl Drop for OwnerOfBoxWidget" not in owner_projection
                       and "pub fn from_handle" in owner_projection
                       and "pub fn into_handle" in owner_projection,
-                      "owner handle RAII wrapper is generated")
+                      "owner/borrowed/leased typestate wrappers are generated")
                 check("pub mod safe" in owner_projection and "pub fn box_widget_make" in owner_projection,
                       "safe owner facade is generated")
                 check("pub struct LeaseHost" in owner_projection and "pub enum LeaseError" in owner_projection
@@ -380,6 +382,16 @@ mod test_api {
     }
 }
 
+// Revalidating a transferred handle is the explicit escape hatch; destroying it
+// without a LeaseGuard is unsafe because the module lease is not proven.
+#[allow(unsafe_code)]
+fn destroy_revalidated(raw: skl::abix::abix_owner_BoxWidget) {
+    let mut owner = OwnerOfBoxWidget::from_handle(raw).expect("revalidated handle");
+    // Safety: the provider module for this fixture is linked statically and
+    // therefore outlives the handle.
+    unsafe { owner.destroy(); }
+}
+
 fn main() {
     let owner = box_widget_make(7).expect("owner");
     assert_eq!(box_widget_live(), 1);
@@ -389,8 +401,7 @@ fn main() {
     // into_handle transfers the raw handle without a second drop.
     let owner = box_widget_make(1).expect("owner");
     let raw = owner.into_handle();
-    let mut owner = OwnerOfBoxWidget::from_handle(raw).expect("revalidated handle");
-    owner.destroy();
+    destroy_revalidated(raw);
     assert_eq!(box_widget_live(), 0);
 
     // Invalid handles fail closed instead of adopting foreign memory.
@@ -869,12 +880,19 @@ fn main() {
     let raw = unsafe { box_widget_make(7) };
     let mut borrowed = unsafe { core::ptr::read(&raw) };
     borrowed.mode = 0;
+    {
+        let borrowed_view =
+            unsafe { BorrowedOwnerOfBoxWidget::from_raw(core::ptr::read(&borrowed)) }.expect("borrowed view");
+        assert_eq!(borrowed_view.as_ref().map(|view| view.value), Some(7));
+        drop(borrowed_view);
+        assert_eq!(box_widget_live(), 1);
+    }
     assert!(unsafe { OwnerOfBoxWidget::from_raw(borrowed) }.is_none());
 
     let mut raw = raw;
     raw.mode = 0;
-    let _ = unsafe { box_widget_value(raw) };
-    println!("borrowed owner was accepted");
+    assert_eq!(unsafe { box_widget_value(raw) }, 0);
+    println!("borrowed owner was rejected without abort");
 }
 """)
             borrowed_bin = os.path.join(owner_dir, exe("borrowed_consumer"))
@@ -884,8 +902,8 @@ fn main() {
                 env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
                 env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
                 result = run([borrowed_bin], env=env)
-                check(result.returncode != 0 and "must be owned or copied" in output(result),
-                      "owner handle parameter rejects borrowed mode", output(result)[-500:])
+                check(result.returncode == 0 and "borrowed owner was rejected without abort" in output(result),
+                      "owner handle parameter rejects borrowed mode without abort", output(result)[-500:])
 
         # Optional auto thunks: create = "auto" / destroy = "auto" synthesize
         # the Box::new and Box::from_raw pair, while [[owned]]/[[contract]]
@@ -1002,6 +1020,88 @@ fn main() {
                         result = run([auto_bin], env=env)
                         check(result.returncode == 0 and "rust box auto: OK" in output(result),
                               "auto create/destroy pair runs", output(result)[-500:])
+
+        # API-10 / RS-06: a panic in the provider destructor must not unwind
+        # across the C ABI. The generated destroy thunk contains it.
+        shutil.copyfile(os.path.join(fixtures, "rust", "containers", "rust_box_panic.rs"),
+                        os.path.join(work, "rust_box_panic.rs"))
+        panic_config = os.path.join(work, "box_panic.abic.toml")
+        with open(panic_config, "w", encoding="utf-8") as handle:
+            handle.write("""[package]
+name = "rust_box_panic"
+version = "0.1"
+
+[[import]]
+language = "rust"
+files = ["rust_box_panic.rs"]
+symbols = ["PanicWidget", "panic_widget_value"]
+
+[[owned]]
+type = "PanicWidget"
+create = "auto"
+destroy = "auto"
+
+[target]
+arch = 0
+os = 0
+abi = 1
+pointer_bits = 64
+endianness = "little"
+
+[thunks]
+output = "box_panic_thunks.rs"
+
+[[export]]
+output = "rust_box_panic.abix"
+""")
+        result = run([str(amc), "build", "-c", panic_config, "-B", os.path.join(work, "panic_out")])
+        panic_artifact = os.path.join(work, "panic_out", "rust_box_panic.abix")
+        if check(result.returncode == 0 and os.path.isfile(panic_artifact),
+                 "destroy-panic fixture builds", output(result)[-600:]):
+            panic_thunks = open(os.path.join(work, "box_panic_thunks.rs"), encoding="utf-8").read()
+            check("catch_unwind" in panic_thunks and "AssertUnwindSafe" in panic_thunks,
+                  "generated destroy thunk contains an unwind barrier")
+            panic_root = os.path.join(work, "panic_provider.rs")
+            with open(panic_root, "w", encoding="utf-8") as handle:
+                handle.write('include!("rust_box_panic.rs");\n')
+                handle.write('include!("box_panic_thunks.rs");\n')
+            panic_provider = module_path(work, "rust_box_panic")
+            result = run([rustc, "--edition", "2021", "--crate-type", "cdylib",
+                          panic_root, "-o", panic_provider])
+            if check(result.returncode == 0, "destroy-panic provider compiled", output(result)[-500:]):
+                panic_consumer = os.path.join(work, "panic_consumer.rs")
+                with open(panic_consumer, "w", encoding="utf-8") as handle:
+                    handle.write("""use core::ffi::c_void;
+
+extern "C" {
+    fn panic_widget_make() -> *mut c_void;
+    fn panic_widget_value(ptr: *const c_void) -> i32;
+    fn __amc_auto_destroy_PanicWidget(ptr: *mut c_void);
+}
+
+fn main() {
+    let ptr = unsafe { panic_widget_make() };
+    assert!(!ptr.is_null());
+    assert_eq!(unsafe { panic_widget_value(ptr) }, 5);
+    unsafe { __amc_auto_destroy_PanicWidget(ptr) };
+    println!("destroy panic was contained");
+}
+""")
+                panic_bin = os.path.join(work, exe("panic_consumer"))
+                link = ["-L", "native=" + work, "-l", "dylib=rust_box_panic"]
+                if sys.platform != "win32":
+                    link += ["-C", "link-arg=-Wl,-rpath," + work]
+                result = run([rustc, "--edition", "2021", panic_consumer, "-o", panic_bin] + link)
+                if check(result.returncode == 0, "destroy-panic consumer compiled", output(result)[-500:]):
+                    env = dict(os.environ)
+                    if sys.platform == "win32":
+                        env["PATH"] = work + os.pathsep + env.get("PATH", "")
+                    else:
+                        env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                        env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                    result = run([panic_bin], env=env)
+                    check(result.returncode == 0 and "destroy panic was contained" in output(result),
+                          "destroy panic does not unwind across the FFI boundary", output(result)[-700:])
 
         # A Box<dyn Trait> is a fat pointer and cannot use the thin owned handle.
         dyn_config = os.path.join(work, "box_dyn.abic.toml")

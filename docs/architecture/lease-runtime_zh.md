@@ -31,7 +31,7 @@ Host 运行时（AMC）                          Consumer 包装
 
 - `LeaseRegistry` 是 Host：拥有 registry、module table、lease 计数和 `abix_lease_api` 函数表。
 - `LeaseGuard` 是 consumer 侧策略：持有 owner handle、registry handle 和 lease token，并强制 `acquire -> create -> destroy -> release`。
-- 生成的 `OwnerOf*` 是**非 owning 的 raw wrapper**。直接 drop 它不会调用创建方的 `destroy`；`LeaseGuard` 在成功 acquire 后把它标记为 leased，只有 leased owner 才会在 Drop 时 destroy。因此 API-07 的悬空 destroy 路径无法通过安全 guard 表达。
+- Rust 投影中，生成的 owner handle 按 typestate 拆分：`BorrowedOwnerOf*` 是 borrowed，永不 destroy；`OwnerOf*` 证明 ownership，但裸 drop 只会泄漏；`LeaseGuard<OwnerOf*>` 持有 handle，并在释放 lease 前调用 `destroy_handle`。因此 API-07 的悬空 destroy 路径无法通过安全 guard 表达，`LeaseGuard<BorrowedOwnerOf*>` 也无法通过类型检查。
 
 guard 不实现 registry，runtime 也不知道任何生成的 owner 类型。两者共享的唯一契约是 ABIX C ABI。
 

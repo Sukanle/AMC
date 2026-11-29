@@ -791,6 +791,7 @@ bool validate(const ABIModule &module, std::string &error) {
             }
         }
     }
+    std::unordered_set<std::string> function_identities;
     for (const auto &function : module.functions) {
         if (function.name.empty()) {
             error = "function has no name";
@@ -812,6 +813,21 @@ bool validate(const ABIModule &module, std::string &error) {
         }
         if (!(function.signature == signature_hash(function))) {
             error = "function signature is stale: " + function.name;
+            return false;
+        }
+        // The ABI signature is the function's logical identity: name, return
+        // type and parameter types. `variadic`, `this` and the calling
+        // convention are call-shape facts and are not part of it, so two
+        // entries that differ only there would share a signature (and a
+        // CallAbiRecord key). A backend cannot project both under one symbol,
+        // so fail closed instead of emitting duplicate declarations.
+        const std::string identity = fmt::format("{:016x}{:016x}:{:016x}{:016x}", function.owner_type.lo,
+            function.owner_type.hi, function.signature.lo, function.signature.hi);
+        if (!function_identities.insert(identity).second) {
+            error = "duplicate function identity: "
+                  + function.name
+                  + " (same owner and signature; variadic, this and calling-convention differences are not part of"
+                    " the signature)";
             return false;
         }
     }

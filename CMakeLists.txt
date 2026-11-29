@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.20)
-project(AMC VERSION 0.4.0 LANGUAGES C CXX)
+project(AMC VERSION 0.5.0 LANGUAGES C CXX)
 
 # Standalone AMC build. This repository prefers an installed ABIX package and
 # does not assume that the ABIX source tree is its parent.
@@ -9,13 +9,15 @@ project(AMC VERSION 0.4.0 LANGUAGES C CXX)
 #     -DABIX_DIR=<prefix>/lib/cmake/ABIX \
 #     -DCMAKE_PREFIX_PATH=<prefix>;/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus
 #
-# Only ABIX is fetched automatically: when no ABIX 0.4.0 package is found, the
+# Only ABIX is fetched automatically: when no ABIX 0.5.0 package is found, the
 # build clones ABIX with its submodules into ./dependencies and configures it
 # as a runtime-only subproject. LLVM/Clang, fmt and toml++ are expected to be
 # installed by the user; AMC uses the versions already present on the system.
 #
-# The ABIX runtime remains header-only. AMC owns the artifact libraries
-# (format/abi/metadata/tools) and keeps its own exception/RTTI policy.
+# ABIX provides the process-level runtime C ABI (the RCU/pool shared
+# libraries) and the header-only interface layer. AMC owns the artifact
+# libraries (format/abi/metadata/tools) and keeps its own exception/RTTI
+# policy.
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -49,7 +51,7 @@ option(AMC_BUILD_RUST_HELPER "Build the optional amc-rustc-helper with Cargo" OF
 # ABIX v0.5 breaking API: OwnerLeaseABI, catalogs, Status, call()/try_call(),
 # runtime ABI v2 and the opaque module-control lifecycle. The commit is pinned
 # so a fetched build does not silently pick up the next breaking batch.
-set(AMC_ABIX_REF "af21d69"
+set(AMC_ABIX_REF "2a68516"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 
@@ -84,7 +86,7 @@ endif()
 
 # Prefer an installed ABIX package. If it is missing, fetch ABIX with its
 # submodules into a repository-local checkout that is intentionally untracked.
-find_package(ABIX 0.4.0 CONFIG QUIET COMPONENTS runtime)
+find_package(ABIX 0.5.0 CONFIG QUIET COMPONENTS runtime)
 set(AMC_ABIX_FETCHED OFF)
 if(NOT ABIX_FOUND)
     set(AMC_ABIX_FETCHED ON)
@@ -109,12 +111,12 @@ if(NOT ABIX_FOUND)
     if(EXISTS "${AMC_DEPENDENCIES_DIR}/ABIX/CMakeLists.txt")
         message(
             STATUS
-                "ABIX 0.4.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
+                "ABIX 0.5.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
         )
         set(abix_SOURCE_DIR "${AMC_DEPENDENCIES_DIR}/ABIX")
         set(abix_BINARY_DIR "${CMAKE_BINARY_DIR}/abix")
     else()
-        message(STATUS "ABIX 0.4.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
+        message(STATUS "ABIX 0.5.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
 
         # Populate ABIX without its submodules and without adding it yet: its
         # .gitmodules uses SSH URLs, which fail on machines without GitHub SSH
@@ -974,7 +976,12 @@ if(AMC_BUILD_TESTS AND AMC_INSTALL AND AMC_PYTHON_EXECUTABLE AND NOT AMC_ABIX_FE
 endif()
 
 if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
-    set(_amc_test_env "ABIX_INCLUDE_DIRS=${AMC_ABIX_INCLUDE_DIRS_ENV}" "CXX=${CMAKE_CXX_COMPILER}")
+    # Most Rust fixtures are standalone `rustc` consumers. They opt into the
+    # embedded metadata parser so they do not need an `--extern` dependency;
+    # the shared-metadata and Cargo fixtures clear this variable to exercise the
+    # default shared projection.
+    set(_amc_test_env "ABIX_INCLUDE_DIRS=${AMC_ABIX_INCLUDE_DIRS_ENV}" "CXX=${CMAKE_CXX_COMPILER}"
+        "AMC_RUST_EMBEDDED_METADATA=1")
 
     add_test(
         NAME amc-feature-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/feature_test.py
@@ -1009,6 +1016,10 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-rust-box-adapt-test
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/box_adapt_test.py
+                ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(
+        NAME amc-rust-shared-metadata-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/rust/shared_metadata_test.py
                 ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(
         NAME amc-rust-workspace-example-test
@@ -1074,6 +1085,7 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         amc-rust-expose-test
         amc-rust-container-adapt-test
         amc-rust-box-adapt-test
+        amc-rust-shared-metadata-test
         amc-rust-workspace-example-test
         amc-rust-contract-test
         amc-rust-clong-test

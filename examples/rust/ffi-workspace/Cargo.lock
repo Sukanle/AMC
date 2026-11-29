@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "amc_demo_consumer"
 version = "0.1.0"
+dependencies = [
+ "amc_demo_provider",
+]
 
 [[package]]
 name = "amc_demo_provider"

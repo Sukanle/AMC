@@ -625,6 +625,11 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
     t.kind = amc::TypeKind::RECORD;
     if (d->getDescribedClassTemplate()) t.flags |= amc::type_template_primary;
     if (d->isPolymorphic() || d->getNumVBases() != 0) t.flags |= amc::type_polymorphic;
+    // C++ `offsetof` is conditionally-supported unless the type is
+    // standard-layout, and a private/protected member cannot be named in the
+    // generated check expression at all. Record the fact once here; the C++
+    // check emitter turns it into a size/alignment-only assertion.
+    if (!d->isStandardLayout()) t.flags |= amc::type_non_standard_layout;
     t.id = amc::hash_text(t.name, 0x54595045);
     auto &l = ctx.getASTRecordLayout(d);
     auto qt = ctx.getCanonicalTagType(d);

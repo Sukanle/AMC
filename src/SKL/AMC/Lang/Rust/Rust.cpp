@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
           {skl::amc::support::Capability::FRONTEND, skl::amc::lang::rust::run_frontend},
           {skl::amc::support::Capability::BACKEND, skl::amc::lang::rust::run_backend},
           },
-        "0.4.0",
+        "0.5.0",
         {"ownership", "error", "target", "semantics", "cargo", "edition"},
     };
     return skl::amc::lang::run_provider(argc, argv, provider);

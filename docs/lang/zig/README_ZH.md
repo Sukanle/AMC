@@ -6,6 +6,8 @@
 
 Zig 是 **backend-only** 的 ABIX 目标：ABIX 消费已有的 `.abix` artifact，再把它投影成 Zig。没有 Zig 前端，AMC 中也没有 Zig 专属模型。
 
+> **状态：实验性（backend-only）。** 目前没有 Zig 前端、没有 `build.zig`/`build.zig.zon` 集成，也没有 `[[owned]]` RAII。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。生成的命名与结构可能变化。
+
 ## 你会得到什么
 
 - 布局兼容的 `extern struct` 记录。

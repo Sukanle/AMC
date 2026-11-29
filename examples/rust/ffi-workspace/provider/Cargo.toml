@@ -2,6 +2,8 @@
 name = "amc_demo_provider"
 version = "0.1.0"
 edition = "2021"
+links = "amc_demo_provider"
+build = "build.rs"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]

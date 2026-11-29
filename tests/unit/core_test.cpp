@@ -868,6 +868,25 @@ int main() {
         check(!verify.consistent && has_change(verify, skl::amc::ChangeKind::CALL_ABI_CHANGED),
             "variadic call-shape change is reported as call ABI drift");
 
+        // The same owner + signature is one identity. A variadic overload has
+        // the same signature as its non-variadic form, so the module must fail
+        // closed instead of projecting two declarations under one symbol.
+        skl::amc::ABIModule duplicate_identity = base;
+        skl::amc::Function plain_overload;
+        plain_overload.name = "widget_overload";
+        plain_overload.return_type = i32;
+        plain_overload.calling_convention = 1;
+        plain_overload.signature = skl::amc::signature_hash(plain_overload);
+        skl::amc::Function variadic_overload = plain_overload;
+        variadic_overload.flags |= skl::amc::function_variadic;
+        check(
+            variadic_overload.signature == plain_overload.signature, "variadic does not change the logical signature");
+        duplicate_identity.functions.push_back(plain_overload);
+        duplicate_identity.functions.push_back(variadic_overload);
+        check(!skl::amc::validate(duplicate_identity, error), "duplicate function identity fails validation");
+        check(error.find("duplicate function identity") != std::string::npos,
+            "duplicate function identity is named in the diagnostic");
+
         skl::amc::ABIModule stored_before = base;
         skl::amc::ABIModule stored_after = base;
         stored_before.functions.push_back(variadic_fn);

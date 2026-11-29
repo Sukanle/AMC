@@ -37,4 +37,7 @@ language = "zig"
 executable = "amc-zig"
 roles = ["backend"]
 protocol = "jsonl-v1"
+# Backend-only: no Zig frontend, build.zig integration or [[owned]] RAII yet.
+# Full Zig AST/toolchain support is deferred beyond v0.5.0.
+maturity = "experimental"
 features = ["target"]

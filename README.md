@@ -54,12 +54,12 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix /opt/amc
 ```
 
-ABIX and EPCD are fetched automatically. When `find_package(ABIX 0.4.0 ...)` or `find_package(EPCD 0.1 ...)` fails, CMake clones the missing dependency into the repository-local `dependencies/` directory and configures it as a subproject:
+ABIX and EPCD are fetched automatically. When `find_package(ABIX 0.5.0 ...)` or `find_package(EPCD 0.1 ...)` fails, CMake clones the missing dependency into the repository-local `dependencies/` directory and configures it as a subproject:
 
 ```bash
 cmake -S . -B build \
   -DCMAKE_PREFIX_PATH="/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus" \
-  -DAMC_ABIX_REF=v0.4.0
+  -DAMC_ABIX_REF=v0.5.0
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
@@ -70,7 +70,7 @@ All other dependencies — LLVM/Clang, fmt and toml++ — are expected to be ins
 
 Required packages:
 
-- `ABIX 0.4.0` runtime and MICS (fetched automatically when not installed)
+- `ABIX 0.5.0` runtime and MICS (fetched automatically when not installed)
 - EPCD 0.1 Core/Interface (fetched automatically when not installed)
 - LLVM and Clang (`clang-cpp`); providers link shared `libLLVM` when available (pass `-DAMC_LLVM_DYNAMIC=OFF` for the static fallback)
 - fmt 11.2 or newer
@@ -78,7 +78,7 @@ Required packages:
 - Catch2 v3 for the C++ tests (optional)
 - Lua 5.4 for the optional Aue conformance prototype
 
-AMC owns the artifact-layer libraries (`format`, `abi`, `metadata`, `tools`) and exports them as `AMC::format`, `AMC::abi`, `AMC::metadata` and `AMC::tools`. They are compiled here rather than borrowed from ABIX, because their public headers and namespace are AMC's `SKL/AMC/Core` API. ABIX runtime remains header-only; AMC is the toolchain that needs LLVM/Clang and keeps its own exception/RTTI policy.
+AMC owns the artifact-layer libraries (`format`, `abi`, `metadata`, `tools`) and exports them as `AMC::format`, `AMC::abi`, `AMC::metadata` and `AMC::tools`. They are compiled here rather than borrowed from ABIX, because their public headers and namespace are AMC's `SKL/AMC/Core` API. ABIX provides the process-level runtime C ABI (the RCU and pool shared libraries) plus a header-only interface layer; AMC is the toolchain that needs LLVM/Clang and keeps its own exception/RTTI policy.
 
 The standalone CTest suite covers the C++ core/e2e tests, the installed package consumer, feature tests, Rust provider/panic tests, cancellation, interop, capability generation, metadata section verification, the AMC core bootstrap and an independent CMake integration test. When Lua 5.4 is available, `Aue` also builds the L0/L1 conformance runner and its tests. The old monorepo-only `amc-integration-test` and `amc-cmdly-interop-test` were retired with the split.
 

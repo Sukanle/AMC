@@ -60,6 +60,9 @@ int Emit::static_checks(const char *output) {
         "//\n"
         "// ABI checks cover type size and alignment, field offsets, and field widths.\n"
         "// Bit-fields are skipped because `offsetof` and `sizeof` are not defined for them.\n"
+        "// Non-standard-layout and non-public-member records keep only the size/alignment\n"
+        "// checks: `offsetof` is conditionally-supported there and a private/protected\n"
+        "// member cannot be named in the check expression.\n"
         "// A mismatch indicates that the native layout may have drifted from the ABIX contract.\n"
         "#include \"amc_generated.hpp\"\n"
         "#include <stddef.h>\n\n");
@@ -87,10 +90,29 @@ int Emit::static_checks(const char *output) {
         // field list does not describe the vptr/virtual-base layout. Keep the
         // size/alignment checks, but do not claim field offsets for it.
         if ((type.flags & amc::type_polymorphic) != 0) continue;
+        // A non-standard-layout record is not a valid `offsetof` operand in
+        // portable C++, and a class with a private/protected member cannot name
+        // that member in `sizeof(static_cast<T *>(nullptr)->member)` at all.
+        // A class with any non-public non-static member is also not
+        // standard-layout, so field checks are all-or-nothing for the record.
+        if ((type.flags & amc::type_non_standard_layout) != 0) continue;
+        bool has_non_public_field = false;
+        for (uint32_t i = 0; i < type.field_count && !has_non_public_field; ++i) {
+            const auto &field = _m.fields[type.field_begin + i];
+            const uint32_t visibility = (field.flags & amc::field_visibility_mask) >> amc::field_visibility_shift;
+            if (visibility == static_cast<uint32_t>(amc::Visibility::PRIVATE)
+                || visibility == static_cast<uint32_t>(amc::Visibility::PROTECTED))
+                has_non_public_field = true;
+        }
+        if (has_non_public_field) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = _m.fields[type.field_begin + i];
             if (!is_cpp_identifier(field.name)) continue;
             if ((field.flags & amc::field_bitfield) != 0) continue;
+            const uint32_t visibility = (field.flags & amc::field_visibility_mask) >> amc::field_visibility_shift;
+            if (visibility == static_cast<uint32_t>(amc::Visibility::PRIVATE)
+                || visibility == static_cast<uint32_t>(amc::Visibility::PROTECTED))
+                continue;
             check.print(
                 "static_assert(offsetof({0}, {2}) == ::skl::amc::generated::{1}::{2}_offset, "
                 "\"ABIX ABI check: offset mismatch for {0}::{2}\");\n",
