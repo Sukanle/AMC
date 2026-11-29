@@ -36,6 +36,8 @@ struct UnsupportedDecl {
     std::string declaration;
     std::string reason;
     std::string file;
+    amc::Hash128 type_id{};          // owning/affected type, when the construct is a record layout
+    bool is_record_layout = false;   // union/packed record: project as an opaque blob if accepted
     unsigned line = 0;
     unsigned column = 0;
 };
@@ -44,7 +46,7 @@ class Extractor : public clang::RecursiveASTVisitor<Extractor> {
 public:
     Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
         const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<UnsupportedDecl> &unsupported);
+        std::vector<UnsupportedDecl> &unsupported, std::string source_base);
     bool VisitRecordDecl(clang::RecordDecl *d);
     bool VisitEnumDecl(clang::EnumDecl *d);
     bool VisitTypedefNameDecl(clang::TypedefNameDecl *d);
@@ -64,7 +66,14 @@ private:
     amc::semantic::SemanticModule &semantic;
     std::vector<UnsupportedDecl> &unsupported;
     std::set<std::string> unsupported_seen;
+    // Directory of the `.abic.toml`; source locations are stored relative to it
+    // so an artifact does not depend on the checkout path.
+    std::string source_base;
     std::unordered_map<std::string, amc::Hash128> ids;
+    // Anonymous unions/structs have no stable qualified name; Clang's
+    // `getQualifiedNameAsString()` embeds an absolute file position. Assign a
+    // per-parent ordinal instead so diagnostics and projections are stable.
+    std::unordered_map<const clang::DeclContext *, unsigned> anonymous_counters;
     std::unordered_map<std::string, amc::semantic::SemanticTypeId> semantic_type_ids;
     std::unordered_map<const clang::TemplateDecl *, amc::semantic::TemplateDeclId> semantic_templates;
     std::set<amc::semantic::SemanticTypeId> semantic_type_records;
@@ -79,7 +88,9 @@ private:
     // entity. STL/template/reference spellings are intentionally opaque blobs,
     // so an unsupported construct inside them cannot corrupt a binding.
     static bool projected_name(const std::string &s);
-    void report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason);
+    void report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason,
+        amc::Hash128 type_id = {}, bool is_record_layout = false);
+    std::string stable_source(const std::string &file) const;
     void record_source(amc::Hash128 type_id, clang::SourceLocation location);
 
     amc::semantic::SourceLocation semantic_source(clang::SourceLocation location) const;

@@ -24,11 +24,17 @@
 - `tests/interop/opencv/`：可选的 OpenCV 桥接测试。Rust provider 调用 C++ `cv::Mat` shim，AMC 管理 `Box<OpencvMat>` owner handle，`#![deny(unsafe_code)]` consumer 通过安全 facade 读写数值并调用 `cv::sum`。OpenCV 或 pkg-config 不可用时 CTest 会跳过。
 - `amc coverage <artifact.abix> --binary <path>` 是导出面覆盖门禁：把二进制的导出符号与 artifact 声明的面比较，报告“二进制里有、artifact 里没有”的项——`.dynsym` 中的函数，以及作为类型证据的 vtable/typeinfo 符号。`amc diff` 只比较两个 artifact，因此 `[[import]].files` 漏掉的头文件、`[[import]].symbols` 漏掉的类型此前完全不可见。`--dwarf` 还会读取 `.debug_info` 中带 linkage name 的函数（可发现 hidden visibility 导出），`--format json` 输出 `abix.surface/1`，出现漂移时返回 1。已声明的类型覆盖其成员；变量不在 `.abix` 模型中，因此不参与比较。
 - C++ 前端默认 fail-closed。union record、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member 都会带 `file:line:column` 与原因报告，`amc build` 返回非零，而不是写出静默遗漏它们的 artifact。`.abic.toml` 的 `[[ignore]] declaration = "<record>"` 是显式逃生口；匹配不到任何诊断的签字会产生警告。`[[ignore]]` 列表进入实例化缓存键，删除签字后不会复用当初接受该构造的 artifact。STL、模板与引用拼写仍按 opaque blob 处理，不进入该门禁。
+- `amc-killer-demo-test` 是 zlib 端到端演示：一个 C++ provider + C++/Rust/Zig/Lua 四个消费者，字段宽度漂移由生成的 `static_assert` 拒绝，函数签名漂移由 `amc diff` 报告，不匹配的 `.so` 在 `dlopen` 前按内嵌 metadata 身份拒绝。见 [killer demo](docs/amc/killer-demo_zh.md)。
+- `amc-hostile-corpus-test` 用真实公开头文件跑 `amc build`，公开 zlib、SQLite、Vulkan、libpng、OpenSSL 与 `linux/if.h` 的 support/reject/ignore 矩阵。矩阵与新增语料规则见 [hostile corpus](docs/architecture/hostile-corpus_zh.md)。
+- `-DAMC_ABIX_RUNTIME_PROFILE=c` 在 AMC 拉取 ABIX 时转发 `ABIX_RUNTIME_PROFILE=c`，并为 AMC 定义 `SKL_ABIX_PROFILE_C=1`。`amc-freestanding-generated-test` 用 `-ffreestanding -fno-exceptions -fno-rtti -nostdlib++` 编译 AMC 生成的 C++ 投影和 lease/module smoke，并链接 C-profile runtime；`tools/run_c_profile.py` 负责构建、运行并输出可执行文件 size。
+- `amc-generation-determinism-test` 是生成物确定性门禁。两个不同绝对路径的干净构建必须产出字节相同的 `.abix`、metadata、semantic 与 lowering 文件，C++/Rust/Zig/Lua 四种投影也必须字节相同。Source Origin 现在相对配置目录保存（目录外头文件只保留 basename），checkout 路径不再泄漏进 artifact。
+- `amc verify` 在没有 call-ABI classifier 的目标（AArch64、RISC-V）上报告 `call_abi_unsupported` 并返回非零；`--allow-unsupported-call-abi` 是显式的纯 layout 校验逃生口。README 与平台支持文档已按架构列出该矩阵。
 - `amc-lease-interleaving-test` 是 lease/module 并发门禁：逐格覆盖状态 × 事件表，并对真实 `ModuleControl` / `ModuleTable` / `LeaseRegistry` 代码重放 3 线程 × 5 事件模块程序的全部 756,756 种交错和 3 线程 × 4 事件 registry 程序的全部 34,650 种交错。`-DAMC_TSAN=ON` 会用 ThreadSanitizer 构建该门禁和真实线程 Host 压力测试；`tools/run_tsan_lease.py` 配置独立 TSan 构建并运行两者，CI Linux job 会调用它。状态表与内存序表见 [lease runtime](docs/architecture/lease-runtime_zh.md)。
 
 ### 修复
 
 - 生成的 module-query thunk 把 manifest 变量改名为 `amc_module_manifest`，避免与较新 ABIX 的 ModuleABI 头中全局 `abix_module_manifest` typedef 冲突。
+- C++ record 的 field range 不再吸收解析嵌套类型时追加的字段；父类型的 `field_count` 只覆盖自身直接字段与基类。匿名 union/struct 使用稳定的 per-parent 名称，而不是绝对源码位置；被接受的 union/packed record 会投影为精确 size 的 opaque blob，而不是带重叠 offset 的平铺 struct。
 - ABIX `8d0f2e1`：lease 状态机对 `leases` / `pin_status` 使用 release store，与无锁 idle 读者的 acquire load 配对。此前的 relaxed store 在互斥锁下安全，但在弱内存序目标上无法保证跨变量 idle 快照的顺序。
 
 ### 破坏性变更

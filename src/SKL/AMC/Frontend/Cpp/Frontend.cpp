@@ -50,6 +50,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace skl::amc::lang::cpp {
@@ -61,16 +62,17 @@ class Consumer : public clang::ASTConsumer {
 public:
     Consumer(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
         , semantic(s)
-        , unsupported(u) {}
+        , unsupported(u)
+        , source_base(std::move(base)) {}
     void HandleTranslationUnit(clang::ASTContext &c) override {
         if (amc::lang::cancellation_requested()) return;
-        frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic, unsupported);
+        frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base);
         x.TraverseDecl(c.getTranslationUnitDecl());
     }
 
@@ -81,20 +83,22 @@ private:
     std::vector<frontend::NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
     std::vector<frontend::UnsupportedDecl> &unsupported;
+    std::string source_base;
 };
 class Action : public clang::ASTFrontendAction {
 public:
     Action(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
         , semantic(s)
-        , unsupported(u) {}
+        , unsupported(u)
+        , source_base(std::move(base)) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, clang::StringRef) override {
-        return std::make_unique<Consumer>(wanted, module, adapts, adaptations, semantic, unsupported);
+        return std::make_unique<Consumer>(wanted, module, adapts, adaptations, semantic, unsupported, source_base);
     }
 
 private:
@@ -104,20 +108,22 @@ private:
     std::vector<frontend::NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
     std::vector<frontend::UnsupportedDecl> &unsupported;
+    std::string source_base;
 };
 class Factory : public clang::tooling::FrontendActionFactory {
 public:
     Factory(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
         , semantic(s)
-        , unsupported(u) {}
+        , unsupported(u)
+        , source_base(std::move(base)) {}
     std::unique_ptr<clang::FrontendAction> create() override {
-        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported);
+        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported, source_base);
     }
 
 private:
@@ -127,6 +133,7 @@ private:
     std::vector<frontend::NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
     std::vector<frontend::UnsupportedDecl> &unsupported;
+    std::string source_base;
 };
 
 }   // namespace
@@ -235,7 +242,7 @@ int run_frontend(const char *config_path, const char *output_path) {
 
     std::vector<frontend::NativeAdapt> adaptations;
     std::vector<frontend::UnsupportedDecl> unsupported;
-    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported);
+    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str());
     clang::tooling::ClangTool tool(*db, tool_files);
     if (!anchor_path.empty()) tool.mapVirtualFile(anchor_path, anchor);
     // Report the include closure so AMC's instantiation cache can invalidate on
@@ -281,12 +288,27 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (!unsupported.empty()) {
         std::set<std::string> matched;
         std::vector<frontend::UnsupportedDecl> fatal;
+        const auto accept_layout = [&](const frontend::UnsupportedDecl &entry) {
+            if (!entry.is_record_layout) return;
+            for (auto &type : module.types) {
+                if (!(type.id == entry.type_id)) continue;
+                // A signed-off union/packed record is still not projected as a
+                // field-by-field struct. Keep its exact size/alignment by
+                // turning it into an opaque blob; no stale overlapping offsets
+                // survive into the artifact.
+                type.field_count = 0;
+                const std::vector<amc::Field> no_fields;
+                type.layout_hash = amc::canonical_layout_hash(module, type, no_fields);
+                break;
+            }
+        };
         for (const auto &entry : unsupported) {
             bool ignored = false;
             for (const auto &ignore : c.ignored) {
                 if (entry.declaration == ignore.declaration
                     || entry.declaration.compare(0, ignore.declaration.size() + 2, ignore.declaration + "::") == 0) {
                     matched.insert(ignore.declaration);
+                    accept_layout(entry);
                     ignored = true;
                     break;
                 }

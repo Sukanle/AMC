@@ -120,7 +120,10 @@ amc verify -c package.abic.toml [-B <build_dir>]
 amc verify contract.abix implementation.abix
 amc verify contract.abix implementation.abix --format diagnostics
 amc verify contract.abix implementation.abix --format diagnostics-json
+amc verify --allow-unsupported-call-abi contract.abix implementation.abix
 ```
+
+没有 call-ABI classifier 的目标（AArch64、RISC-V）默认以 `call_abi_unsupported` 失败。`--allow-unsupported-call-abi` 只放行纯 layout 校验，不声称 call 兼容。
 
 `--format diagnostics` 输出 `file:line:column: error: ABI <kind> ...`（使用契约的 Source Origin），供编辑器/CI 使用。
 

@@ -97,6 +97,13 @@ endif()
 # frozen commit. Pass a commit hash when a byte-identical dependency is needed.
 set(AMC_ABIX_REF "v0.4.0"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
+# Forward the ABIX runtime synchronization profile when AMC fetches ABIX.
+# `c` removes std::mutex / std::condition_variable / std::unordered_map from the
+# ABIX runtime headers and enables the freestanding smoke. An installed ABIX
+# package is already built with a fixed profile; setting this in that mode has
+# no effect.
+set(AMC_ABIX_RUNTIME_PROFILE "" CACHE STRING "ABIX runtime profile used when AMC fetches ABIX (default|c)")
+set_property(CACHE AMC_ABIX_RUNTIME_PROFILE PROPERTY STRINGS "" default c)
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 
 # The Rust semantic helper is an isolated stable-probe process with its own
@@ -132,6 +139,12 @@ endif()
 # submodules into a repository-local checkout that is intentionally untracked.
 find_package(ABIX 0.4.0 CONFIG QUIET COMPONENTS runtime)
 set(AMC_ABIX_FETCHED OFF)
+if(ABIX_FOUND AND NOT AMC_ABIX_RUNTIME_PROFILE STREQUAL "")
+    message(
+        STATUS
+            "AMC_ABIX_RUNTIME_PROFILE=${AMC_ABIX_RUNTIME_PROFILE}; the installed ABIX package must have been built with the same profile"
+    )
+endif()
 if(NOT ABIX_FOUND)
     set(AMC_ABIX_FETCHED ON)
 
@@ -147,6 +160,10 @@ if(NOT ABIX_FOUND)
     set(ABIX_INSTALL OFF)
     set(MICS_INSTALL OFF)
     set(MICS_BUILD_TESTS OFF)
+    if(NOT AMC_ABIX_RUNTIME_PROFILE STREQUAL "")
+        set(ABIX_RUNTIME_PROFILE "${AMC_ABIX_RUNTIME_PROFILE}"
+            CACHE STRING "ABIX runtime synchronization profile" FORCE)
+    endif()
 
     # A checkout already created by a previous configure is reused directly:
     # FetchContent would otherwise still run its update step and print a
@@ -218,6 +235,15 @@ if(WIN32)
     string(REPLACE ";" "\\;" AMC_ABIX_INCLUDE_DIRS_ENV "${ABIX_INCLUDE_DIRS}")
 else()
     string(JOIN ":" AMC_ABIX_INCLUDE_DIRS_ENV ${ABIX_INCLUDE_DIRS})
+endif()
+
+# `ModuleControl` stores a pointer to its runtime wait state, so every TU that
+# constructs or manipulates the control must agree on the synchronization
+# profile. ABIX's fetched subproject sets this definition in its own directory;
+# AMC and the tests need it as well. An installed ABIX package must be built
+# with the same profile.
+if(AMC_ABIX_RUNTIME_PROFILE STREQUAL "c")
+    add_compile_definitions(SKL_ABIX_PROFILE_C=1)
 endif()
 
 # The canonical owner handle is a C ABI owned by ABIX. The installed package
@@ -1160,6 +1186,38 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-fail-closed-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/fail_closed_test.py
                                           ${CMAKE_BINARY_DIR}/bin)
+    # Generated-output determinism: two different checkout paths, identical
+    # bytes for the artifact, sidecars and every backend projection.
+    add_test(
+        NAME amc-generation-determinism-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/generation_determinism_test.py
+                ${CMAKE_BINARY_DIR}/bin)
+    # Architecture matrix: a target without a call-ABI classifier must not be
+    # reported as compatible by `amc verify` unless the user opts into
+    # layout-only verification.
+    add_test(
+        NAME amc-arch-verify-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/arch_verify_test.py
+                                          ${CMAKE_BINARY_DIR}/bin)
+    # Hostile corpus: real public headers, published support/reject/ignore
+    # matrix. Missing system headers are reported as SKIP.
+    add_test(
+        NAME amc-hostile-corpus-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/corpus/hostile_corpus_test.py ${CMAKE_BINARY_DIR}/bin)
+    # Killer demo: one real zlib provider, C++/Rust/Zig/Lua consumers, plus the
+    # layout, signature and mismatched-.so failure demonstrations.
+    add_test(
+        NAME amc-killer-demo-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/killer/killer_demo_test.py
+                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-killer-demo-test PROPERTIES ENVIRONMENT "${_amc_test_env}" TIMEOUT 300)
+    if(AMC_ABIX_RUNTIME_PROFILE STREQUAL "c")
+        # Generated C++ must compile and run without libstdc++ when ABIX is
+        # built with the C/freestanding synchronization profile.
+        add_test(
+            NAME amc-freestanding-generated-test
+            COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/corpus/freestanding_generated_test.py
+                    ${CMAKE_BINARY_DIR} ${AMC_SOURCE_DIR})
+        set_tests_properties(amc-freestanding-generated-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
+    endif()
     # Only the shared build has a reviewable C++ ABI; the static build reports
     # SKIP from inside the script.
     add_test(

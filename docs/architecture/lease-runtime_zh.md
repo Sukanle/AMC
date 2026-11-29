@@ -117,6 +117,34 @@ pin state:  idle ──pin──▶ pinning ──ok──▶ pinned ──last 
 
 `ModuleTable` 与 `LeaseRegistry` 使用普通 `std::mutex`；它们的跨线程发布来自 mutex 的 unlock/lock，而不是 atomic。
 
+## ABIX C / freestanding profile
+
+AMC 可以用 `ABIX_RUNTIME_PROFILE=c` 构建 ABIX runtime：
+
+```bash
+cmake -S . -B build/cprofile -G Ninja \
+  -DAMC_ABIX_RUNTIME_PROFILE=c \
+  -DAMC_BUILD_TESTS=ON \
+  -DAMC_BUILD_BENCHMARKS=OFF
+```
+
+AMC 自动拉取 ABIX 时，该选项会转发为 `ABIX_RUNTIME_PROFILE`。如果使用已安装的 ABIX package，则该 package 必须已经用同一 profile 构建。AMC 同时为自己的 target 定义 `SKL_ABIX_PROFILE_C=1`，因为 `ModuleControl` 只保存 runtime wait state 的指针：所有构造或操作该 control 的翻译单元必须对 wait state 布局达成一致。
+
+`tests/corpus/freestanding_generated_test.py` 是 consumer 门禁：
+
+- 构建小 artifact 并生成 C++ 投影；
+- 用 `-ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -nostdlib++` 编译生成头文件与 lease/module smoke；
+- 链接 C-profile 的 `libabix-runtime-rcu` / `libabix-runtime-pool` 并运行；
+- 输出可执行文件的 `size`。
+
+在普通 checkout 中运行：
+
+```bash
+python3 tools/run_c_profile.py
+```
+
+runtime DSO 仍需要 C++ TLS destructor 支持，因为 RCU reader slot 是 `thread_local`；profile 移除的是公共头文件里的 STL 类型，不是 TLS ABI 要求。 ABIX 自己的 smoke 与 size 报告见 [ABIX runtime profile](https://github.com/Sukanle/ABIX/blob/main/docs/abix/api_zh.md#运行时-profileabix_runtime_profilec)。
+
 ## 生成的 C++ guard
 
 ```cpp

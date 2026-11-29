@@ -90,10 +90,11 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 
 ### Getting started
 
-| Document                | 中文                          | Description                          |
-| ----------------------- | ----------------------------- | ------------------------------------ |
-| [amc.md](amc/amc.md)    | [amc_zh.md](amc/amc_zh.md)    | `amc` CLI, commands, diagnostics     |
-| [abic.md](abic/abic.md) | [abic_zh.md](abic/abic_zh.md) | `.abic.toml` configuration reference |
+| Document                             | 中文                                       | Description                                        |
+| ------------------------------------ | ------------------------------------------ | -------------------------------------------------- |
+| [amc.md](amc/amc.md)                 | [amc_zh.md](amc/amc_zh.md)                 | `amc` CLI, commands, diagnostics                   |
+| [killer-demo.md](amc/killer-demo.md) | [killer-demo_zh.md](amc/killer-demo_zh.md) | zlib across C++/Rust/Zig/Lua and the failure demos |
+| [abic.md](abic/abic.md)              | [abic_zh.md](abic/abic_zh.md)              | `.abic.toml` configuration reference               |
 
 ### Architecture
 
@@ -103,6 +104,7 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 | [platform-support.md](architecture/platform-support.md)   | [platform-support_zh.md](architecture/platform-support_zh.md)   | 64-bit platform policy and the 32-bit deferral                     |
 | [abi-metadata.md](architecture/abi-metadata.md)           | [abi-metadata_zh.md](architecture/abi-metadata_zh.md)           | shared ABI metadata and generated declarations                     |
 | [lease-runtime.md](architecture/lease-runtime.md)         | [lease-runtime_zh.md](architecture/lease-runtime_zh.md)         | public lease runtime and generated `LeaseGuard`                    |
+| [hostile-corpus.md](architecture/hostile-corpus.md)       | [hostile-corpus_zh.md](architecture/hostile-corpus_zh.md)       | real-header support/reject/ignore matrix                           |
 | [cpp-abi-policy.md](architecture/cpp-abi-policy.md)       | [cpp-abi-policy_zh.md](architecture/cpp-abi-policy_zh.md)       | artifact-layer export macro, SONAME and C++ ABI policy             |
 | [Benchmarks](bench/README.md)                             | [基准测试](bench/README_ZH.md)                                  | suites, current results, scaling and regression gates              |
 | [rust-adapter.md](architecture/rust-adapter.md)           | [rust-adapter_zh.md](architecture/rust-adapter_zh.md)           | `amc.rust.semantic/1` adapter contract for the future rustc helper |

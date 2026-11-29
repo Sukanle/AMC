@@ -160,7 +160,10 @@ amc verify -c package.abic.toml [-B <build_dir>]
 amc verify contract.abix implementation.abix
 amc verify contract.abix implementation.abix --format diagnostics
 amc verify contract.abix implementation.abix --format diagnostics-json
+amc verify --allow-unsupported-call-abi contract.abix implementation.abix
 ```
+
+A target without a call-ABI classifier (AArch64, RISC-V) fails by default with `call_abi_unsupported`. `--allow-unsupported-call-abi` opts into layout-only verification; it does not claim call compatibility.
 
 `--format diagnostics` emits `file:line:column: error: ABI <kind> ...` lines using the contract's Source Origin, for editors and CI annotations.
 

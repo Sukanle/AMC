@@ -36,6 +36,7 @@ SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_SYMBOL_CHANGED, "function_symb
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::FUNCTION_PARAMETER_CHANGED, "function_parameter_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::CALLING_CONVENTION_CHANGED, "calling_convention_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::CALL_ABI_CHANGED, "call_abi_changed")
+SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::CALL_ABI_UNSUPPORTED, "call_abi_unsupported")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::OWNERSHIP_CHANGED, "ownership_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::ERROR_BOUNDARY_CHANGED, "error_boundary_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::INTERFACE_CHANGED, "interface_changed")

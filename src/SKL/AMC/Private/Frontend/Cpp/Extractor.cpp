@@ -1,12 +1,13 @@
 #include "SKL/AMC/Private/Frontend/Cpp/Extractor.h"
 
+#include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
 namespace skl::amc::lang::frontend::cpp {
 
 Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
     const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-    std::vector<UnsupportedDecl> &u)
+    std::vector<UnsupportedDecl> &u, std::string base)
     : ctx(c)
     , mangle(c.createMangleContext())
     , wanted(wanted)
@@ -14,7 +15,8 @@ Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, 
     , adapts(a)
     , adaptations(out)
     , semantic(s)
-    , unsupported(u) {}
+    , unsupported(u)
+    , source_base(std::move(base)) {}
 
 bool Extractor::VisitRecordDecl(clang::RecordDecl *d) {
     if (amc::lang::cancellation_requested()) return false;
@@ -130,12 +132,15 @@ bool Extractor::projected_name(const std::string &s) {
     return true;
 }
 
-void Extractor::report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason) {
+void Extractor::report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason,
+    amc::Hash128 type_id, bool is_record_layout) {
     if (!projected_name(declaration)) return;
     if (!unsupported_seen.insert(declaration).second) return;
     UnsupportedDecl entry;
     entry.declaration = declaration;
     entry.reason = reason;
+    entry.type_id = type_id;
+    entry.is_record_layout = is_record_layout;
     if (d != nullptr) {
         const auto presumed = ctx.getSourceManager().getPresumedLoc(d->getLocation());
         if (!presumed.isInvalid()) {
@@ -147,13 +152,30 @@ void Extractor::report_unsupported(const clang::Decl *d, const std::string &decl
     unsupported.push_back(std::move(entry));
 }
 
+std::string Extractor::stable_source(const std::string &file) const {
+    if (file.empty()) return file;
+    const llvm::StringRef path(file);
+    const llvm::StringRef base(source_base);
+    if (path.size() > base.size() && path.starts_with(base) && llvm::sys::path::is_separator(path[base.size()])) {
+        // Keep the path as declared relative to the configuration, so two
+        // checkouts at different absolute paths produce the same artifact.
+        return path.drop_front(base.size() + 1).str();
+    }
+    if (llvm::sys::path::is_absolute(path)) {
+        // A header outside the configuration directory has no portable
+        // relative spelling; the basename is deterministic and bounded.
+        return llvm::sys::path::filename(path).str();
+    }
+    return file;
+}
+
 void Extractor::record_source(amc::Hash128 type_id, clang::SourceLocation location) {
     if (location.isInvalid()) return;
     const auto presumed = ctx.getSourceManager().getPresumedLoc(location);
     if (presumed.isInvalid()) return;
     amc::SourceOrigin origin;
     origin.type_id = type_id;
-    origin.file = presumed.getFilename() != nullptr ? presumed.getFilename() : "";
+    origin.file = stable_source(presumed.getFilename() != nullptr ? presumed.getFilename() : "");
     origin.line = presumed.getLine();
     origin.column = presumed.getColumn();
     module.sources.push_back(std::move(origin));
@@ -164,7 +186,7 @@ amc::semantic::SourceLocation Extractor::semantic_source(clang::SourceLocation l
     if (location.isInvalid()) return out;
     const auto presumed = ctx.getSourceManager().getPresumedLoc(location);
     if (presumed.isInvalid()) return out;
-    out.file = presumed.getFilename() != nullptr ? presumed.getFilename() : "";
+    out.file = stable_source(presumed.getFilename() != nullptr ? presumed.getFilename() : "");
     out.line = presumed.getLine();
     out.column = presumed.getColumn();
     return out;
@@ -664,7 +686,19 @@ uint32_t Extractor::calling_convention(clang::FunctionDecl *d) {
 }
 
 void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_name) {
-    const auto record_name = forced_name.empty() ? name(d) : forced_name;
+    std::string record_name = forced_name.empty() ? name(d) : forced_name;
+    if (forced_name.empty() && d->getName().empty()) {
+        // An anonymous union/struct has no stable name: Clang's qualified
+        // spelling contains the absolute file position. A per-parent ordinal
+        // keeps the diagnostic and the projected name stable across checkouts.
+        const clang::DeclContext *context = d->getDeclContext();
+        std::string prefix;
+        if (const auto *parent = llvm::dyn_cast<clang::NamedDecl>(clang::Decl::castFromDeclContext(context))) {
+            const std::string parent_name = parent->getQualifiedNameAsString();
+            if (!parent_name.empty()) prefix = parent_name + "::";
+        }
+        record_name = prefix + "__anonymous" + std::to_string(anonymous_counters[context]++);
+    }
     if (ids.count(record_name) != 0) return;
     if (d->isDependentContext() || ctx.getCanonicalTagType(d)->isDependentType()) return;
     if (!d->isCompleteDefinition()) return;
@@ -677,7 +711,8 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
         if (!unsupported_reason.empty()) unsupported_reason += "; ";
         unsupported_reason += "packed record layout is not modelled; no packed binding is generated";
     }
-    if (!unsupported_reason.empty()) report_unsupported(d, record_name, unsupported_reason);
+    const amc::Hash128 record_id = amc::hash_text(record_name, 0x54595045);
+    if (!unsupported_reason.empty()) report_unsupported(d, record_name, unsupported_reason, record_id, true);
     add_namespaces(d);
     amc::Type t;
     t.name = record_name;
@@ -689,12 +724,15 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
     // generated check expression at all. Record the fact once here; the C++
     // check emitter turns it into a size/alignment-only assertion.
     if (!d->isStandardLayout()) t.flags |= amc::type_non_standard_layout;
-    t.id = amc::hash_text(t.name, 0x54595045);
+    t.id = record_id;
     auto &l = ctx.getASTRecordLayout(d);
     auto qt = ctx.getCanonicalTagType(d);
     t.size = uint32_t(ctx.getTypeSize(qt) / 8);
     t.align = uint32_t(ctx.getTypeAlign(qt) / 8);
-    t.field_begin = uint32_t(module.fields.size());
+    // Direct fields are collected separately: resolving a field type can add
+    // nested record fields to the global table, and the parent's field range
+    // must not absorb them.
+    std::vector<amc::Field> own_fields;
     ids[record_name] = t.id;
     // Also resolve references spelled the Clang way (e.g. a specialization
     // named `abix_span<int>` exported under the alias `abix_span_i32`).
@@ -713,7 +751,7 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
                 base.isVirtual() ? l.getVBaseClassOffset(base_record) : l.getBaseClassOffset(base_record);
             x.offset = static_cast<uint32_t>(offset.getQuantity());
         }
-        module.fields.push_back(std::move(x));
+        own_fields.push_back(std::move(x));
     }
     for (auto *f : d->fields()) {
         // A flexible array member has no fixed size, so it cannot contribute a
@@ -721,7 +759,7 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
         if (f->getType()->isIncompleteArrayType()) {
             const std::string fname = f->getName().empty() ? "(anonymous)" : f->getNameAsString();
             report_unsupported(
-                f, record_name + "::" + fname, "flexible array member has no fixed size in the ABI model");
+                f, record_name + "::" + fname, "flexible array member has no fixed size in the ABI model", t.id);
             continue;
         }
         // An unnamed bitfield is padding; it affects layout but needs no field.
@@ -729,29 +767,38 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
             if (f->isBitField()) continue;
             // An anonymous struct/union member has no stable ABI name, and its
             // members are injected at overlapping offsets that the flat field
-            // model cannot represent.
+            // model cannot represent. Keep a synthetic layout-only field so an
+            // accepted `[[ignore]]` still produces the right size and offsets.
+            amc::Field placeholder;
+            placeholder.owner_type = t.id;
+            placeholder.name = "__anonymous" + std::to_string(f->getFieldIndex());
+            placeholder.type_id = add_type(f->getType());
+            placeholder.offset = uint32_t(l.getFieldOffset(f->getFieldIndex()) / 8);
+            placeholder.flags = access_flags(f->getAccess());
+            own_fields.push_back(std::move(placeholder));
             report_unsupported(
-                f, record_name + "::(anonymous)", "anonymous struct/union member has no stable field name");
+                f, record_name + "::(anonymous)", "anonymous struct/union member has no stable field name", t.id);
             continue;
         }
         const std::string fname = f->getNameAsString();
         if (const auto *field_record = f->getType()->getAsCXXRecordDecl();
             field_record != nullptr && !field_record->isCompleteDefinition()) {
-            report_unsupported(f, record_name + "::" + fname, "field type is incomplete, so its layout is unknown");
+            report_unsupported(
+                f, record_name + "::" + fname, "field type is incomplete, so its layout is unknown", t.id);
         }
         // Skip if a field with the same name already exists in this type.
         // (libc++ std::string has both __long and __short inside an
         // anonymous union, each with fields named __data_, __size_, etc.)
         bool dup = false;
-        for (uint32_t j = module.types[record_index].field_begin; j < module.fields.size(); ++j) {
-            if (module.fields[j].name == fname) {
+        for (const auto &existing : own_fields) {
+            if (existing.name == fname) {
                 dup = true;
                 break;
             }
         }
         if (dup) {
             report_unsupported(f, record_name + "::" + fname,
-                "field name collides with an earlier field; the later declaration is not projected");
+                "field name collides with an earlier field; the later declaration is not projected", t.id);
             continue;
         }
         amc::Field x;
@@ -766,14 +813,16 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
             x.flags |= uint32_t(bit_offset % 8) << amc::field_bit_offset_shift;
             x.flags |= f->getBitWidthValue() << amc::field_bit_width_shift;
         }
-        module.fields.push_back(x);
+        own_fields.push_back(std::move(x));
     }
-    module.types[record_index].field_count = uint32_t(module.fields.size()) - module.types[record_index].field_begin;
-    std::vector<amc::Field> layout_fields;
-    for (uint32_t i = 0; i < module.types[record_index].field_count; ++i)
-        layout_fields.push_back(module.fields[module.types[record_index].field_begin + i]);
-    module.types[record_index].layout_hash =
-        amc::canonical_layout_hash(module, module.types[record_index], layout_fields);
+    t.field_begin = uint32_t(module.fields.size());
+    t.field_count = uint32_t(own_fields.size());
+    t.layout_hash = amc::canonical_layout_hash(module, t, own_fields);
+    for (auto &field : own_fields)
+        module.fields.push_back(std::move(field));
+    module.types[record_index].field_begin = t.field_begin;
+    module.types[record_index].field_count = t.field_count;
+    module.types[record_index].layout_hash = t.layout_hash;
 }
 
 void Extractor::add_enum(clang::EnumDecl *d) {

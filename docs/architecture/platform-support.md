@@ -20,13 +20,13 @@ AMC and ABIX target **64-bit platforms only**.
 
 "64-bit supported" is a **layout/metadata** statement, not a claim that every 64-bit calling convention is modeled. The call-ABI classifier currently covers x86-64 only:
 
-| Architecture | Layout / metadata / projections | Call-ABI classifier                   |
-| ------------ | ------------------------------- | ------------------------------------- |
-| x86-64       | supported                       | SysV x86-64 and Win64 x64             |
-| AArch64      | supported                       | not implemented; no `CALL_ABI` record |
-| RISC-V 64    | supported                       | not implemented; no `CALL_ABI` record |
+| Architecture | Layout / metadata / projections | Call-ABI classifier                   | `amc verify` default                   |
+| ------------ | ------------------------------- | ------------------------------------- | -------------------------------------- |
+| x86-64       | supported                       | SysV x86-64 and Win64 x64             | compares `CALL_ABI` records            |
+| AArch64      | supported                       | not implemented; no `CALL_ABI` record | `call_abi_unsupported`, exits non-zero |
+| RISC-V 64    | supported                       | not implemented; no `CALL_ABI` record | `call_abi_unsupported`, exits non-zero |
 
-For a non-x86-64 artifact, AMC still records and verifies layout, types and projections, but `recompute_call_abi` emits no records and `amc verify` must not claim call-ABI compatibility. AArch64 AAPCS64/HFA classification is a separate feature; do not infer it from "64-bit supported".
+For a non-x86-64 artifact, AMC still records and verifies layout, types and projections, but `recompute_call_abi` emits no records. `amc verify` adds a `call_abi_unsupported` change and exits non-zero by default, because a missing classifier is not evidence of call compatibility. `--allow-unsupported-call-abi` is the explicit layout-only opt-out. AArch64 AAPCS64/HFA classification is a separate feature; do not infer it from "64-bit supported".
 
 ## Why 32-bit is out of scope
 

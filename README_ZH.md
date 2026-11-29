@@ -21,6 +21,16 @@ AMC 是接口编译器与代码生成工具链。这是一个独立的 AMC 代�
 
 AMC 与 ABIX 只支持 64 位平台。32 位和 16 位目标不支持，无限期延后，不在 v0.4.x/v0.5.0 路线图中。身份 hash、metadata/query 表与 ABI 方面的原因见[平台支持](docs/architecture/platform-support_zh.md)。
 
+| 目标           | Layout / metadata | call-ABI classifier | `amc verify` 默认行为          |
+| -------------- | ----------------- | ------------------- | ------------------------------ |
+| x86-64 SysV    | 支持              | SysV x86-64         | 执行 call-ABI 校验             |
+| x86-64 Windows | 支持              | Win64 x64           | 执行 call-ABI 校验             |
+| AArch64        | 支持              | 未实现              | 以 `call_abi_unsupported` 失败 |
+| RISC-V 64      | 支持              | 未实现              | 以 `call_abi_unsupported` 失败 |
+| 32 位 / 16 位  | 不支持            | 不支持              | 配置阶段拒绝                   |
+
+AArch64/RISC-V artifact 的纯 layout 校验必须显式使用 `amc verify --allow-unsupported-call-abi ...`。默认 fail-closed，避免把“没有 classifier”误判为兼容。
+
 ## 测试与分析
 
 统一入口为 `python tools/run.py`（同时执行构建与 CTest）。若仅需执行某一步骤，可使用 `tools/run_build.py` 或 `tools/run_test.py`：

@@ -59,6 +59,25 @@ llvm::cl::opt<std::string> verify_build_dir("B", llvm::cl::desc("Build directory
 llvm::cl::opt<std::string> verify_format("format", llvm::cl::desc("Output format"),
     llvm::cl::value_desc("text|json|diagnostics|diagnostics-json"), llvm::cl::init("text"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand), support::format_callback());
+llvm::cl::opt<bool> verify_allow_unsupported_call_abi("allow-unsupported-call-abi",
+    llvm::cl::desc("Do not fail when a target has no call-ABI classifier (layout-only verification)"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand));
+
+// A missing classifier is not evidence of compatibility. Keep this in the CLI
+// rather than the shared artifact-layer library: it is a verification policy,
+// not a new exported symbol.
+void report_unsupported_call_abi(
+    const amc::ABIModule &contract, const amc::ABIModule &implementation, amc::VerifyResult &result) {
+    if (contract.functions.empty() && implementation.functions.empty()) return;
+    amc::ir::CallAbiTarget target;
+    const bool contract_supported = amc::ir::call_abi_target_for_module(contract, target);
+    const bool implementation_supported = amc::ir::call_abi_target_for_module(implementation, target);
+    if (contract_supported && implementation_supported) return;
+    const uint32_t arch = contract_supported ? implementation.arch : contract.arch;
+    result.consistent = false;
+    result.changes.push_back({amc::ChangeKind::CALL_ABI_UNSUPPORTED, {}, {},
+        fmt::format("no call-ABI classifier for arch {}; call compatibility is unverified", arch)});
+}
 
 }   // namespace
 
@@ -90,6 +109,7 @@ int cmd_verify(const fs::path &provider) {
             amc::diagnostics::DiagnosticList compatibility_diagnostics;
             if (!amc::pass::compare_modules(contract, implementation, result, context, compatibility_diagnostics))
                 return fail(amc::ErrorCategory::INTERNAL, "verify", error);
+            if (!verify_allow_unsupported_call_abi) report_unsupported_call_abi(contract, implementation, result);
             result.contract_path = positionals[0];
             result.implementation_path = positionals[1];
             if (diagnostics)
@@ -167,6 +187,7 @@ int cmd_verify(const fs::path &provider) {
                 amc::diagnostics::DiagnosticList compatibility_diagnostics;
                 if (!amc::pass::compare_modules(contract, projected, result, context, compatibility_diagnostics))
                     return fail(amc::ErrorCategory::INTERNAL, "verify", error);
+                if (!verify_allow_unsupported_call_abi) report_unsupported_call_abi(contract, projected, result);
                 result.contract_path = reference.string();
                 result.implementation_path = config_path.string() + " (regenerated)";
                 consistent = consistent && result.consistent;

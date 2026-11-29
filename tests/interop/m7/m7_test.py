@@ -175,8 +175,11 @@ def main():
             check(r.returncode != 0 and "interface_changed" in text,
                   "M7 cross-artifact interface version drift is rejected", text[-400:])
         r = run([amc, "verify", artifact, artifact])
+        check(r.returncode != 0 and "call_abi_unsupported" in output(r),
+              "M7 default verify rejects an unmodeled call ABI", output(r)[-400:])
+        r = run([amc, "verify", "--allow-unsupported-call-abi", artifact, artifact])
         check(r.returncode == 0 and "consistent" in output(r),
-              "M7 same-artifact verification is consistent", output(r)[-400:])
+              "M7 same-artifact layout verification is consistent with the explicit opt-out", output(r)[-400:])
 
         gen_rust = os.path.join(work, "gen")
         r = run([amc, "generate", artifact, "-l", "rust", "-o", gen_rust])

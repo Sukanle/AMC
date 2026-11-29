@@ -117,6 +117,34 @@ The critical pair is the `0 <-> 1` transition. The writer publishes `leases` bef
 
 `ModuleTable` and `LeaseRegistry` use a plain `std::mutex`; their cross-thread publication is the mutex unlock/lock pair, not an atomic.
 
+## ABIX C/freestanding profile
+
+AMC can build the ABIX runtime with `ABIX_RUNTIME_PROFILE=c`:
+
+```bash
+cmake -S . -B build/cprofile -G Ninja \
+  -DAMC_ABIX_RUNTIME_PROFILE=c \
+  -DAMC_BUILD_TESTS=ON \
+  -DAMC_BUILD_BENCHMARKS=OFF
+```
+
+When AMC fetches ABIX, the option is forwarded as `ABIX_RUNTIME_PROFILE`. When ABIX is an installed package, the package must already have been built with the same profile. AMC also defines `SKL_ABIX_PROFILE_C=1` for its own targets, because `ModuleControl` stores a pointer to its runtime wait state: every translation unit that constructs or manipulates the control must agree on the wait-state layout.
+
+`tests/corpus/freestanding_generated_test.py` is the consumer gate:
+
+- it builds a small artifact and generates the C++ projection;
+- it compiles the generated header plus a lease/module smoke with `-ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -nostdlib++`;
+- it links the C-profile `libabix-runtime-rcu` / `libabix-runtime-pool` and runs the smoke;
+- it prints `size` for the resulting executable.
+
+Run it from a normal checkout with:
+
+```bash
+python3 tools/run_c_profile.py
+```
+
+The runtime DSO still requires C++ TLS destructor support because the RCU reader slot is `thread_local`; the profile removes STL types from the public headers, not the TLS ABI requirement. ABIX's own smoke and size report are documented in [ABIX runtime profile](https://github.com/Sukanle/ABIX/blob/main/docs/abix/api.md#runtime-profile-abix_runtime_profilec).
+
 ## Generated C++ guard
 
 ```cpp

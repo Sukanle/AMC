@@ -65,7 +65,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config binutils python3 git curl ccache \
-            catch2 liblua5.4-dev
+            catch2 liblua5.4-dev luajit
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
           . /etc/os-release
           echo "deb http://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-${LLVM_VERSION} main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
@@ -217,6 +217,11 @@ jobs:
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
           python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs 2
+
+      - name: ABIX C-profile generated smoke
+        run: |
+          export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
+          python3 tools/run_c_profile.py --build-dir build-cprofile --jobs 2
 
       - name: Install and smoke
         run: |

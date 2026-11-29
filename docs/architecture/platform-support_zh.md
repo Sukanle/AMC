@@ -20,13 +20,13 @@ AMC 与 ABIX 只支持 **64 位平台**。
 
 “支持 64 位”是 **layout/metadata** 层面的结论，不代表所有 64 位调用约定都已建模。当前 call-ABI classifier 只覆盖 x86-64：
 
-| 架构      | layout / metadata / 投影 | call-ABI classifier              |
-| --------- | ------------------------ | -------------------------------- |
-| x86-64    | 支持                     | SysV x86-64 与 Win64 x64         |
-| AArch64   | 支持                     | 未实现；不生成 `CALL_ABI` record |
-| RISC-V 64 | 支持                     | 未实现；不生成 `CALL_ABI` record |
+| 架构      | layout / metadata / 投影 | call-ABI classifier              | `amc verify` 默认                |
+| --------- | ------------------------ | -------------------------------- | -------------------------------- |
+| x86-64    | 支持                     | SysV x86-64 与 Win64 x64         | 比较 `CALL_ABI` record           |
+| AArch64   | 支持                     | 未实现；不生成 `CALL_ABI` record | `call_abi_unsupported`，非零退出 |
+| RISC-V 64 | 支持                     | 未实现；不生成 `CALL_ABI` record | `call_abi_unsupported`，非零退出 |
 
-对非 x86-64 artifact，AMC 仍会记录并校验 layout、类型与投影，但 `recompute_call_abi` 不生成 record，`amc verify` 不得声称 call-ABI 兼容。AArch64 AAPCS64/HFA 分类是独立特性，不能从“支持 64 位”推断。
+对非 x86-64 artifact，AMC 仍会记录并校验 layout、类型与投影，但 `recompute_call_abi` 不生成 record。`amc verify` 默认追加 `call_abi_unsupported` 并返回非零，因为缺少 classifier 不能作为 call 兼容的证据；`--allow-unsupported-call-abi` 是显式的纯 layout 校验逃生口。AArch64 AAPCS64/HFA 分类是独立特性，不能从“支持 64 位”推断。
 
 ## 为什么 32 位不在范围内
 
