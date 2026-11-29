@@ -69,6 +69,7 @@ option(AMC_INSTALL_PRIVATE_HEADERS "Install AMC private implementation headers" 
 option(AMC_ENABLE_LLDB_PLUGIN "Build the optional LLDB plugin" ON)
 option(AMC_BUILD_AUE "Build the optional Aue Lua conformance prototype" ON)
 option(AMC_BUILD_RUST_HELPER "Build the optional amc-rustc-helper with Cargo" OFF)
+option(AMC_TSAN "Instrument the lease concurrency gate with ThreadSanitizer" OFF)
 # The artifact layer (`abix-format`/`abi`/`metadata`/`tools`, `amc-platform`,
 # `amc-io`) defaults to static archives: provider modules, generated consumers
 # and the interop fixtures link the archive by path, and a static archive keeps
@@ -950,6 +951,37 @@ if(AMC_BUILD_TESTS)
     target_link_libraries(amc-lease-host-test PRIVATE amc-core fmt::fmt Threads::Threads)
     set_target_properties(amc-lease-host-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-lease-host-test COMMAND amc-lease-host-test)
+
+    # Concurrency gate: state x event table plus a cooperative exhaustive
+    # interleaver over the real lease/module code. The target compiles the Host
+    # registry directly, so `-DAMC_TSAN=ON` instruments both the test and
+    # LeaseRegistry.cpp without pulling the Clang/LLVM frontend into TSan.
+    add_executable(amc-lease-interleaving-test ${AMC_SOURCE_DIR}/tests/unit/lease_interleaving_test.cpp
+                   ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/LeaseRegistry.cpp)
+    target_include_directories(amc-lease-interleaving-test PRIVATE ${AMC_INCLUDE_DIR})
+    target_compile_features(amc-lease-interleaving-test PRIVATE cxx_std_17)
+    target_link_libraries(amc-lease-interleaving-test PRIVATE ABIX::runtime Threads::Threads)
+    set_target_properties(amc-lease-interleaving-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    if(AMC_TSAN)
+        target_compile_options(amc-lease-interleaving-test PRIVATE -fsanitize=thread -fno-omit-frame-pointer -g)
+        target_link_options(amc-lease-interleaving-test PRIVATE -fsanitize=thread)
+    endif()
+    add_test(NAME amc-lease-interleaving-test COMMAND amc-lease-interleaving-test)
+
+    if(AMC_TSAN)
+        # The host stress test drives real threads through blocking pin/unpin
+        # hooks. Compile the Host registry into this target as well so TSan sees
+        # both sides of the synchronization.
+        add_executable(amc-lease-host-tsan-test ${AMC_SOURCE_DIR}/tests/unit/lease_host_test.cpp
+                       ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/LeaseRegistry.cpp)
+        target_include_directories(amc-lease-host-tsan-test PRIVATE ${AMC_INCLUDE_DIR})
+        target_compile_features(amc-lease-host-tsan-test PRIVATE cxx_std_17)
+        target_link_libraries(amc-lease-host-tsan-test PRIVATE ABIX::runtime fmt::fmt Threads::Threads)
+        target_compile_options(amc-lease-host-tsan-test PRIVATE -fsanitize=thread -fno-omit-frame-pointer -g)
+        target_link_options(amc-lease-host-tsan-test PRIVATE -fsanitize=thread)
+        set_target_properties(amc-lease-host-tsan-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+        add_test(NAME amc-lease-host-tsan-test COMMAND amc-lease-host-tsan-test)
+    endif()
 
     add_executable(amc-boundary-test ${AMC_SOURCE_DIR}/tests/unit/module_boundaries_test.cpp)
     target_include_directories(amc-boundary-test PRIVATE ${AMC_INCLUDE_DIR})

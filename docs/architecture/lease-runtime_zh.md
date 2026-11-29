@@ -58,6 +58,65 @@ amc_module_set_instance(control.id);
 
 Host 不会在持有 Host 锁时执行 ABIX 的 pin/unpin hook。由 `dlopen`/`dlclose` 触发的模块初始化器或析构函数因此可以重入 `acquire`、`release` 或 `find_module`；重入的 `acquire` 会以 `ABIX_ERROR_UNLOADING` fail closed，而不是死锁。ABIX 模块表为每个 in-flight acquire 和快照记录 reservation；只要还有 reservation 或模块 lease，`unregister_module` 就返回 `ABIX_ERROR_BUSY`。`find_module` 快照是读取注册信息的安全方式：它持有 reservation，并在释放前保证调用方的 `ModuleControl` 有效。
 
+## 状态机
+
+模块生命周期是四状态机，pin 是独立的子状态。`ModuleControl` 归调用者所有，`ModuleTable` 拥有注册表和在途 reservation。
+
+```text
+state:      loading ──activate──▶ active ──begin_unload──▶ draining ──idle──▶ unloaded
+pin state:  idle ──pin──▶ pinning ──ok──▶ pinned ──last release──▶ unpinning ──unpin──▶ idle
+                                    └──fail──▶ failed
+```
+
+| 状态       | 事件                                      | 结果                                                |
+| ---------- | ----------------------------------------- | --------------------------------------------------- |
+| `loading`  | `try_acquire_lease`                       | 拒绝；不 pin、不增加 lease                          |
+| `loading`  | `activate_module`                         | `loading -> active`                                 |
+| `loading`  | `begin_unload`                            | 拒绝                                                |
+| `active`   | `try_acquire_lease`，`pin_status = idle`  | `0 -> 1`；执行 `pin`，成功后 `pinned`、`leases = 1` |
+| `active`   | `try_acquire_lease`，`leases > 0`         | `n -> n+1`；不重复 pin                              |
+| `active`   | `try_acquire_lease`，pinning/unpinning    | fail closed；不增加 lease                           |
+| `active`   | `try_acquire_lease`，`pin_status=failed`  | fail closed（粘性）                                 |
+| `active`   | `release_lease`，`leases > 1`             | `n -> n-1`；不 unpin                                |
+| `active`   | `release_lease`，`leases == 1`            | `1 -> 0`；`unpinning`，执行 `unpin`，回到 `idle`    |
+| `active`   | `release_lease`，`leases == 0`            | 拒绝（下溢）；计数保持 0                            |
+| `active`   | `begin_unload`                            | `active -> draining`                                |
+| `active`   | `wait_for_idle`                           | 仅当无 lease 且无 pin/unpin hook 时为 true          |
+| `draining` | `try_acquire_lease`                       | 拒绝；已有 lease 仍可释放                           |
+| `draining` | `release_lease`                           | 正常释放；最后一次仍会 unpin                        |
+| `draining` | `unregister_module`，无 lease/reservation | `ok`；`draining -> unloaded`，表项删除              |
+| `draining` | `unregister_module`，有 lease/reservation | `busy`；保持 draining，调用者重试                   |
+| `draining` | `begin_unload`                            | 幂等 `ok`                                           |
+| `unloaded` | `try_acquire_lease`                       | 拒绝                                                |
+| `unloaded` | `begin_unload` / `mark_unloaded`          | 幂等                                                |
+
+`ModuleTable::reserve` 增加一个在途引用。只要 reservation 或 snapshot 还活着，即使 `leases == 0`，unregister 也返回 `busy`，因此 lookup-then-acquire 窗口不会被误判为静默模块。
+
+## 内存序
+
+这些 atomic 刻意不是 `seq_cst`。规则是：
+
+- **mutex 保护的复合转换** 在 `ModuleWaitState::mutex` 内部使用 `relaxed`，互斥锁本身已经提供顺序；
+- **发布给无锁读者的 store** 使用 `release`；
+- **无锁读者** 使用 `acquire`；
+- `state` 转换使用 `acq_rel` compare-exchange，最终 `unloaded` 用 release store。
+
+| atomic       | 操作                                                 | 顺序      | 理由                                        |
+| ------------ | ---------------------------------------------------- | --------- | ------------------------------------------- |
+| `state`      | `activate_module` / `begin_unload` CAS               | `acq_rel` | 获取旧状态，同时把转换发布给读者。          |
+| `state`      | `module_state` load                                  | `acquire` | 与转换 store 配对，读取其发布的状态。       |
+| `state`      | `mark_unloaded` store                                | `release` | 在所有卸载副作用之后发布最终状态。          |
+| `leases`     | `wait.mutex` 内的 `fetch_add` / store                | `release` | 更新计数并发布给无锁的 idle/count 读者。    |
+| `leases`     | `wait.mutex` 内的 load                               | `relaxed` | 复合转换由互斥锁串行化，不需要额外发布。    |
+| `leases`     | `module_lease_count` / `wait_state_is_idle` load     | `acquire` | 与 release 计数 store 配对，读取准确计数。  |
+| `pin_status` | `pinning` / `pinned` / `unpinning` / `idle` / failed | `release` | 发布 hook 转换以及排在它之前的 lease 计数。 |
+| `pin_status` | `wait.mutex` 内的 load                               | `relaxed` | 互斥锁串行化转换，没有无锁读者。            |
+| `pin_status` | `module_is_idle` / `wait_state_is_idle` load         | `acquire` | 与 release pin store 配对。                 |
+
+关键的是 `0 <-> 1` 转换：写者先发布 `leases` 再发布 `pin_status`，idle 读者先读 `pin_status`。acquire 读到 `pinned` 或 `idle` 时，也就读到了与之匹配的 lease 计数。若两个变量都用 relaxed store，弱内存序 CPU 可能先让 pin 状态可见，再让计数可见，正好制造状态机要防止的“pin 还在跑但看起来零 lease”问题。
+
+`ModuleTable` 与 `LeaseRegistry` 使用普通 `std::mutex`；它们的跨线程发布来自 mutex 的 unlock/lock，而不是 atomic。
+
 ## 生成的 C++ guard
 
 ```cpp
@@ -105,8 +164,18 @@ C++ guard 直接使用 ABIX 的 `OwnerLeaseABI.h`。Rust 投影会生成一份 `
 
 ## 测试
 
+- `tests/unit/lease_interleaving_test.cpp`：上面的状态 × 事件表，以及协作式穷举交错器。对真实 `ModuleControl` / `ModuleTable` / `LeaseRegistry` 代码重放 3 线程 × 5 事件模块程序的全部 756,756 种顺序，以及 3 线程 × 4 事件 registry 程序的全部 34,650 种顺序。每一步都检查 lease 计数、idle 谓词、pin/unpin 平衡和 draining/unloading 不变量。
+- `tests/unit/lease_host_test.cpp`：真实线程配合阻塞 pin/unpin hook、busy unregister、pin 期间 registry CLOSING、pin 失败扇出和 snapshot reservation。
 - `tests/interop/lease/lease_test.py`：Host registry 生命周期、draining、重复 release、并发，以及 C++/Rust/Zig consumer。
 - `tests/providers/rust/box_adapt_test.py`：对真实 Rust provider 使用生成的 C++ `LeaseGuard` 和 Rust `LeaseGuard`（acquire、create 失败、adopt、 module instance 校验、先 destroy 后 release、无效 API 拒绝）。
+
+ThreadSanitizer 门禁：
+
+```bash
+python3 tools/run_tsan_lease.py
+```
+
+它使用独立的 `build/Tsan` 与 `-DAMC_TSAN=ON`，只构建 `amc-lease-interleaving-test` 与 `amc-lease-host-tsan-test`，不 instrument Clang/LLVM。CI 的 Linux job 会运行同一脚本。
 
 ## 边界
 

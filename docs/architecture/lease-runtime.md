@@ -58,6 +58,65 @@ amc_module_set_instance(control.id);
 
 The Host never runs the ABIX pin/unpin hook while holding a Host lock. A module initializer or destructor invoked by `dlopen`/`dlclose` may therefore call back into `acquire`, `release` or `find_module`; a re-entrant `acquire` fails closed with `ABIX_ERROR_UNLOADING` instead of deadlocking. The ABIX module table tracks a reservation for each in-flight acquire and snapshot, and `unregister_module` reports `ABIX_ERROR_BUSY` while any reservation or module lease remains. A `find_module` snapshot is the safe way to read a registration: it holds a reservation and keeps the caller's `ModuleControl` alive until it is dropped.
 
+## State machine
+
+The module lifecycle is a four-state machine plus an independent pin substate. `ModuleControl` is caller-owned; `ModuleTable` owns the registration and the in-flight reservations.
+
+```text
+state:      loading ──activate──▶ active ──begin_unload──▶ draining ──idle──▶ unloaded
+pin state:  idle ──pin──▶ pinning ──ok──▶ pinned ──last release──▶ unpinning ──unpin──▶ idle
+                                    └──fail──▶ failed
+```
+
+| State      | Event                                     | Result                                                        |
+| ---------- | ----------------------------------------- | ------------------------------------------------------------- |
+| `loading`  | `try_acquire_lease`                       | reject; no pin, no lease                                      |
+| `loading`  | `activate_module`                         | `loading -> active`                                           |
+| `loading`  | `begin_unload`                            | reject                                                        |
+| `active`   | `try_acquire_lease`, `pin_status = idle`  | `0 -> 1`; run `pin`, then `pin_status = pinned`, `leases = 1` |
+| `active`   | `try_acquire_lease`, `leases > 0`         | `n -> n+1`; no second pin                                     |
+| `active`   | `try_acquire_lease`, pinning/unpinning    | fail closed; no new lease                                     |
+| `active`   | `try_acquire_lease`, `pin_status=failed`  | fail closed (sticky)                                          |
+| `active`   | `release_lease`, `leases > 1`             | `n -> n-1`; no unpin                                          |
+| `active`   | `release_lease`, `leases == 1`            | `1 -> 0`; `unpinning`, run `unpin`, `pin_status = idle`       |
+| `active`   | `release_lease`, `leases == 0`            | reject (underflow); count stays at 0                          |
+| `active`   | `begin_unload`                            | `active -> draining`                                          |
+| `active`   | `wait_for_idle`                           | true only when no lease and no pin/unpin hook is running      |
+| `draining` | `try_acquire_lease`                       | reject; existing leases may still release                     |
+| `draining` | `release_lease`                           | release normally; the last release still unpins               |
+| `draining` | `unregister_module`, no lease/reservation | `ok`; `draining -> unloaded`, entry erased                    |
+| `draining` | `unregister_module`, lease/reservation    | `busy`; stay draining, caller retries                         |
+| `draining` | `begin_unload`                            | idempotent `ok`                                               |
+| `unloaded` | `try_acquire_lease`                       | reject                                                        |
+| `unloaded` | `begin_unload` / `mark_unloaded`          | idempotent                                                    |
+
+`ModuleTable::reserve` adds an in-flight reference. An unregister reports `busy` while a reservation or snapshot is alive even when `leases == 0`, so a lookup-then-acquire window cannot be mistaken for a quiescent module.
+
+## Memory ordering
+
+The atomics are deliberately not `seq_cst`. The rule is:
+
+- **mutex-protected transitions** use `relaxed` reads/writes inside `ModuleWaitState::mutex`; the mutex already provides the ordering;
+- **publication stores** that a lock-free reader can observe are `release`;
+- **lock-free readers** are `acquire`;
+- `state` transitions use `acq_rel` compare-exchange and a release store when the final `unloaded` value is published.
+
+| Atomic       | Operation                                            | Order     | Reason                                                                 |
+| ------------ | ---------------------------------------------------- | --------- | ---------------------------------------------------------------------- |
+| `state`      | `activate_module` / `begin_unload` CAS               | `acq_rel` | Acquire the previous state, release the transition to readers.         |
+| `state`      | `module_state` load                                  | `acquire` | Pair with the transition store and see the state it published.         |
+| `state`      | `mark_unloaded` store                                | `release` | Publish the final state after all unload-side effects.                 |
+| `leases`     | `fetch_add` / store inside `wait.mutex`              | `release` | Update the count and publish it to a lock-free idle/count reader.      |
+| `leases`     | load inside `wait.mutex`                             | `relaxed` | The mutex serializes compound transitions; no independent publication. |
+| `leases`     | `module_lease_count` / `wait_state_is_idle` load     | `acquire` | Pair with the release count store; read the exact count.               |
+| `pin_status` | `pinning` / `pinned` / `unpinning` / `idle` / failed | `release` | Publish the hook transition and the lease count ordered before it.     |
+| `pin_status` | loads inside `wait.mutex`                            | `relaxed` | Mutex serializes the transition; no lock-free reader here.             |
+| `pin_status` | `module_is_idle` / `wait_state_is_idle` load         | `acquire` | Pair with the release pin store.                                       |
+
+The critical pair is the `0 <-> 1` transition. The writer publishes `leases` before `pin_status`, and the idle reader loads `pin_status` first. Seeing `pinned` or `idle` with an acquire load therefore also sees the matching lease count. Relaxed stores on both variables would allow a weakly ordered CPU to make the pin state visible before the count, which is exactly the "zero leases while the pin hook is still running" bug the state machine exists to prevent.
+
+`ModuleTable` and `LeaseRegistry` use a plain `std::mutex`; their cross-thread publication is the mutex unlock/lock pair, not an atomic.
+
 ## Generated C++ guard
 
 ```cpp
@@ -105,8 +164,18 @@ The C++ guard uses ABIX's `OwnerLeaseABI.h` directly. The Rust projection emits 
 
 ## Tests
 
+- `tests/unit/lease_interleaving_test.cpp`: the state x event table above, plus a cooperative exhaustive interleaver. It replays all 756,756 orderings of a 3-thread x 5-event module program and all 34,650 orderings of a 3-thread x 4-event registry program against the real `ModuleControl` / `ModuleTable` / `LeaseRegistry` code. The interleaver checks the lease count, idle predicate, pin/unpin balance and the draining/unloading invariants after every step.
+- `tests/unit/lease_host_test.cpp`: real threads through blocking pin/unpin hooks, busy unregister, registry CLOSING during a pin, failed-pin fan-out and snapshot reservations.
 - `tests/interop/lease/lease_test.py`: Host registry lifecycle, draining, duplicate release, concurrency and C++/Rust/Zig consumers.
 - `tests/providers/rust/box_adapt_test.py`: generated C++ `LeaseGuard` and Rust `LeaseGuard` against a real Rust provider (`acquire`, create failure, adopt, module-instance check, destroy then release, invalid API rejection).
+
+ThreadSanitizer gate:
+
+```bash
+python3 tools/run_tsan_lease.py
+```
+
+It configures a separate `build/Tsan` with `-DAMC_TSAN=ON` and builds only `amc-lease-interleaving-test` and `amc-lease-host-tsan-test`, so Clang/LLVM is not instrumented. The CI Linux job runs the same script.
 
 ## Boundaries
 

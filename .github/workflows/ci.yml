@@ -213,6 +213,11 @@ jobs:
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
           ctest --test-dir build --output-on-failure --timeout 180
 
+      - name: ThreadSanitizer lease gate
+        run: |
+          export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
+          python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs 2
+
       - name: Install and smoke
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/amc-install"
