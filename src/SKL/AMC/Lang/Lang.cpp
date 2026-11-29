@@ -171,6 +171,23 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                 if (!decl.type.empty()) c.exposed.push_back(std::move(decl));
             }
         }
+        if (auto *ignore = t["ignore"].as_array()) {
+            for (auto &&entry : *ignore) {
+                auto *table = entry.as_table();
+                if (!table) {
+                    e = "[[ignore]] entries must be tables";
+                    return false;
+                }
+                IgnoreDecl decl;
+                decl.declaration = (*table)["declaration"].value_or("");
+                decl.reason = (*table)["reason"].value_or("");
+                if (decl.declaration.empty()) {
+                    e = "[[ignore]] requires `declaration`";
+                    return false;
+                }
+                c.ignored.push_back(std::move(decl));
+            }
+        }
         if (auto *rust = t["rust"].as_table()) {
             c.rust_helper = (*rust)["helper"].value_or("");
             c.rust_manifest = (*rust)["manifest"].value_or("");

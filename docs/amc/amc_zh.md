@@ -62,6 +62,8 @@ amc build -c package.abic.toml [-B <build_dir>]
 
 按配置运行前端、投影导出符号，写出 `.abix` 及 `.abix.meta` 索引 sidecar。
 
+C++ 前端默认 fail-closed：声明面里的 union、packed record、匿名 struct/union 成员、flexible array member 或字段名冲突会带 `file:line:column` 和原因终止构建。可用 `.abic.toml` 的 `[[ignore]] declaration = "<record>"` 显式接受；匹配不到的签字会产生警告。见 [`abic_zh.md`](../abic/abic_zh.md)。
+
 ### 实例化缓存
 
 `amc build` / `amc verify` 可以复用之前生成的前端 artifact：

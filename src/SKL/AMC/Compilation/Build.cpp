@@ -963,6 +963,16 @@ int build_command(const fs::path &provider) {
                             flags_blob += value.value_or("");
                             flags_blob.push_back('\n');
                         }
+                // `[[ignore]]` decides whether the frontend fails closed on an
+                // unsupported construct, so it is part of the cache key: an
+                // entry produced with an acknowledgement must not be reused
+                // after that acknowledgement is removed.
+                if (const auto *ignores = config["ignore"].as_array())
+                    for (auto &&entry : *ignores) {
+                        flags_blob += "ignore:";
+                        if (const auto *table = entry.as_table()) flags_blob += (*table)["declaration"].value_or("");
+                        flags_blob.push_back('\n');
+                    }
                 cache_inputs.request.template_name = "amc.build";
                 cache_inputs.request.arguments.push_back(language);
                 cache_inputs.request.arch = key_arch;

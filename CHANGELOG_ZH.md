@@ -23,9 +23,15 @@
 - `examples/rust/ffi-workspace/`：一个真实 Cargo workspace（provider cdylib + consumer bin），端到端运行 `amc build`、Cargo、`amc generate` 和 `#![deny(unsafe_code)]` consumer。`amc-rust-workspace-example-test` 会在临时副本中运行同一流程。
 - `tests/interop/opencv/`：可选的 OpenCV 桥接测试。Rust provider 调用 C++ `cv::Mat` shim，AMC 管理 `Box<OpencvMat>` owner handle，`#![deny(unsafe_code)]` consumer 通过安全 facade 读写数值并调用 `cv::sum`。OpenCV 或 pkg-config 不可用时 CTest 会跳过。
 - `amc coverage <artifact.abix> --binary <path>` 是导出面覆盖门禁：把二进制的导出符号与 artifact 声明的面比较，报告“二进制里有、artifact 里没有”的项——`.dynsym` 中的函数，以及作为类型证据的 vtable/typeinfo 符号。`amc diff` 只比较两个 artifact，因此 `[[import]].files` 漏掉的头文件、`[[import]].symbols` 漏掉的类型此前完全不可见。`--dwarf` 还会读取 `.debug_info` 中带 linkage name 的函数（可发现 hidden visibility 导出），`--format json` 输出 `abix.surface/1`，出现漂移时返回 1。已声明的类型覆盖其成员；变量不在 `.abix` 模型中，因此不参与比较。
+- C++ 前端默认 fail-closed。union record、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member 都会带 `file:line:column` 与原因报告，`amc build` 返回非零，而不是写出静默遗漏它们的 artifact。`.abic.toml` 的 `[[ignore]] declaration = "<record>"` 是显式逃生口；匹配不到任何诊断的签字会产生警告。`[[ignore]]` 列表进入实例化缓存键，删除签字后不会复用当初接受该构造的 artifact。STL、模板与引用拼写仍按 opaque blob 处理，不进入该门禁。
+
+### 修复
+
+- 生成的 module-query thunk 把 manifest 变量改名为 `amc_module_manifest`，避免与较新 ABIX 的 ModuleABI 头中全局 `abix_module_manifest` typedef 冲突。
 
 ### 破坏性变更
 
+- `amc build` 在声明面包含前端无法建模的构造（union、packed record、匿名 struct/union 成员、字段名冲突、flexible array member）时现在会失败；此前这些声明被跳过且构建成功。用 `[[ignore]] declaration = "<record>"` 显式接受；曾被静默遗漏的 artifact 需要重新生成。
 - 与 ABIX v0.4 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.4.0)` 成为最低版本；默认 `AMC_ABIX_REF` 为已发布的 `v0.4.0` 分支/tag，该分支会被强制重定向到当前修复版本。
 - `.abix` 容器版本改用打包数值方案并从 `0.4.0` 重新开始（`SKL_ABIX_FORMAT_VERSION == 400000`）。Header 的 version 字段由 `u16` 扩为 `u32`，Header 从 20 字节变为 24 字节；先前 `1`–`5` 计数器写出的 artifact 会被直接拒绝，而不是按旧布局解码。`amc-dump` 输出打包后的数值。
 - `amc_abi_check.hpp` 不再为非 standard-layout 记录或含 private/protected 非静态成员的记录生成 `offsetof`/字段宽度断言；这类记录只保留 size/alignment 检查，因为成员名在该上下文中不可用，且 `offsetof` 只是 conditionally-supported。

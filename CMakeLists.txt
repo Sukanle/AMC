@@ -1123,6 +1123,11 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-surface-coverage-test
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/surface_coverage_test.py ${CMAKE_BINARY_DIR}/bin
                 ${AMC_SOURCE_DIR})
+    # Fail-closed frontend: unsupported constructs stop the build unless an
+    # explicit [[ignore]] acknowledges them.
+    add_test(
+        NAME amc-fail-closed-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/fail_closed_test.py
+                                          ${CMAKE_BINARY_DIR}/bin)
     # Only the shared build has a reviewable C++ ABI; the static build reports
     # SKIP from inside the script.
     add_test(

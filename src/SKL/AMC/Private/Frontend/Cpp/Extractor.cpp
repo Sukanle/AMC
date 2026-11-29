@@ -5,14 +5,16 @@
 namespace skl::amc::lang::frontend::cpp {
 
 Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
-    const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s)
+    const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
+    std::vector<UnsupportedDecl> &u)
     : ctx(c)
     , mangle(c.createMangleContext())
     , wanted(wanted)
     , module(m)
     , adapts(a)
     , adaptations(out)
-    , semantic(s) {}
+    , semantic(s)
+    , unsupported(u) {}
 
 bool Extractor::VisitRecordDecl(clang::RecordDecl *d) {
     if (amc::lang::cancellation_requested()) return false;
@@ -118,6 +120,31 @@ bool Extractor::plain_identifier(const std::string &s) {
     for (const char c : s)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
     return true;
+}
+
+bool Extractor::projected_name(const std::string &s) {
+    if (s.rfind("abix_", 0) == 0) return true;
+    if (s.find("std::") != std::string::npos) return false;
+    if (s.rfind("__gnu_cxx::", 0) == 0 || s.rfind("__cxxabiv1::", 0) == 0) return false;
+    if (s.find('<') != std::string::npos || s.find('&') != std::string::npos) return false;
+    return true;
+}
+
+void Extractor::report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason) {
+    if (!projected_name(declaration)) return;
+    if (!unsupported_seen.insert(declaration).second) return;
+    UnsupportedDecl entry;
+    entry.declaration = declaration;
+    entry.reason = reason;
+    if (d != nullptr) {
+        const auto presumed = ctx.getSourceManager().getPresumedLoc(d->getLocation());
+        if (!presumed.isInvalid()) {
+            entry.file = presumed.getFilename() != nullptr ? presumed.getFilename() : "";
+            entry.line = presumed.getLine();
+            entry.column = presumed.getColumn();
+        }
+    }
+    unsupported.push_back(std::move(entry));
 }
 
 void Extractor::record_source(amc::Hash128 type_id, clang::SourceLocation location) {
@@ -641,6 +668,16 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
     if (ids.count(record_name) != 0) return;
     if (d->isDependentContext() || ctx.getCanonicalTagType(d)->isDependentType()) return;
     if (!d->isCompleteDefinition()) return;
+    // Union and packed layouts are validated by Clang, but the projectors do
+    // not generate union or packed bindings. Treat them as unsupported rather
+    // than emitting a struct whose size, alignment or field offsets are wrong.
+    std::string unsupported_reason;
+    if (d->isUnion()) unsupported_reason = "union layout is not modelled; no union binding is generated";
+    if (d->hasAttr<clang::PackedAttr>() || d->hasAttr<clang::MaxFieldAlignmentAttr>()) {
+        if (!unsupported_reason.empty()) unsupported_reason += "; ";
+        unsupported_reason += "packed record layout is not modelled; no packed binding is generated";
+    }
+    if (!unsupported_reason.empty()) report_unsupported(d, record_name, unsupported_reason);
     add_namespaces(d);
     amc::Type t;
     t.name = record_name;
@@ -679,10 +716,29 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
         module.fields.push_back(std::move(x));
     }
     for (auto *f : d->fields()) {
-        // Anonymous implementation fields have no stable ABI name and
-        // cannot participate in name-based compatibility or Map IR.
-        if (f->getName().empty()) continue;
+        // A flexible array member has no fixed size, so it cannot contribute a
+        // stable field record; `add_type` would not even be able to size it.
+        if (f->getType()->isIncompleteArrayType()) {
+            const std::string fname = f->getName().empty() ? "(anonymous)" : f->getNameAsString();
+            report_unsupported(
+                f, record_name + "::" + fname, "flexible array member has no fixed size in the ABI model");
+            continue;
+        }
+        // An unnamed bitfield is padding; it affects layout but needs no field.
+        if (f->getName().empty()) {
+            if (f->isBitField()) continue;
+            // An anonymous struct/union member has no stable ABI name, and its
+            // members are injected at overlapping offsets that the flat field
+            // model cannot represent.
+            report_unsupported(
+                f, record_name + "::(anonymous)", "anonymous struct/union member has no stable field name");
+            continue;
+        }
         const std::string fname = f->getNameAsString();
+        if (const auto *field_record = f->getType()->getAsCXXRecordDecl();
+            field_record != nullptr && !field_record->isCompleteDefinition()) {
+            report_unsupported(f, record_name + "::" + fname, "field type is incomplete, so its layout is unknown");
+        }
         // Skip if a field with the same name already exists in this type.
         // (libc++ std::string has both __long and __short inside an
         // anonymous union, each with fields named __data_, __size_, etc.)
@@ -693,7 +749,11 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
                 break;
             }
         }
-        if (dup) continue;
+        if (dup) {
+            report_unsupported(f, record_name + "::" + fname,
+                "field name collides with an earlier field; the later declaration is not projected");
+            continue;
+        }
         amc::Field x;
         x.owner_type = t.id;
         x.name = std::move(fname);

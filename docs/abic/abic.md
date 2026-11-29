@@ -277,6 +277,17 @@ Required when `[[expose]]` is present.
 
 An STL type must not cross the boundary raw (see [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §18): a declared mapping is required before `[[expose]]` will adapt a method that takes it. On a match the generated thunk takes the boundary type and marshals it onto the native type (`std::string(data, len)`, `std::vector<T>(data, data + len)`, ...); the adapter is generated and linked, never inferred. Only **parameters** are adapted — a return value mapped to a borrowed view would dangle, so returns still need their own contract. Rust `String`/`&str`/`Vec`/`&[T]`/`Option` use the `[[rust.expose]]` wrapper and a generated `#[repr(C)]` boundary struct; `Vec`/`Option` accept primitive or local `#[repr(C)]` elements (owned `Vec` requires `Clone`), and `Box` maps to an explicit `*mut T` handle and requires an explicit `[[owned]]` create/destroy pair plus `[[contract]]` ownership modes. A non-const lvalue reference and a mutable `std::span<T>` are not adapted (writing back through a borrowed view is not modelled).
 
+### `[[ignore]]` — acknowledge an unsupported construct
+
+| Field         | Type   | Description                                                         |
+| ------------- | ------ | ------------------------------------------------------------------- |
+| `declaration` | string | Qualified declaration to accept, e.g. `ns::PackedHeader` or `Value` |
+| `reason`      | string | Optional note kept with the configuration; documentation only       |
+
+The C++ frontend is **fail-closed**: a declaration it cannot represent faithfully in the ABI model is reported with `file:line:column` and a reason, and `amc build` returns non-zero instead of writing an artifact that silently omits it. This covers union records, packed records (`__attribute__((packed))`, `#pragma pack`), anonymous struct/union members, colliding field names and flexible array members. `declaration` names the record; it also covers diagnostics reported below it (`Anon` covers `Anon::(anonymous)`). An `[[ignore]]` that matches nothing produces a warning, so a stale acknowledgement is visible. The Rust frontend does not yet report skipped items through this gate.
+
+Ignoring a construct is an explicit promise that the producer and consumer agree on the omitted representation; it is not a substitute for a contract. Only names that the backend projects field-by-field are subject to the gate: STL, template and reference spellings stay opaque blobs, so their internal layout cannot corrupt a binding.
+
 ### `[[interface]]` — a named interface contract
 
 | Field     | Type     | Description                                                                                                                  |

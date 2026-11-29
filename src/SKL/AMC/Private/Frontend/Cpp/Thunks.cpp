@@ -579,11 +579,11 @@ bool ThunkEmitter::run(std::string &error) {
         manifest += "namespace {\nconst skl::abix::poly::InterfaceManifestEntry abix_module_interfaces[] = {\n";
         for (const auto &name : interface_names)
             manifest += "    " + name + ",\n";
-        manifest += "};\nconst skl::abix::poly::ModuleManifest abix_module_manifest = {\n"
+        manifest += "};\nconst skl::abix::poly::ModuleManifest amc_module_manifest = {\n"
                     "    skl::abix::poly::abix_manifest_version, 1, 0, "
                   + std::to_string(interface_names.size())
                   + ", abix_module_interfaces, 0, 0, nullptr};\n}\n"
-                    "SKL_ABIX_DEFINE_MODULE_QUERY(&abix_module_manifest)\n";
+                    "SKL_ABIX_DEFINE_MODULE_QUERY(&amc_module_manifest)\n";
     }
     source += manifest;
 

@@ -98,6 +98,8 @@ Runs the configured frontend, projects the requested symbols and writes the `.ab
 amc build -c package.abic.toml [-B <build_dir>]
 ```
 
+The C++ frontend is fail-closed: a union, packed record, anonymous struct/union member, flexible array member or colliding field name in the declared surface stops the build with `file:line:column` and a reason. Accept a construct explicitly with `[[ignore]] declaration = "<record>"` in `.abic.toml`; a stale acknowledgement is reported as a warning. See [`abic.md`](../abic/abic.md#ignore--acknowledge-an-unsupported-construct).
+
 ### Instantiation cache
 
 `amc build` and `amc verify` can reuse a previously generated frontend artifact:

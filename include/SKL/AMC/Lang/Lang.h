@@ -111,6 +111,15 @@ struct RustExposeDecl {
     std::string as;         // exported C symbol; empty = function
 };
 
+// An explicit acknowledgement of a construct the frontend cannot represent in
+// the ABI model. The default is fail-closed: an unsupported construct in the
+// declared surface stops the build. `declaration` is a qualified record name;
+// it also covers every member reported under it (`S` covers `S::(anonymous)`).
+struct IgnoreDecl {
+    std::string declaration;
+    std::string reason;   // optional, documentation only
+};
+
 struct Config {
     std::string language;
     std::string db;              // compile_commands.json (optional)
@@ -133,6 +142,7 @@ struct Config {
     std::vector<AdaptDecl> adaptations;            // [[adapt]] native↔ABIX-STD parameter mappings
     std::vector<ExposeDecl> exposed;               // [[expose]] automatic capability generation
     std::vector<RustExposeDecl> rust_exposed;      // [[rust.expose]] explicit Rust export handoff
+    std::vector<IgnoreDecl> ignored;               // [[ignore]] explicit unsupported-construct acknowledgements
     std::string rust_helper;                       // [rust] helper: amc-rustc-helper path (optional)
     std::vector<std::string> rust_features;        // [rust] features: additive Cargo features
     std::string rust_manifest;                     // [rust] manifest: explicit Cargo.toml (optional)

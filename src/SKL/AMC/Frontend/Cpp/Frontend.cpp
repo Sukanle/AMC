@@ -44,10 +44,12 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace skl::amc::lang::cpp {
@@ -58,15 +60,17 @@ namespace frontend = frontend::cpp;
 class Consumer : public clang::ASTConsumer {
 public:
     Consumer(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
-        std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s)
+        std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
+        std::vector<frontend::UnsupportedDecl> &u)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
-        , semantic(s) {}
+        , semantic(s)
+        , unsupported(u) {}
     void HandleTranslationUnit(clang::ASTContext &c) override {
         if (amc::lang::cancellation_requested()) return;
-        frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic);
+        frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic, unsupported);
         x.TraverseDecl(c.getTranslationUnitDecl());
     }
 
@@ -76,18 +80,21 @@ private:
     const std::vector<amc::lang::AdaptDecl> &adapts;
     std::vector<frontend::NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
+    std::vector<frontend::UnsupportedDecl> &unsupported;
 };
 class Action : public clang::ASTFrontendAction {
 public:
     Action(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
-        std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s)
+        std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
+        std::vector<frontend::UnsupportedDecl> &u)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
-        , semantic(s) {}
+        , semantic(s)
+        , unsupported(u) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, clang::StringRef) override {
-        return std::make_unique<Consumer>(wanted, module, adapts, adaptations, semantic);
+        return std::make_unique<Consumer>(wanted, module, adapts, adaptations, semantic, unsupported);
     }
 
 private:
@@ -96,18 +103,21 @@ private:
     const std::vector<amc::lang::AdaptDecl> &adapts;
     std::vector<frontend::NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
+    std::vector<frontend::UnsupportedDecl> &unsupported;
 };
 class Factory : public clang::tooling::FrontendActionFactory {
 public:
     Factory(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
-        std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s)
+        std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
+        std::vector<frontend::UnsupportedDecl> &u)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
-        , semantic(s) {}
+        , semantic(s)
+        , unsupported(u) {}
     std::unique_ptr<clang::FrontendAction> create() override {
-        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic);
+        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported);
     }
 
 private:
@@ -116,6 +126,7 @@ private:
     const std::vector<amc::lang::AdaptDecl> &adapts;
     std::vector<frontend::NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
+    std::vector<frontend::UnsupportedDecl> &unsupported;
 };
 
 }   // namespace
@@ -223,7 +234,8 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
 
     std::vector<frontend::NativeAdapt> adaptations;
-    Factory factory(wanted, module, c.adaptations, adaptations, semantic);
+    std::vector<frontend::UnsupportedDecl> unsupported;
+    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported);
     clang::tooling::ClangTool tool(*db, tool_files);
     if (!anchor_path.empty()) tool.mapVirtualFile(anchor_path, anchor);
     // Report the include closure so AMC's instantiation cache can invalidate on
@@ -262,6 +274,56 @@ int run_frontend(const char *config_path, const char *output_path) {
         return EXIT_FAILURE;
     }
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
+    // Fail closed: a construct the ABI model cannot represent must not be
+    // silently omitted. `[[ignore]]` is the explicit opt-out; without it the
+    // provider reports every skipped declaration (file:line:column + reason)
+    // and refuses to write an artifact.
+    if (!unsupported.empty()) {
+        std::set<std::string> matched;
+        std::vector<frontend::UnsupportedDecl> fatal;
+        for (const auto &entry : unsupported) {
+            bool ignored = false;
+            for (const auto &ignore : c.ignored) {
+                if (entry.declaration == ignore.declaration
+                    || entry.declaration.compare(0, ignore.declaration.size() + 2, ignore.declaration + "::") == 0) {
+                    matched.insert(ignore.declaration);
+                    ignored = true;
+                    break;
+                }
+            }
+            if (!ignored) fatal.push_back(entry);
+        }
+        for (const auto &ignore : c.ignored)
+            if (matched.count(ignore.declaration) == 0)
+                fmt::print(stderr, "warning: [[ignore]] declaration `{}` matched no unsupported construct\n",
+                    ignore.declaration);
+        if (!fatal.empty()) {
+            std::sort(fatal.begin(), fatal.end(), [](const auto &l, const auto &r) {
+                return std::tie(l.file, l.line, l.column, l.declaration)
+                     < std::tie(r.file, r.line, r.column, r.declaration);
+            });
+            // Several translation units can include the same header; each
+            // Extractor has its own seen-set, so collapse the cross-TU repeats.
+            fatal.erase(std::unique(fatal.begin(), fatal.end(),
+                            [](const auto &l, const auto &r) {
+                                return l.declaration == r.declaration
+                                    && l.file == r.file
+                                    && l.line == r.line
+                                    && l.column == r.column
+                                    && l.reason == r.reason;
+                            }),
+                fatal.end());
+            for (const auto &entry : fatal) {
+                if (!entry.file.empty()) fmt::print(stderr, "{}:{}:{}: ", entry.file, entry.line, entry.column);
+                fmt::print(stderr, "error: unsupported ABI construct `{}`: {}\n", entry.declaration, entry.reason);
+            }
+            fmt::print(stderr,
+                "amc: {} unsupported construct(s); refusing to write an artifact that silently omits them.\n"
+                "Declare `[[ignore]] declaration = \"<name>\"` in {} to accept a construct explicitly.\n",
+                fatal.size(), config_path);
+            return EXIT_FAILURE;
+        }
+    }
     frontend::ThunkEmitter emitter(module, c, adaptations, base, semantic);
     if (!emitter.run(e)) {
         fmt::print(stderr, "{}\n", e);

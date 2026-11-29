@@ -28,10 +28,23 @@
 
 namespace skl::amc::lang::frontend::cpp {
 
+// A declaration the frontend cannot represent faithfully in the ABI model.
+// The provider reports these instead of silently writing an artifact that
+// omits or mis-describes them; `[[ignore]]` in the configuration is the only
+// way to accept one.
+struct UnsupportedDecl {
+    std::string declaration;
+    std::string reason;
+    std::string file;
+    unsigned line = 0;
+    unsigned column = 0;
+};
+
 class Extractor : public clang::RecursiveASTVisitor<Extractor> {
 public:
     Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
-        const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s);
+        const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
+        std::vector<UnsupportedDecl> &unsupported);
     bool VisitRecordDecl(clang::RecordDecl *d);
     bool VisitEnumDecl(clang::EnumDecl *d);
     bool VisitTypedefNameDecl(clang::TypedefNameDecl *d);
@@ -49,6 +62,8 @@ private:
     const std::vector<amc::lang::AdaptDecl> &adapts;
     std::vector<NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
+    std::vector<UnsupportedDecl> &unsupported;
+    std::set<std::string> unsupported_seen;
     std::unordered_map<std::string, amc::Hash128> ids;
     std::unordered_map<std::string, amc::semantic::SemanticTypeId> semantic_type_ids;
     std::unordered_map<const clang::TemplateDecl *, amc::semantic::TemplateDeclId> semantic_templates;
@@ -60,6 +75,11 @@ private:
     std::string name(const clang::NamedDecl *d) const;
     std::string symbol(const clang::FunctionDecl *d) const;
     static bool plain_identifier(const std::string &s);
+    // A record is projected field-by-field only when its name is a plain ABI
+    // entity. STL/template/reference spellings are intentionally opaque blobs,
+    // so an unsupported construct inside them cannot corrupt a binding.
+    static bool projected_name(const std::string &s);
+    void report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason);
     void record_source(amc::Hash128 type_id, clang::SourceLocation location);
 
     amc::semantic::SourceLocation semantic_source(clang::SourceLocation location) const;

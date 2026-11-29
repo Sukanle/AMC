@@ -276,6 +276,17 @@ C++ 前端生成 `abix_<Type>_create/_destroy/_<method>` **thunk** 并登记为 
 
 STL 类型不能裸穿边界（见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §18）：必须显式声明映射，`[[expose]]` 才会适配使用它的方法。命中后生成的 thunk 参数取边界类型，并在调用点马歇尔回原生类型（`std::string(data, len)`、`std::vector<T>(data, data + len)` 等）；适配器被真正生成并链接，绝不推断。**仅适配参数**——返回值映射为借用视图会悬垂，仍需自己的契约。非常量左值引用与可变的 `std::span<T>` 不适配（不建模通过借用视图回写）。Rust 的 `String`/`&str`/`Vec`/`&[T]`/`Option` 通过 `[[rust.expose]]` 生成 wrapper 和 `#[repr(C)]` 边界结构；`Vec`/`Option` 接受 primitive 或本地 `#[repr(C)]` 元素（owned `Vec` 要求 `Clone`），`Box` 映射为显式 `*mut T` handle，并要求显式 `[[owned]]` create/destroy 与 `[[contract]]` 所有权模式。
 
+### `[[ignore]]` — 显式接受不支持的构造
+
+| 字段          | 类型   | 说明                                                   |
+| ------------- | ------ | ------------------------------------------------------ |
+| `declaration` | string | 要接受的限定声明名，例如 `ns::PackedHeader` 或 `Value` |
+| `reason`      | string | 可选备注，随配置保留；仅用于文档                       |
+
+C++ 前端默认 **fail-closed**：无法在 ABI 模型中忠实表达的声明会带 `file:line:column` 和原因报告，`amc build` 返回非零，而不是写出一份静默遗漏该声明的 artifact。当前覆盖 union、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member。`declaration` 指定 record 名，也会覆盖其下的诊断（`Anon` 覆盖 `Anon::(anonymous)`）。匹配不到任何诊断的 `[[ignore]]` 会产生警告，避免过期签字悄悄残留。Rust 前端尚未接入同一门禁。
+
+执行 ignore 表示生产者与消费者明确同意被省略的表示，不能替代契约。只有后端会逐字段投影的名字才进入这道门禁：STL、模板和引用拼写按 opaque blob 处理，其内部布局不会污染绑定。
+
 ### `[[interface]]` — 命名接口契约
 
 | 字段      | 类型     | 说明                                                                               |

@@ -544,16 +544,21 @@ def main() -> int:
         p0 = work / "p0"
         p0.mkdir()
 
-        def build_case(name: str, header: str, symbols: list[str]) -> Path | None:
+        def build_case(name: str, header: str, symbols: list[str], ignored: list[str] | None = None) -> Path | None:
             case = p0 / name
             case.mkdir()
             (case / f"{name}.hpp").write_text(header, encoding="utf-8")
             config = case / f"{name}.abic.toml"
+            ignore_toml = "".join(
+                f'[[ignore]]\ndeclaration = "{declaration}"\nreason = "test fixture"\n'
+                for declaration in (ignored or [])
+            )
             config.write_text(
                 f'[package]\nname = "{name}"\nversion = "1.0"\n'
                 f'[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
                 f'files = ["{name}.hpp"]\nsymbols = {json.dumps(symbols)}\n'
-                f'[[export]]\noutput = "{name}.abix"\n',
+                f'[[export]]\noutput = "{name}.abix"\n'
+                f'{ignore_toml}',
                 encoding="utf-8",
             )
             built = run([str(amc), "build", "-c", str(config), "-B", str(case / "out")])
@@ -571,6 +576,7 @@ def main() -> int:
             "int use_bits_value(Bits);\n"
             "int use_packed_bits(PackedBits);\n",
             ["Bits", "PackedBits", "use_bits", "use_bits_value", "use_packed_bits"],
+            ignored=["PackedBits"],
         )
         if bits is not None:
             zig_out = p0 / "p0_bits_zig"
