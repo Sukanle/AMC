@@ -38,7 +38,7 @@ struct Hash128Hash {
 };
 
 // `.abix` container generation. ABIX owns the number
-// (`SKL/ABIX/Util/Version.h`): the packed semver restarted at 0.5.0, so the
+// (`SKL/ABIX/Util/Version.h`): the packed semver restarted at 0.4.0, so the
 // previous `u16` counter (1-5) is neither written nor read.
 constexpr uint32_t kFormatVersion = SKL_ABIX_FORMAT_VERSION;
 constexpr uint16_t kHashAlgorithm = 0;
@@ -771,11 +771,10 @@ bool validate(const ABIModule &module, std::string &error) {
         }
         bool found = false;
         for (const auto &function : module.functions) {
-            const Hash128 identity = function_identity(function);
-            if (record.function_identity == identity
-                || (record.function_identity == function.signature
-                    && (function.flags & (function_variadic | function_has_this)) == 0
-                    && function.calling_convention == 0)) {
+            // The record is keyed by the full identity. A logical-signature key
+            // belonged to the pre-0.5 artifact layout, which is not readable
+            // any more, so it is rejected here instead of guessed.
+            if (record.function_identity == function_identity(function)) {
                 found = true;
                 break;
             }
@@ -2067,8 +2066,8 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         put_u32(type_table.bytes, type.primitive_abi);
     }
     sections.push_back(std::move(type_table));
-    // Optional element identities keep the fixed Type entry (and format
-    // version) compatible; legacy artifacts simply omit this section.
+    // Element identities are an optional section; an artifact without it simply
+    // carries no array element identity.
     SectionData type_element_table{TYPE_ELEMENTS, 0, kTypeElementEntrySize, 0, {}};
     for (uint32_t i = 0; i < module.types.size(); ++i) {
         const auto &type = module.types[i];
@@ -2111,9 +2110,10 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         put_u32(function_table.bytes, function.flags);
     }
     sections.push_back(std::move(function_table));
-    // Optional link-symbol table. A legacy artifact omits it and falls back to
-    // `Function::name`; a C++ projection records the mangled symbol so
-    // overloads and call-shape variants bind to distinct entries.
+    // Optional link-symbol table. When it is absent (or a record is empty) the
+    // consumer falls back to `Function::name`; a C++ projection records the
+    // mangled symbol so overloads and call-shape variants bind to distinct
+    // entries.
     SectionData function_symbol_table{
         FUNCTION_SYMBOLS, static_cast<uint32_t>(module.functions.size()), kFunctionSymbolEntrySize, 0, {}};
     bool has_function_symbol = false;
@@ -2741,23 +2741,10 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
             if (symbol_length != 0 && !read_string(symbol_offset, symbol_length, function.symbol)) return false;
         }
     }
-    // Older artifacts keyed the optional call-ABI records by the logical
-    // signature. Migrate them to the full identity so a later call-shape
-    // variant does not collide. New artifacts already store the identity.
-    for (auto &record : module.call_abi) {
-        bool exact = false;
-        for (const auto &function : module.functions)
-            if (record.function_identity == function_identity(function)) {
-                exact = true;
-                break;
-            }
-        if (exact) continue;
-        for (const auto &function : module.functions)
-            if (record.function_identity == function.signature) {
-                record.function_identity = function_identity(function);
-                break;
-            }
-    }
+    // Optional sections are independent of the format version: a missing
+    // `FunctionSymbols` section leaves every `symbol` empty, and consumers fall
+    // back to `Function::name`. There is no signature-keyed call-ABI record to
+    // migrate; pre-0.5 artifacts are rejected by the header check.
     size_t symbol_offset = symbol_table->offset;
     for (uint32_t i = 0; i < symbol_table->count; ++i) {
         Symbol symbol;

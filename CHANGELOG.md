@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v0.5.0
+## Unreleased — v0.4.0
 
 ### Added
 
@@ -8,25 +8,10 @@
 - The Rust provider records `#[export_name = "..."]` and `#[link_name = "..."]` as `Function.symbol`, so a Rust `extern "C"` function exported under a different name links through the generated `#[link_name]` instead of the source name.
 - Name-based `[[owned]]`, `[[contract]]` and `[[error]]` references now reject an overloaded source name with the same ambiguity diagnostic as `[[interface]]` / `[[implements]]`.
 - `amc verify` / `diff` match overloads by identity and include the linker symbol and identity in added/removed details; a link-symbol change reports `FUNCTION_SYMBOL_CHANGED`.
-- `-DAMC_ARTIFACT_SHARED=ON` builds the artifact layer (`abix-format`, `abix-abi`, `abix-metadata`, `abix-tools`, `amc-platform`, `amc-io`) as versioned shared libraries with `SOVERSION 0.5`, hidden visibility and `$ORIGIN` RPATHs. The default remains static archives so provider modules, generated consumers and interop fixtures keep linking an archive by path.
+- `-DAMC_ARTIFACT_SHARED=ON` builds the artifact layer (`abix-format`, `abix-abi`, `abix-metadata`, `abix-tools`, `amc-platform`, `amc-io`) as versioned shared libraries with `SOVERSION 0.4`, hidden visibility and `$ORIGIN` RPATHs. The default remains static archives so provider modules, generated consumers and interop fixtures keep linking an archive by path.
 - `SKL_AMC_API` (`include/SKL/AMC/Export.h`) marks the exported C++ surface and maps to `__declspec(dllexport/dllimport)` on Windows; `skl_amc_abi_version()` reports `SKL_AMC_ABI_VERSION` so a consumer can detect a header/library mismatch at startup.
 - `docs/architecture/cpp-abi-policy.md` defines the artifact-layer ABI rules, and two gates enforce them: `amc-version-test` and `amc-abi-export-test` (golden `tests/abi/exported_symbols.txt`, SKIP in static builds).
 - `include/SKL/AMC/Version.h` is the single version system, built on ABIX's `SKL/ABIX/Util/Version.h`: `SKL_AMC_VERSION_NUMBER(major, minor, patch)` packs `major * 10'000'000 + minor * 100'000 + patch`, `SKL_AMC_VERSION` / `SKL_AMC_VERSION_STRING` are derived from the triple, and `skl_amc_version_string()` / `skl_amc_version_number()` report it at runtime. `CMakeLists.txt` reads the triple from the header, so `project(AMC VERSION)`, the installed package version, the providers' reported version and `amc --version` cannot drift.
-
-### Breaking
-
-- Sync with ABIX v0.5: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked/raw interface binding are required. `find_package(ABIX 0.5.0)` is now the floor; the default `AMC_ABIX_REF` tracks the `main` branch so a fetched build follows the current release.
-- `.abix` container versioning moved to the packed numeric scheme and restarts at `0.5.0` (`SKL_ABIX_FORMAT_VERSION == 500000`). The header version field widened from `u16` to `u32`, the header grew from 20 to 24 bytes, and artifacts written with the previous `1`–`5` counter are rejected instead of being decoded. `amc-dump` reports the packed number.
-- `amc_abi_check.hpp` no longer emits `offsetof`/field-width assertions for a non-standard-layout record or a record with a private/protected non-static member. Such a record keeps only the size/alignment checks, because naming the member is ill-formed and `offsetof` is conditionally-supported there.
-- The default Rust projection is standalone again: it embeds the metadata parser. `--rust-shared-metadata` opts into the local `skl-abix-metadata` crate, which remains unpublished; `--rust-embedded-metadata` names the default explicitly.
-- Generated `OwnerOf*::destroy` is now `unsafe`: the caller asserts the provider module lease is still live. `LeaseGuard<OwnerOf*>` remains the safe destruction path. `OwnedString*::as_str` now rejects a non-UTF-8 `encoding` tag and a non-zero `reserved` field before validating the payload.
-- Generated error types (`LeaseError`, `BindError`, `OwnerError`, `OwnedStringViewError`, named error sets and function-specific status wrappers) implement `core::fmt::Display` and `core::error::Error`; the unit enums are `#[non_exhaustive]`.
-- Zig is documented as an experimental backend-only projection at every entry point (`amc --describe-language zig` reports `maturity=experimental`, the generated file header and the Zig docs carry the status). There is still no Zig frontend, `build.zig` integration or `[[owned]]` RAII.
-
-## Unreleased — v0.4.1
-
-### Added
-
 - Rust projection safe facade: generated bindings now emit `pub mod safe`, which validates owner handles and accepts `OwnerOf*` / `OwnedString*` / `OwnedSpan*` wrappers instead of raw handles. Owner-producing calls return `Result<_, OwnerError>`. A consumer crate can compile with `#![deny(unsafe_code)]`; the generated module allows `unsafe_code` locally so the lint does not fire inside the implementation.
 - `OwnerOf*` / `OwnedString*` / `OwnedSpan*` gain safe `from_handle` / `into_handle`; `from_raw` / `into_raw` remain `pub unsafe` escape hatches.
 - `OwnedString*` exposes `as_bytes` / `as_str`; `OwnedSpan*` exposes `as_slice` / `len` / `is_empty`, so consumers no longer need `core::slice::from_raw_parts` or raw-pointer dereferences.
@@ -39,7 +24,17 @@
 - `tests/interop/opencv/`: an optional OpenCV bridge test. A Rust provider calls a C++ `cv::Mat` shim, AMC owns the `Box<OpencvMat>` handle, and a `#![deny(unsafe_code)]` consumer reads values and a `cv::sum` through the safe facade. The CTest is skipped when OpenCV or pkg-config is unavailable.
 - Provider tests run dedicated `#![deny(unsafe_code)]` consumers for Box and container projections.
 
-## v0.4.0 — 2026-11-10
+### Breaking
+
+- Sync with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked/raw interface binding are required. `find_package(ABIX 0.4.0)` is now the floor; the default `AMC_ABIX_REF` is the released `v0.4.0` branch/tag, which is force-redirected to the current fix release.
+- `.abix` container versioning moved to the packed numeric scheme and restarts at `0.4.0` (`SKL_ABIX_FORMAT_VERSION == 400000`). The header version field widened from `u16` to `u32`, the header grew from 20 to 24 bytes, and artifacts written with the previous `1`–`5` counter are rejected instead of being decoded. `amc-dump` reports the packed number.
+- `amc_abi_check.hpp` no longer emits `offsetof`/field-width assertions for a non-standard-layout record or a record with a private/protected non-static member. Such a record keeps only the size/alignment checks, because naming the member is ill-formed and `offsetof` is conditionally-supported there.
+- The default Rust projection is standalone again: it embeds the metadata parser. `--rust-shared-metadata` opts into the local `skl-abix-metadata` crate, which remains unpublished; `--rust-embedded-metadata` names the default explicitly.
+- Generated `OwnerOf*::destroy` is now `unsafe`: the caller asserts the provider module lease is still live. `LeaseGuard<OwnerOf*>` remains the safe destruction path. `OwnedString*::as_str` now rejects a non-UTF-8 `encoding` tag and a non-zero `reserved` field before validating the payload.
+- Generated error types (`LeaseError`, `BindError`, `OwnerError`, `OwnedStringViewError`, named error sets and function-specific status wrappers) implement `core::fmt::Display` and `core::error::Error`; the unit enums are `#[non_exhaustive]`.
+- Zig is documented as an experimental backend-only projection at every entry point (`amc --describe-language zig` reports `maturity=experimental`, the generated file header and the Zig docs carry the status). There is still no Zig frontend, `build.zig` integration or `[[owned]]` RAII.
+
+## v0.4.0 — 2026-11-10 (superseded by the current 0.4.0 line)
 
 ### Added
 

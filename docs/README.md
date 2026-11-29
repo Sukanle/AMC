@@ -33,7 +33,7 @@ The stable wire formats are `.abix`, `.semantic` and `.lowering`. They contain p
 
 ## Current status
 
-v0.5.0 syncs with ABIX v0.5: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked interface binding:
+v0.4.0 syncs with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked interface binding:
 
 | Area                                              | Status                                                                                                                              |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -49,7 +49,7 @@ v0.5.0 syncs with ABIX v0.5: the process-level runtime C ABI, CLE v2 structural 
 | Performance guardrails                            | pass/artifact/cache/query/multifile suites                                                                                          |
 | Multi-file parallelism                            | external `amc` processes, no in-product process pool                                                                                |
 
-### v0.5.0 scope
+### v0.4.0 scope
 
 - The optional Rust helper is covered on Linux: source, build and `-DAMC_BUILD_RUST_HELPER=ON` install. Windows/macOS helper validation and prebuilt distribution remain later work; the frontend keeps the parser/probe fallback.
 - The default Rust projection embeds the metadata parser and is standalone. The shared `skl-abix-metadata` crate is opt-in (`--rust-shared-metadata`) until it is published.

@@ -33,7 +33,7 @@ AMC 把原生 ABI 作为契约，而不是让 C 头文件成为唯一事实来�
 
 ## 当前状态
 
-v0.5.0 与 ABIX v0.5 同步：进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 与校验式接口绑定：
+v0.4.0 与 ABIX v0.4 同步：进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 与校验式接口绑定：
 
 | 领域                                       | 状态                                                                                                          |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -49,7 +49,7 @@ v0.5.0 与 ABIX v0.5 同步：进程级运行时 C ABI、CLE v2 结构化布局�
 | 性能护栏                                   | pass/artifact/cache/query/multifile 套件                                                                      |
 | 多文件并行                                 | 由外部多个 `amc` 进程完成，产品内无进程池                                                                     |
 
-### v0.5.0 范围
+### v0.4.0 范围
 
 - 可选的 Rust helper 在 v0.5.0 中覆盖 Linux：源码、构建和 `-DAMC_BUILD_RUST_HELPER=ON` 安装。Windows/macOS 的 helper 验证与预编译分发仍属后续工作；前端保留 parser/probe fallback。
 - Rust 默认投影内嵌 metadata parser，可独立编译；共享 `skl-abix-metadata` crate 在发布前是显式选项（`--rust-shared-metadata`）。

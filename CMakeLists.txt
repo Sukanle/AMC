@@ -30,7 +30,7 @@ project(AMC VERSION ${AMC_VERSION_MAJOR}.${AMC_VERSION_MINOR}.${AMC_VERSION_PATC
 #     -DABIX_DIR=<prefix>/lib/cmake/ABIX \
 #     -DCMAKE_PREFIX_PATH=<prefix>;/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus
 #
-# Only ABIX is fetched automatically: when no ABIX 0.5.0 package is found, the
+# Only ABIX is fetched automatically: when no ABIX 0.4.0 package is found, the
 # build clones ABIX with its submodules into ./dependencies and configures it
 # as a runtime-only subproject. LLVM/Clang, fmt and toml++ are expected to be
 # installed by the user; AMC uses the versions already present on the system.
@@ -89,12 +89,13 @@ else()
     set(AMC_ARTIFACT_LIB_TYPE STATIC)
     set(AMC_ARTIFACT_SOVERSION "")
 endif()
-# ABIX v0.5 breaking API: OwnerLeaseABI, catalogs, Status, call()/try_call(),
-# runtime ABI v2 and the opaque module-control lifecycle. The default tracks the
-# `main` branch, which is force-redirected to the released history (v0.4.0 plus
-# the latest `main`) once `fix-v0.4.0` lands, so a fetched build always follows
-# the current release instead of one frozen commit.
-set(AMC_ABIX_REF "main" CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
+# ABIX v0.4 breaking API: OwnerLeaseABI, catalogs, Status, call()/try_call(),
+# runtime ABI v2 and the opaque module-control lifecycle. The default is the
+# released `v0.4.0` branch/tag: that branch is force-redirected to the current
+# fix release, so the name resolves to the supported release line rather than a
+# frozen commit. Pass a commit hash when a byte-identical dependency is needed.
+set(AMC_ABIX_REF "v0.4.0"
+    CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 
 # The Rust semantic helper is an isolated stable-probe process with its own
@@ -128,7 +129,7 @@ endif()
 
 # Prefer an installed ABIX package. If it is missing, fetch ABIX with its
 # submodules into a repository-local checkout that is intentionally untracked.
-find_package(ABIX 0.5.0 CONFIG QUIET COMPONENTS runtime)
+find_package(ABIX 0.4.0 CONFIG QUIET COMPONENTS runtime)
 set(AMC_ABIX_FETCHED OFF)
 if(NOT ABIX_FOUND)
     set(AMC_ABIX_FETCHED ON)
@@ -153,12 +154,12 @@ if(NOT ABIX_FOUND)
     if(EXISTS "${AMC_DEPENDENCIES_DIR}/ABIX/CMakeLists.txt")
         message(
             STATUS
-                "ABIX 0.5.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
+                "ABIX 0.4.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
         )
         set(abix_SOURCE_DIR "${AMC_DEPENDENCIES_DIR}/ABIX")
         set(abix_BINARY_DIR "${CMAKE_BINARY_DIR}/abix")
     else()
-        message(STATUS "ABIX 0.5.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
+        message(STATUS "ABIX 0.4.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
 
         # Populate ABIX without its submodules and without adding it yet: its
         # .gitmodules uses SSH URLs, which fail on machines without GitHub SSH
@@ -936,6 +937,14 @@ if(AMC_BUILD_TESTS)
     target_link_libraries(amc-version-test PRIVATE amc-core fmt::fmt)
     set_target_properties(amc-version-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-version-test COMMAND amc-version-test)
+
+    # Host lifecycle gate: a busy unregister must also cover a running pin hook,
+    # not just a non-zero lease count.
+    add_executable(amc-lease-host-test ${AMC_SOURCE_DIR}/tests/unit/lease_host_test.cpp)
+    target_include_directories(amc-lease-host-test PRIVATE ${AMC_INCLUDE_DIR})
+    target_link_libraries(amc-lease-host-test PRIVATE amc-core fmt::fmt Threads::Threads)
+    set_target_properties(amc-lease-host-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_test(NAME amc-lease-host-test COMMAND amc-lease-host-test)
 
     add_executable(amc-boundary-test ${AMC_SOURCE_DIR}/tests/unit/module_boundaries_test.cpp)
     target_include_directories(amc-boundary-test PRIVATE ${AMC_INCLUDE_DIR})

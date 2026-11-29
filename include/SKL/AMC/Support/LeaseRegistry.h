@@ -9,8 +9,15 @@
 //   * the registry is registry-scoped: the same numeric token in two registries
 //     is unrelated;
 //   * acquire reuses the existing `ModuleControl` lease count;
-//   * acquire and unregister are serialized by the module table mutex, so a
-//     successful acquire can never be followed by an unload;
+//   * the Host never calls `try_acquire_lease`/`release_lease` while holding a
+//     Host lock. The module table, its lookup/in-flight gate and the idle rule
+//     live in ABIX (`SKL/ABIX/Interface/ModuleTable.h`), so a pin/unpin hook may
+//     re-enter the Host and ABIX fails a re-entrant acquire closed instead of
+//     the Host deadlocking;
+//   * `find_module` returns a snapshot that keeps the registration alive;
+//     `unregister_module` reports BUSY until every snapshot, in-flight acquire
+//     and module lease is gone, so the caller may destroy the `ModuleControl`
+//     as soon as `unregister_module` succeeds;
 //   * `registry_destroy` enters CLOSING, returns BUSY while leases are live,
 //     and rejects new acquires after CLOSING;
 //   * release of an unknown or already-released token is a no-op.
@@ -18,12 +25,13 @@
 #define AMC_SUPPORT_LEASE_REGISTRY_H
 
 #include "SKL/ABIX/Interface/Lease.h"
+#include "SKL/ABIX/Interface/ModuleTable.h"
 #include "SKL/ABIX/Interface/OwnerLeaseABI.h"
 #include "SKL/AMC/Export.h"
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace skl::amc::support {
@@ -46,9 +54,11 @@ public:
     abix_status register_module(skl::abix::poly::ModuleControl &control);
     abix_status unregister_module(abix_module_instance module);
 
-    // Synchronous lookup used by the Host and by tests. The returned pointer is
-    // valid until the module is unregistered.
-    [[nodiscard]] skl::abix::poly::ModuleControl *find_module(abix_module_instance module) noexcept;
+    // Synchronous lookup used by the Host and by tests. Returns null when the
+    // module is not registered. A non-null snapshot keeps the registration
+    // alive: `unregister_module` reports BUSY until every snapshot is dropped,
+    // so `*snapshot` is safe for as long as the snapshot is held.
+    [[nodiscard]] std::shared_ptr<skl::abix::poly::ModuleControl> find_module(abix_module_instance module) noexcept;
 
     // C ABI entry points. These are public so a Host can expose them directly
     // without going through `make_api`.
@@ -68,8 +78,9 @@ private:
         void *context, abix_lease_registry *registry, abix_module_instance module, abix_lease *out_lease);
     static void release_entry(void *context, abix_lease_registry *registry, abix_lease lease) noexcept;
 
-    std::mutex _module_mutex;
-    std::unordered_map<abix_module_instance, skl::abix::poly::ModuleControl *> _modules;
+    // Host-side locking, lookup/in-flight gating and the idle rule are ABIX's
+    // (`ModuleTable`); this class owns only the registry-scoped token tables.
+    skl::abix::poly::ModuleTable _modules;
 
     std::mutex _registry_mutex;
     std::vector<Registry *> _registries;

@@ -714,7 +714,7 @@ int32_t amc_test_lease_unregister(uint64_t module) {
 
 uint32_t amc_test_lease_count(uint64_t module) {
     std::lock_guard<std::mutex> lock(host_mutex());
-    auto *control = host().find_module(module);
+    auto control = host().find_module(module);
     return control != nullptr ? ::skl::abix::poly::module_lease_count(*control) : 0;
 }
 }

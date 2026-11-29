@@ -4,7 +4,10 @@
 #include "SKL/ABIX/Runtime/ModuleId.h"
 #include "SKL/ABIX/Runtime/RuntimeABI.h"
 
+#include <memory>
+#include <mutex>
 #include <new>
+#include <unordered_map>
 #include <utility>
 
 static_assert(ABIX_RUNTIME_ABI_VERSION == 2, "AMC requires the ABIX runtime ABI v2");
@@ -12,13 +15,32 @@ static_assert(ABIX_OWNER_LEASE_ABI_VERSION == 2, "AMC requires the ABIX owner/le
 
 namespace skl::amc::support {
 
-using skl::abix::poly::begin_unload;
-using skl::abix::poly::mark_unloaded;
-using skl::abix::poly::module_lease_count;
 using skl::abix::poly::ModuleControl;
-using skl::abix::poly::next_module_instance_id;
+using skl::abix::poly::ModuleTable;
 using skl::abix::poly::release_lease;
 using skl::abix::poly::try_acquire_lease;
+
+namespace {
+
+// Maps the ABIX module status onto the lease C ABI status values.
+abix_status to_lease_status(skl::abix::Status status) noexcept {
+    if (status.ok()) return ABIX_SUCCESS;
+    if (status == skl::abix::poly::ModuleStatus::not_registered) return ABIX_ERROR_NOT_FOUND;
+    if (status == skl::abix::poly::ModuleStatus::busy) return ABIX_ERROR_BUSY;
+    return ABIX_ERROR_INVALID;
+}
+
+// Ownership token for a `find_module` snapshot: it holds a module-table
+// reservation, so `unregister_module` reports BUSY until the snapshot is
+// dropped.
+struct ModuleSnapshot {
+    explicit ModuleSnapshot(ModuleTable::Reservation value) noexcept
+        : reservation(std::move(value)) {}
+
+    ModuleTable::Reservation reservation;
+};
+
+}   // namespace
 
 // The C ABI type is opaque. A registry handle is a pointer to this Host-owned
 // state; callers must never interpret it as anything else.
@@ -26,7 +48,9 @@ struct LeaseRegistry::Registry {
     bool closing = false;
     bool destroyed = false;
     uint64_t next_token = 1;
-    std::unordered_map<abix_lease, ModuleControl *> leases;
+    // Each token keeps the module-table reservation that pinned its control, so
+    // the control cannot be unregistered while the token is live.
+    std::unordered_map<abix_lease, ModuleTable::Reservation> leases;
     std::mutex mutex;
 };
 
@@ -58,29 +82,25 @@ abix_lease_api LeaseRegistry::make_api() noexcept {
 }
 
 abix_status LeaseRegistry::register_module(ModuleControl &control) {
-    std::lock_guard<std::mutex> lock(_module_mutex);
-    if (control.id == skl::abix::poly::invalid_module_instance) control.id = next_module_instance_id();
-    if (!skl::abix::poly::activate_module(control)) return ABIX_ERROR_INVALID;
-    _modules[control.id] = &control;
-    return ABIX_SUCCESS;
+    return to_lease_status(_modules.register_module(control));
 }
 
 abix_status LeaseRegistry::unregister_module(abix_module_instance module) {
-    std::lock_guard<std::mutex> lock(_module_mutex);
-    auto it = _modules.find(module);
-    if (it == _modules.end()) return ABIX_ERROR_NOT_FOUND;
-    ModuleControl &control = *it->second;
-    if (!begin_unload(control)) return ABIX_ERROR_INVALID;
-    if (module_lease_count(control) != 0) return ABIX_ERROR_BUSY;
-    mark_unloaded(control);
-    _modules.erase(it);
-    return ABIX_SUCCESS;
+    // The module table begins the unload, applies the idle rule and only erases
+    // the entry when no lease, pin/unpin hook, in-flight acquire or snapshot
+    // still references the control.
+    return to_lease_status(_modules.unregister_module(module));
 }
 
-ModuleControl *LeaseRegistry::find_module(abix_module_instance module) noexcept {
-    std::lock_guard<std::mutex> lock(_module_mutex);
-    auto it = _modules.find(module);
-    return it == _modules.end() ? nullptr : it->second;
+std::shared_ptr<ModuleControl> LeaseRegistry::find_module(abix_module_instance module) noexcept {
+    auto reservation = _modules.reserve(module);
+    if (!reservation) return {};
+    auto *snapshot = new (std::nothrow) ModuleSnapshot(std::move(reservation));
+    if (snapshot == nullptr) return {};
+    // Aliasing constructor: share ownership of the snapshot (and its
+    // reservation) while pointing at the control the reservation keeps alive.
+    const std::shared_ptr<ModuleSnapshot> holder(snapshot);
+    return std::shared_ptr<ModuleControl>(holder, snapshot->reservation.control());
 }
 
 abix_status LeaseRegistry::create_registry(abix_lease_registry **out_registry) {
@@ -112,39 +132,58 @@ abix_status LeaseRegistry::acquire(abix_lease_registry *registry, abix_module_in
     *out_lease = ABIX_LEASE_INVALID;
 
     Registry &state = *state_of(registry);
-    std::lock_guard<std::mutex> registry_lock(state.mutex);
-    if (state.destroyed || state.closing) return ABIX_ERROR_UNLOADING;
-
-    ModuleControl *control = nullptr;
     {
-        // The module-table lock makes "check state + increment lease count" one
-        // decision with respect to unregister_module.
-        std::lock_guard<std::mutex> module_lock(_module_mutex);
-        auto it = _modules.find(module);
-        if (it == _modules.end()) return ABIX_ERROR_NOT_FOUND;
-        control = it->second;
-        if (!try_acquire_lease(*control)) return ABIX_ERROR_UNLOADING;
+        std::lock_guard<std::mutex> registry_lock(state.mutex);
+        if (state.destroyed || state.closing) return ABIX_ERROR_UNLOADING;
     }
 
-    if (state.next_token == 0) {
-        release_lease(*control);
-        return ABIX_ERROR_INVALID;
+    // Phase 1: take a reservation. No Host lock survives this block, so a pin
+    // hook may call back into the Host; ABIX fails a re-entrant acquire closed
+    // because `pin_status` is already `pinning`.
+    auto reservation = _modules.reserve(module);
+    if (!reservation) return ABIX_ERROR_NOT_FOUND;
+    ModuleControl &control = *reservation.control();
+    if (!try_acquire_lease(control)) return ABIX_ERROR_UNLOADING;
+
+    // Phase 2: commit the token. The registry may have entered CLOSING while the
+    // pin ran; give the lease back outside every Host lock in that case.
+    abix_status status = ABIX_SUCCESS;
+    {
+        std::lock_guard<std::mutex> registry_lock(state.mutex);
+        if (state.destroyed || state.closing) {
+            status = ABIX_ERROR_UNLOADING;
+        } else if (state.next_token == 0) {
+            status = ABIX_ERROR_INVALID;
+        } else {
+            const abix_lease token = state.next_token;
+            state.next_token = token == UINT64_MAX ? 0 : token + 1;
+            state.leases.emplace(token, std::move(reservation));
+            *out_lease = token;
+        }
     }
-    const abix_lease token = state.next_token;
-    state.next_token = token == UINT64_MAX ? 0 : token + 1;
-    state.leases.emplace(token, control);
-    *out_lease = token;
-    return ABIX_SUCCESS;
+
+    if (status != ABIX_SUCCESS) release_lease(control);
+    return status;
 }
 
 void LeaseRegistry::release(abix_lease_registry *registry, abix_lease lease) noexcept {
     if (registry == nullptr || lease == ABIX_LEASE_INVALID) return;
     Registry &state = *state_of(registry);
-    std::lock_guard<std::mutex> lock(state.mutex);
-    auto it = state.leases.find(lease);
-    if (it == state.leases.end()) return;
-    ModuleControl *control = it->second;
-    state.leases.erase(it);
+
+    // Detach the token under the registry lock, then drop the module lease
+    // without it. The unpin hook (dlclose and module destructors) may re-enter
+    // acquire/release/find_module; those paths must not wait on this thread. The
+    // reservation kept here holds the control until the hook returns.
+    ModuleControl *control = nullptr;
+    ModuleTable::Reservation reservation;
+    {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        auto it = state.leases.find(lease);
+        if (it == state.leases.end()) return;
+        control = it->second.control();
+        reservation = std::move(it->second);
+        state.leases.erase(it);
+    }
     release_lease(*control);
 }
 

@@ -158,9 +158,9 @@ struct Type {
     uint32_t size = 0, align = 0, flags = 0;
     uint32_t field_begin = 0, field_count = 0;
     uint32_t array_count = 0;
-    // Element TypeID for `TypeKind::array`; zero for legacy artifacts and
-    // non-array types. Persisted in the optional TYPE_ELEMENTS section so the
-    // fixed Type entry and `.abix` format version stay compatible.
+    // Element TypeID for `TypeKind::array`; zero for non-array types and for
+    // array records from artifacts that omit the optional TYPE_ELEMENTS
+    // section. Keeping it out of the fixed Type entry keeps that entry stable.
     Hash128 element_type{};
     // Primitive ABI kind for `TypeKind::primitive` (0 = none); see
     // `PrimitiveABIKind` / `primitive_abi`. Kept out of `flags` so it stays a

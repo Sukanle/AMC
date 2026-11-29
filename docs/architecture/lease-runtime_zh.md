@@ -8,7 +8,7 @@
 
 | 层                | 位置                                    | 状态       |
 | ----------------- | --------------------------------------- | ---------- |
-| ABIX lease C ABI  | `SKL/ABIX/Interface/OwnerLeaseABI.h`    | ABIX v0.5  |
+| ABIX lease C ABI  | `SKL/ABIX/Interface/OwnerLeaseABI.h`    | ABIX v0.4  |
 | Host 运行时       | `SKL/AMC/Support/LeaseRegistry.h`       | AMC v0.4.0 |
 | 生成的 C++ guard  | C++ 投影中的 `LeaseGuard<OwnerOf*>`     | AMC v0.4.0 |
 | 生成的 Rust guard | `amc_generated.rs` 中的 `LeaseGuard<O>` | AMC v0.4.0 |
@@ -55,6 +55,8 @@ amc_module_set_instance(control.id);
 ```
 
 `unregister_module` 会开始 draining；只要还有 live lease，就返回 `ABIX_ERROR_BUSY`。在所有 guard 释放 lease 之前，模块不会卸载。
+
+Host 不会在持有 Host 锁时执行 ABIX 的 pin/unpin hook。由 `dlopen`/`dlclose` 触发的模块初始化器或析构函数因此可以重入 `acquire`、`release` 或 `find_module`；重入的 `acquire` 会以 `ABIX_ERROR_UNLOADING` fail closed，而不是死锁。ABIX 模块表为每个 in-flight acquire 和快照记录 reservation；只要还有 reservation 或模块 lease，`unregister_module` 就返回 `ABIX_ERROR_BUSY`。`find_module` 快照是读取注册信息的安全方式：它持有 reservation，并在释放前保证调用方的 `ModuleControl` 有效。
 
 ## 生成的 C++ guard
 

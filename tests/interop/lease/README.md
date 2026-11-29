@@ -23,6 +23,8 @@ ABIX owns the contract; the Host owns the registry, the module table and the fun
 - the registry is registry-scoped, so equal token values in two registries are unrelated;
 - `registry_destroy` enters CLOSING, returns BUSY while leases are live, and rejects new acquires;
 - `unregister_module` begins draining and returns BUSY while leases are live;
+- pin/unpin hooks may re-enter `acquire` / `release` / `find_module`; a re-entrant acquire fails closed instead of deadlocking;
+- a `find_module` snapshot and an in-flight acquire keep the control alive; unregister returns BUSY until they are dropped;
 - a duplicate release decrements at most once, including under concurrency;
 - acquire and unregister cannot both succeed for the same unload;
 - two DSOs may share one Host registry;

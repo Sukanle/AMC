@@ -32,7 +32,7 @@
 #include "SKL/AMC/Export.h"
 
 #define SKL_AMC_VERSION_MAJOR 0
-#define SKL_AMC_VERSION_MINOR 5
+#define SKL_AMC_VERSION_MINOR 4
 #define SKL_AMC_VERSION_PATCH 0
 
 #define SKL_AMC_VERSION_NUMBER(major, minor, patch) SKL_ABIX_VERSION_NUMBER(major, minor, patch)
@@ -44,14 +44,14 @@
     "." SKL_ABIX_STRINGIFY(SKL_AMC_VERSION_MINOR) "." SKL_ABIX_STRINGIFY(SKL_AMC_VERSION_PATCH)
 
 // C++ ABI identity of the artifact layer: the minor series of the AMC version
-// with the patch digit fixed at 0, so 0.5.0 and 0.5.4 share one value while
-// 0.6.0 moves it. See docs/architecture/cpp-abi-policy.md.
+// with the patch digit fixed at 0, so 0.4.0 and 0.4.4 share one value while
+// 0.5.0 moves it. See docs/architecture/cpp-abi-policy.md.
 #define SKL_AMC_ABI_VERSION SKL_AMC_VERSION_NUMBER(SKL_AMC_VERSION_MAJOR, SKL_AMC_VERSION_MINOR, 0)
 
 #ifdef __cplusplus
 namespace skl::amc {
 
-// `"0.5.0"` — the version the library was compiled with. Providers report it
+// `"0.4.0"` — the version the library was compiled with. Providers report it
 // in their manifest and `amc --version` prints it.
 SKL_AMC_API const char *skl_amc_version_string() noexcept;
 

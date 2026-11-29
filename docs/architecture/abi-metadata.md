@@ -8,9 +8,9 @@
 
 | Item                                           | Status                  |
 | ---------------------------------------------- | ----------------------- |
-| Owner handle layout (`ABIX_OWNER_HANDLE_JSON`) | available in ABIX v0.5  |
-| Lease C ABI (`OwnerLeaseABI.h`)                | available in ABIX v0.5  |
-| Lease API metadata (`ABIX_LEASE_API_JSON`)     | available in ABIX v0.5  |
+| Owner handle layout (`ABIX_OWNER_HANDLE_JSON`) | available in ABIX v0.4  |
+| Lease C ABI (`OwnerLeaseABI.h`)                | available in ABIX v0.4  |
+| Lease API metadata (`ABIX_LEASE_API_JSON`)     | available in ABIX v0.4  |
 | Generated lease declarations (Rust/C++)        | available in AMC v0.4.0 |
 
 ## The duplicate-declaration problem

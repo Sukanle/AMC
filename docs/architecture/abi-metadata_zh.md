@@ -8,9 +8,9 @@
 
 | 项                                            | 状态              |
 | --------------------------------------------- | ----------------- |
-| Owner handle 布局（`ABIX_OWNER_HANDLE_JSON`） | ABIX v0.5 已提供  |
-| Lease C ABI（`OwnerLeaseABI.h`）              | ABIX v0.5 已提供  |
-| Lease API 元数据（`ABIX_LEASE_API_JSON`）     | ABIX v0.5 已提供  |
+| Owner handle 布局（`ABIX_OWNER_HANDLE_JSON`） | ABIX v0.4 已提供  |
+| Lease C ABI（`OwnerLeaseABI.h`）              | ABIX v0.4 已提供  |
+| Lease API 元数据（`ABIX_LEASE_API_JSON`）     | ABIX v0.4 已提供  |
 | 生成的 lease 声明（Rust/C++）                 | AMC v0.4.0 已提供 |
 
 ## 重复声明的问题

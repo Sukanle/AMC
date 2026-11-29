@@ -4,7 +4,7 @@
   English · <a href="cpp-abi-policy_zh.md">中文</a>
 </p>
 
-Status: **active since v0.5**. This page defines the binary contract that `-DAMC_ARTIFACT_SHARED=ON` exposes, and the review rules that keep it stable.
+Status: **active since v0.4**. This page defines the binary contract that `-DAMC_ARTIFACT_SHARED=ON` exposes, and the review rules that keep it stable.
 
 ## Scope
 
@@ -35,11 +35,33 @@ In this mode `SKL_AMC_API` is a no-op in practice: on ELF it expands to `visibil
 
 - `C_VISIBILITY_PRESET` / `CXX_VISIBILITY_PRESET` = `hidden`;
 - `VISIBILITY_INLINES_HIDDEN` = `ON`;
-- `VERSION` = `PROJECT_VERSION` (`0.5.0`), `SOVERSION` = `0.5`;
+- `VERSION` = `PROJECT_VERSION` (`0.4.0`), `SOVERSION` = `0.4`;
 - `SKL_AMC_SHARED` is propagated to consumers, `SKL_AMC_EXPORTS` is private;
 - `INSTALL_RPATH` is `$ORIGIN` for the libraries and `$ORIGIN/../lib` for the installed tools.
 
 Only declarations annotated with `SKL_AMC_API` are exported. Everything else, including the embedded `ljson` C library, stays hidden, so the dynamic symbol table is the _reviewable_ ABI surface.
+
+## Toolchain lockstep
+
+`SKL_AMC_ABI_VERSION` tracks the AMC minor series; it does **not** describe the toolchain that produced the library. The exported surface still exposes C++ types: `std::string`, `std::vector`, `std::unordered_map`, `std::mutex` and the class layouts built on them appear in signatures and members, and inline functions are compiled into the consumer.
+
+Consequently the shared build is a _same-toolchain_ ABI, not a portable prebuilt-library ABI. Library and consumer must agree on:
+
+- compiler family and version (GCC vs Clang, and the major version);
+- standard library and version (libstdc++ vs libc++);
+- `_GLIBCXX_USE_CXX11_ABI` (the `[abi:cxx11]` mangling tag);
+- exception and RTTI mode (`-fno-exceptions` / `-fno-rtti` change layouts and which personality routines cross the boundary);
+- target triple and the C++ runtime symbols the linker sees.
+
+The ABI number cannot detect a mismatch: two builds can agree on `400000` and still disagree on `std::string`. A `_GLIBCXX_USE_CXX11_ABI` mismatch usually fails at link time because it is part of the mangled name, but that is a convenience, not a guarantee — a `std::string` member inside an exported struct, or an inline function compiled into the consumer, can cross the boundary silently.
+
+Rules:
+
+- within one toolchain, replacing the shared library is supported and is the intended upgrade path;
+- across toolchains, rebuild the library and every consumer from the same headers; never mix prebuilt artifacts from different toolchains;
+- a distribution that must ship a prebuilt drop-in ABI needs a C ABI facade (opaque handles, no STL types, explicit sizes and ownership). AMC does not provide one today; `abix_lease_api` and the ABIX runtime C ABI are the model to follow if one is added.
+
+The `SOVERSION` / `SKL_AMC_ABI_VERSION` check therefore answers "did AMC's own contract change", not "is this binary compatible with my toolchain".
 
 ## Versioning
 
@@ -50,9 +72,9 @@ Two numbers move together:
 | `SKL_AMC_ABI_VERSION` | `include/SKL/AMC/Version.h`                   | numeric C++ ABI generation, reported by `skl_amc_abi_version()` |
 | `SOVERSION`           | `PROJECT_VERSION_MAJOR.PROJECT_VERSION_MINOR` | SONAME suffix, e.g. `libabix-format.so.0.5`                     |
 
-While the project is pre-1.0 the ABI is stable **within one minor version**. `0.5.0` and `0.5.4` are ABI-compatible; `0.6.0` may not be. This mirrors the existing `SameMinorVersion` compatibility of `AMCConfigVersion.cmake`.
+While the project is pre-1.0 the ABI is stable **within one minor version**. `0.4.0` and `0.4.4` are ABI-compatible; `0.5.0` may not be. This mirrors the existing `SameMinorVersion` compatibility of `AMCConfigVersion.cmake`.
 
-The number uses the shared packed scheme from `SKL/ABIX/Util/Version.h` (`major * 10'000'000 + minor * 100'000 + patch`) with the patch digit fixed at 0, so `SKL_AMC_ABI_VERSION` is `500000` for the whole 0.5 series. A deliberate ABI change bumps the minor version, which moves both the ABI number and `SOVERSION`.
+The number uses the shared packed scheme from `SKL/ABIX/Util/Version.h` (`major * 10'000'000 + minor * 100'000 + patch`) with the patch digit fixed at 0, so `SKL_AMC_ABI_VERSION` is `400000` for the whole 0.4 series. A deliberate ABI change bumps the minor version, which moves both the ABI number and `SOVERSION`.
 
 A consumer that ships its own copy of the headers can verify at startup:
 

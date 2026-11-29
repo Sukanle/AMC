@@ -4,7 +4,7 @@
   <a href="cpp-abi-policy.md">English</a> · 中文
 </p>
 
-状态：**自 v0.5 起生效**。本文定义 `-DAMC_ARTIFACT_SHARED=ON` 暴露的二进制契约，以及维持其稳定的评审规则。
+状态：**自 v0.4 起生效**。本文定义 `-DAMC_ARTIFACT_SHARED=ON` 暴露的二进制契约，以及维持其稳定的评审规则。
 
 ## 适用范围
 
@@ -35,11 +35,33 @@
 
 - `C_VISIBILITY_PRESET` / `CXX_VISIBILITY_PRESET` = `hidden`；
 - `VISIBILITY_INLINES_HIDDEN` = `ON`；
-- `VERSION` = `PROJECT_VERSION`（`0.5.0`），`SOVERSION` = `0.5`；
+- `VERSION` = `PROJECT_VERSION`（`0.4.0`），`SOVERSION` = `0.4`；
 - `SKL_AMC_SHARED` 通过导出目标传播给消费者，`SKL_AMC_EXPORTS` 仅库内可见；
 - 库的 `INSTALL_RPATH` 为 `$ORIGIN`，安装后可执行文件为 `$ORIGIN/../lib`。
 
 只有标注了 `SKL_AMC_API` 的声明会被导出。其余符号（包括内嵌的 `ljson` C 库）保持隐藏，因此动态符号表就是**可评审**的 ABI 面。
+
+## 工具链锁步
+
+`SKL_AMC_ABI_VERSION` 只跟踪 AMC 的 minor 系列，**不描述**产出该库的工具链。导出面仍然暴露 C++ 类型：`std::string`、`std::vector`、`std::unordered_map`、`std::mutex` 以及由它们构成的类布局会出现在签名和成员里，inline 函数也会被编进消费者。
+
+因此共享构建是**同一工具链**内的 ABI，不是可移植的预编译库 ABI。库与消费者必须在以下各项上一致：
+
+- 编译器家族与版本（GCC 与 Clang，以及主版本号）；
+- 标准库及其版本（libstdc++ 与 libc++）；
+- `_GLIBCXX_USE_CXX11_ABI`（即 `[abi:cxx11]` 修饰标签）；
+- 异常与 RTTI 模式（`-fno-exceptions` / `-fno-rtti` 会改变布局，也会改变跨边界使用的 personality 例程）；
+- 目标三元组，以及链接器看到的 C++ 运行时符号。
+
+ABI 数值无法发现这类不匹配：两个构建可以都报 `400000`，却对 `std::string` 的理解不同。`_GLIBCXX_USE_CXX11_ABI` 不一致通常会在链接期失败，因为它是修饰名的一部分；但这只是便利，不是保证——导出结构体里的 `std::string` 成员，或被编进消费者的 inline 函数，都可能静默跨过边界。
+
+规则：
+
+- 同一工具链内替换共享库是受支持的，也是预期的升级路径；
+- 跨工具链时必须用同一份头文件重建库和所有消费者，不要混用不同工具链的预编译产物；
+- 需要分发预编译 drop-in ABI 时，必须提供 C ABI facade（不透明句柄、不使用 STL 类型、显式尺寸与所有权）。AMC 目前不提供；`abix_lease_api` 与 ABIX runtime C ABI 是要遵循的样板。
+
+因此 `SOVERSION` / `SKL_AMC_ABI_VERSION` 检查回答的是"AMC 自己的契约有没有变"，而不是"这个二进制是否与我的工具链兼容"。
 
 ## 版本号
 
@@ -50,9 +72,9 @@
 | `SKL_AMC_ABI_VERSION` | `include/SKL/AMC/Version.h`                   | C++ ABI 代数，运行时由 `skl_amc_abi_version()` 报告 |
 | `SOVERSION`           | `PROJECT_VERSION_MAJOR.PROJECT_VERSION_MINOR` | SONAME 后缀，例如 `libabix-format.so.0.5`           |
 
-1.0 之前，ABI 在**同一个 minor 版本内**稳定：`0.5.0` 与 `0.5.4` 兼容，`0.6.0` 可以不再兼容。这与 `AMCConfigVersion.cmake` 既有的 `SameMinorVersion` 一致。
+1.0 之前，ABI 在**同一个 minor 版本内**稳定：`0.4.0` 与 `0.4.4` 兼容，`0.5.0` 可以不再兼容。这与 `AMCConfigVersion.cmake` 既有的 `SameMinorVersion` 一致。
 
-该数值使用 `SKL/ABIX/Util/Version.h` 的打包规则（`major * 10'000'000 + minor * 100'000 + patch`），并把 patch 位固定为 0：整个 0.5 系列的 `SKL_AMC_ABI_VERSION` 都是 `500000`。有意的 ABI 变更提升 minor，会同时推进 ABI 数值与 `SOVERSION`。
+该数值使用 `SKL/ABIX/Util/Version.h` 的打包规则（`major * 10'000'000 + minor * 100'000 + patch`），并把 patch 位固定为 0：整个 0.4 系列的 `SKL_AMC_ABI_VERSION` 都是 `400000`。有意的 ABI 变更提升 minor，会同时推进 ABI 数值与 `SOVERSION`。
 
 自带一份头文件的消费者可以在启动时校验：
 

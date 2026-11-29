@@ -8,7 +8,7 @@
 
 | Layer                | Location                                     | Status     |
 | -------------------- | -------------------------------------------- | ---------- |
-| ABIX lease C ABI     | `SKL/ABIX/Interface/OwnerLeaseABI.h`         | ABIX v0.5  |
+| ABIX lease C ABI     | `SKL/ABIX/Interface/OwnerLeaseABI.h`         | ABIX v0.4  |
 | Host runtime         | `SKL/AMC/Support/LeaseRegistry.h`            | AMC v0.4.0 |
 | Generated C++ guard  | `LeaseGuard<OwnerOf*>` in the C++ projection | AMC v0.4.0 |
 | Generated Rust guard | `LeaseGuard<O>` in `amc_generated.rs`        | AMC v0.4.0 |
@@ -55,6 +55,8 @@ amc_module_set_instance(control.id);
 ```
 
 `unregister_module` starts draining and returns `ABIX_ERROR_BUSY` while a lease is live. The module is not unloaded until every guard has released its lease.
+
+The Host never runs the ABIX pin/unpin hook while holding a Host lock. A module initializer or destructor invoked by `dlopen`/`dlclose` may therefore call back into `acquire`, `release` or `find_module`; a re-entrant `acquire` fails closed with `ABIX_ERROR_UNLOADING` instead of deadlocking. The ABIX module table tracks a reservation for each in-flight acquire and snapshot, and `unregister_module` reports `ABIX_ERROR_BUSY` while any reservation or module lease remains. A `find_module` snapshot is the safe way to read a registration: it holds a reservation and keeps the caller's `ModuleControl` alive until it is dropped.
 
 ## Generated C++ guard
 
