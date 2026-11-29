@@ -7,7 +7,7 @@
 namespace skl::amc::support {
 
 // Canonical ABIX owner handle layout. The C ABI is authored by
-// SKL/ABIX/Interface/OwnerABI.h and its 64-bit layout is published as
+// SKL/ABIX/Interface/OwnerLeaseABI.h and its 64-bit layout is published as
 // ABIX_OWNER_HANDLE_JSON. CMake reads that metadata and defines the
 // AMC_ABIX_OWNER_* macros for targets that compile this header; the defaults
 // below keep standalone consumers working. AMC and ABIX support 64-bit

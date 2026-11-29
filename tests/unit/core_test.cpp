@@ -29,7 +29,7 @@
 
 #include "SKL/ABIX/Interface/Contract.h"
 #include "SKL/ABIX/Model/Compat.h"
-#include "SKL/ABIX/Runtime/Registry.h"
+#include "SKL/ABIX/Runtime/TypeRegistry.h"
 
 #include <algorithm>
 #include <chrono>
@@ -945,7 +945,7 @@ int main() {
         const skl::abix::Hash128 runtime_id{m.types[0].id.lo, m.types[0].id.hi};
         check(materialized.descriptor.types[0].type_id == runtime_id, "materialized type id");
 
-        skl::abix::runtime::Registry<8> registry;
+        skl::abix::runtime::TypeRegistry<8> registry;
         check(registry.register_module(materialized.descriptor) == skl::abix::runtime::RegisterStatus::ok,
             "register materialized module");
         const auto *entry = registry.find_by_id(runtime_id);

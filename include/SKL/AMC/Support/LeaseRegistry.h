@@ -1,7 +1,7 @@
 // Host implementation of the ABIX cross-language lease C ABI.
 //
 // ABIX defines `abix_lease_api`, `abix_lease_registry` and the status values in
-// `SKL/ABIX/Interface/LeaseABI.h`. The Host owns the registry and the module
+// `SKL/ABIX/Interface/OwnerLeaseABI.h`. The Host owns the registry and the module
 // table; this class is AMC's public reference Host. It is infrastructure, not
 // part of the compiler frontend/backend dependency graph.
 //
@@ -18,7 +18,7 @@
 #define AMC_SUPPORT_LEASE_REGISTRY_H
 
 #include "SKL/ABIX/Interface/Lease.h"
-#include "SKL/ABIX/Interface/LeaseABI.h"
+#include "SKL/ABIX/Interface/OwnerLeaseABI.h"
 
 #include <cstdint>
 #include <mutex>

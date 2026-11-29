@@ -127,7 +127,7 @@ KEEP_ARTIFACTS = os.environ.get("KEEP_ARTIFACTS", "") == "1"
 def abix_runtime_link(bin_dir: str) -> list:
     """Link the split ABIX runtime state libraries for manual fixtures."""
     lib_dir = Path(bin_dir).resolve().parent / "lib"
-    names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-diagnostics")
+    names = ("abix-runtime-rcu", "abix-runtime-pool")
     for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
         if all((lib_dir / (("lib" + n + suffix) if suffix != ".lib" else (n + suffix))).is_file() for n in names):
             args = ["-L" + str(lib_dir)] + ["-l" + n for n in names]
@@ -673,6 +673,11 @@ def main() -> int:
                 open(zig_proxy_src, "w", encoding="utf-8").write(
                     'const std = @import("std");\n'
                     'const abi = @import("shapes_gen_zig/amc_generated.zig");\n'
+                    "var released: u32 = 0;\n"
+                    "fn release_lease(raw: ?*anyopaque) callconv(.c) void {\n"
+                    "    _ = raw;\n"
+                    "    released += 1;\n"
+                    "}\n"
                     "fn fake_area(object: ?*anyopaque) callconv(.c) c_int {\n"
                     "    const value: *i32 = @ptrCast(@alignCast(object.?));\n"
                     "    return value.*;\n"
@@ -689,14 +694,17 @@ def main() -> int:
                     "    const proxy = try abi.ShapeProxy.bind(abi.ShapeProxy.ID_LO, abi.ShapeProxy.ID_HI,\n"
                     "        abi.ShapeProxy.VERSION, &value, methods[0..], null);\n"
                     "    if (proxy.shape_area() != 42) return error.BadValue;\n"
+                    "    const lease1 = abi.InterfaceLease.init(@as(?*anyopaque, @ptrFromInt(1)), &release_lease);\n"
                     "    const wrong = abi.ShapeProxy.bind(abi.ShapeProxy.ID_LO, abi.ShapeProxy.ID_HI,\n"
-                    "        abi.ShapeProxy.VERSION + 1, &value, methods[0..], null);\n"
+                    "        abi.ShapeProxy.VERSION + 1, &value, methods[0..], lease1);\n"
                     "    if (wrong != error.VersionMismatch) return error.ExpectedVersionMismatch;\n"
                     "    var stale = methods;\n"
                     "    stale[0].signature_lo = 0;\n"
+                    "    const lease2 = abi.InterfaceLease.init(@as(?*anyopaque, @ptrFromInt(2)), &release_lease);\n"
                     "    const invalid = abi.ShapeProxy.bind(abi.ShapeProxy.ID_LO, abi.ShapeProxy.ID_HI,\n"
-                    "        abi.ShapeProxy.VERSION, &value, stale[0..], null);\n"
+                    "        abi.ShapeProxy.VERSION, &value, stale[0..], lease2);\n"
                     "    if (invalid != error.SignatureMismatch) return error.ExpectedSignatureMismatch;\n"
+                    "    if (released != 2) return error.LeaseNotReleased;\n"
                     '    std.debug.print("zig interface proxy: OK\\n", .{});\n'
                     "}\n"
                 )

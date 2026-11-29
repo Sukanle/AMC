@@ -562,9 +562,19 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             "    pub fn bind(interface_id_lo: u64, interface_id_hi: u64, version: u32, object: ?*anyopaque,\n"
             "        methods: []const InterfaceMethodEntry, lease: ?InterfaceLease) InterfaceBindError!{} {{\n",
             type);
-        o.print("        const object_ptr = object orelse return error.NullObject;\n");
-        o.print("        if (interface_id_lo != ID_LO or interface_id_hi != ID_HI) return error.InterfaceNotFound;\n");
-        o.print("        if (version != VERSION) return error.VersionMismatch;\n");
+        o.print("        var __lease = lease;\n");
+        o.print("        const object_ptr = object orelse {{\n");
+        o.print("            if (__lease) |*__held| __held.deinit();\n");
+        o.print("            return error.NullObject;\n");
+        o.print("        }};\n");
+        o.print("        if (interface_id_lo != ID_LO or interface_id_hi != ID_HI) {{\n");
+        o.print("            if (__lease) |*__held| __held.deinit();\n");
+        o.print("            return error.InterfaceNotFound;\n");
+        o.print("        }}\n");
+        o.print("        if (version != VERSION) {{\n");
+        o.print("            if (__lease) |*__held| __held.deinit();\n");
+        o.print("            return error.VersionMismatch;\n");
+        o.print("        }}\n");
         o.print("        var entries: [SLOT_CAPACITY]usize = undefined;\n");
         o.print("        var signatures_lo: [SLOT_CAPACITY]u64 = undefined;\n");
         o.print("        var signatures_hi: [SLOT_CAPACITY]u64 = undefined;\n");
@@ -582,11 +592,16 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             const std::string slot = zig_ident(name + "_slot");
             const std::string sig_lo = zig_ident(name + "_signature_lo");
             const std::string sig_hi = zig_ident(name + "_signature_hi");
-            o.print("        if (entries[{}] == 0) return error.MethodMissing;\n", slot);
-            o.print("        if (signatures_lo[{}] != {} or signatures_hi[{}] != {}) return error.SignatureMismatch;\n",
-                slot, sig_lo, slot, sig_hi);
+            o.print("        if (entries[{}] == 0) {{\n", slot);
+            o.print("            if (__lease) |*__held| __held.deinit();\n");
+            o.print("            return error.MethodMissing;\n");
+            o.print("        }}\n");
+            o.print("        if (signatures_lo[{}] != {} or signatures_hi[{}] != {}) {{\n", slot, sig_lo, slot, sig_hi);
+            o.print("            if (__lease) |*__held| __held.deinit();\n");
+            o.print("            return error.SignatureMismatch;\n");
+            o.print("        }}\n");
         }
-        o.print("        return .{{\n            .object = object_ptr,\n            .lease = lease,\n");
+        o.print("        return .{{\n            .object = object_ptr,\n            .lease = __lease,\n");
         for (const auto *method : by_slot) {
             if (method == nullptr) continue;
             const std::string field = zig_ident("fn_" + method->name);

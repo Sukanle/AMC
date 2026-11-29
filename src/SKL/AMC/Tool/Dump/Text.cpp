@@ -60,7 +60,7 @@ void write_text(const amc::ABIModule &module, std::string &output) {
     output += "layout: encoding_version=";
     output += fmt::to_string(module.layout_encoding_version);
     output += "\n";
-    output += "runtime_descriptor: type_id_bits=128 registry=runtime::Registry types=";
+    output += "runtime_descriptor: type_id_bits=128 registry=runtime::TypeRegistry types=";
     output += fmt::to_string(module.types.size());
     output += " functions=";
     output += fmt::to_string(module.functions.size());

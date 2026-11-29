@@ -124,6 +124,11 @@ struct CallAbiSignature {
     // was exhausted.
     bool register_exhausted = false;
     uint32_t stack_bytes = 0;
+    // Required alignment of the caller's argument stack area. SysV stack slots
+    // follow the argument's natural alignment (at least 16 at the call site);
+    // Win64 uses 8-byte slots after the shadow space but the call site is still
+    // 16-byte aligned.
+    uint32_t stack_alignment = 16;
     // Win64 requires 32 bytes of caller-allocated shadow space for every call;
     // SysV has no equivalent. Kept separate from argument stack bytes.
     uint32_t shadow_space_bytes = 0;
@@ -132,8 +137,9 @@ struct CallAbiSignature {
 };
 
 // Build a structural type table from an artifact. Record fields, aliases and
-// primitive kinds are preserved; array element identity is recovered from the
-// recorded type spelling when possible, otherwise it is left unknown.
+// primitive kinds are preserved. An array must carry an explicit element TypeID
+// (persisted through TYPE_ELEMENTS); a missing element identity makes the array
+// unsupported instead of guessing from the source spelling.
 CallAbiTypeTable build_call_abi_types(const ABIModule &module);
 
 // Classify a call from type-table indices.
@@ -155,9 +161,9 @@ CallAbiSignature classify_function(
     const ABIModule &module, const Function &function, CallAbiTarget target, CallAbiOptions options = {});
 
 // Populate `module.call_abi` with one digest per function. Safe to call on a
-// projected module; it clears stale records first. Unsupported targets leave the
-// vector empty.
-constexpr uint32_t call_abi_record_version = 1;
+// projected module; it clears stale records first. Unsupported target or value
+// shapes leave no record.
+constexpr uint32_t call_abi_record_version = 2;
 
 void recompute_call_abi(ABIModule &module);
 

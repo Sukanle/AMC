@@ -1,12 +1,20 @@
 #include "SKL/AMC/Support/LeaseRegistry.h"
 
+#include "SKL/ABIX/Interface/OwnerLeaseABI.h"
+#include "SKL/ABIX/Runtime/ModuleId.h"
+#include "SKL/ABIX/Runtime/RuntimeABI.h"
+
 #include <new>
 #include <utility>
+
+static_assert(ABIX_RUNTIME_ABI_VERSION == 2, "AMC requires the ABIX runtime ABI v2");
+static_assert(ABIX_OWNER_LEASE_ABI_VERSION == 2, "AMC requires the ABIX owner/lease ABI v2");
 
 namespace skl::amc::support {
 
 using skl::abix::poly::begin_unload;
 using skl::abix::poly::mark_unloaded;
+using skl::abix::poly::module_lease_count;
 using skl::abix::poly::ModuleControl;
 using skl::abix::poly::next_module_instance_id;
 using skl::abix::poly::release_lease;
@@ -63,7 +71,7 @@ abix_status LeaseRegistry::unregister_module(abix_module_instance module) {
     if (it == _modules.end()) return ABIX_ERROR_NOT_FOUND;
     ModuleControl &control = *it->second;
     if (!begin_unload(control)) return ABIX_ERROR_INVALID;
-    if (control.leases.load(std::memory_order_acquire) != 0) return ABIX_ERROR_BUSY;
+    if (module_lease_count(control) != 0) return ABIX_ERROR_BUSY;
     mark_unloaded(control);
     _modules.erase(it);
     return ABIX_SUCCESS;

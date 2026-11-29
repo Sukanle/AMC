@@ -116,6 +116,8 @@ TEST_CASE("SysV x86-64 scalar and aggregate eightbyte classes") {
             { 8, i32},
             {16, i32}
     });
+    const uint32_t long_double = add_scalar(table, 16, ScalarAbiClass::X87);
+    const uint32_t over_aligned = add_aggregate(table, 24, 32);
     const uint32_t misaligned = add_aggregate(table, 8, 1,
         {
             {1, i32}
@@ -193,6 +195,16 @@ TEST_CASE("SysV x86-64 scalar and aggregate eightbyte classes") {
         REQUIRE(signature.arguments[0].stack_offset == 0);
         REQUIRE(signature.arguments[1].stack_offset == 24);
         REQUIRE(signature.stack_bytes == 48);
+        REQUIRE(signature.stack_alignment == 16);
+    }
+
+    SECTION("SysV stack slots honor over-aligned arguments") {
+        const auto signature =
+            skl::amc::ir::classify_call(table, CallAbiTarget::SysV_x86_64, i32, {long_double, over_aligned});
+        REQUIRE(signature.arguments[0].stack_offset == 0);
+        REQUIRE(signature.arguments[1].stack_offset == 32);
+        REQUIRE(signature.stack_bytes == 56);
+        REQUIRE(signature.stack_alignment == 32);
     }
 
     SECTION("an unaligned field forces memory") {
@@ -487,6 +499,7 @@ TEST_CASE("Win64 x64 scalar, aggregate, sret, this and variadic") {
         REQUIRE(signature.register_exhausted);
         REQUIRE(signature.arguments.back().stack_offset == 32);
         REQUIRE(signature.stack_bytes == 8);
+        REQUIRE(signature.stack_alignment == 16);
     }
 
     SECTION("multiple spilled arguments use sequential Win64 offsets") {
@@ -701,4 +714,46 @@ TEST_CASE("AMC module adapter reads bitfield flags and rejects polymorphic value
     skl::amc::ir::recompute_call_abi(module);
     REQUIRE(module.call_abi.size() == 1);
     REQUIRE(module.call_abi[0].function_signature.lo == takes_bits.signature.lo);
+}
+
+TEST_CASE("array call ABI requires an explicit element identity") {
+    ABIModule module;
+    Type int_type;
+    int_type.name = "int";
+    int_type.kind = TypeKind::PRIMITIVE;
+    int_type.id = id("prim:i32");
+    int_type.size = 4;
+    int_type.align = 4;
+    int_type.primitive_abi = skl::amc::primitive_abi(4, PrimitiveABIKind::AMC_SINT, skl::amc::FloatFormat::NONE, true);
+    module.types.push_back(int_type);
+
+    Type array_type;
+    array_type.name = "int[2]";
+    array_type.kind = TypeKind::ARRAY;
+    array_type.id = id("int[2]");
+    array_type.size = 8;
+    array_type.align = 4;
+    array_type.array_count = 2;
+    module.types.push_back(array_type);
+
+    Function takes_array;
+    takes_array.name = "takes_array";
+    takes_array.return_type = int_type.id;
+    takes_array.params = {
+        {"values", array_type.id, 0}
+    };
+
+    const auto unresolved_table = skl::amc::ir::build_call_abi_types(module);
+    REQUIRE(unresolved_table.types[1].element_type == UINT32_MAX);
+    const auto unresolved = skl::amc::ir::classify_function(module, takes_array, CallAbiTarget::SysV_x86_64);
+    REQUIRE(unresolved.unsupported);
+
+    module.types[1].element_type = int_type.id;
+    const auto resolved = skl::amc::ir::classify_function(module, takes_array, CallAbiTarget::SysV_x86_64);
+    REQUIRE_FALSE(resolved.unsupported);
+    REQUIRE(resolved.arguments[0].eightbytes == std::vector<AbiClass>{AbiClass::Integer});
+
+    module.functions.push_back(takes_array);
+    skl::amc::ir::recompute_call_abi(module);
+    REQUIRE(module.call_abi.size() == 1);
 }

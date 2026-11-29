@@ -18,7 +18,7 @@
 #include "amc_core.hpp"
 
 int main() {
-    skl::abix::runtime::Registry<128> registry;
+    skl::abix::runtime::TypeRegistry<128> registry;
     if (registry.register_module(skl::amc::generated::amc_module) != skl::abix::runtime::RegisterStatus::ok) return 1;
     return registry.type_of<skl::amc::ABIModule>()
                 && registry.type_of<skl::amc::MapOperation>()

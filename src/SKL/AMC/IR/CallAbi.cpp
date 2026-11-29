@@ -268,6 +268,13 @@ Classified classify_type(const CallAbiTypeTable &table, CallAbiTarget target, ui
         }
         return result;
     }
+    // An array without an explicit element TypeID has no modeled call ABI.
+    // Guessing the element from `Type::name` made the digest depend on source
+    // spelling; modern artifacts carry `TYPE_ELEMENTS`, so fail closed instead.
+    if (type.array_count != 0) {
+        result.unsupported = true;
+        return result;
+    }
     return classify_aggregate(table, target, type, depth);
 }
 
@@ -276,7 +283,9 @@ uint32_t count_class(const Classified &value, AbiClass cls) {
 }
 
 void assign_sysv_stack(CallAbiSignature &signature, CallAbiValue &value) {
-    const uint32_t alignment = value.align >= 16 ? 16 : 8;
+    uint32_t alignment = value.align;
+    if (alignment < 8) alignment = 8;
+    if (alignment > signature.stack_alignment) signature.stack_alignment = alignment;
     signature.stack_bytes = align_up(signature.stack_bytes, alignment);
     value.stack_offset = signature.stack_bytes;
     value.in_memory = true;
@@ -289,6 +298,7 @@ CallAbiSignature classify_sysv(const CallAbiTypeTable &table, uint32_t return_ty
     signature.target = CallAbiTarget::SysV_x86_64;
     signature.has_this = options.has_this;
     signature.variadic = options.variadic;
+    signature.stack_alignment = 16;
 
     const Classified result = classify_type(table, signature.target, return_type, 0);
     if (return_type < table.types.size()) {
@@ -359,6 +369,7 @@ CallAbiSignature classify_win64(const CallAbiTypeTable &table, uint32_t return_t
     signature.target = CallAbiTarget::Win64_x64;
     signature.has_this = options.has_this;
     signature.variadic = options.variadic;
+    signature.stack_alignment = 16;
     signature.shadow_space_bytes = 32;
 
     const Classified result = classify_type(table, signature.target, return_type, 0);
@@ -504,43 +515,6 @@ CallAbiTypeTable build_call_abi_types(const ABIModule &module) {
         }
     }
 
-    // Recover array element identity from the recorded source spelling. AMC
-    // keeps the element spelling in `Type::name`; this is a best-effort bridge
-    // until the IR carries an explicit element TypeID.
-    for (uint32_t i = 0; i < table.types.size(); ++i) {
-        const auto &type = module.types[i];
-        auto &entry = table.types[i];
-        if (type.kind != TypeKind::ARRAY || entry.array_count == 0 || type.size == 0) continue;
-        if (entry.element_type != kInvalidType) continue;
-        const uint32_t element_size = type.size / entry.array_count;
-        if (element_size == 0 || element_size * entry.array_count != type.size) continue;
-        uint32_t best = kInvalidType;
-        size_t best_name = 0;
-        for (uint32_t j = 0; j < table.types.size(); ++j) {
-            if (j == i) continue;
-            const auto &candidate = module.types[j];
-            if (candidate.size != element_size || candidate.name.empty()) continue;
-            if (type.name.find(candidate.name) == std::string::npos) continue;
-            if (candidate.name.size() > best_name) {
-                best = j;
-                best_name = candidate.name.size();
-            }
-        }
-        if (best == kInvalidType) {
-            // A primitive fallback is only safe when the name itself says which
-            // primitive this is; guessing int vs float by size would be wrong.
-            for (uint32_t j = 0; j < table.types.size(); ++j) {
-                const auto &candidate = module.types[j];
-                if (j == i || candidate.kind != TypeKind::PRIMITIVE) continue;
-                if (candidate.size != element_size) continue;
-                if (type.name.find(candidate.name) != std::string::npos) {
-                    best = j;
-                    break;
-                }
-            }
-        }
-        entry.element_type = best;
-    }
     return table;
 }
 
@@ -627,7 +601,7 @@ Hash128 call_abi_hash(const CallAbiSignature &signature) {
     std::string bytes;
     constexpr char magic[] = "AMC-CALLABI";
     bytes.append(magic, sizeof(magic) - 1);
-    append_u16(bytes, 1);
+    append_u16(bytes, 2);
     append_u32(bytes, static_cast<uint32_t>(signature.target));
     uint32_t flags = 0;
     if (signature.sret) flags |= 1u << 0;
@@ -641,6 +615,7 @@ Hash128 call_abi_hash(const CallAbiSignature &signature) {
     append_u32(bytes, signature.x87_registers);
     append_u32(bytes, signature.vector_register_count);
     append_u32(bytes, signature.stack_bytes);
+    append_u32(bytes, signature.stack_alignment);
     append_u32(bytes, signature.shadow_space_bytes);
     append_value(bytes, signature.result);
     append_u32(bytes, static_cast<uint32_t>(signature.arguments.size()));

@@ -80,6 +80,8 @@ ABIX 记录 type、field、function、symbol、interface、error 和 canonical-l
 分类器建模 x86-64 SysV 与 Windows x64 的寄存器/栈形状，但对无法证明原生调用形状的值有意 fail closed：
 
 - bitfield 按实际占用的 bit 分类，而不是按声明的整数类型。跨 eightbyte 边界的 packed bitfield 会把每个被触碰的 eightbyte 标为 `INTEGER`；bitfield 的字节偏移未对齐不会单独把可走寄存器的聚合类型判成 `MEMORY`。
+- SysV 栈槽按参数的自然对齐放置（over-aligned record/vector 对齐到该边界；调用点至少 16-byte 对齐）。Win64 仍在 32-byte shadow space 之后使用 8-byte 栈槽。
+- 数组元素身份必须显式存在。现代 artifact 通过 `TYPE_ELEMENTS` 携带；缺失时按 unsupported 处理，不再从记录的源拼写猜测。
 - 多态 C++ record（含 vptr 或虚基类）不按原生 vtable 建模。按值使用这类 record 属于不支持：函数不会得到猜测的 `CALL_ABI` record。指向多态 record 的指针/引用仍是普通指针，照常建模。
 - 异常表、RTTI 和原生 vtable 内容不在 call-ABI digest 内。artifact 可以描述函数的值形状，但不声称其 unwind 或 RTTI 元数据可互换。
 

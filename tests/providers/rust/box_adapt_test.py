@@ -54,7 +54,7 @@ def main():
     # that pull in libabix-format.a must also carry them.
     runtime_link = []
     runtime_lib_dir = bin_dir.parent / "lib"
-    runtime_names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-diagnostics")
+    runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
     for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
         if all((runtime_lib_dir / ("lib" + name + suffix if not suffix == ".lib" else name + suffix)).is_file()
                for name in runtime_names):
@@ -447,7 +447,7 @@ fn main() {
                 header = open(cpp_header, encoding="utf-8").read()
                 check("class OwnerOfBoxWidget" in header,
                       "C++ owner handle RAII wrapper is generated")
-                check("class LeaseGuard" in header and "#include <SKL/ABIX/Interface/LeaseABI.h>" in header,
+                check("class LeaseGuard" in header and "#include <SKL/ABIX/Interface/OwnerLeaseABI.h>" in header,
                       "C++ lease guard is generated")
                 cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
                 if cxx:
@@ -537,7 +537,7 @@ int main() {
     }
     if (box_widget_live() != 0) return 9;
     if (host.find_module(control.id) == nullptr) return 10;
-    if (host.find_module(control.id)->leases.load() != 0) return 11;
+    if (::skl::abix::poly::module_lease_count(*host.find_module(control.id)) != 0) return 11;
     if (host.unregister_module(control.id) != ABIX_SUCCESS) return 12;
 
     skl::abix::poly::ModuleControl control2;
@@ -546,7 +546,7 @@ int main() {
     amc_module_set_instance(control2.id);
     auto bad = Guard::acquire(&api, registry, control2.id, [] { return Owner{}; });
     if (bad) return 14;
-    if (host.find_module(control2.id) == nullptr || host.find_module(control2.id)->leases.load() != 0) return 15;
+    if (host.find_module(control2.id) == nullptr || ::skl::abix::poly::module_lease_count(*host.find_module(control2.id)) != 0) return 15;
     if (host.unregister_module(control2.id) != ABIX_SUCCESS) return 16;
 
     abix_lease_api bad_api = api;
@@ -556,7 +556,7 @@ int main() {
     if (host.register_module(control3) != ABIX_SUCCESS) return 17;
     auto invalid = Guard::acquire(&bad_api, registry, control3.id, [] { return Owner{}; });
     if (invalid) return 18;
-    if (host.find_module(control3.id) == nullptr || host.find_module(control3.id)->leases.load() != 0) return 19;
+    if (host.find_module(control3.id) == nullptr || ::skl::abix::poly::module_lease_count(*host.find_module(control3.id)) != 0) return 19;
     if (host.unregister_module(control3.id) != ABIX_SUCCESS) return 20;
 
     if (host.destroy_registry(registry) != ABIX_SUCCESS) return 21;
@@ -587,17 +587,17 @@ int main() {
     if (guard_a.owner().module_instance() != control_a.id) return 28;
     if (guard_b.owner().module_instance() != control_b.id) return 29;
     if (box_widget_live() != 2) return 30;
-    if (host_a.find_module(control_a.id) == nullptr || host_a.find_module(control_a.id)->leases.load() != 1)
+    if (host_a.find_module(control_a.id) == nullptr || ::skl::abix::poly::module_lease_count(*host_a.find_module(control_a.id)) != 1)
         return 31;
-    if (host_b.find_module(control_b.id) == nullptr || host_b.find_module(control_b.id)->leases.load() != 1)
+    if (host_b.find_module(control_b.id) == nullptr || ::skl::abix::poly::module_lease_count(*host_b.find_module(control_b.id)) != 1)
         return 32;
     guard_a.reset();
     if (box_widget_live() != 1) return 33;
-    if (host_a.find_module(control_a.id)->leases.load() != 0) return 34;
-    if (host_b.find_module(control_b.id)->leases.load() != 1) return 35;
+    if (::skl::abix::poly::module_lease_count(*host_a.find_module(control_a.id)) != 0) return 34;
+    if (::skl::abix::poly::module_lease_count(*host_b.find_module(control_b.id)) != 1) return 35;
     guard_b.reset();
     if (box_widget_live() != 0) return 36;
-    if (host_b.find_module(control_b.id)->leases.load() != 0) return 37;
+    if (::skl::abix::poly::module_lease_count(*host_b.find_module(control_b.id)) != 0) return 37;
     if (host_a.unregister_module(control_a.id) != ABIX_SUCCESS) return 38;
     if (host_b.unregister_module(control_b.id) != ABIX_SUCCESS) return 39;
     if (host_a.destroy_registry(registry_a) != ABIX_SUCCESS) return 40;
@@ -678,7 +678,7 @@ int32_t amc_test_lease_unregister(uint64_t module) {
 uint32_t amc_test_lease_count(uint64_t module) {
     std::lock_guard<std::mutex> lock(host_mutex());
     auto *control = host().find_module(module);
-    return control != nullptr ? control->leases.load(std::memory_order_acquire) : 0;
+    return control != nullptr ? ::skl::abix::poly::module_lease_count(*control) : 0;
 }
 }
 """)
@@ -778,6 +778,18 @@ fn main() {
         assert!(invalid.is_none());
         assert_eq!(amc_test_lease_count(module4), 0);
         assert_eq!(amc_test_lease_unregister(module4), ABIX_SUCCESS);
+
+        let module5 = register("rust_box_owner_5");
+        assert_ne!(module5, 0);
+        amc_module_set_instance(module5);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = LeaseGuard::<OwnerOfBoxWidget>::acquire(api, registry, module5, || {
+                panic!("create panicked");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(amc_test_lease_count(module5), 0);
+        assert_eq!(amc_test_lease_unregister(module5), ABIX_SUCCESS);
     }
     println!("lease guard rust: OK");
 }

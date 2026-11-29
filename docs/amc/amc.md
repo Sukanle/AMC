@@ -187,7 +187,7 @@ Pass, verify and build diagnostics use the same aggregation model; `abix.error/1
 
 Verification also reports calling-convention, call-ABI, ownership-contract and error-boundary drift (`calling_convention_changed`, `call_abi_changed`, `ownership_changed`, `error_boundary_changed`). These are contract-level changes: they never enter `TypeID`/`LayoutHash`, and ownership/error differences are not folded into the layout compatibility classification.
 
-Call ABI is a separate compatibility dimension. Its digest is stored in the optional `CALL_ABI` section, keyed by function signature, and includes register/stack shape (sret, `this`, variadic, eightbyte classes, vector registers and spill slots). It is deliberately not folded into `signature_hash`: two functions can share a nominal signature and still be uncallable across a boundary. `verify`, `diff` and `compatibility` recompute the digest when a record is missing, so an artifact without `CALL_ABI` is not treated as automatically compatible.
+Call ABI is a separate compatibility dimension. Its digest is stored in the optional `CALL_ABI` section, keyed by function signature, and includes register/stack shape (sret, `this`, variadic, eightbyte classes, vector registers, spill slots, stack offsets and required stack alignment). An array must carry an explicit element TypeID; a missing identity makes the function unsupported instead of guessed from the source spelling. The digest is deliberately not folded into `signature_hash`: two functions can share a nominal signature and still be uncallable across a boundary. `verify`, `diff` and `compatibility` recompute the digest when a record is missing, so an artifact without `CALL_ABI` is not treated as automatically compatible.
 
 ### `amc target`
 

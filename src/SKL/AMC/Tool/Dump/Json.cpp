@@ -117,7 +117,7 @@ void write_json(const amc::ABIModule &module, std::string &output) {
     output += "]},\n";
     indent(output, 1);
     output +=
-        "\"runtime_descriptor\": {\"type_id_bits\": 128, \"registry\": \"runtime::Registry\", "
+        "\"runtime_descriptor\": {\"type_id_bits\": 128, \"registry\": \"runtime::TypeRegistry\", "
         "\"type_count\": ";
     output += fmt::to_string(module.types.size());
     output += ", \"function_count\": ";

@@ -80,6 +80,8 @@ Until then, 32-bit remains indefinitely deferred and is not part of the mainline
 The classifier models the register/stack shape of x86-64 SysV and Windows x64 calls, but it deliberately fails closed for values whose native call shape it cannot prove:
 
 - Bitfields are classified by the bits they actually occupy, not by their declared integer type. Packed bitfields that cross an eightbyte boundary mark every touched eightbyte as `INTEGER`; a bitfield does not make an otherwise register-passable aggregate `MEMORY` just because its byte offset is unaligned.
+- SysV stack slots follow the argument's natural alignment (over-aligned records/vectors are aligned to that boundary; the call site is at least 16-byte aligned). Win64 still uses 8-byte stack slots after the 32-byte shadow space.
+- Array element identity must be explicit. A modern artifact carries it in `TYPE_ELEMENTS`; an array without it is unsupported rather than guessed from the recorded source spelling.
 - A polymorphic C++ record (one with a vptr, or with virtual bases) is not laid out as a native vtable. By-value use of such a record is unsupported: the function gets no `CALL_ABI` record instead of a guessed digest. Pointers and references to polymorphic records are ordinary pointers and remain modeled.
 - Exception tables, RTTI and native vtable contents are outside the call-ABI digest. An artifact can describe the value shape of a function without claiming that its unwinding or RTTI metadata is interchangeable.
 

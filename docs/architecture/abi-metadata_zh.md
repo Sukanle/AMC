@@ -6,12 +6,12 @@
 
 ## 状态
 
-| 项                                            | 状态               |
-| --------------------------------------------- | ------------------ |
-| Owner handle 布局（`ABIX_OWNER_HANDLE_JSON`） | v0.4.0 已提供      |
-| Lease C ABI（`LeaseABI.h`）                   | v0.4.0 已提供      |
-| Lease API 元数据（`ABIX_LEASE_API_JSON`）     | ABIX v0.4.0 已提供 |
-| 生成的 lease 声明（Rust/C++）                 | AMC v0.4.0 已提供  |
+| 项                                            | 状态              |
+| --------------------------------------------- | ----------------- |
+| Owner handle 布局（`ABIX_OWNER_HANDLE_JSON`） | ABIX v0.5 已提供  |
+| Lease C ABI（`OwnerLeaseABI.h`）              | ABIX v0.5 已提供  |
+| Lease API 元数据（`ABIX_LEASE_API_JSON`）     | ABIX v0.5 已提供  |
+| 生成的 lease 声明（Rust/C++）                 | AMC v0.4.0 已提供 |
 
 ## 重复声明的问题
 
@@ -29,7 +29,7 @@
 ABIX 拥有 C ABI 头文件，并同时发布机器可读的布局元数据。AMC 读取该元数据，再生成各语言声明。
 
 ```text
-ABIX OwnerABI.h / LeaseABI.h          （权威 C ABI）
+ABIX OwnerLeaseABI.h                   （权威 C ABI）
         │
         ├── ABIX_OWNER_HANDLE_JSON    （v0.4.0）
         └── ABIX_LEASE_API_JSON       （v0.4.0）
@@ -67,10 +67,10 @@ const _: () = assert!(core::mem::offset_of!(abix_lease_api, acquire) == ...);
 1. ABIX v0.4.0 发布 `cmake/lease_api.json`，安装为 `ABIX_LEASE_API_JSON`。
 2. 文件记录 `abi_version`、`struct_size`、`align`、字段 offset 和稳定的 `abix_status` 值。
 3. AMC CMake 读取 JSON，为 `amc-rust` 定义 lease 布局/版本事实。
-4. Rust 投影用这些事实生成常量和编译期 size/offset 断言；C++ 直接使用 `LeaseABI.h`。
+4. Rust 投影用这些事实生成常量和编译期 size/offset 断言；C++ 直接使用 `OwnerLeaseABI.h`。
 5. 生成的 `LeaseGuard` 使用共享声明。
 
-该 JSON 是附加元数据，不改变 lease ABI、`abi_version` 或 `struct_size` 规则。旧消费者仍可继续使用 `LeaseABI.h`。
+该 JSON 是附加元数据，不改变 lease ABI、`abi_version` 或 `struct_size` 规则。owner/lease ABI v2 是硬切：消费者必须针对 `OwnerLeaseABI.h` 重新构建，不再提供 `LeaseABI.h` 兼容头。
 
 ## 仍待完成的可选工作
 

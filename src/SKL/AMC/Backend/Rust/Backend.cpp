@@ -985,7 +985,7 @@ void emit_lease_guard(Output &o, const Projector &p) {
 
     std::string source = R"rust(
 // ABIX lease C ABI v1. The layout and status facts are generated from
-// ABIX_LEASE_API_JSON / LeaseABI.h; the declaration itself is projected once
+// ABIX_LEASE_API_JSON / OwnerLeaseABI.h; the declaration itself is projected once
 // into the language binding.
 #[allow(non_camel_case_types)]
 pub mod amc_lease {
@@ -1056,6 +1056,35 @@ pub trait LeaseMarked {
     fn mark_leased(&mut self);
 }
 
+/// Releases a lease unless disarmed. `acquire`/`adopt` use it while calling
+/// user code, so a panic cannot leak the lease token.
+struct LeaseReleaseGuard {
+    api: *const abix_lease_api,
+    registry: *mut abix_lease_registry,
+    lease: abix_lease,
+}
+
+impl LeaseReleaseGuard {
+    fn disarm(&mut self) {
+        self.lease = ABIX_LEASE_INVALID;
+    }
+}
+
+impl Drop for LeaseReleaseGuard {
+    fn drop(&mut self) {
+        if self.lease == ABIX_LEASE_INVALID || self.api.is_null() || self.registry.is_null() {
+            self.lease = ABIX_LEASE_INVALID;
+            return;
+        }
+        unsafe {
+            if let Some(release) = (*self.api).release {
+                release((*self.api).host_context, self.registry, self.lease);
+            }
+        }
+        self.lease = ABIX_LEASE_INVALID;
+    }
+}
+
 /// Lease-aware owner guard: acquire -> create -> destroy -> release.
 ///
 /// The consumer supplies the Host function table and registry. Dropping the
@@ -1088,20 +1117,24 @@ impl<O: LeaseMarked> LeaseGuard<O> {
         {
             return None;
         }
+        let token = lease;
+        let mut release = LeaseReleaseGuard {
+            api,
+            registry,
+            lease: token,
+        };
         match create() {
             Some(mut owner) => {
                 owner.mark_leased();
+                release.disarm();
                 Some(Self {
                     owner: Some(owner),
                     api,
                     registry,
-                    lease,
+                    lease: token,
                 })
             }
-            None => {
-                Self::release_lease(api, registry, lease);
-                None
-            }
+            None => None,
         }
     }
 
@@ -1122,8 +1155,14 @@ impl<O: LeaseMarked> LeaseGuard<O> {
                 return None;
             }
         };
+        let mut release = LeaseReleaseGuard {
+            api,
+            registry,
+            lease,
+        };
         let mut owner = owner;
         owner.mark_leased();
+        release.disarm();
         Some(Self {
             owner: Some(owner),
             api,
@@ -1171,11 +1210,17 @@ impl<O: LeaseMarked> LeaseGuard<O> {
 
 impl<O: LeaseMarked> Drop for LeaseGuard<O> {
     fn drop(&mut self) {
+        // Release through a guard so an owner's Drop cannot skip the lease
+        // release if it unwinds.
+        let _release = LeaseReleaseGuard {
+            api: self.api,
+            registry: self.registry,
+            lease: self.lease,
+        };
+        self.lease = ABIX_LEASE_INVALID;
         drop(self.owner.take());
-        unsafe { Self::release_lease(self.api, self.registry, self.lease) };
         self.api = core::ptr::null();
         self.registry = core::ptr::null_mut();
-        self.lease = ABIX_LEASE_INVALID;
     }
 }
 
@@ -1247,20 +1292,24 @@ impl LeaseHost {
         if status != ABIX_SUCCESS || lease == ABIX_LEASE_INVALID {
             return Err(LeaseError::AcquireFailed(status));
         }
+        let token = lease;
+        let mut release = LeaseReleaseGuard {
+            api: self.api as *const abix_lease_api,
+            registry: self.registry.as_ptr(),
+            lease: token,
+        };
         match create() {
             Some(mut owner) => {
                 owner.mark_leased();
+                release.disarm();
                 Ok(LeaseGuard {
                     owner: Some(owner),
                     api: self.api as *const abix_lease_api,
                     registry: self.registry.as_ptr(),
-                    lease,
+                    lease: token,
                 })
             }
-            None => {
-                unsafe { LeaseGuard::<O>::release_lease(self.api, self.registry.as_ptr(), lease) };
-                Err(LeaseError::CreateFailed)
-            }
+            None => Err(LeaseError::CreateFailed),
         }
     }
 

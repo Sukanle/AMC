@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    ModuleRegistry<> registry;
+    ModuleCatalog<> registry;
     ModuleControl control;
     control.name = "counter";
     if (!discover_module(library, control, registry).ok()) {

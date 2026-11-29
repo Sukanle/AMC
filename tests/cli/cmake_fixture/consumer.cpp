@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 #include "amc_metadata.hpp"
-#include "SKL/ABIX/Runtime/Registry.h"
+#include "SKL/ABIX/Runtime/TypeRegistry.h"
 
 int amc_cmake_fixture() {
-    skl::abix::runtime::Registry<16> registry;
+    skl::abix::runtime::TypeRegistry<16> registry;
     const auto status = registry.register_module(skl::amc::generated::amc_module);
     return status == skl::abix::runtime::RegisterStatus::ok
              ? static_cast<int>(skl::amc::generated::AmcTestFoo_ABIX::size)

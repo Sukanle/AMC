@@ -46,9 +46,10 @@ option(AMC_INSTALL_PRIVATE_HEADERS "Install AMC private implementation headers" 
 option(AMC_ENABLE_LLDB_PLUGIN "Build the optional LLDB plugin" ON)
 option(AMC_BUILD_AUE "Build the optional Aue Lua conformance prototype" ON)
 option(AMC_BUILD_RUST_HELPER "Build the optional amc-rustc-helper with Cargo" OFF)
-# ABIX v0.4.0: breaking ABIX-STD layouts, owner handle, owned views and lease
-# API metadata (ABIX_LEASE_API_JSON).
-set(AMC_ABIX_REF "v0.4.0"
+# ABIX v0.5 breaking API: OwnerLeaseABI, catalogs, Status, call()/try_call(),
+# runtime ABI v2 and the opaque module-control lifecycle. The commit is pinned
+# so a fetched build does not silently pick up the next breaking batch.
+set(AMC_ABIX_REF "af21d69"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 

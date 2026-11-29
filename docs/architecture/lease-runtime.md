@@ -6,12 +6,12 @@
 
 ## Status
 
-| Layer                | Location                                     | Status      |
-| -------------------- | -------------------------------------------- | ----------- |
-| ABIX lease C ABI     | `SKL/ABIX/Interface/LeaseABI.h`              | ABIX v0.4.0 |
-| Host runtime         | `SKL/AMC/Support/LeaseRegistry.h`            | AMC v0.4.0  |
-| Generated C++ guard  | `LeaseGuard<OwnerOf*>` in the C++ projection | AMC v0.4.0  |
-| Generated Rust guard | `LeaseGuard<O>` in `amc_generated.rs`        | AMC v0.4.0  |
+| Layer                | Location                                     | Status     |
+| -------------------- | -------------------------------------------- | ---------- |
+| ABIX lease C ABI     | `SKL/ABIX/Interface/OwnerLeaseABI.h`         | ABIX v0.5  |
+| Host runtime         | `SKL/AMC/Support/LeaseRegistry.h`            | AMC v0.4.0 |
+| Generated C++ guard  | `LeaseGuard<OwnerOf*>` in the C++ projection | AMC v0.4.0 |
+| Generated Rust guard | `LeaseGuard<O>` in `amc_generated.rs`        | AMC v0.4.0 |
 
 ## Two layers, one lifecycle
 
@@ -99,7 +99,7 @@ The generated guard:
 
 ## Declarations and metadata
 
-The C++ guard uses ABIX's `LeaseABI.h` directly. The Rust projection emits a `#[repr(C)] abix_lease_api` declaration, but its size, alignment, field offsets and status values come from `ABIX_LEASE_API_JSON` when the ABIX package or checkout provides it; the v1 values remain the fallback. [ABI metadata and shared declarations](abi-metadata.md) describes the single-source model.
+The C++ guard uses ABIX's `OwnerLeaseABI.h` directly. The Rust projection emits a `#[repr(C)] abix_lease_api` declaration, but its size, alignment, field offsets and status values come from `ABIX_LEASE_API_JSON` when the ABIX package or checkout provides it; the v1 values remain the fallback. [ABI metadata and shared declarations](abi-metadata.md) describes the single-source model.
 
 ## Tests
 
@@ -108,5 +108,5 @@ The C++ guard uses ABIX's `LeaseABI.h` directly. The Rust projection emits a `#[
 
 ## Boundaries
 
-- `Support/LeaseRegistry` depends on ABIX `Lease.h` / `LeaseABI.h`; it does not depend on a frontend, backend or CLI command.
+- `Support/LeaseRegistry` depends on ABIX `Lease.h` / `OwnerLeaseABI.h`; it does not depend on a frontend, backend or CLI command.
 - Generated guards depend only on the ABIX C ABI, not on AMC's runtime type, so a consumer can supply another Host implementation.
