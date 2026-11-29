@@ -19,6 +19,7 @@
 
 #include "SKL/ABIX/Interface/Lease.h"
 #include "SKL/ABIX/Interface/OwnerLeaseABI.h"
+#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 #include <mutex>
@@ -27,7 +28,7 @@
 
 namespace skl::amc::support {
 
-class LeaseRegistry {
+class SKL_AMC_API LeaseRegistry {
 public:
     LeaseRegistry() = default;
     ~LeaseRegistry();

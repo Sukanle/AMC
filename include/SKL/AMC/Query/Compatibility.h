@@ -16,6 +16,7 @@
 #ifndef AMC_QUERY_COMPATIBILITY_H
 #define AMC_QUERY_COMPATIBILITY_H
 
+#include "SKL/AMC/Export.h"
 #include "SKL/AMC/IR/Compatibility.h"
 
 #include <string>
@@ -24,7 +25,7 @@ namespace skl::amc::query {
 
 // Query-layer compatibility facade. It deliberately depends on the IR policy,
 // not on Pass, so `amc query --compatible` keeps the Query -> Pass boundary.
-bool compare(
+SKL_AMC_API bool compare(
     const ABIModule &contract, const ABIModule &implementation, ir::CompatibilityResult &result, std::string &error);
 
 }   // namespace skl::amc::query

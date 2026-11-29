@@ -1,6 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.20)
-project(AMC VERSION 0.5.0 LANGUAGES C CXX)
+
+# Version system: include/SKL/AMC/Version.h owns the numeric triple (packed as
+# major * 10'000'000 + minor * 100'000 + patch). CMake reads it here so
+# project(AMC VERSION), the installed package version and the C++ macros cannot
+# drift apart.
+file(
+    STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/SKL/AMC/Version.h" _amc_version_lines
+    REGEX "^#define SKL_AMC_VERSION_(MAJOR|MINOR|PATCH) "
+)
+foreach(_amc_version_part MAJOR MINOR PATCH)
+    string(REGEX MATCH "#define SKL_AMC_VERSION_${_amc_version_part} ([0-9]+)" _amc_version_match
+           "${_amc_version_lines}")
+    if(NOT _amc_version_match)
+        message(FATAL_ERROR "SKL_AMC_VERSION_${_amc_version_part} is missing from include/SKL/AMC/Version.h")
+    endif()
+    set(AMC_VERSION_${_amc_version_part} "${CMAKE_MATCH_1}")
+endforeach()
+math(
+    EXPR AMC_VERSION_NUMBER
+    "(${AMC_VERSION_MAJOR} % 100) * 10000000 + (${AMC_VERSION_MINOR} % 100) * 100000 + (${AMC_VERSION_PATCH} % 100000)")
+
+project(AMC VERSION ${AMC_VERSION_MAJOR}.${AMC_VERSION_MINOR}.${AMC_VERSION_PATCH} LANGUAGES C CXX)
 
 # Standalone AMC build. This repository prefers an installed ABIX package and
 # does not assume that the ABIX source tree is its parent.
@@ -48,11 +69,32 @@ option(AMC_INSTALL_PRIVATE_HEADERS "Install AMC private implementation headers" 
 option(AMC_ENABLE_LLDB_PLUGIN "Build the optional LLDB plugin" ON)
 option(AMC_BUILD_AUE "Build the optional Aue Lua conformance prototype" ON)
 option(AMC_BUILD_RUST_HELPER "Build the optional amc-rustc-helper with Cargo" OFF)
+# The artifact layer (`abix-format`/`abi`/`metadata`/`tools`, `amc-platform`,
+# `amc-io`) defaults to static archives: provider modules, generated consumers
+# and the interop fixtures link the archive by path, and a static archive keeps
+# them self-contained without rpath or DLL search-path setup.
+#
+# Turning this on builds versioned shared libraries instead. That path is
+# supported for embedders that want a single copy of the artifact layer per
+# process; it compiles with hidden visibility, so the public surface carries
+# `SKL_AMC_API` and follows docs/architecture/cpp-abi-policy.md.
+option(AMC_ARTIFACT_SHARED "Build the AMC artifact layer as versioned shared libraries" OFF)
+
+if(AMC_ARTIFACT_SHARED)
+    set(AMC_ARTIFACT_LIB_TYPE SHARED)
+    # Pre-1.0 policy: the ABI is stable across patch releases of one minor
+    # version. See docs/architecture/cpp-abi-policy.md.
+    set(AMC_ARTIFACT_SOVERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+else()
+    set(AMC_ARTIFACT_LIB_TYPE STATIC)
+    set(AMC_ARTIFACT_SOVERSION "")
+endif()
 # ABIX v0.5 breaking API: OwnerLeaseABI, catalogs, Status, call()/try_call(),
-# runtime ABI v2 and the opaque module-control lifecycle. The commit is pinned
-# so a fetched build does not silently pick up the next breaking batch.
-set(AMC_ABIX_REF "2a68516"
-    CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
+# runtime ABI v2 and the opaque module-control lifecycle. The default tracks the
+# `main` branch, which is force-redirected to the released history (v0.4.0 plus
+# the latest `main`) once `fix-v0.4.0` lands, so a fetched build always follows
+# the current release instead of one frozen commit.
+set(AMC_ABIX_REF "main" CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 set(AMC_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
 
 # The Rust semantic helper is an isolated stable-probe process with its own
@@ -537,15 +579,46 @@ if(NOT AMC_CLANG_RESOURCE_DIR)
     message(WARNING "Could not detect the Clang resource directory; amc-cpp may not find built-in headers")
 endif()
 
+# Shared artifact-layer targets get hidden visibility, a versioned SONAME and
+# the `SKL_AMC_*` export contract. Static targets keep default visibility, so a
+# bare `-Iinclude ... libabix-format.a` link (providers, generated consumers,
+# interop fixtures) needs no export annotations to resolve.
+function(amc_configure_artifact_target target)
+    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(NOT AMC_ARTIFACT_SHARED)
+        return()
+    endif()
+    set_target_properties(
+        ${target}
+        PROPERTIES
+            C_VISIBILITY_PRESET
+            hidden
+            CXX_VISIBILITY_PRESET
+            hidden
+            VISIBILITY_INLINES_HIDDEN
+            ON
+            VERSION
+            ${PROJECT_VERSION}
+            SOVERSION
+            ${AMC_ARTIFACT_SOVERSION})
+    target_compile_definitions(${target} PUBLIC SKL_AMC_SHARED PRIVATE SKL_AMC_EXPORTS)
+    if(APPLE)
+        set_target_properties(${target} PROPERTIES INSTALL_RPATH "@loader_path")
+    elseif(NOT WIN32)
+        set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+    endif()
+endfunction()
+
 # Portable file I/O used by the artifact/compiler layers. Keeping it separate
 # from AMC::util avoids a dependency cycle: libabix-format -> amc-io, while
 # amc-util also consumes amc-io.
-add_library(amc-io STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Private/Support/File.cpp)
+add_library(amc-io ${AMC_ARTIFACT_LIB_TYPE} ${AMC_SOURCE_DIR}/src/SKL/AMC/Private/Support/File.cpp)
 target_include_directories(
     amc-io PUBLIC $<BUILD_INTERFACE:${AMC_INCLUDE_DIR}> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(amc-io PUBLIC amc-llvm)
 target_compile_features(amc-io PUBLIC cxx_std_17)
-set_target_properties(amc-io PROPERTIES EXPORT_NAME io POSITION_INDEPENDENT_CODE ON OUTPUT_NAME amc-io)
+set_target_properties(amc-io PROPERTIES EXPORT_NAME io OUTPUT_NAME amc-io)
+amc_configure_artifact_target(amc-io)
 add_library(AMC::io ALIAS amc-io)
 
 # AMC owns the artifact-layer libraries (`format`, `abi`, `metadata`, `tools`).
@@ -554,25 +627,27 @@ add_library(AMC::io ALIAS amc-io)
 # headers/namespaces across two repositories.
 add_library(
     libabix-format
-    STATIC
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Core/Core.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Diagnostics/Error.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Diagnostics/Diagnostics.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Diagnostics/Verify.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Error.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Condition.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Semantic/Identity.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Semantic/Serialize.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Semantic/Sync.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/LoweringJson.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Artifact.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/TypeMapping.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/Json.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/LeaseRegistry.cpp
-        ${AMC_SOURCE_DIR}/src/ljson/json.c
-        ${AMC_SOURCE_DIR}/src/ljson/jnum.c
-        ${AMC_SOURCE_DIR}/src/ljson/grisu2.c
-        ${AMC_SOURCE_DIR}/src/ljson/dragonbox.c)
+    ${AMC_ARTIFACT_LIB_TYPE}
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Version.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Core/Core.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/ChangeKind.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Diagnostics/Error.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Diagnostics/Diagnostics.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Diagnostics/Verify.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Error.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Condition.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Semantic/Identity.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Semantic/Serialize.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Semantic/Sync.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/LoweringJson.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Artifact.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/TypeMapping.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/Json.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/LeaseRegistry.cpp
+    ${AMC_SOURCE_DIR}/src/ljson/json.c
+    ${AMC_SOURCE_DIR}/src/ljson/jnum.c
+    ${AMC_SOURCE_DIR}/src/ljson/grisu2.c
+    ${AMC_SOURCE_DIR}/src/ljson/dragonbox.c)
 target_include_directories(
     libabix-format PUBLIC $<BUILD_INTERFACE:${AMC_INCLUDE_DIR}> $<BUILD_INTERFACE:${AMC_SOURCE_DIR}/include/ljson>
                           $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -588,10 +663,9 @@ set_target_properties(
         23
         C_STANDARD_REQUIRED
         ON
-        POSITION_INDEPENDENT_CODE
-        ON
         OUTPUT_NAME
         abix-format)
+amc_configure_artifact_target(libabix-format)
 if(AMC_HAS_EPCD_INTERFACE)
     target_compile_definitions(libabix-format PRIVATE AMC_HAS_EPCD_INTERFACE=1)
 endif()
@@ -610,39 +684,41 @@ target_compile_definitions(
         JSON_PARSE_FINISHED_CHAR=0
         JSON_ERROR_PRINT_ENABLE=0)
 
-add_library(
-    libabix-abi STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Verify.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Compatibility.cpp
-                       ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/CallAbi.cpp)
+add_library(libabix-abi ${AMC_ARTIFACT_LIB_TYPE} ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Verify.cpp
+            ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/Compatibility.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/IR/CallAbi.cpp)
 target_link_libraries(libabix-abi PUBLIC libabix-format)
-set_target_properties(libabix-abi PROPERTIES EXPORT_NAME abi POSITION_INDEPENDENT_CODE ON OUTPUT_NAME abix-abi)
+set_target_properties(libabix-abi PROPERTIES EXPORT_NAME abi OUTPUT_NAME abix-abi)
+amc_configure_artifact_target(libabix-abi)
 
-add_library(
-    amc-platform
-    STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Platform/ELF.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Platform/Symbol.cpp)
+add_library(amc-platform ${AMC_ARTIFACT_LIB_TYPE} ${AMC_SOURCE_DIR}/src/SKL/AMC/Platform/ELF.cpp
+            ${AMC_SOURCE_DIR}/src/SKL/AMC/Platform/Symbol.cpp)
 target_include_directories(
     amc-platform PUBLIC $<BUILD_INTERFACE:${AMC_INCLUDE_DIR}> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(amc-platform PUBLIC ABIX::runtime fmt::fmt amc-io)
 target_compile_features(amc-platform PUBLIC cxx_std_17)
-set_target_properties(
-    amc-platform PROPERTIES EXPORT_NAME platform POSITION_INDEPENDENT_CODE ON OUTPUT_NAME amc-platform)
+set_target_properties(amc-platform PROPERTIES EXPORT_NAME platform OUTPUT_NAME amc-platform)
+amc_configure_artifact_target(amc-platform)
 
 add_library(
     libabix-metadata
-    STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Artifact/Metadata.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Artifact/Materialize.cpp
-           ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Context.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Query.cpp
-           ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Compatibility.cpp)
+    ${AMC_ARTIFACT_LIB_TYPE}
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Artifact/Metadata.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Artifact/Materialize.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Context.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Query.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Query/Compatibility.cpp)
 # The query/context public headers expose llvm::raw_ostream, so the artifact
 # library needs LLVM's include paths (and LLVM Support at link time) both for
 # its own translation units and for anything that consumes AMC::metadata.
-target_link_libraries(libabix-metadata PUBLIC libabix-abi amc-platform amc-llvm)
-set_target_properties(
-    libabix-metadata PROPERTIES EXPORT_NAME metadata POSITION_INDEPENDENT_CODE ON OUTPUT_NAME abix-metadata)
+target_link_libraries(libabix-metadata PUBLIC libabix-abi libabix-format amc-platform amc-io amc-llvm)
+set_target_properties(libabix-metadata PROPERTIES EXPORT_NAME metadata OUTPUT_NAME abix-metadata)
+amc_configure_artifact_target(libabix-metadata)
 
-add_library(
-    libabix-tools STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Core/Adapter.cpp
-                         ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Lua/Lua.cpp)
-target_link_libraries(libabix-tools PUBLIC libabix-metadata)
-set_target_properties(libabix-tools PROPERTIES EXPORT_NAME tools POSITION_INDEPENDENT_CODE ON OUTPUT_NAME abix-tools)
+add_library(libabix-tools ${AMC_ARTIFACT_LIB_TYPE} ${AMC_SOURCE_DIR}/src/SKL/AMC/Core/Adapter.cpp
+            ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Lua/Lua.cpp)
+target_link_libraries(libabix-tools PUBLIC libabix-metadata libabix-format)
+set_target_properties(libabix-tools PROPERTIES EXPORT_NAME tools OUTPUT_NAME abix-tools)
+amc_configure_artifact_target(libabix-tools)
 
 # M4: semantic -> ABI lowering pass. It links the semantic model to the ABI
 # view without rewriting either; backends consume the resulting contract.
@@ -764,8 +840,7 @@ add_executable(
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Cache.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/CLI/Support.cpp)
 target_include_directories(amc PRIVATE ${AMC_INCLUDE_DIR})
-target_compile_definitions(
-    amc PRIVATE AMC_DEFAULT_PROVIDERS_FILE="${AMC_SOURCE_DIR}/providers.toml" AMC_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(amc PRIVATE AMC_DEFAULT_PROVIDERS_FILE="${AMC_SOURCE_DIR}/providers.toml")
 target_link_libraries(amc PRIVATE amc-core amc-compilation tomlplusplus::tomlplusplus)
 
 add_executable(amc-dump ${AMC_SOURCE_DIR}/src/SKL/AMC/Tool/Dump/Dump.cpp
@@ -780,6 +855,20 @@ target_link_libraries(amc-mcp PRIVATE amc-core)
 
 set_target_properties(
     amc amc-cpp amc-rust amc-zig amc-dump amc-mcp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+if(AMC_ARTIFACT_SHARED OR AMC_ABIX_FETCHED)
+    # Installed executables live in bin/ while the artifact layer (shared build)
+    # and the fetched ABIX runtime libraries land in lib/, so the tools need an
+    # explicit relative RPATH to find them.
+    if(APPLE)
+        set(_amc_artifact_exe_rpath "@loader_path/../lib")
+    elseif(NOT WIN32)
+        set(_amc_artifact_exe_rpath "$ORIGIN/../lib")
+    endif()
+    if(_amc_artifact_exe_rpath)
+        set_target_properties(
+            amc amc-cpp amc-rust amc-zig amc-dump amc-mcp PROPERTIES INSTALL_RPATH "${_amc_artifact_exe_rpath}")
+    endif()
+endif()
 if(AMC_LLVM_DYNAMIC AND AMC_LLVM_LINK_LIBRARIES STREQUAL "LLVM")
     # Keep the LLVM shared-library directory in the installed RPATH so a
     # provider outside the default loader path still finds libLLVM.
@@ -840,6 +929,14 @@ if(AMC_BUILD_TESTS)
     set_target_properties(amc-semantic-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-semantic-test COMMAND amc-semantic-test)
 
+    # Version gate: the packed numeric scheme, the header macros and the
+    # runtime accessors must agree, in both the static and the shared build.
+    add_executable(amc-version-test ${AMC_SOURCE_DIR}/tests/unit/version_test.cpp)
+    target_include_directories(amc-version-test PRIVATE ${AMC_INCLUDE_DIR})
+    target_link_libraries(amc-version-test PRIVATE amc-core fmt::fmt)
+    set_target_properties(amc-version-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_test(NAME amc-version-test COMMAND amc-version-test)
+
     add_executable(amc-boundary-test ${AMC_SOURCE_DIR}/tests/unit/module_boundaries_test.cpp)
     target_include_directories(amc-boundary-test PRIVATE ${AMC_INCLUDE_DIR})
     target_link_libraries(amc-boundary-test PRIVATE amc-core fmt::fmt)
@@ -888,11 +985,32 @@ if(AMC_INSTALL)
 
     if(AMC_ABIX_FETCHED OR AMC_EPCD_FETCHED)
         # Fetched-dependency mode: a build-tree checkout is not part of AMC's
-        # export set, so install the tools and headers only. The CMake package
-        # (and its exported artifact libraries) requires installed ABIX and
-        # EPCD packages; reconfigure with -DABIX_DIR / -DEPCD_DIR to generate it.
+        # export set, so install the tools and headers without the CMake package.
+        # The artifact libraries are still installed because the tools carry an
+        # `$ORIGIN/../lib` RPATH in the shared configuration.
         message(STATUS "Fetched ABIX/EPCD mode: installing AMC tools/headers without the CMake package export")
         install(TARGETS amc amc-cpp amc-rust amc-zig amc-dump amc-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        install(
+            TARGETS
+            libabix-format
+            libabix-abi
+            libabix-metadata
+            libabix-tools
+            amc-platform
+            amc-io
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        if(AMC_ABIX_FETCHED)
+            # The fetched ABIX subproject produces the process-level runtime as
+            # shared libraries in the build tree. Without them the installed
+            # tools cannot start, in either build mode.
+            install(
+                DIRECTORY "${CMAKE_BINARY_DIR}/lib/"
+                DESTINATION ${CMAKE_INSTALL_LIBDIR}
+                FILES_MATCHING
+                PATTERN "libabix-runtime-*")
+        endif()
     else()
         install(
             TARGETS
@@ -986,6 +1104,11 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-feature-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/feature_test.py
                                       ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    # Only the shared build has a reviewable C++ ABI; the static build reports
+    # SKIP from inside the script.
+    add_test(
+        NAME amc-abi-export-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/abi/export_surface_test.py
+                                         ${CMAKE_BINARY_DIR})
     add_test(
         NAME amc-windows-call-abi-test COMMAND ${AMC_PYTHON_EXECUTABLE}
                                                ${AMC_SOURCE_DIR}/tests/cross/windows_call_abi_test.py ${AMC_SOURCE_DIR})

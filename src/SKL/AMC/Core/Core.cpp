@@ -17,6 +17,7 @@
 #include "SKL/AMC/Private/Support/File.h"
 #include "SKL/AMC/Support/OwnerLayout.h"
 #include "SKL/AMC/Core/Reflect.h"
+#include "SKL/AMC/Version.h"
 
 #include <algorithm>
 #include <string.h>
@@ -36,9 +37,13 @@ struct Hash128Hash {
     }
 };
 
-constexpr uint16_t kFormatVersion = 5;
+// `.abix` container generation. ABIX owns the number
+// (`SKL/ABIX/Util/Version.h`): the packed semver restarted at 0.5.0, so the
+// previous `u16` counter (1-5) is neither written nor read.
+constexpr uint32_t kFormatVersion = SKL_ABIX_FORMAT_VERSION;
 constexpr uint16_t kHashAlgorithm = 0;
-constexpr uint32_t kHeaderSize = 20;
+constexpr uint16_t kHeaderReserved = 0;
+constexpr uint32_t kHeaderSize = 24;
 constexpr uint32_t kDirectoryEntrySize = 24;
 constexpr uint32_t kIdentityEntrySize = 52;
 constexpr uint32_t kTypeEntrySize = 72;
@@ -2417,8 +2422,9 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
     sections.push_back(std::move(layout_encoding_section));
 
     std::vector<uint8_t> bytes = {'A', 'B', 'I', 'X'};
-    put_u16(bytes, kFormatVersion);
+    put_u32(bytes, kFormatVersion);
     put_u16(bytes, kHashAlgorithm);
+    put_u16(bytes, kHeaderReserved);
     put_u32(bytes, 0);
     put_u32(bytes, static_cast<uint32_t>(sections.size()));
     put_u32(bytes, kHeaderSize);
@@ -2457,16 +2463,21 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         return false;
     }
     size_t header_offset = 4;
-    uint16_t version = 0, hash_algorithm = 0;
+    uint32_t version = 0;
+    uint16_t hash_algorithm = 0, reserved = 0;
     uint32_t flags = 0, section_count = 0, directory_offset = 0;
-    if (!read_u16(bytes, header_offset, version, error)
+    if (!read_u32(bytes, header_offset, version, error)
         || !read_u16(bytes, header_offset, hash_algorithm, error)
+        || !read_u16(bytes, header_offset, reserved, error)
         || !read_u32(bytes, header_offset, flags, error)
         || !read_u32(bytes, header_offset, section_count, error)
         || !read_u32(bytes, header_offset, directory_offset, error))
         return false;
     if (version != kFormatVersion || hash_algorithm != kHashAlgorithm) {
-        error = "unsupported ABIX format or hash algorithm";
+        error = fmt::format(
+            "unsupported ABIX format or hash algorithm "
+            "(file version {:#x}, hash {}, supported version {:#x}, hash {})",
+            version, hash_algorithm, kFormatVersion, kHashAlgorithm);
         return false;
     }
     if (section_count == 0

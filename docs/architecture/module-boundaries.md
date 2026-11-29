@@ -53,6 +53,7 @@ Rules:
 - Private headers are installed only with `-DAMC_INSTALL_PRIVATE_HEADERS=ON`.
 - CodeIn holds stable skeletons; dynamic loops and conditionals stay in C++.
 - `amc-llvm` is the single interface target for LLVM/Clang include paths, definitions and dynamic/static link selection.
+- `include/SKL/AMC/Export.h` is the single export/visibility contract and `include/SKL/AMC/Version.h` the single version system (packed numeric major.minor.patch, shared with ABIX); the shared library option, SONAME and C++ ABI rules live in [cpp-abi-policy.md](cpp-abi-policy.md).
 - Performance baselines and regression gates live in [Benchmarks](../bench/README.md).
 
 ## Dependency Rules

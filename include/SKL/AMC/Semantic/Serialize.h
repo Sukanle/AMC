@@ -16,6 +16,7 @@
 #ifndef AMC_SEMANTIC_SERIALIZE_H
 #define AMC_SEMANTIC_SERIALIZE_H
 
+#include "SKL/AMC/Export.h"
 #include "SKL/AMC/Semantic/Model.h"
 
 #include <string>
@@ -25,12 +26,12 @@ namespace skl::amc::semantic {
 // Writes the semantic sidecar (`<artifact>.semantic`) as JSON. The sidecar is
 // not part of the stable ABI artifact: it carries template declarations,
 // instances and source-level facts for tools, diagnostics and lowering.
-bool write_semantic_json(const SemanticModule &module, const std::string &path, std::string &error);
+SKL_AMC_API bool write_semantic_json(const SemanticModule &module, const std::string &path, std::string &error);
 
 // Reads a semantic sidecar written by `write_semantic_json`. Unknown fields are
 // ignored; a missing required field is reported instead of silently producing a
 // partially linked model.
-bool read_semantic_json(const std::string &path, SemanticModule &module, std::string &error);
+SKL_AMC_API bool read_semantic_json(const std::string &path, SemanticModule &module, std::string &error);
 
 }   // namespace skl::amc::semantic
 

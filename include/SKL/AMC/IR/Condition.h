@@ -5,6 +5,8 @@
 #include <optional>
 #include <string_view>
 
+#include "SKL/AMC/Export.h"
+
 namespace skl::amc {
 
 // Generic error condition for an error boundary. The numeric values mirror
@@ -96,10 +98,10 @@ enum class GenericCondition : int32_t {
 // Parses an EPCD/`std::errc` spelling such as `invalid_argument`,
 // `std::errc::invalid_argument` or `GenericCondition::INVALID_ARGUMENT`.
 // Returns nullopt for an unknown spelling.
-std::optional<GenericCondition> parse_generic_condition(std::string_view text) noexcept;
+SKL_AMC_API std::optional<GenericCondition> parse_generic_condition(std::string_view text) noexcept;
 
 // Stable diagnostic spelling for a condition, or `"unknown"` for an
 // unrecognized numeric value.
-const char *generic_condition_name(GenericCondition condition) noexcept;
+SKL_AMC_API const char *generic_condition_name(GenericCondition condition) noexcept;
 
 }   // namespace skl::amc

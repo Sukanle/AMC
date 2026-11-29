@@ -726,8 +726,8 @@ def main() -> int:
 
                 tampered = p0 / "p0_variadic_tampered.abix"
                 data = bytearray(variadic.read_bytes())
-                count = int.from_bytes(data[12:16], "little")
-                directory = int.from_bytes(data[16:20], "little")
+                count = int.from_bytes(data[16:20], "little")
+                directory = int.from_bytes(data[20:24], "little")
                 for index in range(count):
                     entry = directory + index * 24
                     section = int.from_bytes(data[entry:entry + 4], "little")

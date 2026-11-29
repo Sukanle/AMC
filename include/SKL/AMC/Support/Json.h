@@ -23,11 +23,12 @@
 #include <utility>
 #include <vector>
 
+#include "SKL/AMC/Export.h"
 #include "ljson/json.h"
 
 namespace skl::amc {
 
-class Json {
+class SKL_AMC_API Json {
 public:
     using Array = std::vector<Json>;
     using Member = std::pair<std::string, Json>;
@@ -109,7 +110,7 @@ private:
     mutable std::list<Json> find_cache_;
 };
 
-bool parse_json(std::string_view text, Json &value, std::string &error);
+SKL_AMC_API bool parse_json(std::string_view text, Json &value, std::string &error);
 
 }   // namespace skl::amc
 

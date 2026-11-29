@@ -32,6 +32,34 @@ def module_path(work, name):
     return os.path.join(work, "lib" + name + ".so")
 
 
+def find_runtime_library(build_dir: Path):
+    """Return the artifact-layer runtime for this build configuration.
+
+    The default build ships static `libabix-format.a`; with
+    `-DAMC_ARTIFACT_SHARED=ON` the same target is a versioned shared library.
+    """
+    for name in ("libabix-format.a", "libabix-format.lib", "libabix-format.so",
+                 "libabix-format.dylib", "abix-format.dll"):
+        candidate = build_dir / name
+        if candidate.is_file():
+            return candidate
+    for pattern in ("libabix-format.so.*", "libabix-format.*.dylib"):
+        matches = sorted(build_dir.glob(pattern))
+        if matches:
+            return matches[0]
+    return None
+
+
+def runtime_search_flags(library) -> list:
+    """rpath flags needed when the runtime is a shared object."""
+    if not library:
+        return []
+    name = Path(library).name
+    if name.endswith((".so", ".dylib")) or ".so." in name:
+        return ["-Wl,-rpath," + str(Path(library).parent)]
+    return []
+
+
 def main():
     argv = [arg for arg in sys.argv[1:] if arg != "--keep-artifacts"]
     keep = "--keep-artifacts" in sys.argv[1:] or os.environ.get("KEEP_ARTIFACTS", "") == "1"
@@ -45,13 +73,10 @@ def main():
     if not fixtures.is_dir():
         fixtures = source_root / "AMC" / "tests" / "fixtures"
     amc = bin_dir / exe("amc")
-    runtime_archive = None
-    for candidate in (bin_dir.parent / "libabix-format.a", bin_dir.parent / "libabix-format.lib"):
-        if candidate.is_file():
-            runtime_archive = str(candidate)
-            break
+    runtime_archive = find_runtime_library(bin_dir.parent)
+    runtime_archive = str(runtime_archive) if runtime_archive else None
     # ABIX runtime state is split into three shared libraries. Manual test links
-    # that pull in libabix-format.a must also carry them.
+    # that pull in libabix-format must also carry them.
     runtime_link = []
     runtime_lib_dir = bin_dir.parent / "lib"
     runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
@@ -62,6 +87,7 @@ def main():
             if suffix in (".so", ".dylib"):
                 runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
             break
+    runtime_link += runtime_search_flags(runtime_archive)
     rustc = shutil.which("rustc")
     if not rustc:
         print("  [SKIP] rustc is required for the Box adaptation test")

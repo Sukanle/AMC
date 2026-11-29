@@ -17,6 +17,7 @@
 #define AMC_SEMANTIC_SYNC_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 #include "SKL/AMC/Semantic/Model.h"
 
 namespace skl::amc::semantic {
@@ -30,7 +31,7 @@ namespace skl::amc::semantic {
 // SemanticFunction records and fills `SemanticType::abi_type` /
 // `SemanticFunction::abi_signature`. Existing records are never replaced, so
 // frontend source facts keep precedence over the synthesized fallback.
-void synchronize_from_abi(const ABIModule &module, SemanticModule &semantic);
+SKL_AMC_API void synchronize_from_abi(const ABIModule &module, SemanticModule &semantic);
 
 }   // namespace skl::amc::semantic
 

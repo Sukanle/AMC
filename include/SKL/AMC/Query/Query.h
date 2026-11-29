@@ -17,6 +17,7 @@
 #define AMC_QUERY_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 #include "SKL/AMC/IR/Verify.h"
 
 #include <llvm/Support/raw_ostream.h>
@@ -36,27 +37,31 @@ namespace skl::amc {
 
 // Resolves a needle (exact name, then substring; or a 0x/32-hex TypeID) to
 // type indices, in module order.
-std::vector<size_t> query_type_indices(const ABIModule &module, std::string_view needle);
-std::vector<size_t> query_function_indices(const ABIModule &module, std::string_view needle);
+SKL_AMC_API std::vector<size_t> query_type_indices(const ABIModule &module, std::string_view needle);
+SKL_AMC_API std::vector<size_t> query_function_indices(const ABIModule &module, std::string_view needle);
 
 // Resolves a type id to its declared name, or nullptr when unknown.
-const Type *find_type_by_id(const ABIModule &module, Hash128 id);
+SKL_AMC_API const Type *find_type_by_id(const ABIModule &module, Hash128 id);
 
-std::string query_types_text(const ABIModule &module, const std::vector<size_t> &indices, bool include_layout);
-std::string query_types_json(
+SKL_AMC_API std::string query_types_text(
+    const ABIModule &module, const std::vector<size_t> &indices, bool include_layout);
+SKL_AMC_API std::string query_types_json(
     const ABIModule &module, const std::vector<size_t> &indices, bool include_layout, std::string_view needle);
-void query_types_json(const ABIModule &module, const std::vector<size_t> &indices, bool include_layout,
+SKL_AMC_API void query_types_json(const ABIModule &module, const std::vector<size_t> &indices, bool include_layout,
     std::string_view needle, llvm::raw_ostream &out);
-std::string query_functions_text(const ABIModule &module, const std::vector<size_t> &indices);
-std::string query_functions_json(const ABIModule &module, const std::vector<size_t> &indices, std::string_view needle);
-void query_functions_json(
+SKL_AMC_API std::string query_functions_text(const ABIModule &module, const std::vector<size_t> &indices);
+SKL_AMC_API std::string query_functions_json(
+    const ABIModule &module, const std::vector<size_t> &indices, std::string_view needle);
+SKL_AMC_API void query_functions_json(
     const ABIModule &module, const std::vector<size_t> &indices, std::string_view needle, llvm::raw_ostream &out);
 // "Is `target` a safe replacement for `source`?" — strict: every type, layout,
 // field set and function signature in `source` must exist unchanged in
 // `target`. Additions in `target` are reported as drift too.
-std::string compatibility_query_text(const ABIModule &source, const ABIModule &target, const VerifyResult &result);
-std::string compatibility_query_json(const ABIModule &source, const ABIModule &target, const VerifyResult &result);
-void compatibility_query_json(
+SKL_AMC_API std::string compatibility_query_text(
+    const ABIModule &source, const ABIModule &target, const VerifyResult &result);
+SKL_AMC_API std::string compatibility_query_json(
+    const ABIModule &source, const ABIModule &target, const VerifyResult &result);
+SKL_AMC_API void compatibility_query_json(
     const ABIModule &source, const ABIModule &target, const VerifyResult &result, llvm::raw_ostream &out);
 
 }   // namespace skl::amc

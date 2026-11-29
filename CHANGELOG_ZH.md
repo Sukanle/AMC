@@ -8,10 +8,15 @@
 - Rust provider 把 `#[export_name = "..."]` 与 `#[link_name = "..."]` 记录为 `Function.symbol`；Rust `extern "C"` 函数即使以不同名称导出，生成的 `#[link_name]` 也会指向真实符号，而不是源码名。
 - `[[owned]]`、`[[contract]]`、`[[error]]` 的 name-based 引用现在与 `[[interface]]` / `[[implements]]` 一样，对重载名报歧义错误。
 - `amc verify` / `diff` 按 identity 匹配重载，并在 added/removed detail 中带上 linker symbol 与 identity；link symbol 变化报告 `FUNCTION_SYMBOL_CHANGED`。
+- `-DAMC_ARTIFACT_SHARED=ON` 将 artifact 层（`abix-format`、`abix-abi`、`abix-metadata`、`abix-tools`、`amc-platform`、`amc-io`）构建为带版本的共享库：`SOVERSION 0.5`、隐藏可见性、`$ORIGIN` RPATH。默认仍是静态归档，provider 模块、生成产物与 interop 夹具继续按路径链接归档。
+- `SKL_AMC_API`（`include/SKL/AMC/Export.h`）标注导出的 C++ 面，在 Windows 上映射为 `__declspec(dllexport/dllimport)`；`skl_amc_abi_version()` 报告 `SKL_AMC_ABI_VERSION`，消费者可在启动时发现头文件与库不匹配。
+- `docs/architecture/cpp-abi-policy.md` 定义 artifact 层 ABI 规则，并由两道门禁执行：`amc-version-test` 与 `amc-abi-export-test`（`tests/abi/exported_symbols.txt` 快照，静态构建输出 SKIP）。
+- `include/SKL/AMC/Version.h` 是唯一版本系统，建立在 ABIX 的 `SKL/ABIX/Util/Version.h` 之上：`SKL_AMC_VERSION_NUMBER(major, minor, patch)` 打包为 `major * 10'000'000 + minor * 100'000 + patch`，`SKL_AMC_VERSION` / `SKL_AMC_VERSION_STRING` 由三元组派生，运行时由 `skl_amc_version_string()` / `skl_amc_version_number()` 报告。`CMakeLists.txt` 从该头文件读取三元组，因此 `project(AMC VERSION)`、安装包版本、provider 上报版本与 `amc --version` 不会漂移。
 
 ### 破坏性变更
 
-- 与 ABIX v0.5 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.5.0)` 成为最低版本；默认 `AMC_ABIX_REF` 固定到 v0.5.0 发布提交。
+- 与 ABIX v0.5 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.5.0)` 成为最低版本；默认 `AMC_ABIX_REF` 跟随 `main` 分支，因此拉取的构建始终对齐当前发布。
+- `.abix` 容器版本改用打包数值方案并从 `0.5.0` 重新开始（`SKL_ABIX_FORMAT_VERSION == 500000`）。Header 的 version 字段由 `u16` 扩为 `u32`，Header 从 20 字节变为 24 字节；先前 `1`–`5` 计数器写出的 artifact 会被直接拒绝，而不是按旧布局解码。`amc-dump` 输出打包后的数值。
 - `amc_abi_check.hpp` 不再为非 standard-layout 记录或含 private/protected 非静态成员的记录生成 `offsetof`/字段宽度断言；这类记录只保留 size/alignment 检查，因为成员名在该上下文中不可用，且 `offsetof` 只是 conditionally-supported。
 - Rust 默认投影恢复 standalone：内嵌 metadata parser。`--rust-shared-metadata` 才依赖本地 `skl-abix-metadata` crate（仍未发布）；`--rust-embedded-metadata` 显式指定默认行为。
 - 生成代码的 `OwnerOf*::destroy` 改为 `unsafe`：调用者需声明 provider 模块 lease 仍然有效；`LeaseGuard<OwnerOf*>` 仍是安全销毁路径。`OwnedString*::as_str` 现在会先拒绝非 UTF-8 的 `encoding` 标记和非零 `reserved` 字段，再校验 payload。

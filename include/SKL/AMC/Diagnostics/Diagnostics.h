@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "SKL/AMC/Export.h"
+
 namespace skl::amc::diagnostics {
 
 enum class Severity : uint32_t {
@@ -70,10 +72,10 @@ struct Summary {
     [[nodiscard]] bool ok() const noexcept { return errors == 0; }
 };
 
-const char *severity_name(Severity severity);
-Summary summarize(const DiagnosticList &diagnostics);
-std::string diagnostics_to_text(const DiagnosticList &diagnostics);
-std::string diagnostics_to_json(const DiagnosticList &diagnostics);
+SKL_AMC_API const char *severity_name(Severity severity);
+SKL_AMC_API Summary summarize(const DiagnosticList &diagnostics);
+SKL_AMC_API std::string diagnostics_to_text(const DiagnosticList &diagnostics);
+SKL_AMC_API std::string diagnostics_to_json(const DiagnosticList &diagnostics);
 
 }   // namespace skl::amc::diagnostics
 

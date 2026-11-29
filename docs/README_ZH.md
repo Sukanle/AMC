@@ -103,6 +103,7 @@ AMC/
 | [platform-support_zh.md](architecture/platform-support_zh.md)   | [platform-support.md](architecture/platform-support.md)   | 64 位平台策略与 32 位无限期延后                         |
 | [abi-metadata_zh.md](architecture/abi-metadata_zh.md)           | [abi-metadata.md](architecture/abi-metadata.md)           | ABIX ABI 元数据与共享声明                               |
 | [lease-runtime_zh.md](architecture/lease-runtime_zh.md)         | [lease-runtime.md](architecture/lease-runtime.md)         | 公共 lease 运行时与生成的 `LeaseGuard`                  |
+| [cpp-abi-policy_zh.md](architecture/cpp-abi-policy_zh.md)       | [cpp-abi-policy.md](architecture/cpp-abi-policy.md)       | 工件层导出宏、SONAME规范及C++ ABI策略                   |
 | [基准测试](bench/README_ZH.md)                                  | [Benchmarks](bench/README.md)                             | 套件、当前结果、扩展性与回归门槛                        |
 | [rust-adapter_zh.md](architecture/rust-adapter_zh.md)           | [rust-adapter.md](architecture/rust-adapter.md)           | 未来 rustc helper 的 `amc.rust.semantic/1` adapter 契约 |
 

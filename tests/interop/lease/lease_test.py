@@ -46,6 +46,34 @@ def module_path(work, base):
     return os.path.join(work, "lib" + base + ".so")
 
 
+def find_runtime_library(build_dir):
+    """Return the artifact-layer runtime for this build configuration.
+
+    The default build ships static `libabix-format.a`; with
+    `-DAMC_ARTIFACT_SHARED=ON` the same target is a versioned shared library.
+    """
+    for name in ("libabix-format.a", "libabix-format.lib", "libabix-format.so",
+                 "libabix-format.dylib", "abix-format.dll"):
+        candidate = build_dir / name
+        if candidate.is_file():
+            return candidate
+    for pattern in ("libabix-format.so.*", "libabix-format.*.dylib"):
+        matches = sorted(build_dir.glob(pattern))
+        if matches:
+            return matches[0]
+    return None
+
+
+def runtime_search_flags(library):
+    """rpath flags needed when the runtime is a shared object."""
+    if not library:
+        return []
+    name = Path(library).name
+    if name.endswith((".so", ".dylib")) or ".so." in name:
+        return ["-Wl,-rpath," + str(Path(library).parent)]
+    return []
+
+
 def module_flags(work, base):
     if sys.platform == "win32":
         return ["-Wl,--export-all-symbols", "-Wl,--out-implib," + os.path.join(work, "lib" + base + ".dll.a")]
@@ -114,17 +142,16 @@ def main():
             shutil.copyfile(os.path.join(fixture, name), os.path.join(work, name))
 
         # The public Host registry lives in libabix-format now; the interop
-        # fixture links that archive instead of carrying a private copy.
+        # fixture links that library instead of carrying a private copy. Static
+        # builds ship `libabix-format.a`, `-DAMC_ARTIFACT_SHARED=ON` ships a
+        # versioned shared library.
         build_dir = Path(argv[0]).resolve().parent
-        runtime_archive = None
-        for candidate in (build_dir / "libabix-format.a", build_dir / "libabix-format.lib"):
-            if candidate.is_file():
-                runtime_archive = str(candidate)
-                break
+        runtime_archive = find_runtime_library(build_dir)
         if runtime_archive is None:
-            print("  [FAIL] libabix-format archive not found next to the bin dir", file=sys.stderr)
+            print("  [FAIL] libabix-format runtime not found next to the bin dir", file=sys.stderr)
             return 1
-        # libabix-format.a references the split ABIX runtime state libraries.
+        runtime_archive = str(runtime_archive)
+        # The format runtime references the split ABIX runtime state libraries.
         runtime_link = []
         runtime_lib_dir = build_dir / "lib"
         runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
@@ -135,6 +162,7 @@ def main():
                 if suffix in (".so", ".dylib"):
                     runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
                 break
+        runtime_link += runtime_search_flags(runtime_archive)
 
         includes = include_flags(str(source_root))
         provider = module_path(work, "lease_provider")

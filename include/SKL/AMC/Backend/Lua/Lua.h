@@ -17,6 +17,7 @@
 #define AMC_LUA_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 
 #include <string>
 
@@ -31,20 +32,20 @@ namespace skl::amc {
 //
 // Symbol naming: the ABIX function name sanitized to a C identifier
 // (`Foo::bar` -> `Foo_bar`). The native module must export that symbol.
-std::string generate_lua_contract(const ABIModule &module, std::string &error);
+SKL_AMC_API std::string generate_lua_contract(const ABIModule &module, std::string &error);
 
 // The C identifier AMC uses for an ABIX function's native entry point.
-std::string lua_function_symbol(std::string_view name);
+SKL_AMC_API std::string lua_function_symbol(std::string_view name);
 
 // The Lua-visible key for a function: `<package>_` is stripped when present,
 // so `counter_add` in package `counter` is exposed as `add`.
-std::string lua_entry_name(std::string_view package, std::string_view name);
+SKL_AMC_API std::string lua_entry_name(std::string_view package, std::string_view name);
 
 // Emits a Lua script that asserts the generated contract exposes every ABIX
 // function and that the runtime contract's abi_hash matches the metadata.
 // Run under both L0 and L1 it turns the generated contract into an executable
 // conformance case (metadata -> generated Lua test -> L0/L1).
-std::string generate_lua_conformance(const ABIModule &module, std::string &error);
+SKL_AMC_API std::string generate_lua_conformance(const ABIModule &module, std::string &error);
 
 }   // namespace skl::amc
 

@@ -319,8 +319,6 @@ void compare_contracts(const ABIModule &contract, const ABIModule &implementatio
 
 }   // namespace
 
-const char *change_kind_name(ChangeKind kind) { return reflect::enum_name(kind, "unknown"); }
-
 std::map<TypeKey, const InterfaceRecord *> index_interfaces(const ABIModule &module) {
     std::map<TypeKey, const InterfaceRecord *> entries;
     for (const auto &record : module.interfaces)

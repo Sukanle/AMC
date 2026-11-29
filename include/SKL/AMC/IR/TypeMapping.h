@@ -17,6 +17,7 @@
 #define AMC_IR_TYPE_MAPPING_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 
 #include <string>
 
@@ -24,7 +25,8 @@ namespace skl::amc::ir {
 
 // Stable IR-layer policy facade for source->target type mapping. The matching
 // implementation remains in Core/Core; Pass/TypeMapping adds diagnostics.
-bool build_type_mapping(const ABIModule &source, const ABIModule &target, ABIModule &report, std::string &error);
+SKL_AMC_API bool build_type_mapping(
+    const ABIModule &source, const ABIModule &target, ABIModule &report, std::string &error);
 
 }   // namespace skl::amc::ir
 

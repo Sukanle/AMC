@@ -16,6 +16,7 @@
 #ifndef AMC_ERROR_IDENTITY_H
 #define AMC_ERROR_IDENTITY_H
 
+#include "SKL/AMC/Export.h"
 #include "SKL/EPCD/Core/StaticDomain.h"
 
 #include <string>
@@ -50,12 +51,12 @@ using errc = AMCErr;
 
 // Human-readable fallback text for an EPCD code. AMC-domain codes use the
 // static table; std-compat codes use the platform's generic message.
-[[nodiscard]] std::string error_message(const skl::epcd::ErrorCode &code);
+[[nodiscard]] SKL_AMC_API std::string error_message(const skl::epcd::ErrorCode &code);
 
 // Registers the AMC static domain with EPCD's CategoryRegistry. Idempotent;
 // also runs automatically when the library is loaded.
-[[nodiscard]] bool register_errors() noexcept;
-[[nodiscard]] bool errors_registered() noexcept;
+[[nodiscard]] SKL_AMC_API bool register_errors() noexcept;
+[[nodiscard]] SKL_AMC_API bool errors_registered() noexcept;
 
 }   // namespace skl::amc
 

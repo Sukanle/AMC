@@ -20,6 +20,7 @@
 #include "SKL/AMC/Compilation/Build.h"
 #include "SKL/AMC/Compilation/Provider.h"
 #include "SKL/AMC/Support/CommandLine.h"
+#include "SKL/AMC/Version.h"
 
 #include <llvm/Support/raw_ostream.h>
 
@@ -29,9 +30,6 @@
 
 #include <fmt/format.h>
 
-#ifndef AMC_VERSION
-#  define AMC_VERSION "0.0.0"
-#endif
 
 namespace skl::amc::cli {
 
@@ -64,7 +62,7 @@ std::string trim(std::string text) {
 
 bool parse_command_line(int argc, char **argv, std::string &error) {
     llvm::cl::HideUnrelatedOptions(support::cli_category());
-    llvm::cl::SetVersionPrinter([](llvm::raw_ostream &out) { out << "amc " AMC_VERSION "\n"; });
+    llvm::cl::SetVersionPrinter([](llvm::raw_ostream &out) { out << "amc " SKL_AMC_VERSION_STRING "\n"; });
 
     llvm::raw_string_ostream stream(error);
     const bool ok = llvm::cl::ParseCommandLineOptions(argc, argv, "AMC interface compiler", &stream);

@@ -15,6 +15,7 @@
  */
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Tool/Dump.h"
+#include "SKL/AMC/Version.h"
 
 #include "SKL/AMC/Util/Hex.h"
 #include "SKL/AMC/Util/Json.h"
@@ -69,7 +70,9 @@ void write_json_operations(const std::vector<amc::MapOperation> &operations, std
 void write_json(const amc::ABIModule &module, std::string &output) {
     output += "{\n";
     indent(output, 1);
-    output += "\"artifact\": {\"format_version\": 5, \"hash_algorithm\": 0, \"layout_encoding_version\": ";
+    output += "\"artifact\": {\"format_version\": ";
+    output += fmt::to_string(static_cast<unsigned>(SKL_ABIX_FORMAT_VERSION));
+    output += ", \"hash_algorithm\": 0, \"layout_encoding_version\": ";
     output += fmt::to_string(module.layout_encoding_version);
     output +=
         ", \"sections\": [\"strings\", \"identity\", \"target\", \"types\", \"fields\", "

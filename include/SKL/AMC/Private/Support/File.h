@@ -24,16 +24,18 @@
 #include <string>
 #include <vector>
 
+#include "SKL/AMC/Export.h"
+
 namespace skl::amc::support {
 
 // Portable file helpers built on LLVM Support. Paths are UTF-8/StringRef on
 // every platform; callers never hand a std::filesystem::path to a std::string
 // API (path::string_type is std::wstring on Windows).
-llvm::ErrorOr<std::string> read_text_file(llvm::StringRef path);
-llvm::ErrorOr<std::vector<uint8_t>> read_binary_file(llvm::StringRef path);
+SKL_AMC_API llvm::ErrorOr<std::string> read_text_file(llvm::StringRef path);
+SKL_AMC_API llvm::ErrorOr<std::vector<uint8_t>> read_binary_file(llvm::StringRef path);
 
-llvm::Error write_text_file(llvm::StringRef path, llvm::StringRef text);
-llvm::Error write_binary_file(llvm::StringRef path, llvm::ArrayRef<uint8_t> bytes);
+SKL_AMC_API llvm::Error write_text_file(llvm::StringRef path, llvm::StringRef text);
+SKL_AMC_API llvm::Error write_binary_file(llvm::StringRef path, llvm::ArrayRef<uint8_t> bytes);
 
 struct DirectoryEntryInfo {
     std::string path;
@@ -42,16 +44,16 @@ struct DirectoryEntryInfo {
     bool directory = false;
 };
 
-llvm::Error make_directories(llvm::StringRef path);
-bool path_exists(llvm::StringRef path);
-bool is_regular_file(llvm::StringRef path);
-bool is_directory(llvm::StringRef path);
-llvm::Error remove_path(llvm::StringRef path, bool recursive = false);
-llvm::Error rename_path(llvm::StringRef from, llvm::StringRef to);
-llvm::ErrorOr<uint64_t> file_size(llvm::StringRef path);
-llvm::ErrorOr<std::vector<DirectoryEntryInfo>> list_directory(llvm::StringRef path);
+SKL_AMC_API llvm::Error make_directories(llvm::StringRef path);
+SKL_AMC_API bool path_exists(llvm::StringRef path);
+SKL_AMC_API bool is_regular_file(llvm::StringRef path);
+SKL_AMC_API bool is_directory(llvm::StringRef path);
+SKL_AMC_API llvm::Error remove_path(llvm::StringRef path, bool recursive = false);
+SKL_AMC_API llvm::Error rename_path(llvm::StringRef from, llvm::StringRef to);
+SKL_AMC_API llvm::ErrorOr<uint64_t> file_size(llvm::StringRef path);
+SKL_AMC_API llvm::ErrorOr<std::vector<DirectoryEntryInfo>> list_directory(llvm::StringRef path);
 
 // Render an llvm::Error for the CLI's fail()/detail path and consume it.
-std::string error_message(llvm::Error error);
+SKL_AMC_API std::string error_message(llvm::Error error);
 
 }   // namespace skl::amc::support

@@ -15,6 +15,7 @@
  */
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/IR/CallAbi.h"
+#include "SKL/AMC/Version.h"
 #include <cassert>
 #include <stdio.h>
 #include <string.h>
@@ -821,7 +822,19 @@ void test_abix_bad_version(TestResult &r) {
 
     skl::amc::ABIModule m;
     std::string e;
-    AMC_TEST(r, !skl::amc::read_abix(path, m, e), "bad version rejected");
+    AMC_TEST(r, !skl::amc::read_abix(path, m, e), "truncated header rejected");
+
+    // A full header carrying the previous u16 counter (5) is rejected instead
+    // of being decoded with the current layout.
+    {
+        std::vector<uint8_t> legacy(24, 0);
+        memcpy(legacy.data(), "ABIX", 4);
+        legacy[4] = 5;
+        write_bytes(path, legacy);
+    }
+    e.clear();
+    AMC_TEST(r, !skl::amc::read_abix(path, m, e), "legacy format version rejected");
+    AMC_TEST(r, e.find("unsupported ABIX format") != std::string::npos, "legacy rejection names the format check");
 
     cleanup(path);
 }
@@ -851,8 +864,8 @@ void test_abix_nonexistent(TestResult &r) {
     AMC_TEST(r, !skl::amc::read_abix("/tmp/amc_e2e_nonexistent_42.abix", m, e), "nonexistent file rejected");
 }
 
-void test_abix_v5_section_directory(TestResult &r) {
-    std::cerr << "[abix_v5_section_directory]\n";
+void test_abix_section_directory(TestResult &r) {
+    std::cerr << "[abix_section_directory]\n";
     const auto path = tmp_path("v5_sections.abix");
     cleanup(path);
 
@@ -861,18 +874,18 @@ void test_abix_v5_section_directory(TestResult &r) {
     module.package_version = "1";
     module.types.push_back(make_primitive("int", 4, 4));
     std::string error;
-    AMC_TEST(r, skl::amc::write_abix(module, path, error), "write v5 artifact");
+    AMC_TEST(r, skl::amc::write_abix(module, path, error), "write artifact");
 
     const auto bytes = read_bytes(path);
-    AMC_TEST(r, bytes.size() >= 20 + 14 * 24, "v5 artifact has header and directory");
-    if (bytes.size() >= 20 + 14 * 24) {
-        AMC_CHECK(r, uint32_t(bytes[4]) | (uint32_t(bytes[5]) << 8), uint32_t(5), "format version is v5");
-        AMC_CHECK(r, read_le_u32(bytes, 12), uint32_t(14), "section count");
-        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(20), "directory follows header");
+    AMC_TEST(r, bytes.size() >= 24 + 14 * 24, "artifact has header and directory");
+    if (bytes.size() >= 24 + 14 * 24) {
+        AMC_CHECK(r, read_le_u32(bytes, 4), uint32_t(SKL_ABIX_FORMAT_VERSION), "format version is the packed semver");
+        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(14), "section count");
+        AMC_CHECK(r, read_le_u32(bytes, 20), uint32_t(24), "directory follows header");
         const uint32_t expected_ids[] = {1, 2, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 28};
         const uint32_t expected_sizes[] = {0, 52, 12, 72, 48, 72, 28, 16, 16, 32, 44, 60, 40, 4};
         for (size_t i = 0; i < 14; ++i) {
-            const size_t entry = 20 + i * 24;
+            const size_t entry = 24 + i * 24;
             AMC_CHECK(r, read_le_u32(bytes, entry), expected_ids[i], "section id");
             if (expected_sizes[i] != 0)
                 AMC_CHECK(r, read_le_u32(bytes, entry + 8), read_le_u32(bytes, entry + 12) * expected_sizes[i],
@@ -885,15 +898,15 @@ void test_abix_v5_section_directory(TestResult &r) {
     }
 
     skl::amc::ABIModule loaded;
-    AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read v5 artifact");
+    AMC_TEST(r, skl::amc::read_abix(path, loaded, error), "read artifact");
     AMC_CHECK(r, loaded.symbols.size(), size_t(1), "symbols auto-generated");
     if (!loaded.symbols.empty()) {
         AMC_CHECK(r, loaded.symbols[0].name, std::string("int"), "generated symbol name");
         AMC_CHECK(r, uint32_t(loaded.symbols[0].kind), uint32_t(skl::amc::SymbolKind::TYPE), "generated symbol kind");
     }
     auto extended = bytes;
-    write_le_u32(extended, 20 + 10 * 24, 99);
-    const auto extended_path = tmp_path("v5_unknown_optional.abix");
+    write_le_u32(extended, 24 + 10 * 24, 99);
+    const auto extended_path = tmp_path("unknown_optional.abix");
     write_bytes(extended_path, extended);
     AMC_TEST(r, skl::amc::read_abix(extended_path, loaded, error), "unknown optional section is skipped");
     cleanup(extended_path);
@@ -947,17 +960,17 @@ void test_abix_interface_sections(TestResult &r) {
     std::string error;
     AMC_TEST(r, skl::amc::write_abix(module, path, error), "write interface artifact");
     const auto bytes = read_bytes(path);
-    if (bytes.size() >= 20 + 18 * 24) {
-        AMC_CHECK(r, read_le_u32(bytes, 12), uint32_t(18), "interface artifact section count");
+    if (bytes.size() >= 24 + 18 * 24) {
+        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(18), "interface artifact section count");
         const uint32_t expected_ids[] = {24, 25, 26, 27};
         const uint32_t expected_sizes[] = {40, 72, 44, 56};
         for (size_t i = 0; i < 4; ++i) {
-            const size_t entry = 20 + (13 + i) * 24;
+            const size_t entry = 24 + (13 + i) * 24;
             AMC_CHECK(r, read_le_u32(bytes, entry), expected_ids[i], "interface section id");
             AMC_CHECK(r, read_le_u32(bytes, entry + 16), expected_sizes[i], "interface section entry size");
             AMC_CHECK(r, read_le_u32(bytes, entry + 20), uint32_t(0), "interface section is optional");
         }
-        const size_t layout_entry = 20 + 17 * 24;
+        const size_t layout_entry = 24 + 17 * 24;
         AMC_CHECK(r, read_le_u32(bytes, layout_entry), uint32_t(28), "layout encoding section id");
         AMC_CHECK(r, read_le_u32(bytes, layout_entry + 12), uint32_t(1), "layout encoding entry count");
         AMC_CHECK(r, read_le_u32(bytes, layout_entry + 16), uint32_t(4), "layout encoding entry size");
@@ -1715,7 +1728,7 @@ int main() {
     test_abix_truncated(r);
     test_abix_nonexistent(r);
     test_abix_write_cannot_open(r);
-    test_abix_v5_section_directory(r);
+    test_abix_section_directory(r);
     test_abix_interface_sections(r);
     test_compatibility_and_map_ir(r);
     test_layout_compatible_by_structure(r);

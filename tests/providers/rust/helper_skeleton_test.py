@@ -25,11 +25,15 @@ def exe(name):
 
 
 def abix_error_codes(artifact: Path) -> set[int]:
-    """Read section 30 (error codes) from an ABIX v4 artifact."""
+    """Read section 30 (error codes) from an ABIX artifact.
+
+    Header layout: magic u32, format_version u32 (packed semver), hash_algorithm
+    u16, reserved u16, flags u32, section_count u32, section_dir_offset u32.
+    """
     data = artifact.read_bytes()
-    if len(data) < 20 or data[:4] != b"ABIX":
+    if len(data) < 24 or data[:4] != b"ABIX":
         return set()
-    _, _, _, section_count, directory = struct.unpack_from("<HHIII", data, 4)
+    _, _, _, _, section_count, directory = struct.unpack_from("<IHHIII", data, 4)
     sections = {}
     for index in range(section_count):
         section_id, offset, length, count, entry_size, _ = struct.unpack_from(

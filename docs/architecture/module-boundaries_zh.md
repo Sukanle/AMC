@@ -53,6 +53,7 @@ AMC **不负责**语言实际编译、机器码生成、优化和链接；这些
 - 私有头文件只有在 `-DAMC_INSTALL_PRIVATE_HEADERS=ON` 时才安装。
 - CodeIn 保存稳定骨架；动态循环和条件仍留在 C++。
 - `amc-llvm` 是 LLVM/Clang include、定义和动态/静态链接选择的唯一接口目标。
+- `include/SKL/AMC/Export.h` 是唯一的导出/可见性契约，`include/SKL/AMC/Version.h` 是唯一的版本系统（与 ABIX 共享的打包数值 major.minor.patch）；共享库选项、SONAME 与 C++ ABI 规则见 [cpp-abi-policy_zh.md](cpp-abi-policy_zh.md)。
 - 性能基线与回归门槛见[基准测试](../bench/README_ZH.md)。
 
 ## 依赖规则

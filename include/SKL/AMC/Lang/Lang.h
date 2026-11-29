@@ -16,6 +16,7 @@
 #pragma once
 
 #include "SKL/AMC/Support/Language.h"
+#include "SKL/AMC/Version.h"
 
 #include <atomic>
 #include <stdint.h>
@@ -169,8 +170,9 @@ struct Capability {
 
 // Language-agnostic description of an `amc-<language>` executable.
 struct Provider {
-    Provider(std::string language_, std::vector<Capability> capabilities_, std::string version_ = "0.4.0",
-        std::vector<std::string> features_ = {}, uint32_t ir_min_ = 4, uint32_t ir_max_ = 4)
+    Provider(std::string language_, std::vector<Capability> capabilities_,
+        std::string version_ = SKL_AMC_VERSION_STRING, std::vector<std::string> features_ = {}, uint32_t ir_min_ = 4,
+        uint32_t ir_max_ = 4)
         : language(std::move(language_))
         , capabilities(std::move(capabilities_))
         , version(std::move(version_))

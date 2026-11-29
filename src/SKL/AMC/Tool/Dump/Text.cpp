@@ -15,6 +15,7 @@
  */
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Tool/Dump.h"
+#include "SKL/AMC/Version.h"
 
 #include "SKL/AMC/Util/Hex.h"
 #include "SKL/AMC/Util/Json.h"
@@ -30,8 +31,10 @@ namespace skl::amc::dump {
 using namespace skl::amc::util;
 
 void write_text(const amc::ABIModule &module, std::string &output) {
+    output += "artifact: format_version=";
+    output += fmt::to_string(static_cast<unsigned>(SKL_ABIX_FORMAT_VERSION));
     output +=
-        "artifact: format_version=5 hash_algorithm=0 sections="
+        " hash_algorithm=0 sections="
         "strings,identity,target,types,fields,functions,parameters,symbols,hash_descriptor,hash_table,"
         "compatibility,maps,map_operations,layout_encoding\n";
     output += "package: ";

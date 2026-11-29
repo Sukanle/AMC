@@ -17,6 +17,7 @@
 #define AMC_ADAPTER_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 
 #include <string>
 
@@ -43,7 +44,7 @@ struct AdapterOptions {
 // projections being present. Integer and floating-point widening/narrowing are
 // emitted as casts; unsignedness is not tracked by the model, so casts go
 // through signed intermediates.
-std::string generate_adapter(const ABIModule &source, const ABIModule &target, const ABIModule &report,
+SKL_AMC_API std::string generate_adapter(const ABIModule &source, const ABIModule &target, const ABIModule &report,
     const AdapterOptions &options, std::string &error);
 
 // Convenience overload using the default options (no typed specializations).
@@ -53,7 +54,7 @@ inline std::string generate_adapter(
 }
 
 // C identifier for a qualified ABIX name (`a::B` -> `a_B`).
-std::string adapter_symbol(std::string_view name);
+SKL_AMC_API std::string adapter_symbol(std::string_view name);
 
 }   // namespace skl::amc
 

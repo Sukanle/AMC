@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
         {
           {skl::amc::support::Capability::BACKEND, skl::amc::lang::zig::run_backend},
           },
-        "0.5.0",
+        SKL_AMC_VERSION_STRING,
         {"target"},
     };
     return skl::amc::lang::run_provider(argc, argv, provider);
