@@ -77,7 +77,7 @@ void write_json(const amc::ABIModule &module, std::string &output) {
     output +=
         ", \"sections\": [\"strings\", \"identity\", \"target\", \"types\", \"fields\", "
         "\"functions\", \"parameters\", \"symbols\", \"hash_descriptor\", "
-        "\"hash_table\", \"compatibility\", \"maps\", \"map_operations\", \"layout_encoding\"]},\n";
+        "\"hash_table\", \"compatibility\", \"maps\", \"map_operations\", \"layout_encoding\", \"type_strings\"]},\n";
     indent(output, 1);
     output += "\"package\": {\"name\": ";
     json_string(output, module.package_name);
@@ -158,6 +158,11 @@ void write_json(const amc::ABIModule &module, std::string &output) {
             write_json_primitive_abi(type, output);
         else
             output += "null";
+        output += ", \"string_encoding\": ";
+        if (type.string_encoding == amc::string_encoding_absent)
+            output += "null";
+        else
+            output += fmt::to_string(type.string_encoding);
         output += "}";
         output += (i + 1 == module.types.size() ? "\n" : ",\n");
     }

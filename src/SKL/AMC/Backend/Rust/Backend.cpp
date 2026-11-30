@@ -809,6 +809,8 @@ const amc::Field *find_visible_field(const amc::ABIModule &module, const amc::Ty
     return nullptr;
 }
 
+const amc::Field *find_string_flags(const amc::ABIModule &module, const amc::Type &type);
+
 std::string safe_wrapper_name(const Projector &p, amc::Hash128 id, bool borrowed = false) {
     for (const auto &lowering : p.m.lowerings) {
         if (lowering.type_id.lo != id.lo || lowering.type_id.hi != id.hi) continue;
@@ -1029,15 +1031,17 @@ void emit_owner_views(Output &o, const Projector &p) {
             o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.owner.module_instance as u64 }}\n");
             const int view_index = p.index_of(view->type_id);
             const amc::Field *encoding = nullptr;
-            const amc::Field *reserved = nullptr;
+            const amc::Field *flags = nullptr;
             const amc::Field *data = nullptr;
             const amc::Field *length = nullptr;
+            bool utf8_view = true;
             if (view_index >= 0) {
                 const amc::Type &view_type_record = p.m.types[static_cast<size_t>(view_index)];
                 encoding = find_visible_field(p.m, view_type_record, "encoding");
-                reserved = find_visible_field(p.m, view_type_record, "reserved");
+                flags = find_string_flags(p.m, view_type_record);
                 data = find_visible_field(p.m, view_type_record, "data");
                 length = find_visible_field(p.m, view_type_record, "len");
+                utf8_view = view_type_record.string_encoding == 0 || view_type_record.name == "abix_str_utf8";
             }
             if (data != nullptr && length != nullptr) {
                 const int data_index = p.index_of(data->type_id);
@@ -1052,18 +1056,22 @@ void emit_owner_views(Output &o, const Projector &p) {
                     o.print(
                         "        if data.is_null() || len == 0 {{ &[] }} else {{ unsafe {{ "
                         "core::slice::from_raw_parts(data, len) }} }}\n    }}\n");
-                    if (encoding != nullptr && reserved != nullptr) {
+                    if (!utf8_view) {
+                        // Non-UTF-8 typed owned views expose bytes only. A
+                        // &str would either fail at runtime or, worse, decode
+                        // a byte-compatible payload with the wrong semantics.
+                    } else if (encoding != nullptr && flags != nullptr) {
                         // ABI-SPEC requires a UTF-8 view to carry encoding 0
-                        // and zero reserved bits. `from_utf8` alone would accept
-                        // a differently encoded payload whose bytes happen to be
+                        // and zero flag bits. `from_utf8` alone would accept a
+                        // differently encoded payload whose bytes happen to be
                         // valid UTF-8, so refuse the view before reading it.
                         o.print("    /// Validated UTF-8 view of the owned string. Rejects a non-UTF-8\n");
-                        o.print("    /// encoding tag and a non-zero reserved field before checking the payload.\n");
+                        o.print("    /// encoding tag and a non-zero flags field before checking the payload.\n");
                         o.print("    pub fn as_str(&self) -> Result<&str, OwnedStringViewError> {{\n");
                         o.print("        if self.raw.{}.{} != 0 {{ return Err(OwnedStringViewError::Encoding); }}\n",
                             view->name, encoding->name);
                         o.print("        if self.raw.{}.{} != 0 {{ return Err(OwnedStringViewError::Reserved); }}\n",
-                            view->name, reserved->name);
+                            view->name, flags->name);
                         o.print("        core::str::from_utf8(self.as_bytes()).map_err(OwnedStringViewError::Utf8)\n");
                         o.print("    }}\n");
                     } else {
@@ -1508,8 +1516,10 @@ impl LeaseHost {
 struct BorrowedView {
     enum class Kind {
         None,
-        Utf8,
-        Slice
+        Utf8,    // &str
+        Bytes,   // &[u8], a non-UTF-8 8-bit encoding
+        Units,   // &[u16] / &[u32]
+        Slice    // &[T] from an abix_span
     } kind = Kind::None;
     std::string raw_name;
     std::string element;
@@ -1518,8 +1528,31 @@ struct BorrowedView {
     std::string len_field;
     std::string len_type;
     std::string encoding_field;
-    std::string reserved_field;
+    std::string flags_field;
+    uint32_t encoding = 0;
+    uint32_t unit_width = 1;
 };
+
+inline uint32_t encoding_unit_width(uint32_t encoding) {
+    switch (encoding) {
+        case 1:
+        case 2:  return 2;
+        case 3:
+        case 4:  return 4;
+        default: return 1;
+    }
+}
+
+inline std::string unit_type(uint32_t width) {
+    if (width == 2) return "u16";
+    if (width == 4) return "u32";
+    return "u8";
+}
+
+const amc::Field *find_string_flags(const amc::ABIModule &module, const amc::Type &type) {
+    if (const auto *field = find_visible_field(module, type, "flags")) return field;
+    return find_visible_field(module, type, "reserved");
+}
 
 // ABIX-STD borrowed boundary types can be rebuilt from safe Rust borrows:
 // `&str` -> abix_str_utf8 and `&[T]` -> abix_span_<T>. Anything else keeps the
@@ -1530,7 +1563,9 @@ BorrowedView borrowed_view(const Projector &p, amc::Hash128 id) {
     if (index < 0) return view;
     const amc::Type &type = p.m.types[static_cast<size_t>(index)];
     if (type.kind != amc::TypeKind::RECORD) return view;
-    const bool is_string = type.name == "abix_str_utf8";
+    const bool is_typed_text = type.string_encoding != amc::string_encoding_absent;
+    const bool is_legacy_utf8 = type.name == "abix_str_utf8";
+    const bool is_string = is_typed_text || is_legacy_utf8;
     const bool is_slice = type.name.rfind("abix_span_", 0) == 0;
     if (!is_string && !is_slice) return view;
     const amc::Field *data = find_visible_field(p.m, type, "data");
@@ -1546,11 +1581,20 @@ BorrowedView borrowed_view(const Projector &p, amc::Hash128 id) {
     view.element = p.pointer_pointee_rust(p.m.types[static_cast<size_t>(data_index)]);
     if (is_string) {
         const amc::Field *encoding = find_visible_field(p.m, type, "encoding");
-        const amc::Field *reserved = find_visible_field(p.m, type, "reserved");
-        if (encoding == nullptr || reserved == nullptr) return view;
-        view.kind = BorrowedView::Kind::Utf8;
+        const amc::Field *flags = find_string_flags(p.m, type);
+        if (encoding == nullptr || flags == nullptr) return view;
+        view.encoding = is_typed_text ? type.string_encoding : 0;
+        if (!amc::string_encoding_is_known(view.encoding)) return view;
+        view.unit_width = encoding_unit_width(view.encoding);
         view.encoding_field = encoding->name;
-        view.reserved_field = reserved->name;
+        view.flags_field = flags->name;
+        if (view.encoding == 0) {
+            view.kind = BorrowedView::Kind::Utf8;
+        } else if (view.unit_width == 1) {
+            view.kind = BorrowedView::Kind::Bytes;
+        } else {
+            view.kind = BorrowedView::Kind::Units;
+        }
     } else {
         view.kind = BorrowedView::Kind::Slice;
     }
@@ -1619,11 +1663,26 @@ void emit_safe_facade(Output &o, const Projector &p) {
                                     + parameter_name
                                     + ".len() as "
                                     + view.len_type;
-                if (view.kind == BorrowedView::Kind::Utf8)
-                    prelude += ", " + view.encoding_field + ": 0, " + view.reserved_field + ": 0";
+                if (view.kind == BorrowedView::Kind::Utf8
+                    || view.kind == BorrowedView::Kind::Bytes
+                    || view.kind == BorrowedView::Kind::Units) {
+                    prelude += ", "
+                             + view.encoding_field
+                             + ": "
+                             + fmt::to_string(view.encoding)
+                             + ", "
+                             + view.flags_field
+                             + ": 0";
+                }
                 prelude += " };";
-                const std::string type =
-                    view.kind == BorrowedView::Kind::Utf8 ? std::string("&str") : "&[" + view.element + "]";
+                std::string type;
+                switch (view.kind) {
+                    case BorrowedView::Kind::Utf8:  type = "&str"; break;
+                    case BorrowedView::Kind::Bytes: type = "&[" + unit_type(view.unit_width) + "]"; break;
+                    case BorrowedView::Kind::Units: type = "&[" + unit_type(view.unit_width) + "]"; break;
+                    case BorrowedView::Kind::Slice: type = "&[" + view.element + "]"; break;
+                    case BorrowedView::Kind::None:  break;
+                }
                 entry.params.push_back({parameter_name, type, parameter_name + "_view", prelude});
                 has_wrapper = true;
                 continue;

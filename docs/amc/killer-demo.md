@@ -84,6 +84,22 @@ mismatched .so is rejected before dlopen
 
 Rust and Zig are skipped when `rustc` / `zig` are unavailable; Lua is skipped when `luajit` is unavailable. The C++ and failure demonstrations still run.
 
+## Inspecting the generated wrappers
+
+The default is `<build>/tmp/killer-demo` (or `AMC_ARTIFACT_DIR/killer-demo` when the test harness sets it). Set `KILLER_DEMO_DIR` to choose a location:
+
+```bash
+KILLER_DEMO_DIR=/tmp/killer-demo python3 tests/killer/killer_demo_test.py build/Release/bin .
+```
+
+The workspace contains:
+
+- `out/killer.abix` plus `.meta`, `.semantic` and `.lowering`;
+- `gen/amc_generated.hpp`, `amc_abi_check.hpp`, `amc_generated.rs`, `amc_generated.zig` and `amc_lua_contract.hpp`;
+- the provider `libkiller.so` and the four consumer binaries/sources;
+- `gen_bad/` and `libkiller_bad.so` from the signature-drift step;
+- `bad_out/killer_bad.abix` and the diff fixtures.
+
 ## Files
 
 | File                               | Role                             |

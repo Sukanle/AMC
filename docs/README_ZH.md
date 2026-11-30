@@ -90,11 +90,11 @@ AMC/
 
 ### 入门
 
-| 文档                                 | English                                    | 描述                                       |
-| ------------------------------------ | ------------------------------------------ | ------------------------------------------ |
-| [amc_zh.md](amc/amc_zh.md)           | [amc.md](amc/amc.md)                       | `amc` CLI、命令与诊断                      |
-| [killer-demo.md](amc/killer-demo.md) | [killer-demo_zh.md](amc/killer-demo_zh.md) | 适用于C++/Rust/Zig/Lua的zlib实现及故障演示 |
-| [abic_zh.md](abic/abic_zh.md)        | [abic.md](abic/abic.md)                    | `.abic.toml` 配置参考                      |
+| 文档                                       | English                              | 描述                                       |
+| ------------------------------------------ | ------------------------------------ | ------------------------------------------ |
+| [amc_zh.md](amc/amc_zh.md)                 | [amc.md](amc/amc.md)                 | `amc` CLI、命令与诊断                      |
+| [killer-demo_zh.md](amc/killer-demo_zh.md) | [killer-demo.md](amc/killer-demo.md) | 适用于C++/Rust/Zig/Lua的zlib实现及故障演示 |
+| [abic_zh.md](abic/abic_zh.md)              | [abic.md](abic/abic.md)              | `.abic.toml` 配置参考                      |
 
 ### 架构
 

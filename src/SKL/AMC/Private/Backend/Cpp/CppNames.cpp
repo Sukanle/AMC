@@ -57,6 +57,16 @@ std::string cpp_type_of(const amc::ABIModule &m, amc::Hash128 id) {
     return "void";
 }
 
+std::string cpp_encoding_comment(const amc::ABIModule &m, amc::Hash128 id) {
+    for (const auto &type : m.types) {
+        if (!(type.id == id) || type.string_encoding == amc::string_encoding_absent) continue;
+        const char *name = amc::string_encoding_name(type.string_encoding);
+        if (name != nullptr) return std::string(" /* encoding: ") + name + " */";
+        return std::string(" /* encoding: ") + std::to_string(type.string_encoding) + " */";
+    }
+    return {};
+}
+
 bool type_is_pointer(const amc::ABIModule &m, amc::Hash128 id) {
     for (const auto &type : m.types)
         if (type.id == id) return type.kind == amc::TypeKind::POINTER;

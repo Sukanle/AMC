@@ -84,7 +84,7 @@ def main():
 
         thunks_path = os.path.join(work, "container_thunks.rs")
         thunks = open(thunks_path, encoding="utf-8").read() if os.path.isfile(thunks_path) else ""
-        check("pub struct abix_str_utf8" in thunks and "pub reserved: u32" in thunks,
+        check("pub struct abix_str_utf8" in thunks and "pub flags: u32" in thunks,
               "StringView boundary struct is generated")
         check("pub struct abix_span_i32" in thunks and "pub data: *const i32" in thunks,
               "SequenceView boundary struct is generated")

@@ -84,6 +84,22 @@ mismatched .so is rejected before dlopen
 
 缺少 `rustc` / `zig` / `luajit` 时对应消费者记为 SKIP；C++ 与失败演示仍会运行。
 
+## 查看生成的包装代码
+
+默认是 `<build>/tmp/killer-demo`（测试框架设置 `AMC_ARTIFACT_DIR` 时为 `AMC_ARTIFACT_DIR/killer-demo`）。可用 `KILLER_DEMO_DIR` 指定位置：
+
+```bash
+KILLER_DEMO_DIR=/tmp/killer-demo python3 tests/killer/killer_demo_test.py build/Release/bin .
+```
+
+目录中包含：
+
+- `out/killer.abix` 及 `.meta`、`.semantic`、`.lowering`；
+- `gen/amc_generated.hpp`、`amc_abi_check.hpp`、`amc_generated.rs`、`amc_generated.zig`、`amc_lua_contract.hpp`；
+- provider `libkiller.so` 与四个 consumer 的二进制/源码；
+- 签名漂移步骤生成的 `gen_bad/` 与 `libkiller_bad.so`；
+- `bad_out/killer_bad.abix` 与 diff 夹具。
+
 ## 文件
 
 | 文件                               | 作用                          |

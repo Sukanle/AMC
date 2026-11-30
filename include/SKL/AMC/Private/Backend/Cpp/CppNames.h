@@ -44,6 +44,10 @@ std::string hex_u64(uint64_t value);
 // `_Bool` maps to the C++ `bool`, exactly as the generated thunk source does.
 std::string cpp_type_of(const amc::ABIModule &m, amc::Hash128 id);
 
+// A C++ comment fragment carrying the ABIX-STD string encoding of a type, for
+// generated declarations (`/* encoding: gbk */`). Empty for non-text types.
+std::string cpp_encoding_comment(const amc::ABIModule &m, amc::Hash128 id);
+
 bool type_is_pointer(const amc::ABIModule &m, amc::Hash128 id);
 
 // An interface method is usable as an object-handle call only when its first

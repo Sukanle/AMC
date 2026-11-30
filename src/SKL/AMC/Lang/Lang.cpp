@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Lang/Lang.h"
+#include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Support/CommandLine.h"
 
 #include <condition_variable>
@@ -230,6 +231,37 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                 decl.native = (*table)["native"].value_or("");
                 decl.target = (*table)["target"].value_or("");
                 decl.element = (*table)["element"].value_or("");
+                decl.encoding = (*table)["encoding"].value_or("");
+                if (!decl.encoding.empty()) {
+                    uint32_t encoding = 0;
+                    if (!amc::string_encoding_from_name(decl.encoding, encoding)) {
+                        e = "unknown [[adapt]] encoding: " + decl.encoding;
+                        return false;
+                    }
+                    std::string typed;
+                    if (!amc::abix_text_type_name(encoding, typed)) {
+                        e = "encoding '" + decl.encoding + "' has no typed borrowed view";
+                        return false;
+                    }
+                    const bool string_native = decl.native == "std::string"
+                                            || decl.native == "std::string_view"
+                                            || decl.native == "String"
+                                            || decl.native == "&str"
+                                            || decl.native == "str";
+                    if (!string_native) {
+                        e = "encoding is only valid for a string adaptation";
+                        return false;
+                    }
+                    const bool dynamic_target =
+                        decl.target.empty()
+                        || decl.target == typed
+                        || (decl.target.rfind("abix_str", 0) == 0 && decl.target.rfind("abix_text_", 0) != 0);
+                    if (!dynamic_target) {
+                        e = "[[adapt]] target '" + decl.target + "' conflicts with encoding '" + decl.encoding + "'";
+                        return false;
+                    }
+                    decl.target = typed;
+                }
                 if (!decl.native.empty()) c.adaptations.push_back(std::move(decl));
             }
         }

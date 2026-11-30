@@ -1284,6 +1284,10 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-expose-interop-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/expose_test.py
                                              ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(
+        NAME amc-string-encoding-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/string_encoding_test.py ${CMAKE_BINARY_DIR}/bin
+                ${AMC_SOURCE_DIR})
+    add_test(
         NAME amc-m7-interop-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/m7/m7_test.py
                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(

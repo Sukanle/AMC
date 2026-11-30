@@ -38,15 +38,24 @@ int Emit::preamble(std::string &error) {
     bool any_owner_handle = false;
     bool any_owned_string = false;
     bool any_owned_span = false;
+    bool any_string_view = false;
     for (const auto &lowering : _m.lowerings) {
         const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
         if (kind == amc::LoweringKind::OWNER) any_owner_handle = true;
         if (kind == amc::LoweringKind::OWNED_STRING) any_owned_string = true;
         if (kind == amc::LoweringKind::OWNED_SPAN) any_owned_span = true;
     }
+    for (const auto &type : _m.types) {
+        const bool string_type = type.name.rfind("abix_text_", 0) == 0 || type.name.rfind("abix_str", 0) == 0;
+        const bool owned_string_type =
+            type.name.rfind("abix_owned_text_", 0) == 0 || type.name.rfind("abix_owned_str", 0) == 0;
+        any_string_view = any_string_view || string_type || owned_string_type;
+        any_owned_string = any_owned_string || owned_string_type;
+    }
     if (any_owner_handle || any_owned_string || any_owned_span) {
         _o.print("#include <SKL/ABIX/Interface/OwnerLeaseABI.h>\n");
     }
+    if (any_string_view) _o.print("#include <SKL/ABIX/STD/String.h>\n");
     if (any_owned_string) _o.print("#include <SKL/ABIX/STD/OwnedString.h>\n");
     if (any_owned_span) _o.print("#include <SKL/ABIX/STD/OwnedSpan.h>\n");
 

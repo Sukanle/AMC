@@ -284,6 +284,43 @@ static bool needs_opaque_blob(const amc::ABIModule &module, const amc::Type &typ
     return false;
 }
 
+bool is_string_view_name(const std::string &name) {
+    return name.rfind("abix_text_", 0) == 0 || name.rfind("abix_str", 0) == 0;
+}
+
+uint32_t string_unit_width(const amc::Type &type) {
+    if (type.string_encoding != amc::string_encoding_absent) {
+        if (type.string_encoding == 1 || type.string_encoding == 2) return 2;
+        if (type.string_encoding == 3 || type.string_encoding == 4) return 4;
+        return 1;
+    }
+    if (type.name.find("16") != std::string::npos) return 2;
+    if (type.name.find("32") != std::string::npos) return 4;
+    return 1;
+}
+
+void emit_string_slice(Output &o, const Projector &p, const amc::Type &type) {
+    if (!is_string_view_name(type.name) || (type.flags & amc::type_opaque) != 0) return;
+    const amc::Field *data = nullptr;
+    const amc::Field *len = nullptr;
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const auto &field = p.m.fields[type.field_begin + i];
+        if ((field.flags & amc::field_base) != 0) continue;
+        if (field.name == "data") data = &field;
+        if (field.name == "len") len = &field;
+    }
+    if (data == nullptr || len == nullptr) return;
+    const uint32_t width = string_unit_width(type);
+    const char *unit = width == 2 ? "u16" : (width == 4 ? "u32" : "u8");
+    const std::string name = p.decl_name(type.id);
+    o.print("\n// Borrowed slice over the string view's code units. The encoding is\n");
+    o.print("// carried by the ABI view; this helper does not transcode or validate.\n");
+    o.print("pub fn {}_slice(value: {}) []const {} {{\n", p.raw_name(type.id), name, unit);
+    o.print("    if (value.len == 0) return &[_]{} {{}};\n", unit);
+    o.print("    return value.data[0..@intCast(value.len)];\n");
+    o.print("}}\n");
+}
+
 void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     if (type.field_count == 0) {
         o.print("pub const {} = extern struct {{\n", p.decl_name(type.id));
@@ -324,6 +361,12 @@ void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     else
         o.print("}};\n");
     emit_constants(o, p, type);
+    if (type.string_encoding != amc::string_encoding_absent) {
+        const char *encoding = amc::string_encoding_name(type.string_encoding);
+        o.print("// {}: string encoding {} ({})\n", type.name, type.string_encoding,
+            encoding != nullptr ? encoding : "unknown");
+    }
+    emit_string_slice(o, p, type);
 }
 
 void emit_enumeration(Output &o, const Projector &p, const amc::Type &type) {

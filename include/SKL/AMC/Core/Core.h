@@ -150,6 +150,11 @@ enum class Visibility : uint32_t {
     NONE = 3,
 };
 constexpr uint32_t visibility_flags(Visibility value) { return static_cast<uint32_t>(value) << field_visibility_shift; }
+// Sentinel for `Type::string_encoding`: the type has no type-level encoding.
+constexpr uint32_t string_encoding_absent = UINT32_MAX;
+// ABIX-STD encoding values are 0..12 (see abix_encoding in String.h).
+constexpr uint32_t string_encoding_max = 12;
+
 struct Type {
     std::string name;
     TypeKind kind = TypeKind::PRIMITIVE;
@@ -166,6 +171,14 @@ struct Type {
     // `PrimitiveABIKind` / `primitive_abi`. Kept out of `flags` so it stays a
     // first-class ABI fact rather than a bitmask.
     uint32_t primitive_abi = 0;
+    // ABIX-STD string encoding for a typed text view (abix_text_<enc> /
+    // abix_owned_text_<enc>). `string_encoding_absent` means the type has no
+    // type-level encoding: a dynamic abix_str8/16/32, a non-string type, or an
+    // artifact written before TYPE_STRINGS existed. An encoding value is a
+    // contract fact: it participates in TypeID, never in LayoutHash/CALL_ABI.
+    uint32_t string_encoding = string_encoding_absent;
+    // TYPE_STRINGS flags. Zero in the current format; unknown bits fail closed.
+    uint32_t string_flags = 0;
 };
 struct Field {
     Hash128 owner_type{};
@@ -558,6 +571,34 @@ struct ABIModule {
 };
 
 SKL_AMC_API Hash128 hash_text(std::string_view text, uint64_t domain);
+
+// Nominal type identity. `type_identity(name)` is byte-identical to the
+// historical `hash_text(name, 0x54595045)`. When `string_encoding` is present,
+// a versioned descriptor (magic + version + name + encoding) is hashed instead,
+// so a text encoding is part of the type's identity and not just its name.
+constexpr uint16_t type_identity_encoding_version = 1;
+SKL_AMC_API Hash128 type_identity(std::string_view name, uint32_t string_encoding = string_encoding_absent);
+
+// ABIX-STD canonical typed-view name -> encoding. Returns false for
+// `abix_str8/16/32`, `abix_str_utf8`, non-text types and unknown names.
+SKL_AMC_API bool abix_text_encoding(std::string_view name, uint32_t &encoding);
+
+// Set `type.id` from `type.name` and the ABIX-STD typed-view table, and set
+// `type.string_encoding` accordingly. Returns `type.id`.
+SKL_AMC_API Hash128 assign_type_identity(Type &type);
+
+SKL_AMC_API bool string_encoding_is_known(uint32_t encoding);
+
+// Canonical ABIX-STD name for an encoding value (`utf8`, `cp932`, ...), or
+// nullptr for an unknown value. `string_encoding_from_name` is the inverse and
+// accepts only the canonical names; aliases such as `latin1` are rejected
+// because they name more than one character set.
+SKL_AMC_API const char *string_encoding_name(uint32_t encoding);
+SKL_AMC_API bool string_encoding_from_name(std::string_view name, uint32_t &encoding);
+
+// Typed borrowed view name for an encoding (`abix_text_gbk`). Returns false for
+// an unknown value or `bytes`, which has no typed view.
+SKL_AMC_API bool abix_text_type_name(uint32_t encoding, std::string &name);
 // Function/method identity. The canonical input is versioned and
 // length-prefixed: magic + version + name length + name + parameter count +
 // return TypeID + parameter TypeIDs. It deliberately excludes parameter names,

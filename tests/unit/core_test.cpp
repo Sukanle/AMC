@@ -140,6 +140,126 @@ int main() {
         std::remove("amc_core_test.abix");
     }
 
+    // --- type-level string encoding --------------------------------------
+    {
+        check(skl::amc::type_identity("Foo") == skl::amc::hash_text("Foo", 0x54595045),
+            "legacy type identity is unchanged");
+        check(!(skl::amc::type_identity("abix_text_gbk", 7) == skl::amc::type_identity("abix_text_gbk")),
+            "string encoding participates in the type identity");
+
+        uint32_t encoding = 0;
+        check(skl::amc::abix_text_encoding("abix_text_gbk", encoding) && encoding == 7, "gbk type name mapping");
+        check(skl::amc::abix_text_encoding("abix_owned_text_utf16le", encoding) && encoding == 1,
+            "owned typed view name mapping");
+        check(!skl::amc::abix_text_encoding("abix_str8", encoding), "dynamic width view has no encoding");
+        check(!skl::amc::abix_text_encoding("abix_str_utf8", encoding), "dynamic alias has no encoding");
+        check(!skl::amc::abix_text_encoding("abix_text_bytes", encoding), "bytes is not a typed text view");
+
+        skl::amc::ABIModule m;
+        m.package_name = "encoding";
+        skl::amc::Type typed;
+        typed.name = "abix_text_gbk";
+        typed.kind = skl::amc::TypeKind::RECORD;
+        typed.size = 24;
+        typed.align = 8;
+        skl::amc::assign_type_identity(typed);
+        typed.layout_hash = skl::amc::canonical_layout_hash(m, typed, {});
+        m.types.push_back(typed);
+        check(typed.string_encoding == 7, "typed view records its encoding");
+
+        skl::amc::Type other = typed;
+        other.name = "abix_text_utf8";
+        other.string_encoding = 0;
+        other.id = skl::amc::type_identity(other.name, 0);
+        check(other.layout_hash == skl::amc::canonical_layout_hash(m, other, {}),
+            "LayoutHash excludes the string encoding");
+        check(!(other.id == typed.id), "TypeID includes the string encoding");
+
+        std::string error;
+        check(skl::amc::write_abix(m, "amc_string_encoding.abix", error), "write TYPE_STRINGS");
+        skl::amc::ABIModule loaded;
+        check(skl::amc::read_abix("amc_string_encoding.abix", loaded, error), "read TYPE_STRINGS");
+        check(loaded.types.size() == 1 && loaded.types[0].string_encoding == 7, "TYPE_STRINGS round trip");
+        std::remove("amc_string_encoding.abix");
+
+        skl::amc::ABIModule unknown = m;
+        unknown.types[0].string_encoding = 999;
+        check(!skl::amc::validate(unknown, error), "unknown string encoding is rejected");
+
+        skl::amc::ABIModule flags = m;
+        flags.types[0].string_flags = 1;
+        check(!skl::amc::validate(flags, error), "unknown string flags are rejected");
+
+        skl::amc::ABIModule stale = m;
+        stale.types[0].id = skl::amc::hash_text("abix_text_gbk", 0x54595045);
+        check(!skl::amc::validate(stale, error), "a string TypeID without its encoding is rejected");
+    }
+
+    // --- typed string lowering and encoding helpers ----------------------
+    {
+        uint32_t encoding = 0;
+        check(skl::amc::string_encoding_from_name("gbk", encoding) && encoding == 7, "encoding name -> value");
+        check(skl::amc::string_encoding_from_name("cp932", encoding) && encoding == 9, "cp932 name -> value");
+        check(!skl::amc::string_encoding_from_name("latin1", encoding), "ambiguous latin1 is rejected");
+        check(std::string(skl::amc::string_encoding_name(7)) == "gbk", "value -> encoding name");
+        check(skl::amc::string_encoding_name(999) == nullptr, "unknown value has no name");
+
+        std::string typed_name;
+        check(skl::amc::abix_text_type_name(7, typed_name) && typed_name == "abix_text_gbk",
+            "encoding -> typed view name");
+        check(!skl::amc::abix_text_type_name(12, typed_name), "bytes has no typed view");
+
+        skl::amc::ABIModule view;
+        view.pointer_bits = 64;
+        skl::amc::Type pointer;
+        pointer.name = "const char*";
+        pointer.kind = skl::amc::TypeKind::POINTER;
+        pointer.size = 8;
+        pointer.align = 8;
+        pointer.id = skl::amc::type_identity(pointer.name);
+        skl::amc::Type len;
+        len.name = "unsigned long";
+        len.kind = skl::amc::TypeKind::PRIMITIVE;
+        len.size = 8;
+        len.align = 8;
+        len.primitive_abi = skl::amc::primitive_abi(8, skl::amc::PrimitiveABIKind::AMC_UINT);
+        len.id = skl::amc::type_identity(len.name);
+        skl::amc::Type word;
+        word.name = "unsigned int";
+        word.kind = skl::amc::TypeKind::PRIMITIVE;
+        word.size = 4;
+        word.align = 4;
+        word.primitive_abi = skl::amc::primitive_abi(4, skl::amc::PrimitiveABIKind::AMC_UINT);
+        word.id = skl::amc::type_identity(word.name);
+
+        skl::amc::Type text;
+        text.name = "abix_text_gbk";
+        text.kind = skl::amc::TypeKind::RECORD;
+        text.size = 24;
+        text.align = 8;
+        text.field_begin = 0;
+        text.field_count = 4;
+        skl::amc::assign_type_identity(text);
+        view.fields = {
+            {text.id,     "data", pointer.id,  0, 0},
+            {text.id,      "len",     len.id,  8, 0},
+            {text.id, "encoding",    word.id, 16, 0},
+            {text.id,    "flags",    word.id, 20, 0},
+        };
+        view.types = {pointer, len, word, text};
+
+        const skl::amc::LoweringResult lowering = skl::amc::evaluate_string_view(view, text.id, {}, "", false);
+        check(lowering.status == static_cast<uint32_t>(skl::amc::LoweringStatus::DIRECT),
+            "typed text view is a direct string-view");
+        check(lowering.pointer_field == 0 && lowering.length_field == 1, "string-view fields are recorded");
+
+        skl::amc::ABIModule bad = view;
+        bad.types[3].string_encoding = 999;
+        const skl::amc::LoweringResult rejected = skl::amc::evaluate_string_view(bad, bad.types[3].id, {}, "", false);
+        check(rejected.status == static_cast<uint32_t>(skl::amc::LoweringStatus::UNSUPPORTED),
+            "unknown string encoding is not lowered");
+    }
+
     // --- unified error schema --------------------------------------------
     {
         const auto error = skl::amc::make_error(skl::amc::ErrorCategory::IO, "read_abix", "cannot open input: x", "x");

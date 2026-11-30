@@ -36,7 +36,7 @@ void write_text(const amc::ABIModule &module, std::string &output) {
     output +=
         " hash_algorithm=0 sections="
         "strings,identity,target,types,fields,functions,parameters,symbols,hash_descriptor,hash_table,"
-        "compatibility,maps,map_operations,layout_encoding\n";
+        "compatibility,maps,map_operations,layout_encoding,type_strings\n";
     output += "package: ";
     output += module.package_name;
     if (!module.package_version.empty()) {
@@ -89,6 +89,14 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += fmt::to_string(type.align);
         output += " layout_hash=";
         output += hash_hex(type.layout_hash);
+        if (type.string_encoding != amc::string_encoding_absent) {
+            output += " string_encoding=";
+            output += fmt::to_string(type.string_encoding);
+            if (type.string_flags != 0) {
+                output += " string_flags=";
+                output += fmt::to_string(type.string_flags);
+            }
+        }
         output += " flags=";
         output += fmt::to_string(type.flags);
         output += " fields=";

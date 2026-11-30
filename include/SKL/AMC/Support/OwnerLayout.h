@@ -62,7 +62,9 @@ inline OwnerHandleLayout owner_handle_layout(uint32_t pointer_size) {
 
 inline bool is_owner_handle_name(std::string_view name) { return name.rfind("abix_owner_", 0) == 0; }
 
-inline bool is_owned_string_name(std::string_view name) { return name.rfind("abix_owned_str", 0) == 0; }
+inline bool is_owned_string_name(std::string_view name) {
+    return name.rfind("abix_owned_str", 0) == 0 || name.rfind("abix_owned_text_", 0) == 0;
+}
 
 inline bool is_owned_span_name(std::string_view name) { return name.rfind("abix_owned_span_", 0) == 0; }
 

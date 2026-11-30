@@ -48,9 +48,10 @@ void Emit::decl(const amc::Function *function) {
     for (size_t i = 0; i < function->params.size(); ++i) {
         const auto &parameter = function->params[i];
         if (i != 0) params += ", ";
-        params += cpp_type_of(_m, parameter.type_id);
+        params += cpp_type_of(_m, parameter.type_id) + cpp_encoding_comment(_m, parameter.type_id);
     }
-    _o.print("{} {}({});\n", cpp_type_of(_m, function->return_type), function->name, params);
+    _o.print("{} {}({});\n", cpp_type_of(_m, function->return_type) + cpp_encoding_comment(_m, function->return_type),
+        function->name, params);
 }
 
 void Emit::handle(const amc::ir::LoweredExposedType &record, const amc::Function *create, const amc::Function *destroy,
@@ -97,7 +98,7 @@ void Emit::handle(const amc::ir::LoweredExposedType &record, const amc::Function
                 params += ", ";
                 args += ", ";
             }
-            params += cpp_type_of(_m, parameter.type_id) + " " + name;
+            params += cpp_type_of(_m, parameter.type_id) + cpp_encoding_comment(_m, parameter.type_id) + " " + name;
             args += name;
         }
         _o.print("    static {0} create({1}) {{ return {0}({2}({3})); }}\n", handle, params, create->name, args);
@@ -122,15 +123,17 @@ void Emit::handle(const amc::ir::LoweredExposedType &record, const amc::Function
             const std::string parameter_name =
                 parameter.name.empty() ? fmt::format("arg{}", i - 1) : cpp_name(parameter.name);
             if (i != 1) params += ", ";
-            params += cpp_type_of(_m, parameter.type_id) + " " + parameter_name;
+            params +=
+                cpp_type_of(_m, parameter.type_id) + cpp_encoding_comment(_m, parameter.type_id) + " " + parameter_name;
             args += (i == 1 ? "" : ", ") + parameter_name;
         }
         if (returns_void)
             _o.print("    void {}({}) const {{ {}(_ptr{}); }}\n", name, params, function->name,
                 args.empty() ? "" : ", " + args);
         else
-            _o.print("    {} {}({}) const {{ return {}(_ptr{}); }}\n", cpp_type_of(_m, function->return_type), name,
-                params, function->name, args.empty() ? "" : ", " + args);
+            _o.print("    {} {}({}) const {{ return {}(_ptr{}); }}\n",
+                cpp_type_of(_m, function->return_type) + cpp_encoding_comment(_m, function->return_type), name, params,
+                function->name, args.empty() ? "" : ", " + args);
     }
     _o.print(
         "private:\n"

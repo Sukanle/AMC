@@ -53,7 +53,7 @@ int main() {
     check(
         SKL_AMC_VERSION == SKL_AMC_VERSION_NUMBER(SKL_AMC_VERSION_MAJOR, SKL_AMC_VERSION_MINOR, SKL_AMC_VERSION_PATCH),
         "SKL_AMC_VERSION is the packed triple");
-    check(SKL_ABIX_FORMAT_VERSION == SKL_ABIX_VERSION_NUMBER(0, 4, 0), "the .abix container restarted at 0.4.0");
+    check(SKL_ABIX_FORMAT_VERSION == SKL_ABIX_VERSION_NUMBER(0, 5, 0), "the .abix container is 0.5.0");
     check(SKL_ABIX_PROJECT_VERSION
               == SKL_ABIX_VERSION_NUMBER(SKL_ABIX_VERSION_MAJOR, SKL_ABIX_VERSION_MINOR, SKL_ABIX_VERSION_PATCH),
         "SKL_ABIX_PROJECT_VERSION is the packed triple");

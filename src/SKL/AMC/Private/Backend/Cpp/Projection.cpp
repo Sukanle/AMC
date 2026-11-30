@@ -29,6 +29,11 @@ namespace skl::amc::lang::backend::cpp {
 
 void Emit::types() {
     for (const auto &type : _m.types) {
+        if (type.string_encoding != amc::string_encoding_absent) {
+            const char *encoding = amc::string_encoding_name(type.string_encoding);
+            _o.print("// {}: string encoding {} ({})\n", type.name, type.string_encoding,
+                encoding != nullptr ? encoding : "unknown");
+        }
         const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
         _o.print(
             "struct {0} {{\n"

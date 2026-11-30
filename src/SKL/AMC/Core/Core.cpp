@@ -51,6 +51,7 @@ constexpr uint32_t kFieldEntrySize = 48;
 constexpr uint32_t kFunctionEntrySize = 72;
 constexpr uint32_t kFunctionSymbolEntrySize = 8;   // name_offset(4) + name_length(4)
 constexpr uint32_t kTypeElementEntrySize = 20;     // type_index(4) + element TypeID(16)
+constexpr uint32_t kTypeStringEntrySize = 12;      // type_index(4) + encoding(4) + flags(4)
 constexpr uint32_t kCallAbiEntrySize = 40;         // signature(16) + target(4) + reserved(4) + digest(16)
 constexpr uint32_t kParameterEntrySize = 28;
 constexpr uint32_t kSymbolEntrySize = 16;
@@ -118,7 +119,8 @@ enum Section : uint32_t {
     ERROR_CODES,
     TYPE_ELEMENTS,
     CALL_ABI,
-    FUNCTION_SYMBOLS
+    FUNCTION_SYMBOLS,
+    TYPE_STRINGS
 };
 
 constexpr uint32_t section_required = 1u << 0;
@@ -326,6 +328,134 @@ Hash128 pointer_type_id(Hash128 pointee, bool is_const) {
     return hash_text(key, 0x54595045);
 }
 
+namespace {
+
+struct TextEncodingName {
+    const char *name;
+    uint32_t encoding;
+};
+
+// Canonical ABIX-STD typed-view names. This is deliberately an exact table,
+// not a prefix match: only the names ABIX defines carry a type-level encoding.
+// `abix_str8/16/32` and `abix_str_utf8` are dynamic views and are absent.
+constexpr TextEncodingName kTextEncodingNames[] = {
+    {         "abix_text_utf8",  0},
+    {      "abix_text_utf16le",  1},
+    {      "abix_text_utf16be",  2},
+    {      "abix_text_utf32le",  3},
+    {      "abix_text_utf32be",  4},
+    {        "abix_text_ascii",  5},
+    {       "abix_text_cp1252",  6},
+    {          "abix_text_gbk",  7},
+    {         "abix_text_big5",  8},
+    {        "abix_text_cp932",  9},
+    {       "abix_text_euc_jp", 10},
+    {        "abix_text_cp949", 11},
+    {   "abix_owned_text_utf8",  0},
+    {"abix_owned_text_utf16le",  1},
+    {"abix_owned_text_utf16be",  2},
+    {"abix_owned_text_utf32le",  3},
+    {"abix_owned_text_utf32be",  4},
+    {  "abix_owned_text_ascii",  5},
+    { "abix_owned_text_cp1252",  6},
+    {    "abix_owned_text_gbk",  7},
+    {   "abix_owned_text_big5",  8},
+    {  "abix_owned_text_cp932",  9},
+    { "abix_owned_text_euc_jp", 10},
+    {  "abix_owned_text_cp949", 11},
+};
+
+}   // namespace
+
+bool string_encoding_is_known(uint32_t encoding) { return encoding <= string_encoding_max; }
+
+namespace {
+
+struct StringEncodingName {
+    uint32_t encoding;
+    const char *name;
+    const char *typed_view;
+};
+
+constexpr StringEncodingName kStringEncodingNames[] = {
+    { 0,    "utf8",    "abix_text_utf8"},
+    { 1, "utf16le", "abix_text_utf16le"},
+    { 2, "utf16be", "abix_text_utf16be"},
+    { 3, "utf32le", "abix_text_utf32le"},
+    { 4, "utf32be", "abix_text_utf32be"},
+    { 5,   "ascii",   "abix_text_ascii"},
+    { 6,  "cp1252",  "abix_text_cp1252"},
+    { 7,     "gbk",     "abix_text_gbk"},
+    { 8,    "big5",    "abix_text_big5"},
+    { 9,   "cp932",   "abix_text_cp932"},
+    {10,  "euc_jp",  "abix_text_euc_jp"},
+    {11,   "cp949",   "abix_text_cp949"},
+    {12,   "bytes",             nullptr},
+};
+
+}   // namespace
+
+const char *string_encoding_name(uint32_t encoding) {
+    for (const auto &entry : kStringEncodingNames)
+        if (entry.encoding == encoding) return entry.name;
+    return nullptr;
+}
+
+bool string_encoding_from_name(std::string_view name, uint32_t &encoding) {
+    for (const auto &entry : kStringEncodingNames) {
+        if (name == entry.name) {
+            encoding = entry.encoding;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool abix_text_type_name(uint32_t encoding, std::string &name) {
+    for (const auto &entry : kStringEncodingNames) {
+        if (entry.encoding == encoding && entry.typed_view != nullptr) {
+            name = entry.typed_view;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool abix_text_encoding(std::string_view name, uint32_t &encoding) {
+    for (const auto &entry : kTextEncodingNames) {
+        if (name == entry.name) {
+            encoding = entry.encoding;
+            return true;
+        }
+    }
+    return false;
+}
+
+Hash128 type_identity(std::string_view name, uint32_t string_encoding) {
+    if (string_encoding == string_encoding_absent) return hash_text(name, 0x54595045);
+    std::vector<uint8_t> bytes;
+    constexpr char magic[] = "AMC-TYPE";
+    bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
+    append_u16(bytes, type_identity_encoding_version);
+    append_u32(bytes, static_cast<uint32_t>(name.size()));
+    bytes.insert(bytes.end(), name.begin(), name.end());
+    append_u32(bytes, string_encoding);
+    return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), 0x54595045);
+}
+
+Hash128 assign_type_identity(Type &type) {
+    uint32_t encoding = 0;
+    if (abix_text_encoding(type.name, encoding)) {
+        type.string_encoding = encoding;
+        type.string_flags = 0;
+    } else {
+        type.string_encoding = string_encoding_absent;
+        type.string_flags = 0;
+    }
+    type.id = type_identity(type.name, type.string_encoding);
+    return type.id;
+}
+
 std::vector<uint8_t> canonical_layout_encoding(
     const ABIModule &module, const Type &type, const std::vector<Field> &fields) {
     std::vector<uint8_t> bytes;
@@ -494,6 +624,10 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
         // stable by omitting the zero sentinel.
         if (type.element_type.lo != 0 || type.element_type.hi != 0) canonical_hash(bytes, type.element_type);
         canonical_u32(bytes, type.primitive_abi);
+        if (type.string_encoding != string_encoding_absent) {
+            canonical_u32(bytes, type.string_encoding);
+            canonical_u32(bytes, type.string_flags);
+        }
         canonical_u32(bytes, type.field_count);
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = module.fields[type.field_begin + i];
@@ -753,6 +887,28 @@ bool validate(const ABIModule &module, std::string &error) {
         }
         if (type.field_begin > module.fields.size() || type.field_count > module.fields.size() - type.field_begin) {
             error = "type field range is out of bounds: " + type.name;
+            return false;
+        }
+        if (type.string_encoding != string_encoding_absent) {
+            if (!string_encoding_is_known(type.string_encoding)) {
+                error = "unknown string encoding: " + type.name;
+                return false;
+            }
+            if (type.string_flags != 0) {
+                error = "unknown string flags: " + type.name;
+                return false;
+            }
+            if (!(type.id == type_identity(type.name, type.string_encoding))) {
+                error = "string type id does not include its encoding: " + type.name;
+                return false;
+            }
+            uint32_t name_encoding = 0;
+            if (abix_text_encoding(type.name, name_encoding) && name_encoding != type.string_encoding) {
+                error = "string type name and encoding disagree: " + type.name;
+                return false;
+            }
+        } else if (type.string_flags != 0) {
+            error = "string flags without an encoding: " + type.name;
             return false;
         }
     }
@@ -1280,10 +1436,17 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
+    if (kind == LoweringKind::STRING_VIEW
+        && type->string_encoding != string_encoding_absent
+        && !string_encoding_is_known(type->string_encoding)) {
+        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        return result;
+    }
 
     // sequence-view = { data, length };
     // string-view   = { data, length, encoding } (v0.3.x)
-    //              or { data, length, encoding, reserved } (v0.4.0).
+    //              or { data, length, encoding, flags } (v0.5.0).
+    // `reserved` is accepted as the v0.4.0 spelling of the same field.
     const uint32_t min_visible = kind == LoweringKind::STRING_VIEW ? 3u : 2u;
     const uint32_t max_visible = kind == LoweringKind::STRING_VIEW ? 4u : 2u;
     uint32_t pointer_size = module.pointer_bits != 0 ? module.pointer_bits / 8 : 0;
@@ -1384,13 +1547,14 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
             result.reason = static_cast<uint32_t>(LoweringReason::LENGTH_TYPE);
             return result;
         }
-        // v0.4.0 adds an explicit trailing reserved word. It must be the
-        // uint32 field immediately after encoding and must be named reserved;
-        // an unknown trailing field is not silently treated as padding.
+        // v0.5.0 names the trailing word `flags`; v0.4.0 called it `reserved`.
+        // It must be the uint32 field immediately after encoding, and an
+        // unknown trailing field is not silently treated as padding.
         if (others.size() == 3) {
-            const auto &reserved_field = module.fields[type->field_begin + others[2]];
-            const Type *reserved_type = find_type_by_id(module, reserved_field.type_id);
-            if (reserved_field.name != "reserved" || !reserved_type || reserved_type->size != 4) {
+            const auto &flags_field = module.fields[type->field_begin + others[2]];
+            const Type *flags_type = find_type_by_id(module, flags_field.type_id);
+            const bool known_name = flags_field.name == "flags" || flags_field.name == "reserved";
+            if (!known_name || !flags_type || flags_type->size != 4) {
                 result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
                 return result;
             }
@@ -1398,7 +1562,7 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
     }
 
     // Canonical layout: data at 0, then length, then (string view) encoding,
-    // then the optional explicit reserved word.
+    // then the optional explicit flags word.
     bool canonical = pointer_field.offset == 0 && length_field.offset == pointer_size;
     if (canonical && kind == LoweringKind::STRING_VIEW) {
         canonical = encoding_field->offset == pointer_size + length_type->size;
@@ -2077,6 +2241,19 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         ++type_element_table.count;
     }
     if (type_element_table.count != 0) sections.push_back(std::move(type_element_table));
+    // Type-level string encodings are an optional section, like TYPE_ELEMENTS.
+    // A reader that predates it simply sees no type-level encoding (dynamic
+    // views) and must not infer one from the type name.
+    SectionData type_string_table{TYPE_STRINGS, 0, kTypeStringEntrySize, 0, {}};
+    for (uint32_t i = 0; i < module.types.size(); ++i) {
+        const auto &type = module.types[i];
+        if (type.string_encoding == string_encoding_absent) continue;
+        put_u32(type_string_table.bytes, i);
+        put_u32(type_string_table.bytes, type.string_encoding);
+        put_u32(type_string_table.bytes, type.string_flags);
+        ++type_string_table.count;
+    }
+    if (type_string_table.count != 0) sections.push_back(std::move(type_string_table));
     SectionData call_abi_table{CALL_ABI, static_cast<uint32_t>(module.call_abi.size()), kCallAbiEntrySize, 0, {}};
     for (const auto &record : module.call_abi) {
         put_hash(call_abi_table.bytes, record.function_identity);
@@ -2535,6 +2712,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
     const auto *target_table = required(Section::TARGET, 12);
     const auto *type_table = required(Section::TYPES, kTypeEntrySize);
     const auto *type_element_table = optional(Section::TYPE_ELEMENTS, kTypeElementEntrySize);
+    const auto *type_string_table = optional(Section::TYPE_STRINGS, kTypeStringEntrySize);
     const auto *call_abi_table = optional(Section::CALL_ABI, kCallAbiEntrySize);
     const auto *field_table = required(Section::FIELDS, kFieldEntrySize);
     const auto *function_table = required(Section::FUNCTIONS, kFunctionEntrySize);
@@ -2663,6 +2841,29 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
                 return false;
             }
             module.types[type_index].element_type = element;
+        }
+    }
+    if (type_string_table != nullptr) {
+        size_t string_offset = type_string_table->offset;
+        for (uint32_t i = 0; i < type_string_table->count; ++i) {
+            uint32_t type_index = 0, encoding = 0, flags = 0;
+            if (!read_u32(bytes, string_offset, type_index, error)
+                || !read_u32(bytes, string_offset, encoding, error)
+                || !read_u32(bytes, string_offset, flags, error)
+                || type_index >= module.types.size()) {
+                if (error.empty()) error = "type string reference is out of bounds";
+                return false;
+            }
+            if (!string_encoding_is_known(encoding)) {
+                error = "unknown string encoding in TYPE_STRINGS";
+                return false;
+            }
+            if (flags != 0) {
+                error = "unknown string flags in TYPE_STRINGS";
+                return false;
+            }
+            module.types[type_index].string_encoding = encoding;
+            module.types[type_index].string_flags = flags;
         }
     }
     if (call_abi_table != nullptr) {

@@ -164,15 +164,15 @@ bool ThunkEmitter::run(std::string &error) {
         amc::Type type;
         type.name = adapt.target;
         type.kind = amc::TypeKind::RECORD;
-        type.id = amc::hash_text(type.name, 0x54595045);
+        amc::assign_type_identity(type);
         type.field_begin = static_cast<uint32_t>(module.fields.size());
         module.fields.push_back({type.id, "data", data_id, 0, 0});
         module.fields.push_back({type.id, "len", len_id, pointer_size, 0});
         uint32_t end = pointer_size + 8;
         if (string_view) {
             module.fields.push_back({type.id, "encoding", encoding_id, pointer_size + 8, 0});
-            // v0.4.0 makes the former implicit trailing padding explicit.
-            module.fields.push_back({type.id, "reserved", encoding_id, pointer_size + 12, 0});
+            // v0.5.0 names the former implicit trailing padding `flags`.
+            module.fields.push_back({type.id, "flags", encoding_id, pointer_size + 12, 0});
             end = pointer_size + 16;
         }
         type.field_count = static_cast<uint32_t>(module.fields.size()) - type.field_begin;

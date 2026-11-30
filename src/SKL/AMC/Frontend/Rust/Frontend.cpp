@@ -908,7 +908,7 @@ bool ensure_container_boundary(std::vector<RawItem> &items, std::unordered_map<s
         item.fields.push_back({"data", tokens_of("*const u8")});
         item.fields.push_back({"len", tokens_of("u64")});
         item.fields.push_back({"encoding", tokens_of("u32")});
-        item.fields.push_back({"reserved", tokens_of("u32")});
+        item.fields.push_back({"flags", tokens_of("u32")});
     } else if (kind == ContainerKind::VEC) {
         item.fields.push_back({"data", tokens_of("*const " + element)});
         item.fields.push_back({"len", tokens_of("u64")});
@@ -927,7 +927,7 @@ std::string container_boundary_definition(const std::string &target, ContainerKi
     if (kind == ContainerKind::STRING) {
         return fmt::format(
             "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
-            "    pub data: *const u8,\n    pub len: u64,\n    pub encoding: u32,\n    pub reserved: u32,\n}}\n\n",
+            "    pub data: *const u8,\n    pub len: u64,\n    pub encoding: u32,\n    pub flags: u32,\n}}\n\n",
             target);
     }
     if (kind == ContainerKind::VEC) {
@@ -952,6 +952,8 @@ bool owned_string_target(const std::string &target) { return amc::support::is_ow
 bool owned_span_target(const std::string &target) { return amc::support::is_owned_span_name(target); }
 
 std::string owned_string_view_name(const std::string &target) {
+    const std::string text_prefix = "abix_owned_text_";
+    if (target.rfind(text_prefix, 0) == 0) return "abix_text_" + target.substr(text_prefix.size());
     if (target.rfind("abix_owned_str", 0) != 0) return "abix_str";
     return "abix_str" + target.substr(std::string("abix_owned_str").size());
 }
@@ -1858,7 +1860,7 @@ private:
             amc::Type type;
             type.name = name;
             type.kind = amc::TypeKind::ARRAY;
-            type.id = amc::hash_text(name, kTypeDomain);
+            amc::assign_type_identity(type);
             type.array_count = static_cast<uint32_t>(count);
             type.element_type = inner.id;
             type.size = static_cast<uint32_t>(inner.size * count);
@@ -1966,7 +1968,7 @@ private:
             amc::Type type;
             type.name = item.name;
             type.kind = amc::TypeKind::ENUM;
-            type.id = amc::hash_text(item.name, kTypeDomain);
+            amc::assign_type_identity(type);
             type.size = item.explicit_layout ? static_cast<uint32_t>(item.explicit_size)
                                              : (item.enum_size == 0 ? 4 : item.enum_size);
             type.align = item.explicit_layout ? (item.explicit_align == 0 ? 1 : item.explicit_align) : type.size;
@@ -1982,7 +1984,7 @@ private:
         amc::Type type;
         type.name = item.name;
         type.kind = amc::TypeKind::RECORD;
-        type.id = amc::hash_text(item.name, kTypeDomain);
+        amc::assign_type_identity(type);
         const int index = static_cast<int>(module_.types.size());
         module_.types.push_back(type);
 
@@ -2030,7 +2032,7 @@ private:
         amc::Type type;
         type.name = item.name;
         type.kind = amc::TypeKind::ALIAS;
-        type.id = amc::hash_text(item.name, kTypeDomain);
+        amc::assign_type_identity(type);
         const int index = static_cast<int>(module_.types.size());
         module_.types.push_back(type);
         const Resolved underlying =
@@ -2051,7 +2053,7 @@ private:
         amc::Type type;
         type.name = item.name;
         type.kind = amc::TypeKind::RECORD;
-        type.id = amc::hash_text(item.name, kTypeDomain);
+        amc::assign_type_identity(type);
         const int index = static_cast<int>(module_.types.size());
         module_.types.push_back(type);
 
@@ -2834,7 +2836,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 wrapper_source += "core::mem::forget(__amc_bytes);\n    ";
                 wrapper_source += "let __amc_object = __amc_data as *mut core::ffi::c_void;\n    ";
                 wrapper_source += fmt::format(
-                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len as u64, encoding: 0, reserved: 0 }}, "
+                    "{} {{ view: {} {{ data: __amc_data, len: __amc_len as u64, encoding: 0, flags: 0 }}, "
                     "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
                     "destroy: Some(__amc_owned_str_destroy), module_instance: "
                     "__AMC_MODULE_INSTANCE.load(core::sync::atomic::Ordering::Acquire) }} }}\n    }}",

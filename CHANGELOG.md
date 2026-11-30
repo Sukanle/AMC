@@ -4,6 +4,8 @@
 
 ### Added
 
+- String encoding projections: `[[adapt]] encoding = "gbk"` desugars to `abix_text_gbk`; `evaluate_string_view` rejects unknown type-level encodings; the Rust safe facade maps non-UTF-8 text to `&[u8]` (UTF-16/32 to `&[u16]`/`&[u32]`) and never `&str`; C++ headers include `String.h` and annotate typed parameters with `/* encoding: gbk */`; Zig emits `<type>_slice` helpers over the view's code units. `amc-string-encoding-test` covers the config, artifact, and all three projections.
+- Type-level string encoding: `abix_text_<enc>` / `abix_owned_text_<enc>` records the ABIX-STD encoding in `Type::string_encoding`, the optional `TYPE_STRINGS` section round-trips it, `TypeID` includes it, and `LayoutHash`/`CALL_ABI` do not. Unknown encodings and unknown flag bits fail closed. `amc dump` shows `string_encoding`; `.abix` format moves to 0.5.0 (500000).
 - C++ overloads are first-class ABI entries. The frontend records the Clang-mangled linker symbol for each function, `function_identity` adds the call shape (`variadic` / `this` / calling convention), and the call-ABI record is keyed by that identity. Rust and Zig use a stable `name_<identity>` form when a source name is shared and bind the recorded symbol (`#[link_name]` / Zig extern), so `f(int)`, `f(int, ...)` and `f(double)` coexist and link correctly.
 - The Rust provider records `#[export_name = "..."]` and `#[link_name = "..."]` as `Function.symbol`, so a Rust `extern "C"` function exported under a different name links through the generated `#[link_name]` instead of the source name.
 - Name-based `[[owned]]`, `[[contract]]` and `[[error]]` references now reject an overloaded source name with the same ambiguity diagnostic as `[[interface]]` / `[[implements]]`.

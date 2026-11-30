@@ -461,7 +461,7 @@ void Extractor::add_namespaces(const clang::NamedDecl *d) {
         amc::Type t;
         t.name = e;
         t.kind = amc::TypeKind::NAMESPACE;
-        t.id = amc::hash_text(t.name, 0x54595045);
+        amc::assign_type_identity(t);
         t.size = t.align = 1;
         ids.emplace(t.name, t.id);
         module.types.push_back(std::move(t));
@@ -509,7 +509,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
     if (qt->isDependentType()) {
         amc::Type t;
         t.name = s;
-        t.id = amc::hash_text(s, 0x54595045);
+        amc::assign_type_identity(t);
         t.size = t.align = 1;
         ids.emplace(s, t.id);
         module.types.push_back(std::move(t));
@@ -534,7 +534,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         amc::Type t;
         t.name = type_name;
         t.kind = amc::TypeKind::RECORD;
-        t.id = amc::hash_text(type_name, 0x54595045);
+        amc::assign_type_identity(t);
         t.size = 1;
         t.align = 1;
         t.flags = amc::type_opaque;
@@ -581,7 +581,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         amc::Type t;
         t.name = opaque_name;
         t.kind = amc::TypeKind::RECORD;
-        t.id = amc::hash_text(opaque_name, 0x54595045);
+        amc::assign_type_identity(t);
         t.size = 1;
         t.align = 1;
         t.flags = amc::type_opaque;
@@ -594,7 +594,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         add_enum(enumeration->getDecl());
         auto found = ids.find(name(enumeration->getDecl()));
         if (found != ids.end()) return found->second;
-        return amc::hash_text(s, 0x54595045);
+        return amc::type_identity(s);
     }
     amc::Type t;
     t.name = s;
@@ -711,12 +711,16 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
         if (!unsupported_reason.empty()) unsupported_reason += "; ";
         unsupported_reason += "packed record layout is not modelled; no packed binding is generated";
     }
-    const amc::Hash128 record_id = amc::hash_text(record_name, 0x54595045);
+    amc::Type identity;
+    identity.name = record_name;
+    const amc::Hash128 record_id = amc::assign_type_identity(identity);
     if (!unsupported_reason.empty()) report_unsupported(d, record_name, unsupported_reason, record_id, true);
     add_namespaces(d);
     amc::Type t;
     t.name = record_name;
     t.kind = amc::TypeKind::RECORD;
+    t.string_encoding = identity.string_encoding;
+    t.string_flags = identity.string_flags;
     if (d->getDescribedClassTemplate()) t.flags |= amc::type_template_primary;
     if (d->isPolymorphic() || d->getNumVBases() != 0) t.flags |= amc::type_polymorphic;
     // C++ `offsetof` is conditionally-supported unless the type is
@@ -831,7 +835,7 @@ void Extractor::add_enum(clang::EnumDecl *d) {
     amc::Type t;
     t.name = name(d);
     t.kind = amc::TypeKind::ENUM;
-    t.id = amc::hash_text(t.name, 0x54595045);
+    amc::assign_type_identity(t);
     t.size = uint32_t(ctx.getTypeSize(d->getIntegerType()) / 8);
     t.align = uint32_t(ctx.getTypeAlign(d->getIntegerType()) / 8);
     ids[t.name] = t.id;
@@ -862,7 +866,7 @@ void Extractor::add_alias(clang::TypedefNameDecl *d) {
     amc::Type t;
     t.name = alias_name;
     t.kind = amc::TypeKind::ALIAS;
-    t.id = amc::hash_text(t.name, 0x54595045);
+    amc::assign_type_identity(t);
     // Guard against incomplete underlying types (an uninstantiated template
     // must not be queried for its layout).
     if (underlying_type->isIncompleteType()) {
@@ -922,7 +926,7 @@ amc::Hash128 Extractor::register_native_type(const std::string &record_name) {
     amc::Type t;
     t.name = record_name;
     t.kind = amc::TypeKind::RECORD;
-    t.id = amc::hash_text(record_name, 0x54595045);
+    amc::assign_type_identity(t);
     t.size = t.align = 1;
     ids.emplace(record_name, t.id);
     module.types.push_back(std::move(t));
@@ -994,7 +998,7 @@ void Extractor::add_function(clang::FunctionDecl *d) {
     amc::Function f;
     if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d)) {
         if (const auto *owner = method->getParent()) {
-            f.owner_type = amc::hash_text(name(owner), 0x54595045);
+            f.owner_type = amc::type_identity(name(owner));
             if (ids.count(name(owner)) == 0) add_record(const_cast<clang::CXXRecordDecl *>(owner));
         }
     }
