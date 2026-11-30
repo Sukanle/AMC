@@ -486,6 +486,25 @@ def main() -> int:
                 else:
                     report.fail(f"amc generate -l {lang} produced {filename}", gen.stderr)
 
+            # The same artifact also projects to a LuaJIT binding module that
+            # a consumer `dofile`s instead of writing ffi.cdef by hand.
+            ffi_out = work / "gen-lua-ffi"
+            ffi_gen = run([str(amc), "generate", str(cxx_artifact), "-l", "lua", "--lua-ffi", "-o", str(ffi_out)])
+            ffi_file = ffi_out / "amc_lua_ffi.lua"
+            if ffi_gen.returncode == 0 and ffi_file.is_file():
+                report.ok("amc generate -l lua --lua-ffi produced amc_lua_ffi.lua")
+                luajit = shutil.which("luajit")
+                if not luajit:
+                    report.skip("the generated LuaJIT binding parses (no luajit)")
+                else:
+                    parsed = run([luajit, "-e", f"assert(loadfile([[{ffi_file.as_posix()}]]))"])
+                    if parsed.returncode == 0:
+                        report.ok("the generated LuaJIT binding parses")
+                    else:
+                        report.fail("the generated LuaJIT binding parses", parsed.stderr)
+            else:
+                report.fail("amc generate -l lua --lua-ffi produced amc_lua_ffi.lua", ffi_gen.stderr)
+
             # The C++ binding must be usable: compile a TU that includes it.
             header = generated.get("cpp")
             if header is None:

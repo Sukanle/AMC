@@ -14,7 +14,7 @@ C++ provider (zlib)
   ├── C++ consumer   (amc generate -l cpp + generated static_asserts)
   ├── Rust consumer  (amc generate -l rust)
   ├── Zig consumer   (amc generate -l zig)
-  └── Lua consumer   (amc generate -l lua + LuaJIT FFI)
+  └── Lua consumer   (amc generate -l lua --lua-ffi + LuaJIT FFI)
 ```
 
 Run it from a normal build:
@@ -37,7 +37,8 @@ The provider is a thin C ABI over zlib:
 
 ```c
 struct KillerStats { uint32_t input_bytes; uint32_t output_bytes; uint64_t checksum; };
-uint32_t killer_crc32(const uint8_t *data, uint64_t length);
+uint32_t killer_crc32(abix_span_u8 data);
+int32_t  killer_verify(abix_span_u8 data);
 int32_t  killer_compress(...);
 int32_t  killer_uncompress(...);
 KillerStats killer_last_stats(void);
@@ -46,6 +47,18 @@ KillerStats killer_last_stats(void);
 C++, Rust, Zig and Lua consumers all compress and decompress the same ten bytes and check the returned `KillerStats`. The C++ consumer includes the generated `amc_abi_check.hpp`; its `static_assert`s run before `main`.
 
 The Rust consumer uses the generated `safe` facade, not the raw pointer wrappers. `abix_span_u8` parameters become `&[u8]`, so the demo calls `safe::killer_crc32(&input)`, `safe::killer_verify(&input)` and `safe::killer_last_stats()` with **no `unsafe` block**. The raw `raw::` module and the pointer-based compress/uncompress entries remain available for advanced callers; the demo does not ask a consumer to hand-write the span offsets or lengths.
+
+The Lua consumer loads the generated LuaJIT binding module (`gen/amc_lua_ffi.lua`) and declares nothing itself:
+
+```lua
+local amc = dofile("gen/amc_lua_ffi.lua")
+local lib = amc.load("libkiller.so")
+
+local input = ffi.new("uint8_t[10]", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+local crc = lib.killer_crc32(amc.span_u8(input, 10))
+```
+
+The module carries the `ffi.cdef` text, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout, a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library that is missing a declared symbol. A stale or hand-edited cdef therefore fails when the module loads, before the first call.
 
 ### 2. Field-width drift is a compile error
 
@@ -79,9 +92,10 @@ killer rust: OK (...)
 killer zig: OK (...)
 killer lua: OK (...)
 field-width drift is rejected at compile time
+FFI layout drift is rejected when the module loads
 function signature drift is reported by amc diff
 mismatched .so is rejected before dlopen
-20 passed, 0 failed
+27 passed, 0 failed
 ```
 
 Rust and Zig are skipped when `rustc` / `zig` are unavailable; Lua is skipped when `luajit` is unavailable. The C++ and failure demonstrations still run.
@@ -113,7 +127,7 @@ amc generate out/killer.abix -l rust --rust-embedded-metadata -o gen-embedded
 The workspace contains:
 
 - `out/killer.abix` plus `.meta`, `.semantic` and `.lowering`;
-- `gen/amc_generated.hpp`, `amc_abi_check.hpp`, `amc_generated.rs`, `amc_generated.zig` and `amc_lua_contract.hpp`;
+- `gen/amc_generated.hpp`, `amc_abi_check.hpp`, `amc_generated.rs`, `amc_generated.zig`, `amc_lua_contract.hpp` and `amc_lua_ffi.lua`;
 - `gen-embedded/amc_generated.rs`, the self-contained Rust projection;
 - `gen-lite/amc_generated.rs`, the Rust projection without the metadata payload;
 - `cargo-target/`, the built `skl-abix-metadata` crate used by the Rust consumer;

@@ -14,7 +14,7 @@ C++ provider (zlib)
   ├── C++ consumer   (amc generate -l cpp + 生成的 static_assert)
   ├── Rust consumer  (amc generate -l rust)
   ├── Zig consumer   (amc generate -l zig)
-  └── Lua consumer   (amc generate -l lua + LuaJIT FFI)
+  └── Lua consumer   (amc generate -l lua --lua-ffi + LuaJIT FFI)
 ```
 
 从普通构建运行：
@@ -37,7 +37,8 @@ Provider 是 zlib 之上的薄 C ABI：
 
 ```c
 struct KillerStats { uint32_t input_bytes; uint32_t output_bytes; uint64_t checksum; };
-uint32_t killer_crc32(const uint8_t *data, uint64_t length);
+uint32_t killer_crc32(abix_span_u8 data);
+int32_t  killer_verify(abix_span_u8 data);
 int32_t  killer_compress(...);
 int32_t  killer_uncompress(...);
 KillerStats killer_last_stats(void);
@@ -46,6 +47,18 @@ KillerStats killer_last_stats(void);
 C++、Rust、Zig、Lua 四个消费者对同一段 10 字节数据做压缩/解压，并检查 `KillerStats`。C++ 消费者包含生成的 `amc_abi_check.hpp`，`static_assert` 在 `main` 之前运行。
 
 Rust 消费者使用生成的 `safe` facade，而不是裸指针包装。`abix_span_u8` 参数会变成 `&[u8]`，因此 demo 直接调用 `safe::killer_crc32(&input)`、`safe::killer_verify(&input)`、`safe::killer_last_stats()`，**没有任何 `unsafe` 块**。`raw::` 模块和基于指针的 compress/uncompress 入口仍保留给高级调用者；demo 不再要求消费者手写 span 的 offset 或长度。
+
+Lua 消费者加载生成的 LuaJIT 绑定模块（`gen/amc_lua_ffi.lua`），自己不再声明任何 C 类型：
+
+```lua
+local amc = dofile("gen/amc_lua_ffi.lua")
+local lib = amc.load("libkiller.so")
+
+local input = ffi.new("uint8_t[10]", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+local crc = lib.killer_crc32(amc.span_u8(input, 10))
+```
+
+该模块包含 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。因此陈旧或被手改的 cdef 会在模块加载时失败，而不是在第一次调用时读错 offset。
 
 ### 2. 字段宽度漂移是编译错误
 
@@ -79,9 +92,10 @@ killer rust: OK (...)
 killer zig: OK (...)
 killer lua: OK (...)
 field-width drift is rejected at compile time
+FFI layout drift is rejected when the module loads
 function signature drift is reported by amc diff
 mismatched .so is rejected before dlopen
-20 passed, 0 failed
+27 passed, 0 failed
 ```
 
 缺少 `rustc` / `zig` / `luajit` 时对应消费者记为 SKIP；C++ 与失败演示仍会运行。
@@ -113,7 +127,7 @@ amc generate out/killer.abix -l rust --rust-embedded-metadata -o gen-embedded
 目录中包含：
 
 - `out/killer.abix` 及 `.meta`、`.semantic`、`.lowering`；
-- `gen/amc_generated.hpp`、`amc_abi_check.hpp`、`amc_generated.rs`、`amc_generated.zig`、`amc_lua_contract.hpp`；
+- `gen/amc_generated.hpp`、`amc_abi_check.hpp`、`amc_generated.rs`、`amc_generated.zig`、`amc_lua_contract.hpp`、`amc_lua_ffi.lua`；
 - `gen-embedded/amc_generated.rs`，自包含 Rust 投影；
 - `gen-lite/amc_generated.rs`，不含 metadata payload 的 Rust 投影；
 - `cargo-target/`，Rust consumer 使用的 `skl-abix-metadata` 构建产物；

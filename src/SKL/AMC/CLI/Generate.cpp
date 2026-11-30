@@ -66,6 +66,9 @@ llvm::cl::opt<bool> generate_rust_module("rust-module",
 llvm::cl::opt<bool> generate_rust_no_metadata("rust-no-metadata",
     llvm::cl::desc("Omit the embedded ABIX Metadata Region and its reader (minimal binding file)"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_lua_ffi("lua-ffi",
+    llvm::cl::desc("Emit a LuaJIT FFI binding module (ffi.cdef + loader) instead of the Aue contract"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 
 llvm::cl::SubCommand frontend_subcommand("frontend", "Run one language frontend");
 llvm::cl::opt<std::string> frontend_language("l", llvm::cl::desc("Source language"),
@@ -83,18 +86,24 @@ int generate_lua(const fs::path &, const fs::path &input, const fs::path &output
     std::string error;
     if (!amc::load_module_source(input.string(), module, error))
         return fail(read_error_category(error), "read_abix", error, input.string());
-    const bool conformance = output.extension() == ".lua";
-    const std::string contract =
-        conformance ? amc::generate_lua_conformance(module, error) : amc::generate_lua_contract(module, error);
+    // `--lua-ffi` selects the LuaJIT binding module; otherwise the output
+    // extension keeps the historical split: `.lua` is the Aue conformance
+    // script, anything else is the `lua_State` contract header.
+    const bool ffi_binding = generate_lua_ffi;
+    const bool conformance = !ffi_binding && output.extension() == ".lua";
+    const std::string text = ffi_binding ? amc::generate_lua_ffi(module, error)
+                           : conformance ? amc::generate_lua_conformance(module, error)
+                                         : amc::generate_lua_contract(module, error);
     if (!error.empty()) return fail(amc::ErrorCategory::INTERNAL, "generate_lua", error, input.string());
     fs::path destination = output;
-    if (destination.extension() != ".hpp" && destination.extension() != ".lua") destination /= "amc_lua_contract.hpp";
+    if (destination.extension() != ".hpp" && destination.extension() != ".lua")
+        destination /= ffi_binding ? "amc_lua_ffi.lua" : "amc_lua_contract.hpp";
     if (!destination.parent_path().empty()) {
         if (auto err = amc::support::make_directories(destination.parent_path().string()))
             return fail(amc::ErrorCategory::IO, "generate", "cannot create output directory", destination.string(),
                 amc::support::error_message(std::move(err)));
     }
-    if (auto err = amc::support::write_text_file(destination.string(), contract))
+    if (auto err = amc::support::write_text_file(destination.string(), text))
         return fail(amc::ErrorCategory::IO, "generate", "cannot write output", destination.string(),
             amc::support::error_message(std::move(err)));
     return 0;

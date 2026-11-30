@@ -47,6 +47,22 @@ SKL_AMC_API std::string lua_entry_name(std::string_view package, std::string_vie
 // conformance case (metadata -> generated Lua test -> L0/L1).
 SKL_AMC_API std::string generate_lua_conformance(const ABIModule &module, std::string &error);
 
+// AI-P3: generates a LuaJIT FFI binding module directly from ABIX metadata.
+//
+// Unlike `generate_lua_contract`, which describes a `lua_State`-based native
+// module for Aue, this projection targets consumers that load an existing C
+// ABI with `ffi.load` — the Lua analogue of the Rust/Zig projections. The
+// emitted script contains the `ffi.cdef` text for the declared records and
+// free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof`
+// against the artifact layout (the runtime counterpart of the generated C++
+// `static_assert` header), borrowed-view helpers for ABIX span types, and
+// `load(path)` which refuses to hand out a library missing a declared symbol.
+//
+// The script returns a module table, so `dofile`/`require` both work. Types
+// and functions the FFI cannot describe exactly are kept as byte blobs or
+// skipped with a comment instead of being guessed.
+SKL_AMC_API std::string generate_lua_ffi(const ABIModule &module, std::string &error);
+
 }   // namespace skl::amc
 
 #endif

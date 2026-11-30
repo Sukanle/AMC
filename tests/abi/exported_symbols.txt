@@ -200,6 +200,7 @@ libabix-tools	skl::amc::adapter_symbol[abi:cxx11](std::basic_string_view<char, s
 libabix-tools	skl::amc::generate_adapter(skl::amc::ABIModule const&, skl::amc::ABIModule const&, skl::amc::ABIModule const&, skl::amc::AdapterOptions const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)
 libabix-tools	skl::amc::generate_lua_conformance(skl::amc::ABIModule const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)
 libabix-tools	skl::amc::generate_lua_contract(skl::amc::ABIModule const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)
+libabix-tools	skl::amc::generate_lua_ffi(skl::amc::ABIModule const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)
 libabix-tools	skl::amc::lua_entry_name[abi:cxx11](std::basic_string_view<char, std::char_traits<char> >, std::basic_string_view<char, std::char_traits<char> >)
 libabix-tools	skl::amc::lua_function_symbol[abi:cxx11](std::basic_string_view<char, std::char_traits<char> >)
 libamc-io	skl::amc::support::error_message[abi:cxx11](llvm::Error)
