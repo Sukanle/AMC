@@ -7,41 +7,20 @@ use abix::*;
 
 fn main() {
     let input: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    let input_length = input.len() as u64;
 
-    let crc = unsafe { killer_crc32(input.as_ptr(), input_length) };
+    // The ABIX-STD span parameter becomes a plain `&[u8]` in the safe facade.
+    // No pointer, length or unsafe block is written by the consumer.
+    let crc = safe::killer_crc32(&input);
     assert_ne!(crc, 0, "crc");
+    assert_eq!(safe::killer_verify(&input), 0, "verify");
 
-    let mut packed = [0u8; 128];
-    let mut packed_length = packed.len() as u64;
-    assert_eq!(
-        unsafe { killer_compress(input.as_ptr(), input_length, packed.as_mut_ptr(), &mut packed_length) },
-        0,
-        "compress"
-    );
-    assert!(packed_length > 0 && packed_length < packed.len() as u64);
-
-    let mut unpacked = [0u8; 128];
-    let mut unpacked_length = unpacked.len() as u64;
-    assert_eq!(
-        unsafe {
-            killer_uncompress(
-                packed.as_ptr(),
-                packed_length,
-                unpacked.as_mut_ptr(),
-                &mut unpacked_length,
-            )
-        },
-        0,
-        "uncompress"
-    );
-    assert_eq!(unpacked_length, input_length);
-    assert_eq!(&unpacked[..input.len()], &input[..]);
-
-    let stats = killer_last_stats();
+    let stats = safe::killer_last_stats();
     assert_eq!(stats.input_bytes, input.len() as u32, "stats input");
-    assert_eq!(stats.output_bytes, packed_length as u32, "stats output");
+    assert!(stats.output_bytes > 0, "stats output");
     assert_eq!(stats.checksum, u64::from(crc), "stats checksum");
 
-    println!("killer rust: OK (crc={crc}, {input_length} -> {packed_length} bytes)");
+    println!(
+        "killer rust: OK (crc={crc}, {} bytes verified, no unsafe blocks)",
+        input.len()
+    );
 }

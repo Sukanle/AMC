@@ -43,6 +43,16 @@ amc generate build/package.abix -l cpp -o gen/
 
 `amc_generated.hpp` contains layout-compatible C++ types and typedefs, ABI constants, ownership and error-boundary helpers, and metadata-region accessors. For an interface contract it also emits `k<Name>Interface`, `k<Name>Version`, the `<Name>_<method>_fn` typedefs, a `Traits` struct with a typed zero-based `Slots` table and expected signatures, and, when every method takes the object handle first, an `UniqueInterfaceProxy`-derived proxy.
 
+Every projection is nested under `skl::amc::generated::<package>`, where `<package>` is the sanitized `[package].name` from `.abic.toml`. The package namespace is `inline`, so a single artifact keeps the historical `skl::amc::generated::Foo` spelling, while two artifacts that both define `Foo` can be included in one translation unit:
+
+```cpp
+#include "a/amc_generated.hpp"   // skl::amc::generated::pkg_a::Foo_ABIX
+#include "b/amc_generated.hpp"   // skl::amc::generated::pkg_b::Foo_ABIX
+static_assert(skl::amc::generated::pkg_a::Foo_ABIX::size == 16);
+```
+
+The same package namespace is applied to the generated Lua/Aue contract header.
+
 `amc_abi_check.hpp` is the compile-time layout check. Include it after the native declarations it names:
 
 ```cpp

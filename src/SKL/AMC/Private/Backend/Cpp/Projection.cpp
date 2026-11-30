@@ -313,8 +313,9 @@ int Emit::projection(std::string &error) {
 }
 
 void Emit::native_type_traits() {
+    const std::string package = package_namespace(_m.package_name);
     _o.print(
-        "}}  // namespace skl::amc::generated\n"
+        "}}}}  // namespace skl::amc::generated::<package>\n"
         "#ifdef AMC_GENERATED_DECLARE_NATIVE_TYPE_TRAITS\n"
         "namespace skl::abix::runtime {{\n");
     for (const auto &type : _m.types) {
@@ -326,9 +327,9 @@ void Emit::native_type_traits() {
         const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
         _o.print(
             "template <> struct TypeTraits<::{}> {{\n"
-            "  static constexpr ::skl::abix::model::TypeId type_id = ::skl::amc::generated::{}::type_id;\n"
+            "  static constexpr ::skl::abix::model::TypeId type_id = ::skl::amc::generated::{}::{}::type_id;\n"
             "}};\n",
-            type.name, id);
+            type.name, package, id);
     }
     _o.print(
         "}}  // namespace skl::abix::runtime\n"

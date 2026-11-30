@@ -43,6 +43,16 @@ amc generate build/package.abix -l cpp -o gen/
 
 `amc_generated.hpp` 包含布局兼容的 C++ 类型与 typedef、ABI 常量、所有权与错误边界 helper，以及 metadata region 访问器。对接口契约，它还会生成 `k<Name>Interface`、`k<Name>Version`、`<Name>_<method>_fn` typedef、一个带类型化零基 `Slots` 表与期望签名的 `Traits` struct，以及当每个方法首参都是对象句柄时的 `UniqueInterfaceProxy` 派生代理。
 
+每份投影都位于 `skl::amc::generated::<package>` 下，`<package>` 是 `.abic.toml` 中 `[package].name` 的安全化拼写。该 package namespace 是 `inline`：单个 artifact 仍可使用历史的 `skl::amc::generated::Foo` 拼写；两个都定义 `Foo` 的 artifact 可以在同一个翻译单元中包含：
+
+```cpp
+#include "a/amc_generated.hpp"   // skl::amc::generated::pkg_a::Foo_ABIX
+#include "b/amc_generated.hpp"   // skl::amc::generated::pkg_b::Foo_ABIX
+static_assert(skl::amc::generated::pkg_a::Foo_ABIX::size == 16);
+```
+
+生成的 Lua/Aue contract 头也使用同一个 package namespace。
+
 `amc_abi_check.hpp` 是编译期布局检查。请把它放在它所引用的原生声明之后：
 
 ```cpp

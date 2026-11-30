@@ -63,6 +63,9 @@ llvm::cl::opt<bool> generate_rust_embedded_metadata("rust-embedded-metadata",
 llvm::cl::opt<bool> generate_rust_module("rust-module",
     llvm::cl::desc("Emit a module-safe Rust projection (no crate-level inner attributes) for build.rs / OUT_DIR"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_rust_no_metadata("rust-no-metadata",
+    llvm::cl::desc("Omit the embedded ABIX Metadata Region and its reader (minimal binding file)"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 
 llvm::cl::SubCommand frontend_subcommand("frontend", "Run one language frontend");
 llvm::cl::opt<std::string> frontend_language("l", llvm::cl::desc("Source language"),
@@ -120,21 +123,33 @@ int generate_rust(const fs::path &provider, const fs::path &input, const fs::pat
     // unpublished experiment, so a copied projection must not depend on it.
     // `--rust-shared-metadata` opts into the crate; `--rust-embedded-metadata`
     // remains accepted as an explicit spelling of the default.
-    if (generate_rust_embedded_metadata) {
+    if (generate_rust_no_metadata) {
 #if defined(_WIN32)
-        _putenv_s("AMC_RUST_EMBEDDED_METADATA", "1");
-#else
-        setenv("AMC_RUST_EMBEDDED_METADATA", "1", 1);
-#endif
-    }
-    if (generate_rust_shared_metadata) {
-#if defined(_WIN32)
+        _putenv_s("AMC_RUST_NO_METADATA", "1");
         _putenv_s("AMC_RUST_EMBEDDED_METADATA", "");
-        _putenv_s("AMC_RUST_SHARED_METADATA", "1");
+        _putenv_s("AMC_RUST_SHARED_METADATA", "");
 #else
+        setenv("AMC_RUST_NO_METADATA", "1", 1);
         unsetenv("AMC_RUST_EMBEDDED_METADATA");
-        setenv("AMC_RUST_SHARED_METADATA", "1", 1);
+        unsetenv("AMC_RUST_SHARED_METADATA");
 #endif
+    } else {
+        if (generate_rust_embedded_metadata) {
+#if defined(_WIN32)
+            _putenv_s("AMC_RUST_EMBEDDED_METADATA", "1");
+#else
+            setenv("AMC_RUST_EMBEDDED_METADATA", "1", 1);
+#endif
+        }
+        if (generate_rust_shared_metadata) {
+#if defined(_WIN32)
+            _putenv_s("AMC_RUST_EMBEDDED_METADATA", "");
+            _putenv_s("AMC_RUST_SHARED_METADATA", "1");
+#else
+            unsetenv("AMC_RUST_EMBEDDED_METADATA");
+            setenv("AMC_RUST_SHARED_METADATA", "1", 1);
+#endif
+        }
     }
     if (generate_rust_module) {
 #if defined(_WIN32)

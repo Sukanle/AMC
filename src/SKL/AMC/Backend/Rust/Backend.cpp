@@ -2344,14 +2344,21 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     emit_view_adapters(o, projector);
     emit_range_adapters(o, projector);
     emit_abi_checks(o, projector);
-    std::string error;
-    if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
+    const char *no_metadata = std::getenv("AMC_RUST_NO_METADATA");
+    const bool omit_metadata = no_metadata != nullptr && *no_metadata != '\0' && std::string(no_metadata) != "0";
+    if (!omit_metadata) {
+        std::string error;
+        if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
+    }
 
     // A zero-allocation reader for the ABIX Metadata Region. The default
     // projection embeds the parser so a generated file is self-contained:
     // `skl-abix-metadata` is a local, unpublished crate. Consumers that have
     // the crate can opt into the small shared form with
     // `--rust-shared-metadata`; `--rust-embedded-metadata` names the default.
+    // `--rust-no-metadata` omits both the region bytes and the reader for a
+    // minimal binding file.
+    if (omit_metadata) return fmt::to_string(buffer);
     const char *embedded_metadata = std::getenv("AMC_RUST_EMBEDDED_METADATA");
     const bool force_embedded =
         embedded_metadata != nullptr && *embedded_metadata != '\0' && std::string(embedded_metadata) != "0";

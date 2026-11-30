@@ -1,4 +1,3 @@
-namespace skl::amc::generated {
 using TypeId = ::skl::abix::model::TypeId;
 using LayoutInfo = ::skl::abix::metadata::LayoutInfo;
 using FieldInfo = ::skl::abix::metadata::FieldDescriptor;

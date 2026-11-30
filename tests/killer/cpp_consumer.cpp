@@ -11,12 +11,14 @@ int main() {
     const uint8_t input[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
     const uint64_t input_length = sizeof(input);
 
-    const uint32_t crc = killer_crc32(input, input_length);
+    const abix_span_u8 input_view{input, input_length};
+    const uint32_t crc = killer_crc32(input_view);
     assert(crc != 0);
+    assert(killer_verify(input_view) == 0);
 
     uint8_t packed[128]{};
     uint64_t packed_length = sizeof(packed);
-    assert(killer_compress(input, input_length, packed, &packed_length) == 0);
+    assert(killer_compress(input_view.data, input_view.len, packed, &packed_length) == 0);
     assert(packed_length > 0 && packed_length < sizeof(packed));
 
     uint8_t unpacked[128]{};

@@ -73,6 +73,11 @@ int Emit::preamble(std::string &error) {
 
     std::string prologue;
     if (!amc::backend::read_codein_text("Cpp/Prologue.hpp", prologue, error)) return 1;
+    // Keep every artifact in its own inline namespace. An inline namespace
+    // preserves the old `skl::amc::generated::Foo` spelling for a single
+    // artifact, while `skl::amc::generated::<package>::Foo` disambiguates two
+    // artifacts that both define `Foo`.
+    _o.print("namespace skl::amc::generated {{\ninline namespace {} {{\n", package_namespace(_m.package_name));
     _o.print("{}", prologue);
     return 0;
 }

@@ -4,9 +4,11 @@
 
 extern "C" {
 
-KILLER_API uint64_t killer_crc32(const uint8_t *data, uint64_t length) {
-    return static_cast<uint64_t>(crc32(0, data, static_cast<uInt>(length)));
+KILLER_API uint64_t killer_crc32(abix_span_u8 data) {
+    return static_cast<uint64_t>(crc32(0, data.data, static_cast<uInt>(data.len)));
 }
+
+KILLER_API int32_t killer_verify(abix_span_u8) { return 0; }
 
 KILLER_API int32_t killer_compress(
     const uint8_t *input, uint64_t input_length, uint8_t *output, uint64_t *output_length) {

@@ -102,6 +102,7 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 | --------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------ |
 | [module-boundaries.md](architecture/module-boundaries.md) | [module-boundaries_zh.md](architecture/module-boundaries_zh.md) | module responsibilities, dependency rules, private layout          |
 | [platform-support.md](architecture/platform-support.md)   | [platform-support_zh.md](architecture/platform-support_zh.md)   | 64-bit platform policy and the 32-bit deferral                     |
+| [roadmap.md](architecture/roadmap.md)                     | [roadmap_zh.md](architecture/roadmap_zh.md)                     | current phase and deferred work (lite toolchain)                   |
 | [abi-metadata.md](architecture/abi-metadata.md)           | [abi-metadata_zh.md](architecture/abi-metadata_zh.md)           | shared ABI metadata and generated declarations                     |
 | [lease-runtime.md](architecture/lease-runtime.md)         | [lease-runtime_zh.md](architecture/lease-runtime_zh.md)         | public lease runtime and generated `LeaseGuard`                    |
 | [hostile-corpus.md](architecture/hostile-corpus.md)       | [hostile-corpus_zh.md](architecture/hostile-corpus_zh.md)       | real-header support/reject/ignore matrix                           |

@@ -135,20 +135,55 @@ def main() -> int:
 
         includes = [f"-I{root}" for root in include_roots(source_root)]
         includes.append(f"-I{work}")
+        config = work / "api.abic.toml"
+        config_text = config.read_text(encoding="utf-8")
+        toml_flags = ", ".join(json.dumps(flag.replace("\\", "/")) for flag in includes)
+        config_text = config_text.replace(
+            'flags = ["-std=c++17"]', f'flags = ["-std=c++17", {toml_flags}]', 1
+        )
+        config.write_text(config_text, encoding="utf-8")
         out = work / "out"
-        build = run([str(amc), "build", "-c", str(work / "api.abic.toml"), "-B", str(out)])
+        build = run([str(amc), "build", "-c", str(config), "-B", str(out)])
         artifact = out / "killer.abix"
         if not check(build.returncode == 0 and artifact.is_file(), "zlib provider artifact builds", failure(build)):
             return 1
 
         gen = work / "gen"
-        for language in ("cpp", "rust", "zig", "lua"):
+        for language in ("cpp", "zig", "lua"):
             result = run([str(amc), "generate", str(artifact), "-l", language, "-o", str(gen)])
             if not check(result.returncode == 0, f"{language} projection generates", failure(result)):
                 return 1
         lua_contract = gen / "amc_lua_contract.hpp"
         check(lua_contract.is_file() and "killer_crc32" in lua_contract.read_text(encoding="utf-8"),
               "Lua contract carries the same entry points")
+
+        # The demo's default Rust consumer uses the shared metadata crate, the
+        # smallest ecosystem path that still exposes the full metadata module.
+        # The self-contained (embedded) and metadata-free forms are generated
+        # too, so the hidden cost and the lean binding are both inspectable.
+        shared = run([str(amc), "generate", str(artifact), "-l", "rust", "--rust-shared-metadata", "-o", str(gen)])
+        if not check(shared.returncode == 0, "shared Rust projection generates", failure(shared)):
+            return 1
+        embedded_gen = work / "gen-embedded"
+        embedded = run(
+            [str(amc), "generate", str(artifact), "-l", "rust", "--rust-embedded-metadata", "-o", str(embedded_gen)]
+        )
+        if not check(embedded.returncode == 0, "self-contained Rust projection generates", failure(embedded)):
+            return 1
+        lean_gen = work / "gen-lite"
+        lean = run([str(amc), "generate", str(artifact), "-l", "rust", "--rust-no-metadata", "-o", str(lean_gen)])
+        if check(lean.returncode == 0, "lean Rust projection generates", failure(lean)):
+            full_text = (embedded_gen / "amc_generated.rs").read_text(encoding="utf-8")
+            shared_text = (gen / "amc_generated.rs").read_text(encoding="utf-8")
+            lean_text = (lean_gen / "amc_generated.rs").read_text(encoding="utf-8")
+            full_lines = full_text.count("\n") + 1
+            shared_lines = shared_text.count("\n") + 1
+            lean_lines = lean_text.count("\n") + 1
+            print(f"  rust projection: embedded={full_lines} lines / {len(full_text)} bytes, "
+                  f"shared={shared_lines} lines / {len(shared_text)} bytes, "
+                  f"lean={lean_lines} lines / {len(lean_text)} bytes")
+            check(shared_lines < full_lines and lean_lines < shared_lines and lean_lines < 250,
+                  "shared metadata removes the parser and --rust-no-metadata removes the payload")
 
         lib = module_path(work, "killer")
         compile_provider = run([
@@ -170,20 +205,31 @@ def main() -> int:
             result = run([str(cpp_bin)], env=env_for(work))
             check(result.returncode == 0 and "killer cpp: OK" in result.stdout, "C++ consumer runs", failure(result))
 
-        # 1b. Rust
-        if rustc:
+        # 1b. Rust, using the shared metadata crate by default.
+        cargo = shutil.which("cargo")
+        crate = source_root / "tools" / "skl-abix-metadata"
+        rlib = work / "cargo-target" / "debug" / "libskl_abix_metadata.rlib"
+        if rustc and cargo and (crate / "Cargo.toml").is_file():
+            cargo_env = dict(env_for(work))
+            cargo_env["CARGO_TARGET_DIR"] = str(work / "cargo-target")
+            cargo_env["CARGO_NET_OFFLINE"] = "true"
+            built = run([cargo, "build", "--manifest-path", str(crate / "Cargo.toml")], env=cargo_env)
+            if not check(built.returncode == 0, "shared metadata crate builds", failure(built)):
+                return 1
             rust_bin = work / exe("rust_consumer")
-            env = dict(env_for(work))
             rust = run([
                 rustc, "--edition", "2021", str(work / "rust_consumer.rs"), "-o", str(rust_bin),
+                "--extern", f"skl_abix_metadata={rlib}",
+                "-L", f"dependency={work / 'cargo-target' / 'debug' / 'deps'}",
                 "-L", f"native={work}", "-l", "dylib=killer",
                 "-C", f"link-arg=-Wl,-rpath,{work}",
-            ], env=env)
-            if check(rust.returncode == 0, "Rust consumer compiles", failure(rust)):
-                result = run([str(rust_bin)], env=env, cwd=work)
-                check(result.returncode == 0 and "killer rust: OK" in result.stdout, "Rust consumer runs", failure(result))
+            ], env=cargo_env)
+            if check(rust.returncode == 0, "Rust consumer compiles with the shared metadata crate", failure(rust)):
+                result = run([str(rust_bin)], env=cargo_env, cwd=work)
+                check(result.returncode == 0 and "killer rust: OK" in (result.stdout + result.stderr),
+                      "Rust consumer runs", failure(result))
         else:
-            print("  [SKIP] Rust consumer (rustc not available)")
+            print("  [SKIP] Rust consumer (rustc, cargo or the shared metadata crate is unavailable)")
             skipped += 1
 
         # 1c. Zig

@@ -66,8 +66,11 @@ int Emit::static_checks(const char *output) {
         "// A mismatch indicates that the native layout may have drifted from the ABIX contract.\n"
         "#include \"amc_generated.hpp\"\n"
         "#include <stddef.h>\n\n");
+    const std::string package = package_namespace(_m.package_name);
     for (const auto &type : _m.types) {
         if (!is_cpp_qualified_name(type.name)) continue;
+        // Namespaces are not C++ types and cannot be used in sizeof/alignof.
+        if (type.kind == amc::TypeKind::NAMESPACE) continue;
         // Primitives are ABI-normalised in the artifact and may be spelled in
         // the source language (`i32`, `u32`) rather than a valid C++ type.
         // Their width is already implied by the enclosing record's field
@@ -79,13 +82,13 @@ int Emit::static_checks(const char *output) {
         if ((type.flags & amc::type_opaque) != 0) continue;
         const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
         check.print(
-            "static_assert(sizeof({0}) == ::skl::amc::generated::{1}::size, "
+            "static_assert(sizeof({0}) == ::skl::amc::generated::{1}::{2}::size, "
             "\"ABIX ABI check: size mismatch for {0}\");\n",
-            type.name, id);
+            type.name, package, id);
         check.print(
-            "static_assert(alignof({0}) == ::skl::amc::generated::{1}::align, "
+            "static_assert(alignof({0}) == ::skl::amc::generated::{1}::{2}::align, "
             "\"ABIX ABI check: align mismatch for {0}\");\n",
-            type.name, id);
+            type.name, package, id);
         // `offsetof` on a polymorphic class is conditionally-supported and its
         // field list does not describe the vptr/virtual-base layout. Keep the
         // size/alignment checks, but do not claim field offsets for it.
@@ -114,9 +117,9 @@ int Emit::static_checks(const char *output) {
                 || visibility == static_cast<uint32_t>(amc::Visibility::PROTECTED))
                 continue;
             check.print(
-                "static_assert(offsetof({0}, {2}) == ::skl::amc::generated::{1}::{2}_offset, "
-                "\"ABIX ABI check: offset mismatch for {0}::{2}\");\n",
-                type.name, id, field.name);
+                "static_assert(offsetof({0}, {3}) == ::skl::amc::generated::{1}::{2}::{3}_offset, "
+                "\"ABIX ABI check: offset mismatch for {0}::{3}\");\n",
+                type.name, package, id, field.name);
             const uint32_t width = field_type_size(field.type_id);
             if (width == 0) continue;
             check.print(

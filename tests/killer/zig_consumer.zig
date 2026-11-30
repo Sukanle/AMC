@@ -5,8 +5,10 @@ pub fn main() !void {
     const input = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
     const input_length: u64 = input.len;
 
-    const crc = abi.killer_crc32(input[0..].ptr, input_length);
+    const input_view = abi.abix_span_u8{ .data = input[0..].ptr, .len = input_length };
+    const crc = abi.killer_crc32(input_view);
     if (crc == 0) @panic("crc");
+    if (abi.killer_verify(input_view) != 0) @panic("verify");
 
     var compressed: [128]u8 = undefined;
     var compressed_length: c_ulonglong = compressed.len;

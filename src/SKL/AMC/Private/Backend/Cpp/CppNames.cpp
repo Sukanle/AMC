@@ -23,6 +23,13 @@ namespace skl::amc::lang::backend::cpp {
 
 std::string cpp_name(std::string s) { return amc::backend::sanitize_identifier(s); }
 
+std::string package_namespace(const std::string &package_name) {
+    std::string name = cpp_name(package_name.empty() ? std::string("package") : package_name);
+    if (name.empty()) name = "package";
+    if (!(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_')) name = "p_" + name;
+    return name;
+}
+
 bool is_cpp_identifier(const std::string &s) {
     if (s.empty()) return false;
     if (!(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;

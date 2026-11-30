@@ -229,7 +229,9 @@ amc generate build/package.abix -l rust -o gen/
 - `const _: () = assert!(core::mem::size_of::<T>() == ...)` / `align_of` / `offset_of!` 检查；
 - 可选的 metadata region 模块，用于运行时检查。
 
-默认投影内嵌 ABIX metadata parser，因此复制到其他项目的生成文件可独立用 `rustc` 编译。`--rust-shared-metadata` 改为依赖本地 `tools/skl-abix-metadata` crate，每个 artifact 因此少约 900 行 parser；该 crate 是本地、未发布的实验，所以在发布前不作为默认值。`--rust-embedded-metadata` 是默认 standalone 模式的显式拼写。`--rust-module` 省略 crate 级 inner attribute，便于在 Cargo `build.rs` / `OUT_DIR` 中 `include!`。
+默认投影内嵌 ABIX metadata parser，因此复制到其他项目的生成文件可独立用 `rustc` 编译。`--rust-shared-metadata` 改为依赖本地 `tools/skl-abix-metadata` crate，每个 artifact 因此少约 900 行 parser；该 crate 是本地、未发布的实验，所以在发布前不作为默认值。`--rust-no-metadata` 进一步省略 metadata-region 字节数组和 reader，只保留类型声明、raw extern 与包装函数——适合提交进仓库、不需要运行时反射的绑定文件。zlib [killer demo](../amc/killer-demo_zh.md) 默认走共享路径，并保留三种投影用于对比。`--rust-embedded-metadata` 是默认 standalone 模式的显式拼写。`--rust-module` 省略 crate 级 inner attribute，便于在 Cargo `build.rs` / `OUT_DIR` 中 `include!`。
+
+Rust 自带模块系统，因此生成文件不再额外加 package namespace。每个投影作为独立模块导入（`#[path = "gen/a.rs"] mod a;`），使用 `a::Foo` / `b::Foo`；不要把两个生成文件 `include!` 到同一个模块。`--rust-module` 是 build script / `OUT_DIR` 场景的受支持形式。
 
 C ABI 标量会投影为 `core::ffi::c_*` 别名 (`c_int`、`c_double` 等)，这些别名由 ABI 归一化后的 primitive 身份推导，而不是固定宽度拼写，因此别名本身编码了目标平台的 C ABI。
 

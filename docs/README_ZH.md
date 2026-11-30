@@ -102,6 +102,7 @@ AMC/
 | --------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------- |
 | [module-boundaries_zh.md](architecture/module-boundaries_zh.md) | [module-boundaries.md](architecture/module-boundaries.md) | 模块职责、依赖规则与私有实现布局                        |
 | [platform-support_zh.md](architecture/platform-support_zh.md)   | [platform-support.md](architecture/platform-support.md)   | 64 位平台策略与 32 位无限期延后                         |
+| [roadmap_zh.md](architecture/roadmap_zh.md)                     | [roadmap.md](architecture/roadmap.md)                     | 当前阶段与暂缓项（lite 工具链）                         |
 | [abi-metadata_zh.md](architecture/abi-metadata_zh.md)           | [abi-metadata.md](architecture/abi-metadata.md)           | ABIX ABI 元数据与共享声明                               |
 | [lease-runtime_zh.md](architecture/lease-runtime_zh.md)         | [lease-runtime.md](architecture/lease-runtime.md)         | 公共 lease 运行时与生成的 `LeaseGuard`                  |
 | [cpp-abi-policy_zh.md](architecture/cpp-abi-policy_zh.md)       | [cpp-abi-policy.md](architecture/cpp-abi-policy.md)       | 工件层导出宏、SONAME规范及C++ ABI策略                   |

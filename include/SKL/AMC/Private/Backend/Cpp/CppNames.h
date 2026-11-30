@@ -27,6 +27,11 @@ namespace skl::amc::lang::backend::cpp {
 
 std::string cpp_name(std::string s);
 
+// Namespace component for one artifact: `skl::amc::generated::<package>`.
+// `[[package]].name` is a user-controlled string, so it is sanitized; an empty
+// name becomes `package`, and a leading digit gets a `p_` prefix.
+std::string package_namespace(const std::string &package_name);
+
 bool is_cpp_identifier(const std::string &s);
 
 // A name that can be pasted into a generated `sizeof`/`offsetof` check: a C++

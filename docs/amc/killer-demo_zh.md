@@ -45,6 +45,8 @@ KillerStats killer_last_stats(void);
 
 C++、Rust、Zig、Lua 四个消费者对同一段 10 字节数据做压缩/解压，并检查 `KillerStats`。C++ 消费者包含生成的 `amc_abi_check.hpp`，`static_assert` 在 `main` 之前运行。
 
+Rust 消费者使用生成的 `safe` facade，而不是裸指针包装。`abix_span_u8` 参数会变成 `&[u8]`，因此 demo 直接调用 `safe::killer_crc32(&input)`、`safe::killer_verify(&input)`、`safe::killer_last_stats()`，**没有任何 `unsafe` 块**。`raw::` 模块和基于指针的 compress/uncompress 入口仍保留给高级调用者；demo 不再要求消费者手写 span 的 offset 或长度。
+
 ### 2. 字段宽度漂移是编译错误
 
 `api_bad_layout.hpp` 把 `KillerStats::input_bytes` 改成 `uint64_t`。在 `amc_abi_check.hpp` 之前包含它，构建会因 size/offset/field width 不匹配失败。布局漂移在消费者重编译时被抓住，而不是上线后从错误 offset 读字段。
@@ -92,10 +94,29 @@ mismatched .so is rejected before dlopen
 KILLER_DEMO_DIR=/tmp/killer-demo python3 tests/killer/killer_demo_test.py build/Release/bin .
 ```
 
+Rust consumer 改用 **共享 metadata crate**（`tools/skl-abix-metadata`）编译，这是既保持投影精简、又完整暴露 metadata 模块的生态路径。Demo 同时生成自包含和去 metadata 两种形式，便于对比隐形成本与精简绑定：
+
+| 形式                    | 文件                            | 4 函数夹具             |
+| ----------------------- | ------------------------------- | ---------------------- |
+| 共享 crate（Demo 默认） | `gen/amc_generated.rs`          | 319 行 / 17,723 字节   |
+| 自包含                  | `gen-embedded/amc_generated.rs` | 1,243 行 / 52,732 字节 |
+| 无 metadata             | `gen-lite/amc_generated.rs`     | 114 行 / 4,624 字节    |
+
+共享 crate 是本地 `publish = false` 实验。Demo 用 `cargo` 构建到 `cargo-target/`，再通过 `--extern` 把 rlib 传给 `rustc`。隐形成本就在这里：Cargo 项目必须依赖 `skl-abix-metadata`（目前是 path dependency），它不在 crates.io。只使用 `rustc`、或不想引入该依赖的仓库，应改用 `--rust-embedded-metadata`（自包含但重）或 `--rust-no-metadata`（最小、无运行时反射）。
+
+要查看完整内嵌生成物，直接打开工作目录中的 `gen-embedded/amc_generated.rs`，或显式重新生成：
+
+```bash
+amc generate out/killer.abix -l rust --rust-embedded-metadata -o gen-embedded
+```
+
 目录中包含：
 
 - `out/killer.abix` 及 `.meta`、`.semantic`、`.lowering`；
 - `gen/amc_generated.hpp`、`amc_abi_check.hpp`、`amc_generated.rs`、`amc_generated.zig`、`amc_lua_contract.hpp`；
+- `gen-embedded/amc_generated.rs`，自包含 Rust 投影；
+- `gen-lite/amc_generated.rs`，不含 metadata payload 的 Rust 投影；
+- `cargo-target/`，Rust consumer 使用的 `skl-abix-metadata` 构建产物；
 - provider `libkiller.so` 与四个 consumer 的二进制/源码；
 - 签名漂移步骤生成的 `gen_bad/` 与 `libkiller_bad.so`；
 - `bad_out/killer_bad.abix` 与 diff 夹具。

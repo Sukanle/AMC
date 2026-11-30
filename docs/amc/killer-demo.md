@@ -45,6 +45,8 @@ KillerStats killer_last_stats(void);
 
 C++, Rust, Zig and Lua consumers all compress and decompress the same ten bytes and check the returned `KillerStats`. The C++ consumer includes the generated `amc_abi_check.hpp`; its `static_assert`s run before `main`.
 
+The Rust consumer uses the generated `safe` facade, not the raw pointer wrappers. `abix_span_u8` parameters become `&[u8]`, so the demo calls `safe::killer_crc32(&input)`, `safe::killer_verify(&input)` and `safe::killer_last_stats()` with **no `unsafe` block**. The raw `raw::` module and the pointer-based compress/uncompress entries remain available for advanced callers; the demo does not ask a consumer to hand-write the span offsets or lengths.
+
 ### 2. Field-width drift is a compile error
 
 `api_bad_layout.hpp` widens `KillerStats::input_bytes` to `uint64_t`. Including it before `amc_abi_check.hpp` fails the build with a size/offset/field-width mismatch. A layout drift is caught when the consumer is rebuilt, not after a production field is read at the wrong offset.
@@ -92,10 +94,29 @@ The default is `<build>/tmp/killer-demo` (or `AMC_ARTIFACT_DIR/killer-demo` when
 KILLER_DEMO_DIR=/tmp/killer-demo python3 tests/killer/killer_demo_test.py build/Release/bin .
 ```
 
+The Rust consumer is compiled against the **shared metadata crate** (`tools/skl-abix-metadata`), which is the ecosystem path that keeps the projection small while still exposing the full metadata module. The demo also generates the self-contained and metadata-free forms so the hidden cost and the lean binding are both inspectable:
+
+| Form                        | File                            | 4-function fixture         |
+| --------------------------- | ------------------------------- | -------------------------- |
+| shared crate (default demo) | `gen/amc_generated.rs`          | 319 lines / 17,723 bytes   |
+| self-contained              | `gen-embedded/amc_generated.rs` | 1,243 lines / 52,732 bytes |
+| no metadata                 | `gen-lite/amc_generated.rs`     | 114 lines / 4,624 bytes    |
+
+The shared crate is local and `publish = false`. The demo builds it with `cargo` into `cargo-target/` and passes the rlib to `rustc` with `--extern`. That is the hidden cost: a Cargo project must depend on `skl-abix-metadata` (currently a path dependency), and it is not on crates.io. For a plain-`rustc` consumer or a repository that does not want that dependency, use `--rust-embedded-metadata` (self-contained, heavy) or `--rust-no-metadata` (minimal, no runtime reflection).
+
+To inspect the full embedded output, open `gen-embedded/amc_generated.rs` in the workspace or regenerate it explicitly:
+
+```bash
+amc generate out/killer.abix -l rust --rust-embedded-metadata -o gen-embedded
+```
+
 The workspace contains:
 
 - `out/killer.abix` plus `.meta`, `.semantic` and `.lowering`;
 - `gen/amc_generated.hpp`, `amc_abi_check.hpp`, `amc_generated.rs`, `amc_generated.zig` and `amc_lua_contract.hpp`;
+- `gen-embedded/amc_generated.rs`, the self-contained Rust projection;
+- `gen-lite/amc_generated.rs`, the Rust projection without the metadata payload;
+- `cargo-target/`, the built `skl-abix-metadata` crate used by the Rust consumer;
 - the provider `libkiller.so` and the four consumer binaries/sources;
 - `gen_bad/` and `libkiller_bad.so` from the signature-drift step;
 - `bad_out/killer_bad.abix` and the diff fixtures.

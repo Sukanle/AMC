@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "SKL/ABIX/STD/Span.h"
+
 #if defined(_WIN32)
 #  define KILLER_API __declspec(dllexport)
 #else
@@ -19,7 +21,9 @@ struct KillerStats {
 };
 
 // The signature drift: crc32 now returns 64 bits.
-KILLER_API uint64_t killer_crc32(const uint8_t *data, uint64_t length);
+typedef abix_std::abix_span<uint8_t> abix_span_u8;
+KILLER_API uint64_t killer_crc32(abix_span_u8 data);
+KILLER_API int32_t killer_verify(abix_span_u8 data);
 KILLER_API int32_t killer_compress(
     const uint8_t *input, uint64_t input_length, uint8_t *output, uint64_t *output_length);
 KILLER_API int32_t killer_uncompress(

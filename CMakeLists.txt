@@ -1198,6 +1198,13 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-arch-verify-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/arch_verify_test.py
                                           ${CMAKE_BINARY_DIR}/bin)
+    # C++ projections from two artifacts must not collide: package namespaces
+    # are inline so one artifact keeps the historical spelling and two artifacts
+    # can be included in one TU via skl::amc::generated::<package>.
+    add_test(
+        NAME amc-cpp-namespace-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/cpp_namespace_test.py
+                                            ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-cpp-namespace-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
     # Hostile corpus: real public headers, published support/reject/ignore
     # matrix. Missing system headers are reported as SKIP.
     add_test(

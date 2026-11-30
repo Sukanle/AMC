@@ -9,7 +9,13 @@ typedef struct {
     uint64_t checksum;
 } KillerStats;
 
-uint32_t killer_crc32(const uint8_t *data, uint64_t length);
+typedef struct {
+    const uint8_t *data;
+    uint64_t len;
+} abix_span_u8;
+
+uint32_t killer_crc32(abix_span_u8 data);
+int32_t killer_verify(abix_span_u8 data);
 int32_t killer_compress(const uint8_t *input, uint64_t input_length, uint8_t *output, uint64_t *output_length);
 int32_t killer_uncompress(const uint8_t *input, uint64_t input_length, uint8_t *output, uint64_t *output_length);
 KillerStats killer_last_stats(void);
@@ -19,8 +25,10 @@ local lib = ffi.load(arg[1])
 local input = ffi.new("uint8_t[10]", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 local input_length = 10
 
-local crc = lib.killer_crc32(input, input_length)
+local input_view = ffi.new("abix_span_u8", input, input_length)
+local crc = lib.killer_crc32(input_view)
 assert(crc ~= 0, "crc")
+assert(lib.killer_verify(input_view) == 0, "verify")
 
 local packed = ffi.new("uint8_t[128]")
 local packed_length = ffi.new("uint64_t[1]", 128)

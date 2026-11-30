@@ -26,6 +26,17 @@ namespace {
 
 std::string hash_literal(Hash128 value) { return fmt::format("0X{:016x}{:016x}", value.hi, value.lo); }
 
+std::string package_namespace(const std::string &package) {
+    const std::string source = package.empty() ? std::string("abix_module") : package;
+    std::string name;
+    name.reserve(source.size());
+    for (const char c : source)
+        name += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+    if (name.empty()) name = "abix_module";
+    if (!(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_')) name = "p_" + name;
+    return name;
+}
+
 std::string cpp_string(const std::string &value) {
     std::string result = "\"";
     for (const char c : value) {
@@ -153,6 +164,9 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
     out += "#include \"Aue/Aue.h\"\n";
     out += "\n";
     out += "namespace skl::amc::generated {\n";
+    out += "inline namespace ";
+    out += package_namespace(package);
+    out += " {\n";
     out += "\n";
 
     for (const auto &function : module.functions) {
@@ -324,6 +338,9 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
         out += ",\n";
     }
     out += "};\n";
+    out += "\n";
+    out += "}  // inline namespace ";
+    out += package_namespace(package);
     out += "\n";
     out += "}  // namespace skl::amc::generated\n";
     return out;

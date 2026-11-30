@@ -31,7 +31,7 @@ comptime {
 - 目前 Zig 是实验性且 backend-only：没有 Zig 源码提取器，因此 Zig provider 必须通过其他前端或生成的 artifact 暴露 ABI 兼容边界。
 - `[[owned]]` 类型只投影为裸 `extern fn` 的 create/destroy 对；还没有生成的 owner 包装或 `deinit` 生命周期。`[[expose]]` handle 会得到 `*Handle`，但不覆盖 `[[owned]]`。
 - 没有 `build.zig` / `build.zig.zon` 集成：消费方需手动把 `amc_generated.zig` 加入模块并链接 provider。
-- 生成面使用扁平全局命名（`Widget_ABIX_TYPE_ID_LO`、`ShapeProxy`、`@"struct S*"`）。在 v0.5.x 清理前，这些命名应视为不稳定。
+- 生成面在单个文件内使用扁平命名（`Widget_ABIX_TYPE_ID_LO`、`ShapeProxy`、`@"struct S*"`）。Zig 的 `@import` 已经为每个生成文件提供独立 namespace，按 `const a = @import("a.zig"); const b = @import("b.zig");` 导入即可；不要把两个投影 `usingnamespace` 到同一作用域。v0.5.x 清理前，这些扁平命名应视为不稳定。
 - C++ 重载会投影为不同条目：源码名重复时使用稳定的 `name_<identity>` 别名，`extern fn` 使用记录的 mangled symbol。
 - 导出面仍必须能用原生 ABI 表达；Zig 内部类型与 allocator 留在模块内部。
 - 记录的 ABI 是 target 相关的；Zig 消费方必须按与 provider 相同的 target 与 C ABI 构建。
