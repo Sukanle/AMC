@@ -195,6 +195,77 @@ bool ThunkEmitter::run(std::string &error) {
             default:               return arg;
         }
     };
+    // Runtime boundary validation for string views. `boundary` checks every
+    // call; `debug` compiles the same checks only without NDEBUG.
+    const auto text_validation = [&](amc::Hash128 id, const std::string &arg) -> std::string {
+        if (config_.validation == amc::lang::ValidationMode::NONE) return {};
+        const amc::Type *type = nullptr;
+        for (const auto &candidate : module.types)
+            if (candidate.id == id) {
+                type = &candidate;
+                break;
+            }
+        if (type == nullptr || type->kind != amc::TypeKind::RECORD) return {};
+        std::string prefix = arg;
+        if (type->name.rfind("abix_owned_", 0) == 0) {
+            const amc::Field *view = nullptr;
+            for (uint32_t i = 0; i < type->field_count; ++i) {
+                const auto &field = module.fields[type->field_begin + i];
+                if (field.name == "view") view = &field;
+            }
+            if (view == nullptr) return {};
+            for (const auto &candidate : module.types)
+                if (candidate.id == view->type_id) {
+                    type = &candidate;
+                    break;
+                }
+            if (type == nullptr) return {};
+            prefix += ".view";
+        }
+        const bool string_view = type->string_encoding != amc::string_encoding_absent
+                              || type->name.rfind("abix_text_", 0) == 0
+                              || type->name.rfind("abix_str", 0) == 0;
+        if (!string_view) return {};
+        const amc::Field *data = nullptr;
+        const amc::Field *len = nullptr;
+        const amc::Field *encoding = nullptr;
+        const amc::Field *flags = nullptr;
+        for (uint32_t i = 0; i < type->field_count; ++i) {
+            const auto &field = module.fields[type->field_begin + i];
+            if (field.name == "data")
+                data = &field;
+            else if (field.name == "len")
+                len = &field;
+            else if (field.name == "encoding")
+                encoding = &field;
+            else if (field.name == "flags" || field.name == "reserved")
+                flags = &field;
+        }
+        if (data == nullptr || len == nullptr || encoding == nullptr || flags == nullptr) return {};
+        const uint32_t expected =
+            type->string_encoding != amc::string_encoding_absent ? type->string_encoding : 0xffffffffu;
+        const std::string call = "amc_boundary_validate_text("
+                               + prefix
+                               + "."
+                               + encoding->name
+                               + ", "
+                               + prefix
+                               + "."
+                               + flags->name
+                               + ", "
+                               + prefix
+                               + "."
+                               + data->name
+                               + ", "
+                               + prefix
+                               + "."
+                               + len->name
+                               + ", "
+                               + std::to_string(expected)
+                               + ");";
+        if (config_.validation == amc::lang::ValidationMode::DEBUG) return "#ifndef NDEBUG\n    " + call + "\n#endif\n";
+        return "    " + call + "\n";
+    };
     // Adaptation lookups are by the recorded native parameter type.
     const auto find_adapt = [&](amc::Hash128 native) -> NativeAdapt * {
         for (auto &adapt : adaptations)
@@ -250,6 +321,39 @@ bool ThunkEmitter::run(std::string &error) {
     if (wants_span) source += "#include \"SKL/ABIX/STD/Span.h\"\n";
     for (const auto &file : config.files)
         source += "#include \"" + include_spelling(file, base, config.flags) + "\"\n";
+    bool any_text_validation = wants_string;
+    for (const auto &type : module.types)
+        if (type.string_encoding != amc::string_encoding_absent
+            || type.name.rfind("abix_text_", 0) == 0
+            || type.name.rfind("abix_str", 0) == 0
+            || type.name.rfind("abix_owned_text_", 0) == 0
+            || type.name.rfind("abix_owned_str", 0) == 0)
+            any_text_validation = true;
+    if (config.validation != amc::lang::ValidationMode::NONE && any_text_validation) {
+        source += "#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n";
+        if (config.validation == amc::lang::ValidationMode::DEBUG) source += "#ifndef NDEBUG\n";
+        source +=
+            "namespace {\n"
+            "[[maybe_unused]] [[noreturn]] void amc_boundary_text_fail(const char *what) {\n"
+            "    std::fprintf(stderr, \"amc: string boundary validation failed: %s\\n\", what);\n"
+            "    std::abort();\n"
+            "}\n"
+            "[[maybe_unused]] void amc_boundary_validate_text(uint32_t encoding, uint32_t flags, const void *data,\n"
+            "    uint64_t len, uint32_t expected) {\n"
+            "    if (encoding > 12u) amc_boundary_text_fail(\"unknown encoding\");\n"
+            "    if (expected != 0xffffffffu && encoding != expected)\n"
+            "        amc_boundary_text_fail(\"encoding tag does not match the type\");\n"
+            "    if ((flags & ~1u) != 0) amc_boundary_text_fail(\"unknown string flags\");\n"
+            "    if (len == 0) {\n"
+            "        if (data != nullptr || flags != 0) amc_boundary_text_fail(\"non-canonical empty string\");\n"
+            "    } else if (data == nullptr) {\n"
+            "        amc_boundary_text_fail(\"null data with non-zero length\");\n"
+            "    }\n"
+            "}\n"
+            "}   // namespace\n";
+        if (config.validation == amc::lang::ValidationMode::DEBUG) source += "#endif\n";
+        source += "\n";
+    }
     source += "\n";
     // Interface manifest glue (discovered through `abix_module_query_v1`).
     std::string manifest;
@@ -463,6 +567,7 @@ bool ThunkEmitter::run(std::string &error) {
                 std::string return_spelling = returns_void ? "void" : cpp_spelling(type_name(found->return_type));
                 std::string params = cpp_type + "* self";
                 std::string args;
+                std::string validation;
                 std::vector<std::pair<std::string, amc::Hash128>> signature = {
                     {"self", self_id}
                 };
@@ -474,6 +579,7 @@ bool ThunkEmitter::run(std::string &error) {
                     params += ", " + cpp_spelling(type_name(param_type)) + " " + name;
                     if (i != 0) args += ", ";
                     args += adapt != nullptr ? adapt_expression(*adapt, name) : name;
+                    validation += text_validation(param_type, name);
                     signature.emplace_back(name, param_type);
                 }
                 const std::string suffix = overload_suffix(*found);
@@ -487,6 +593,7 @@ bool ThunkEmitter::run(std::string &error) {
                         + "("
                         + params
                         + ") {\n";
+                source += validation;
                 source +=
                     std::string("    ") + (returns_void ? "" : "return ") + "self->" + method + "(" + args + ");\n}\n";
                 const std::string symbol = "abix_" + symbol_type + "_" + method + suffix;

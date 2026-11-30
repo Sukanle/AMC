@@ -877,14 +877,14 @@ void test_abix_section_directory(TestResult &r) {
     AMC_TEST(r, skl::amc::write_abix(module, path, error), "write artifact");
 
     const auto bytes = read_bytes(path);
-    AMC_TEST(r, bytes.size() >= 24 + 14 * 24, "artifact has header and directory");
-    if (bytes.size() >= 24 + 14 * 24) {
+    AMC_TEST(r, bytes.size() >= 24 + 15 * 24, "artifact has header and directory");
+    if (bytes.size() >= 24 + 15 * 24) {
         AMC_CHECK(r, read_le_u32(bytes, 4), uint32_t(SKL_ABIX_FORMAT_VERSION), "format version is the packed semver");
-        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(14), "section count");
+        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(15), "section count");
         AMC_CHECK(r, read_le_u32(bytes, 20), uint32_t(24), "directory follows header");
-        const uint32_t expected_ids[] = {1, 2, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 28};
-        const uint32_t expected_sizes[] = {0, 52, 12, 72, 48, 72, 28, 16, 16, 32, 44, 60, 40, 4};
-        for (size_t i = 0; i < 14; ++i) {
+        const uint32_t expected_ids[] = {1, 2, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 28, 35};
+        const uint32_t expected_sizes[] = {0, 52, 12, 72, 48, 72, 28, 16, 16, 32, 44, 60, 40, 4, 4};
+        for (size_t i = 0; i < 15; ++i) {
             const size_t entry = 24 + i * 24;
             AMC_CHECK(r, read_le_u32(bytes, entry), expected_ids[i], "section id");
             if (expected_sizes[i] != 0)
@@ -960,8 +960,8 @@ void test_abix_interface_sections(TestResult &r) {
     std::string error;
     AMC_TEST(r, skl::amc::write_abix(module, path, error), "write interface artifact");
     const auto bytes = read_bytes(path);
-    if (bytes.size() >= 24 + 18 * 24) {
-        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(18), "interface artifact section count");
+    if (bytes.size() >= 24 + 19 * 24) {
+        AMC_CHECK(r, read_le_u32(bytes, 16), uint32_t(19), "interface artifact section count");
         const uint32_t expected_ids[] = {24, 25, 26, 27};
         const uint32_t expected_sizes[] = {40, 72, 44, 56};
         for (size_t i = 0; i < 4; ++i) {

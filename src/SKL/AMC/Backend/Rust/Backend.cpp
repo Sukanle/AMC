@@ -2317,6 +2317,10 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     o.print("use core::ffi;\n\n");
     o.print("pub const ABIX_PACKAGE_NAME: &str = {};\n", rust_string(module.package_name));
     o.print("pub const ABIX_PACKAGE_VERSION: &str = {};\n", rust_string(module.package_version));
+    o.print("/// Boundary validation recorded in the artifact. Safe `&str` entry points\n");
+    o.print("/// validate regardless of this policy; it applies to generated raw checks.\n");
+    o.print("pub const AMC_VALIDATION: &str = \"{}\";\n",
+        module.validation == 0 ? "none" : (module.validation == 2 ? "debug" : "boundary"));
     o.print("/// Library expected to own the exported symbols; used by `#[link]` under `abix_link`.\n");
     o.print("pub const ABIX_LIBRARY_NAME: &str = {};\n", rust_string(module.package_name));
 

@@ -104,6 +104,22 @@ output = "build/mylib.abix"
 
 ## 配置节详解
 
+### 全局：`validation`
+
+```toml
+validation = "boundary"   # none | boundary | debug
+```
+
+`validation` 是生成代码的全局运行期边界策略，记录在 `.abix` artifact 的可选 `VALIDATION` section 中，因此 `amc generate` 会沿用 `amc build` 的策略。它是代码生成策略，不是 ABI 事实：不进入 `TypeID`、`LayoutHash`、`CALL_ABI` 或 `ABIHash`。
+
+| 值         | 生成行为                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `none`     | 不生成边界检查。仅用于完全可信的热路径。                                                                                                  |
+| `boundary` | 每个生成的边界入口校验 typed string view（编码已知、与类型级标签一致、flags 合法、空值规范）。违反时中止调用路径。默认值：wire 可以撒谎。 |
+| `debug`    | 同样的检查只在未定义 `NDEBUG` 时编译。                                                                                                    |
+
+该策略作用于生成的 C++ thunk 与 Zig slice/accessor helper。Rust safe facade 无论策略如何都校验 `&str`；`none` 不会把带检查的 `&str` 变成未检查的字节。typed string view 的 `encoding`/`flags` 仍是 wire 值：`validation` 决定生成代码是否检查它，而不是决定契约是否存在。
+
 ### `[package]`
 
 | 字段      | 类型   | 说明                                  |

@@ -534,6 +534,11 @@ struct ABIModule {
     // `canonical_layout_version` (Canonical Layout Encoding v2); the required
     // `layout_encoding` section carries it.
     uint32_t layout_encoding_version = 0;
+    // Runtime boundary validation policy: 0 none, 1 boundary, 2 debug. It is a
+    // code-generation policy, not an ABI fact; it is excluded from TypeID,
+    // LayoutHash, CALL_ABI and ABIHash. An artifact without the optional
+    // VALIDATION section defaults to `boundary` (1).
+    uint32_t validation = 1;
     // Target platform facts used for verification. 0 means "unknown", which is
     // reported as unverifiable rather than assumed compatible.
     uint32_t pointer_bits = 0;   // pointer width in bits

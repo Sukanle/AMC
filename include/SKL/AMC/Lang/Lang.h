@@ -21,6 +21,7 @@
 #include <atomic>
 #include <stdint.h>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -124,6 +125,20 @@ struct IgnoreDecl {
     std::string reason;   // optional, documentation only
 };
 
+// Runtime boundary validation policy. The mode is recorded in the artifact so
+// `amc generate` projects the same policy that `amc build` used.
+//   none     - no generated boundary checks
+//   boundary - every cross-boundary call validates (default)
+//   debug    - checks are compiled only when NDEBUG is not defined
+enum class ValidationMode : uint32_t {
+    NONE = 0,
+    BOUNDARY = 1,
+    DEBUG = 2,
+};
+
+const char *validation_mode_name(ValidationMode mode);
+bool parse_validation_mode(std::string_view value, ValidationMode &mode);
+
 struct Config {
     std::string language;
     std::string db;              // compile_commands.json (optional)
@@ -152,6 +167,9 @@ struct Config {
     std::string rust_manifest;                     // [rust] manifest: explicit Cargo.toml (optional)
     std::string rust_target;                       // [rust] target: rustc target triple (optional)
     std::string rust_edition;                      // [rust] edition: 2015 | 2018 | 2021 | 2024 (optional)
+    // Global runtime boundary validation. Defaults to `boundary`: an untrusted
+    // producer can lie in a wire field, so silent trust is not the default.
+    ValidationMode validation = ValidationMode::BOUNDARY;
 };
 
 // A capability returns this value when it observed a cooperative cancellation

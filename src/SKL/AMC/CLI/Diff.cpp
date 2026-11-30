@@ -92,7 +92,9 @@ int cmd_diff(bool compatibility) {
             if (!amc::write_abix(report, output, error))
                 return fail(amc::ErrorCategory::IO, "write_abix", error, output);
         }
-        return verdict.consistent ? 0 : 1;
+        // `compatibility` is the binary gate: an encoding-only change is
+        // layout/call-ABI compatible even though the contract changed.
+        return (compatibility ? verdict.binary_compatible : verdict.consistent) ? 0 : 1;
     }
 }
 

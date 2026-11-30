@@ -50,6 +50,11 @@ lite 系列指：
 
 在此之前，roadmap 的 **5a（可复现构建）** 保持进行中，**5b（lite 工具链）** 保持暂缓。
 
+## Validation 策略（v0.4.x -> v0.5.0）
+
+- **v0.4.x**：`.abic.toml` 顶层 `validation = "none" | "boundary" | "debug"`（默认 `boundary`），记录在可选的 `VALIDATION` artifact section。C++ thunk 与 Zig slice helper 在边界校验 typed string view；`debug` 只在未定义 `NDEBUG` 时编译；Rust safe `&str` 入口始终校验。`amc diff`/`verify` 报告 `validation_changed`；`amc compatibility` 视为二进制兼容。
+- **v0.5.0**：Zig frontend 与 RAII 投影对 borrowed/owned/optional/result 边界消费记录的策略，默认仍为 `boundary`，`debug` 受 Zig Debug 构建控制；`none` 只能显式启用，不能静默降级。
+
 ## 相关
 
 - [平台支持](platform-support_zh.md)

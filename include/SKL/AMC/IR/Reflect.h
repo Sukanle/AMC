@@ -40,4 +40,6 @@ SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::CALL_ABI_UNSUPPORTED, "call_abi_unsuppo
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::OWNERSHIP_CHANGED, "ownership_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::ERROR_BOUNDARY_CHANGED, "error_boundary_changed")
 SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::INTERFACE_CHANGED, "interface_changed")
+SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::TYPE_ENCODING_CHANGED, "type_encoding_changed")
+SKL_RFS_ENUM_VALUE(skl::amc::ChangeKind::VALIDATION_CHANGED, "validation_changed")
 SKL_RFS_ENUM()

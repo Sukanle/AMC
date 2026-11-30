@@ -2942,7 +2942,8 @@ int run_frontend(const char *config_path, const char *output_path) {
         // layouts it derives with the rustc helper for every type both views
         // resolved; the helper layout wins, but a mismatch is a real bug.
         Builder parser_builder(parser_items, {}, target);
-        const amc::ABIModule parser_module = parser_builder.build(config.symbols, exposed_names);
+        amc::ABIModule parser_module = parser_builder.build(config.symbols, exposed_names);
+        parser_module.validation = static_cast<uint32_t>(config.validation);
         if (parser_builder.ok()) {
             const std::string mismatches = cross_validate_helper(helper, parser_module);
             if (!mismatches.empty())
@@ -2952,6 +2953,7 @@ int run_frontend(const char *config_path, const char *output_path) {
 
     Builder builder(std::move(items), std::move(functions), target);
     amc::ABIModule module = builder.build(config.symbols, exposed_names);
+    module.validation = static_cast<uint32_t>(config.validation);
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
     if (!builder.ok()) {
         fmt::print(stderr, "{}\n", builder.error());

@@ -69,10 +69,43 @@ const Field *find_field(const std::vector<const Field *> &fields, const std::str
     return nullptr;
 }
 
-void add_change(VerifyResult &result, ChangeKind kind, std::string type, std::string name, std::string detail) {
+void add_change(VerifyResult &result, ChangeKind kind, std::string type, std::string name, std::string detail,
+    bool binary_breaking = true) {
     result.consistent = false;
+    if (binary_breaking) result.binary_compatible = false;
     result.changes.push_back({kind, std::move(type), std::move(name), std::move(detail)});
 }
+
+std::string validation_label(uint32_t mode) {
+    if (mode == 0) return "none";
+    if (mode == 2) return "debug";
+    return "boundary";
+}
+
+std::string encoding_label(const Type &type) {
+    if (type.string_encoding == string_encoding_absent) return "unspecified";
+    const char *name = string_encoding_name(type.string_encoding);
+    return name != nullptr ? name : fmt::to_string(type.string_encoding);
+}
+
+bool is_string_view_type(const Type &type) {
+    return type.string_encoding != string_encoding_absent
+        || type.name.rfind("abix_text_", 0) == 0
+        || type.name.rfind("abix_str", 0) == 0
+        || type.name.rfind("abix_owned_text_", 0) == 0
+        || type.name.rfind("abix_owned_str", 0) == 0;
+}
+
+std::string type_family(const Type &type) {
+    if (type.name.rfind("abix_owned_text_", 0) == 0) return "abix_owned_text";
+    if (type.name.rfind("abix_text_", 0) == 0) return "abix_text";
+    if (type.name.rfind("abix_owned_str", 0) == 0) return "abix_owned_str";
+    if (type.name.rfind("abix_str_", 0) == 0) return "abix_str";
+    return type.name;
+}
+
+bool signature_difference_is_encoding_only(const Function &contract, const Function &implementation,
+    const TypeMap &contract_types, const TypeMap &implementation_types);
 
 std::string layout_detail(const Type &contract, const Type &implementation) {
     return fmt::format("layout_hash {} -> {}, size {} -> {}, align {} -> {}", hash_string(contract.layout_hash),
@@ -82,15 +115,28 @@ std::string layout_detail(const Type &contract, const Type &implementation) {
 
 void compare_type(const Type &contract, const Type &implementation, const FieldMap &contract_fields,
     const FieldMap &implementation_fields, VerifyResult &result) {
-    if (!(contract.layout_hash == implementation.layout_hash)
-        || contract.size != implementation.size
-        || contract.align != implementation.align)
+    const bool same_layout = contract.layout_hash == implementation.layout_hash
+                          && contract.size == implementation.size
+                          && contract.align == implementation.align;
+    if (!same_layout)
         add_change(result, ChangeKind::LAYOUT_CHANGED, contract.name, {}, layout_detail(contract, implementation));
+    if (same_layout
+        && (contract.string_encoding != implementation.string_encoding
+            || contract.string_flags != implementation.string_flags)) {
+        std::string detail = fmt::format("encoding {} -> {}; layout-compatible, semantically breaking",
+            encoding_label(contract), encoding_label(implementation));
+        if (contract.string_flags != implementation.string_flags)
+            detail += fmt::format("; flags {} -> {}", contract.string_flags, implementation.string_flags);
+        if (contract.name != implementation.name)
+            detail += fmt::format("; type name {} -> {}", contract.name, implementation.name);
+        add_change(result, ChangeKind::TYPE_ENCODING_CHANGED, contract.name, {}, std::move(detail),
+            /*binary_breaking=*/false);
+    }
 
     const auto &contract_owned =
         contract_fields.count(key(contract.id)) ? contract_fields.at(key(contract.id)) : std::vector<const Field *>{};
-    const auto &implementation_owned = implementation_fields.count(key(contract.id))
-                                         ? implementation_fields.at(key(contract.id))
+    const auto &implementation_owned = implementation_fields.count(key(implementation.id))
+                                         ? implementation_fields.at(key(implementation.id))
                                          : std::vector<const Field *>{};
 
     for (const auto *field : contract_owned) {
@@ -111,16 +157,21 @@ void compare_type(const Type &contract, const Type &implementation, const FieldM
             add_change(result, ChangeKind::FIELD_ADDED, contract.name, field->name, "field added");
 }
 
-void compare_function(const Function &contract, const Function &match, VerifyResult &result) {
+void compare_function(const Function &contract, const Function &match, const TypeMap &contract_types,
+    const TypeMap &implementation_types, VerifyResult &result) {
     if (contract.calling_convention != match.calling_convention) {
         add_change(result, ChangeKind::CALLING_CONVENTION_CHANGED, match.name, match.name,
             fmt::format("calling convention {} -> {}", contract.calling_convention, match.calling_convention));
     }
+    bool encoding_only = false;
     if (!(contract.signature == match.signature)) {
-        add_change(result, ChangeKind::FUNCTION_SIGNATURE_CHANGED,
-            match.owner_type == Hash128{} ? std::string{} : match.name, match.name,
-            fmt::format("signature {} -> {}", hash_string(contract.signature), hash_string(match.signature)));
-        return;
+        encoding_only = signature_difference_is_encoding_only(contract, match, contract_types, implementation_types);
+        if (!encoding_only) {
+            add_change(result, ChangeKind::FUNCTION_SIGNATURE_CHANGED,
+                match.owner_type == Hash128{} ? std::string{} : match.name, match.name,
+                fmt::format("signature {} -> {}", hash_string(contract.signature), hash_string(match.signature)));
+            return;
+        }
     }
     const std::string contract_symbol = contract.symbol.empty() ? contract.name : contract.symbol;
     const std::string match_symbol = match.symbol.empty() ? match.name : match.symbol;
@@ -134,6 +185,7 @@ void compare_function(const Function &contract, const Function &match, VerifyRes
             fmt::format("parameter count {} -> {}", contract.params.size(), match.params.size()));
         return;
     }
+    if (encoding_only) return;
     for (size_t i = 0; i < contract.params.size(); ++i) {
         if (!(contract.params[i].type_id == match.params[i].type_id)) {
             add_change(result, ChangeKind::FUNCTION_PARAMETER_CHANGED, {}, match.name,
@@ -155,6 +207,39 @@ bool same_type_layout(const ABIModule &contract, const ABIModule &implementation
     const Type *after = find_type(implementation, id);
     if (before == nullptr || after == nullptr) return true;
     return before->layout_hash.lo == after->layout_hash.lo && before->layout_hash.hi == after->layout_hash.hi;
+}
+
+const Type *lookup_type(const TypeMap &types, Hash128 id) {
+    const auto found = types.find(key(id));
+    return found == types.end() ? nullptr : found->second;
+}
+
+// True when two TypeIDs name the same machine layout but a different
+// type-level string contract. This is the `binary compatible, contract
+// incompatible` case.
+bool types_differ_only_by_encoding(const TypeMap &contract_types, const TypeMap &implementation_types,
+    Hash128 contract_id, Hash128 implementation_id) {
+    if (contract_id == implementation_id) return true;
+    const Type *before = lookup_type(contract_types, contract_id);
+    const Type *after = lookup_type(implementation_types, implementation_id);
+    if (before == nullptr || after == nullptr) return false;
+    if (!(before->layout_hash == after->layout_hash) || before->size != after->size || before->align != after->align)
+        return false;
+    if (before->string_encoding == after->string_encoding && before->string_flags == after->string_flags) return false;
+    return before->string_encoding != string_encoding_absent || after->string_encoding != string_encoding_absent;
+}
+
+bool signature_difference_is_encoding_only(const Function &contract, const Function &implementation,
+    const TypeMap &contract_types, const TypeMap &implementation_types) {
+    if (contract.params.size() != implementation.params.size()) return false;
+    if (!types_differ_only_by_encoding(
+            contract_types, implementation_types, contract.return_type, implementation.return_type))
+        return false;
+    for (size_t i = 0; i < contract.params.size(); ++i)
+        if (!types_differ_only_by_encoding(
+                contract_types, implementation_types, contract.params[i].type_id, implementation.params[i].type_id))
+            return false;
+    return true;
 }
 
 void compare_call_abi(const ABIModule &contract, const ABIModule &implementation, const Function &contract_function,
@@ -373,6 +458,12 @@ bool verify_modules(
     result = VerifyResult{};
     result.package = contract.package_name;
     result.consistent = true;
+    if (contract.validation != implementation.validation) {
+        add_change(result, ChangeKind::VALIDATION_CHANGED, {}, {},
+            fmt::format("validation {} -> {}", validation_label(contract.validation),
+                validation_label(implementation.validation)),
+            /*binary_breaking=*/false);
+    }
 
     const TypeMap contract_types = index_types(contract);
     const TypeMap implementation_types = index_types(implementation);
@@ -381,17 +472,63 @@ bool verify_modules(
     const FunctionMap contract_functions = index_functions(contract);
     const FunctionMap implementation_functions = index_functions(implementation);
 
+    std::map<std::string, std::vector<const Type *>> implementation_by_name;
+    for (const auto &type : implementation.types)
+        implementation_by_name[type.name].push_back(&type);
+    std::set<TypeKey> matched_implementation;
+    const auto same_layout = [](const Type &a, const Type &b) {
+        return a.layout_hash == b.layout_hash && a.size == b.size && a.align == b.align;
+    };
     for (const auto &type : contract.types) {
-        const auto it = implementation_types.find(key(type.id));
-        if (it == implementation_types.end()) {
+        // Namespaces are diagnostic grouping, not ABI entities. They have no
+        // layout or call-ABI meaning, so a namespace moving between artifacts
+        // must not turn an encoding-only change into a binary break.
+        if (type.kind == TypeKind::NAMESPACE) continue;
+        const Type *match = nullptr;
+        const auto exact = implementation_types.find(key(type.id));
+        if (exact != implementation_types.end()) match = exact->second;
+        if (match == nullptr) {
+            const auto named = implementation_by_name.find(type.name);
+            if (named != implementation_by_name.end())
+                for (const auto *candidate : named->second)
+                    if (!matched_implementation.count(key(candidate->id))) {
+                        match = candidate;
+                        break;
+                    }
+        }
+        // An encoding change can change the type name (abix_text_gbk ->
+        // abix_text_utf8). Pair by family first, then by the remaining
+        // same-layout string view when it is unambiguous. Ambiguous
+        // multi-encoding modules still report added/removed, which is safer
+        // than pairing the wrong types.
+        if (match == nullptr && is_string_view_type(type)) {
+            std::vector<const Type *> family;
+            std::vector<const Type *> layout;
+            for (const auto &candidate : implementation.types) {
+                if (matched_implementation.count(key(candidate.id))
+                    || !is_string_view_type(candidate)
+                    || !same_layout(type, candidate))
+                    continue;
+                layout.push_back(&candidate);
+                if (type_family(candidate) == type_family(type)) family.push_back(&candidate);
+            }
+            if (family.size() == 1)
+                match = family.front();
+            else if (layout.size() == 1)
+                match = layout.front();
+        }
+        if (match == nullptr) {
             add_change(result, ChangeKind::TYPE_REMOVED, type.name, {}, "type missing from implementation");
             continue;
         }
-        compare_type(type, *it->second, contract_fields, implementation_fields, result);
+        matched_implementation.insert(key(match->id));
+        compare_type(type, *match, contract_fields, implementation_fields, result);
     }
-    for (const auto &type : implementation.types)
-        if (!contract_types.count(key(type.id)))
+    for (const auto &type : implementation.types) {
+        if (type.kind == TypeKind::NAMESPACE) continue;
+        if (!matched_implementation.count(key(type.id)))
             add_change(result, ChangeKind::TYPE_ADDED, type.name, {}, "type not present in contract");
+    }
 
     const auto compare_function_set = [&](const std::vector<const Function *> &contracts,
                                           const std::vector<const Function *> &matches, const std::string &owner_name) {
@@ -412,7 +549,8 @@ bool verify_modules(
             const std::vector<const Function *> empty;
             const auto &implementation_group = found == implementation_by_name.end() ? empty : found->second;
             if (contract_group.size() == 1 && implementation_group.size() == 1) {
-                compare_function(*contract_group.front(), *implementation_group.front(), result);
+                compare_function(*contract_group.front(), *implementation_group.front(), contract_types,
+                    implementation_types, result);
                 compare_call_abi(
                     contract, implementation, *contract_group.front(), *implementation_group.front(), result);
                 matched.insert(implementation_group.front());
@@ -430,7 +568,7 @@ bool verify_modules(
                         "function removed: " + function_label(*contract_function));
                     continue;
                 }
-                compare_function(*contract_function, *match, result);
+                compare_function(*contract_function, *match, contract_types, implementation_types, result);
                 compare_call_abi(contract, implementation, *contract_function, *match, result);
                 matched.insert(match);
             }
@@ -464,8 +602,8 @@ bool verify_modules(
 }
 
 std::string verify_result_to_text(const VerifyResult &result) {
-    std::string out =
-        fmt::format("verify: package={} status={}\n", result.package, result.consistent ? "consistent" : "drift");
+    std::string out = fmt::format("verify: package={} status={} binary={}\n", result.package,
+        result.consistent ? "consistent" : "drift", result.binary_compatible ? "compatible" : "incompatible");
     if (!result.contract_path.empty()) out += fmt::format("  contract: {}\n", result.contract_path);
     if (!result.implementation_path.empty()) out += fmt::format("  implementation: {}\n", result.implementation_path);
     for (const auto &change : result.changes) {
@@ -480,9 +618,10 @@ std::string verify_result_to_text(const VerifyResult &result) {
 
 std::string verify_result_to_json(const VerifyResult &result) {
     std::string out = fmt::format(
-        "{{\"package\":\"{}\",\"contract\":\"{}\",\"implementation\":\"{}\",\"status\":\"{}\",\"changes\":[",
+        "{{\"package\":\"{}\",\"contract\":\"{}\",\"implementation\":\"{}\",\"status\":\"{}\","
+        "\"binary_compatible\":{},\"changes\":[",
         json_escape(result.package), json_escape(result.contract_path), json_escape(result.implementation_path),
-        result.consistent ? "consistent" : "drift");
+        result.consistent ? "consistent" : "drift", result.binary_compatible ? "true" : "false");
     for (size_t i = 0; i < result.changes.size(); ++i) {
         const auto &change = result.changes[i];
         if (i) out += ",";
@@ -502,8 +641,12 @@ std::string verify_report_to_text(const std::vector<VerifyResult> &results) {
 }
 
 std::string verify_report_to_json(const std::vector<VerifyResult> &results, bool consistent) {
+    bool binary_compatible = true;
+    for (const auto &result : results)
+        binary_compatible = binary_compatible && result.binary_compatible;
     std::string out =
-        fmt::format("{{\"schema\":\"abix.verify/1\",\"consistent\":{},\"modules\":[", consistent ? "true" : "false");
+        fmt::format("{{\"schema\":\"abix.verify/1\",\"consistent\":{},\"binary_compatible\":{},\"modules\":[",
+            consistent ? "true" : "false", binary_compatible ? "true" : "false");
     for (size_t i = 0; i < results.size(); ++i) {
         if (i) out += ",";
         out += verify_result_to_json(results[i]);

@@ -74,10 +74,13 @@ void write_json(const amc::ABIModule &module, std::string &output) {
     output += fmt::to_string(static_cast<unsigned>(SKL_ABIX_FORMAT_VERSION));
     output += ", \"hash_algorithm\": 0, \"layout_encoding_version\": ";
     output += fmt::to_string(module.layout_encoding_version);
+    output += ", \"validation\": ";
+    json_string(output, module.validation == 0 ? "none" : (module.validation == 2 ? "debug" : "boundary"));
     output +=
         ", \"sections\": [\"strings\", \"identity\", \"target\", \"types\", \"fields\", "
         "\"functions\", \"parameters\", \"symbols\", \"hash_descriptor\", "
-        "\"hash_table\", \"compatibility\", \"maps\", \"map_operations\", \"layout_encoding\", \"type_strings\"]},\n";
+        "\"hash_table\", \"compatibility\", \"maps\", \"map_operations\", \"layout_encoding\", \"type_strings\", "
+        "\"validation\"]},\n";
     indent(output, 1);
     output += "\"package\": {\"name\": ";
     json_string(output, module.package_name);

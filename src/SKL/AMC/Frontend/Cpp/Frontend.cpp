@@ -199,6 +199,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
     amc::ABIModule module;
     module.package_name = "cpp";
+    module.validation = static_cast<uint32_t>(c.validation);
     amc::semantic::SemanticModule semantic;
     semantic.package_name = "cpp";
     semantic.rules_version = amc::semantic::semantic_rules_version;

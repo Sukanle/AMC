@@ -105,6 +105,22 @@ output = "build/mylib.abix"
 
 ## Configuration Section Details
 
+### Global: `validation`
+
+```toml
+validation = "boundary"   # none | boundary | debug
+```
+
+`validation` is the global runtime boundary policy for generated code. It is recorded in the `.abix` artifact (optional `VALIDATION` section) so `amc generate` projects the same policy `amc build` used. It is a code-generation policy, not an ABI fact: it does not enter `TypeID`, `LayoutHash`, `CALL_ABI` or `ABIHash`.
+
+| Value      | Generated behaviour                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `none`     | No generated boundary checks. Use only for trusted, hot paths.                                                                                                                                                |
+| `boundary` | Every generated boundary entry validates typed string views (known encoding, matching type-level tag, valid flags, canonical empty). A violation aborts the call path. This is the default: the wire can lie. |
+| `debug`    | The same checks are compiled only when `NDEBUG` is not defined.                                                                                                                                               |
+
+The policy applies to generated C++ thunks and Zig slice/accessor helpers. The Rust safe facade still validates `&str` regardless of the policy; `none` never turns a checked `&str` into unchecked bytes. A typed string view's `encoding`/`flags` remains a wire value: `validation` controls whether generated code checks it, not whether the contract exists.
+
 ### `[package]`
 
 | Field     | Type   | Description                                                     |

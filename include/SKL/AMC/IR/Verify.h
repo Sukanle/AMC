@@ -54,6 +54,12 @@ enum class ChangeKind {
     OWNERSHIP_CHANGED,
     ERROR_BOUNDARY_CHANGED,
     INTERFACE_CHANGED,
+    // A type-level string encoding changed while the layout and call ABI did
+    // not. This is binary-compatible but contract-breaking.
+    TYPE_ENCODING_CHANGED,
+    // The generated boundary-validation policy changed (none/boundary/debug).
+    // It is a code-generation policy, not a machine-ABI fact.
+    VALIDATION_CHANGED,
 };
 
 SKL_AMC_API const char *change_kind_name(ChangeKind kind);
@@ -70,6 +76,10 @@ struct VerifyResult {
     std::string contract_path;
     std::string implementation_path;
     bool consistent = true;
+    // False when a change breaks machine compatibility (layout, call ABI,
+    // symbol, ownership, ...). A pure `TYPE_ENCODING_CHANGED` leaves this true:
+    // the bits can be exchanged, but the contract is different.
+    bool binary_compatible = true;
     std::vector<VerifyChange> changes;
 };
 

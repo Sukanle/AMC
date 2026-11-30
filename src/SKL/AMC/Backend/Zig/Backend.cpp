@@ -303,21 +303,46 @@ void emit_string_slice(Output &o, const Projector &p, const amc::Type &type) {
     if (!is_string_view_name(type.name) || (type.flags & amc::type_opaque) != 0) return;
     const amc::Field *data = nullptr;
     const amc::Field *len = nullptr;
+    const amc::Field *encoding = nullptr;
+    const amc::Field *flags = nullptr;
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const auto &field = p.m.fields[type.field_begin + i];
         if ((field.flags & amc::field_base) != 0) continue;
-        if (field.name == "data") data = &field;
-        if (field.name == "len") len = &field;
+        if (field.name == "data")
+            data = &field;
+        else if (field.name == "len")
+            len = &field;
+        else if (field.name == "encoding")
+            encoding = &field;
+        else if (field.name == "flags" || field.name == "reserved")
+            flags = &field;
     }
     if (data == nullptr || len == nullptr) return;
     const uint32_t width = string_unit_width(type);
     const char *unit = width == 2 ? "u16" : (width == 4 ? "u32" : "u8");
     const std::string name = p.decl_name(type.id);
     o.print("\n// Borrowed slice over the string view's code units. The encoding is\n");
-    o.print("// carried by the ABI view; this helper does not transcode or validate.\n");
+    o.print("// carried by the ABI view; this helper does not transcode.\n");
     o.print("pub fn {}_slice(value: {}) []const {} {{\n", p.raw_name(type.id), name, unit);
-    o.print("    if (value.len == 0) return &[_]{} {{}};\n", unit);
-    o.print("    return value.data[0..@intCast(value.len)];\n");
+    const uint32_t validation = p.m.validation;
+    if (validation != 0 && encoding != nullptr && flags != nullptr) {
+        const std::string expected =
+            type.string_encoding != amc::string_encoding_absent ? std::to_string(type.string_encoding) : "0xffffffff";
+        if (validation == 2) o.print("    if (@import(\"builtin\").mode == .Debug) {{\n");
+        o.print("        if (value.{} > 12) @panic(\"unknown string encoding\");\n", zig_ident(encoding->name));
+        o.print("        if (value.{} != {}) @panic(\"string encoding tag does not match the type\");\n",
+            zig_ident(encoding->name), expected);
+        o.print("        if ((value.{} & ~@as(c_uint, 1)) != 0) @panic(\"unknown string flags\");\n",
+            zig_ident(flags->name));
+        o.print("        if (value.{} == 0) {{\n", zig_ident(len->name));
+        o.print("            if (value.{} != null or value.{} != 0) @panic(\"non-canonical empty string\");\n",
+            zig_ident(data->name), zig_ident(flags->name));
+        o.print("        }} else if (value.{} == null) @panic(\"null data with non-zero length\");\n",
+            zig_ident(data->name));
+        if (validation == 2) o.print("    }}\n");
+    }
+    o.print("    if (value.{} == 0) return &[_]{} {{}};\n", zig_ident(len->name), unit);
+    o.print("    return value.{}[0..@intCast(value.{})];\n", zig_ident(data->name), zig_ident(len->name));
     o.print("}}\n");
 }
 

@@ -50,6 +50,11 @@ Re-open the design when any of these is true:
 
 Until then, roadmap item **5a (reproducible build)** remains active and **5b (lite toolchain)** is deferred.
 
+## Validation policy (v0.4.x -> v0.5.0)
+
+- **v0.4.x**: global `validation = "none" | "boundary" | "debug"` in `.abic.toml` (default `boundary`), recorded in the optional `VALIDATION` artifact section. C++ thunks and Zig slice helpers validate typed string views at the boundary; `debug` is compiled only without `NDEBUG`; Rust safe `&str` entry points always validate. `amc diff`/`verify` report `validation_changed`; `amc compatibility` treats it as binary-compatible.
+- **v0.5.0**: the Zig frontend and RAII projections consume the recorded policy for borrowed/owned/optional/result boundaries, keep `boundary` as the default, and gate `debug` on the Zig Debug build. `none` is explicit-only and never a silent fallback.
+
 ## Related
 
 - [Platform support](platform-support.md)

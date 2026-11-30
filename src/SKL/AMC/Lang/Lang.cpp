@@ -61,6 +61,31 @@ bool cancellation_requested() noexcept {
     return token != nullptr && token->requested();
 }
 
+const char *validation_mode_name(ValidationMode mode) {
+    switch (mode) {
+        case ValidationMode::NONE:     return "none";
+        case ValidationMode::BOUNDARY: return "boundary";
+        case ValidationMode::DEBUG:    return "debug";
+    }
+    return "unknown";
+}
+
+bool parse_validation_mode(std::string_view value, ValidationMode &mode) {
+    if (value == "none") {
+        mode = ValidationMode::NONE;
+        return true;
+    }
+    if (value == "boundary") {
+        mode = ValidationMode::BOUNDARY;
+        return true;
+    }
+    if (value == "debug") {
+        mode = ValidationMode::DEBUG;
+        return true;
+    }
+    return false;
+}
+
 bool config_load(const std::string &path, const std::string &expected_language, Config &c, std::string &e) {
     try {
         auto t = toml::parse_file(path);
@@ -80,6 +105,13 @@ bool config_load(const std::string &path, const std::string &expected_language, 
               + (expected_language.empty() ? std::string("the provider") : expected_language)
               + " import is supported";
             return false;
+        }
+        if (t.contains("validation")) {
+            const auto value = t["validation"].value<std::string>();
+            if (!value || !parse_validation_mode(*value, c.validation)) {
+                e = "validation must be 'none', 'boundary' or 'debug'";
+                return false;
+            }
         }
         c.db = (*tab)["compile_commands"].value_or("");
         auto *files = (*tab)["files"].as_array();

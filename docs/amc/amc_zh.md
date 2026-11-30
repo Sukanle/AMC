@@ -111,7 +111,7 @@ amc diff v1.abix v2.abix [-o report.abix]
 amc compatibility v1.abix v2.abix        # ABI 不完全一致时退出 1
 ```
 
-`diff` 与 `compatibility` 使用和 `verify` 相同的变更模型：类型/字段删除或新增、布局变化、函数签名变化都会报告，任何漂移都会退出 1。`diff -o` 仍会写出 map-compatible 报告，但 map 只是 adapter 的输入，不是二进制兼容结论；真正需要映射时请使用 `amc adapter`。
+`diff` 与 `compatibility` 使用和 `verify` 相同的变更模型：类型/字段删除或新增、布局变化、函数签名变化和类型级字符串编码变化都会报告。`diff`/`verify` 在契约漂移时退出 1；`compatibility` 只在**二进制**断裂时退出 1。纯 `type_encoding_changed` 标注为 `layout-compatible, semantically breaking`：位布局与 call ABI 未变，所以 `amc compatibility` 通过，而 `amc diff`/`verify` 仍报告契约变化。`diff -o` 仍会写出 map-compatible 报告，但 map 只是 adapter 的输入，不是二进制兼容结论；真正需要映射时请使用 `amc adapter`。
 
 ### verify
 
@@ -152,7 +152,7 @@ amc verify --allow-unsupported-call-abi contract.abix implementation.abix
 
 Pass、verify 与 build 诊断共用同一聚合模型；`--error-format json` 仍保持 `abix.error/1` 单错误信封。
 
-verify 也会报告调用约定、call ABI、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`call_abi_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。
+verify 也会报告调用约定、call ABI、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`call_abi_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。 类型级字符串编码进入 `TypeID`，但不进入 `LayoutHash`/`CALL_ABI`；改变它报告 `type_encoding_changed` 并标记 `binary=compatible`，因此这对 artifact 仍可作为二进制替换，只是文本契约不同。 全局 `validation` 策略变化报告 `validation_changed`；它同样是代码生成策略，不是机器 ABI 事实，所以 `amc compatibility` 仍兼容，而 `diff`/`verify` 报告策略漂移。
 
 call ABI 是独立的兼容维度。它的 digest 存在可选的 `CALL_ABI` section 中，以函数签名为键，包含寄存器/栈形状（sret、`this`、variadic、eightbyte 分类、vector 寄存器、spill slot、栈偏移与所需栈对齐）。数组必须携带显式 element TypeID；缺失时函数按 unsupported 处理，不再从源拼写猜测。它有意不并入 `signature_hash`：两个函数可以有相同的名义签名，但跨边界仍可能不可调用。`verify`、`diff` 和 `compatibility` 在记录缺失时会重新计算 digest，因此缺少 `CALL_ABI` 的 artifact 不会被当成自动兼容。
 
@@ -206,9 +206,12 @@ amc generate file.abix -l rust -o generated.rs
 amc generate file.abix -l zig  -o generated.zig
 amc generate file.abix -l lua  -o aue_contract.hpp
 amc generate file.abix -l lua  -o conformance.lua
+amc generate file.abix -l lua --lua-ffi -o gen-lua
 ```
 
 Lua projection 生成 Aue 消费的 `aue::Contract`（见 `Aue/README.md`）：函数 entry 与 record field descriptor。L1 在注册时一次性预构建 name → entry 索引，record metatable 通过预构建的 offset 索引访问字段；不支持的字段类型保持不可访问，而不是猜测编码。
+
+`--lua-ffi` 改为写出 `amc_lua_ffi.lua`：供 LuaJIT 消费者直接 `dofile`/`require` 的模块，面向消费者不拥有的 C ABI，是 Rust / Zig 投影在 Lua 侧的对应物。它包含已声明 record 与自由函数的 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验（C++ 生成的 `static_assert` 头在运行时的对应物）、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。FFI 无法精确描述的聚合（位域、vptr、未建模字段）保留为字节块；非 C 调用约定或参数类型无法拼写时，函数被跳过并留下注释，而不是猜测。
 
 C++ provider 在写出 `amc_generated.hpp`（projection）的同时，会在同目录生成 `amc_abi_check.hpp`：把 layout 漂移转化为编译器/clangd 的普通诊断，无需 clangd 插件：
 

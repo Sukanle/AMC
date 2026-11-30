@@ -120,7 +120,8 @@ enum Section : uint32_t {
     TYPE_ELEMENTS,
     CALL_ABI,
     FUNCTION_SYMBOLS,
-    TYPE_STRINGS
+    TYPE_STRINGS,
+    VALIDATION
 };
 
 constexpr uint32_t section_required = 1u << 0;
@@ -868,6 +869,10 @@ bool build_compatibility(const ABIModule &source, const ABIModule &target, ABIMo
 
 bool validate(const ABIModule &module, std::string &error) {
     error.clear();
+    if (module.validation > 2) {
+        error = "unsupported validation mode";
+        return false;
+    }
     std::unordered_map<std::string, const Type *> type_by_id;
     for (const auto &type : module.types) {
         const bool void_type = is_void_type(type);
@@ -2597,6 +2602,9 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
     SectionData layout_encoding_section{LAYOUT_ENCODING, 1, 4, 0, {}};
     put_u32(layout_encoding_section.bytes, canonical_layout_version);
     sections.push_back(std::move(layout_encoding_section));
+    SectionData validation_section{VALIDATION, 1, 4, 0, {}};
+    put_u32(validation_section.bytes, module.validation);
+    sections.push_back(std::move(validation_section));
 
     std::vector<uint8_t> bytes = {'A', 'B', 'I', 'X'};
     put_u32(bytes, kFormatVersion);
@@ -2741,6 +2749,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
     const auto *implementation_table = optional(Section::IMPLEMENTATIONS, kImplementationEntrySize);
     const auto *method_binding_table = optional(Section::METHOD_BINDINGS, kMethodBindingEntrySize);
     const auto *layout_encoding_table = optional(Section::LAYOUT_ENCODING, 4);
+    const auto *validation_table = optional(Section::VALIDATION, 4);
     if (!error.empty()) return false;
     if (!string_table
         || !abi_identity
@@ -3315,6 +3324,14 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         return false;
     }
     module.layout_encoding_version = layout_encoding_value;
+    if (validation_table != nullptr) {
+        size_t validation_offset = validation_table->offset;
+        if (!read_u32(bytes, validation_offset, module.validation, error)) return false;
+        if (module.validation > 2) {
+            error = "unsupported validation mode";
+            return false;
+        }
+    }
     if (!validate(module, error)) return false;
     for (const auto &type : module.types) {
         std::vector<Field> fields;

@@ -123,6 +123,7 @@ int main() {
     {
         skl::amc::ABIModule m;
         m.package_name = "test";
+        m.validation = 0;
         m.types.push_back(make_type("Foo", 8, 8));
         m.types[0].layout_hash = skl::amc::hash_text("Foo", 0x4c41594f);
         skl::amc::Function f;
@@ -137,6 +138,7 @@ int main() {
         check(skl::amc::read_abix("amc_core_test.abix", loaded, error), "read_abix");
         check(loaded.types.size() == 1, "loaded type count");
         check(loaded.functions.size() == 1, "loaded function count");
+        check(loaded.validation == 0, "validation policy round-trips");
         std::remove("amc_core_test.abix");
     }
 
@@ -258,6 +260,41 @@ int main() {
         const skl::amc::LoweringResult rejected = skl::amc::evaluate_string_view(bad, bad.types[3].id, {}, "", false);
         check(rejected.status == static_cast<uint32_t>(skl::amc::LoweringStatus::UNSUPPORTED),
             "unknown string encoding is not lowered");
+    }
+
+    // --- encoding-only diff: binary compatible, contract breaking ---------
+    {
+        auto typed = [](const char *name, uint32_t encoding, uint32_t size) {
+            skl::amc::ABIModule module;
+            skl::amc::Type type;
+            type.name = name;
+            type.kind = skl::amc::TypeKind::RECORD;
+            type.size = size;
+            type.align = 8;
+            type.string_encoding = encoding;
+            type.id = skl::amc::type_identity(name, encoding);
+            type.layout_hash = skl::amc::canonical_layout_hash(module, type, {});
+            module.types.push_back(type);
+            return module;
+        };
+
+        const auto gbk = typed("abix_text_gbk", 7, 24);
+        const auto utf8 = typed("abix_text_utf8", 0, 24);
+        skl::amc::VerifyResult verdict;
+        std::string error;
+        check(skl::amc::verify_modules(gbk, utf8, verdict, error), "encoding diff verify runs");
+        check(!verdict.consistent, "encoding difference is contract drift");
+        check(verdict.binary_compatible, "encoding difference is binary compatible");
+        check(verdict.changes.size() == 1, "encoding difference is one change");
+        check(verdict.changes[0].kind == skl::amc::ChangeKind::TYPE_ENCODING_CHANGED, "encoding change kind");
+        check(contains(verdict.changes[0].detail, "layout-compatible"), "encoding detail says layout-compatible");
+        check(contains(skl::amc::verify_result_to_text(verdict), "binary=compatible"),
+            "encoding text marks binary compatibility");
+
+        // A structural layout change stays binary-incompatible.
+        const auto wide = typed("abix_text_gbk", 7, 32);
+        check(skl::amc::verify_modules(gbk, wide, verdict, error), "layout diff verify runs");
+        check(!verdict.binary_compatible, "layout change is binary incompatible");
     }
 
     // --- unified error schema --------------------------------------------
@@ -750,8 +787,9 @@ int main() {
         m.functions.push_back(skl::amc::Function{});
         m.functions.back().name = "counter_add";
         m.functions.back().signature = skl::amc::hash_text("counter_add", 1);
-        m.functions.back().params.push_back({"a", skl::amc::Hash128{}, 0});
-        m.functions.back().params.push_back({"b", skl::amc::Hash128{}, 0});
+        m.functions.back().return_type = int_type.id;
+        m.functions.back().params.push_back({"a", int_type.id, 0});
+        m.functions.back().params.push_back({"b", int_type.id, 0});
 
         std::string error;
         const std::string contract = skl::amc::generate_lua_contract(m, error);
@@ -775,6 +813,19 @@ int main() {
             "lua conformance lists the entry");
         check(contains(conformance, "counter._abi_hash"), "lua conformance checks the abi hash");
         check(contains(conformance, "\"counter\""), "lua conformance checks the module name");
+
+        // The LuaJIT FFI projection describes the same ABI as a loadable module.
+        const std::string ffi = skl::amc::generate_lua_ffi(m, error);
+        check(error.empty(), "lua ffi generation succeeds");
+        check(contains(ffi, "local ffi = require(\"ffi\")"), "lua ffi loads the ffi library");
+        check(contains(ffi, "M.cdef = [==["), "lua ffi emits a cdef block");
+        check(contains(ffi, "typedef struct Counter Counter;"), "lua ffi forward-declares records");
+        check(contains(ffi, "int32_t counter_add(int32_t a, int32_t b);"), "lua ffi declares the function");
+        check(contains(ffi, "[\"add\"] = \"counter_add\""), "lua ffi keeps the entry name");
+        check(contains(ffi, "{ name = \"Counter\", size = 4"), "lua ffi layout guard carries the record size");
+        check(contains(ffi, "{ \"value\", 0 },"), "lua ffi layout guard carries the field offset");
+        check(contains(ffi, "ffi.offsetof(record.name, field[1])"), "lua ffi checks offsets at load");
+        check(contains(ffi, "function M.load(path)"), "lua ffi generates a loader");
     }
 
     // --- ABI adapter generation -------------------------------------------

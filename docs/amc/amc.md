@@ -149,7 +149,7 @@ amc diff v1.abix v2.abix [-o report.abix]
 amc compatibility v1.abix v2.abix        # exit 1 when the ABI is not identical
 ```
 
-`diff` and `compatibility` use the same change model as `verify`: removed/added types, layout changes, field changes and function-signature changes are all reported, and the command exits 1 on any drift. `-o` still writes the map-compatible report for `diff`, but a map is an adapter input, not a binary compatibility verdict; use `amc adapter` when a mapping is actually wanted.
+`diff` and `compatibility` use the same change model as `verify`: removed/added types, layout changes, field changes, function-signature changes and type-level string-encoding changes are all reported. `diff` and `verify` exit 1 on contract drift; `compatibility` exits 1 only on a **binary** break. A pure `type_encoding_changed` is reported as `layout-compatible, semantically breaking`: the bits and call ABI are unchanged, so `amc compatibility` succeeds, while `amc diff`/`verify` still flag the contract change. `-o` still writes the map-compatible report for `diff`, but a map is an adapter input, not a binary compatibility verdict; use `amc adapter` when a mapping is actually wanted.
 
 ### `amc verify`
 
@@ -192,7 +192,7 @@ A target without a call-ABI classifier (AArch64, RISC-V) fails by default with `
 
 Pass, verify and build diagnostics use the same aggregation model; `abix.error/1` remains the single-error envelope selected by `--error-format json`.
 
-Verification also reports calling-convention, call-ABI, ownership-contract and error-boundary drift (`calling_convention_changed`, `call_abi_changed`, `ownership_changed`, `error_boundary_changed`). These are contract-level changes: they never enter `TypeID`/`LayoutHash`, and ownership/error differences are not folded into the layout compatibility classification.
+Verification also reports calling-convention, call-ABI, ownership-contract and error-boundary drift (`calling_convention_changed`, `call_abi_changed`, `ownership_changed`, `error_boundary_changed`). These are contract-level changes: they never enter `TypeID`/`LayoutHash`, and ownership/error differences are not folded into the layout compatibility classification. A type-level string encoding is part of `TypeID` but not `LayoutHash`/`CALL_ABI`; changing it reports `type_encoding_changed` and sets `binary=compatible`, so the artifact pair remains usable as a binary drop-in while the text contract is different. A change to the global `validation` policy is reported as `validation_changed`; it is also a code-generation policy, not a machine-ABI fact, so `amc compatibility` stays compatible while `diff`/`verify` report the policy drift.
 
 Call ABI is a separate compatibility dimension. Its digest is stored in the optional `CALL_ABI` section, keyed by function signature, and includes register/stack shape (sret, `this`, variadic, eightbyte classes, vector registers, spill slots, stack offsets and required stack alignment). An array must carry an explicit element TypeID; a missing identity makes the function unsupported instead of guessed from the source spelling. The digest is deliberately not folded into `signature_hash`: two functions can share a nominal signature and still be uncallable across a boundary. `verify`, `diff` and `compatibility` recompute the digest when a record is missing, so an artifact without `CALL_ABI` is not treated as automatically compatible.
 
@@ -246,9 +246,12 @@ amc generate file.abix -l rust -o generated.rs     # Rust `repr(C)` projection
 amc generate file.abix -l zig  -o generated.zig    # Zig `extern` projection
 amc generate file.abix -l lua  -o aue_contract.hpp # Aue contract (header)
 amc generate file.abix -l lua  -o conformance.lua  # generated Lua test case
+amc generate file.abix -l lua --lua-ffi -o gen-lua # LuaJIT FFI binding module
 ```
 
 The Lua projection emits an `aue::Contract` consumed by Aue (`Aue/README.md`): function entries plus record field descriptors. L1 pre-builds the name → entry index once at registration, and record metatables resolve fields through a pre-built offset index; unsupported field kinds stay inaccessible instead of being guessed.
+
+`--lua-ffi` emits `amc_lua_ffi.lua` instead: a module a LuaJIT consumer loads directly (`dofile`/`require`) for a C ABI it does not own, the Lua analogue of the Rust and Zig projections. It contains the `ffi.cdef` text for the declared records and free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout (the runtime counterpart of the generated C++ `static_assert` header), a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library missing a declared symbol. Aggregates the FFI cannot describe exactly (bit-fields, a vptr, an unmodelled field) are kept as byte blobs, and functions with a non-C calling convention or an unspellable parameter are skipped with a comment rather than guessed.
 
 The C++ provider writes `amc_generated.hpp` (the projection) and, next to it, `amc_abi_check.hpp` — a compile-time ABI check that turns layout drift into an ordinary compiler/clangd diagnostic while editing, with no clangd plugin:
 

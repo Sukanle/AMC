@@ -36,7 +36,7 @@ void write_text(const amc::ABIModule &module, std::string &output) {
     output +=
         " hash_algorithm=0 sections="
         "strings,identity,target,types,fields,functions,parameters,symbols,hash_descriptor,hash_table,"
-        "compatibility,maps,map_operations,layout_encoding,type_strings\n";
+        "compatibility,maps,map_operations,layout_encoding,type_strings,validation\n";
     output += "package: ";
     output += module.package_name;
     if (!module.package_version.empty()) {
@@ -62,6 +62,8 @@ void write_text(const amc::ABIModule &module, std::string &output) {
     output += "\n";
     output += "layout: encoding_version=";
     output += fmt::to_string(module.layout_encoding_version);
+    output += " validation=";
+    output += module.validation == 0 ? "none" : (module.validation == 2 ? "debug" : "boundary");
     output += "\n";
     output += "runtime_descriptor: type_id_bits=128 registry=runtime::TypeRegistry types=";
     output += fmt::to_string(module.types.size());
