@@ -4,10 +4,12 @@
   中文 · <a href="killer-demo.md">English</a>
 </p>
 
-一个真实库、一个 `.abix` artifact、四个消费者，外加三种失败演示：
+> 这是**源码到契约**的 demo：契约从本仓库的 provider 源码中提取。无源码的对照面——系统 header 加一个已经交付的二进制——见[棕地 demo](brownfield-demo_zh.md)。两者走同一条 `amc build` → `.abix` → `amc generate` 路径，区别只在于契约事实的来源。
+
+一个 provider 源码（zlib 之上的一层薄 C ABI shim）、一个 `.abix` artifact、四个消费者，外加三种失败演示：
 
 ```text
-C++ provider (zlib)
+C++ provider shim (zlib)
       │  amc build
       ▼
   killer.abix
@@ -60,6 +62,8 @@ local crc = lib.killer_crc32(amc.span_u8(input, 10))
 
 该模块包含 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。因此陈旧或被手改的 cdef 会在模块加载时失败，而不是在第一次调用时读错 offset。
 
+本 demo 执行的是 **LuaJIT FFI** 投影。Aue 的 Lua 5.4 契约（`amc_lua_contract.hpp`）由同一个 artifact 生成，并对相同入口做检查，但这里不运行 Aue conformance 路径；见 [`Aue/README.md`](../../Aue/README.md)。
+
 ### 2. 字段宽度漂移是编译错误
 
 `api_bad_layout.hpp` 把 `KillerStats::input_bytes` 改成 `uint64_t`。在 `amc_abi_check.hpp` 之前包含它，构建会因 size/offset/field width 不匹配失败。布局漂移在消费者重编译时被抓住，而不是上线后从错误 offset 读字段。
@@ -83,6 +87,8 @@ amc metadata --from-elf --format json libkiller.so
 ```
 
 读取两个 `.so` 的 `metadata_id`，加载器在身份与消费者编译时契约不一致时拒绝映射该库。这是 metadata identity 校验，**不是签名**，也不沙箱原生代码。见 [ABIX metadata](https://github.com/Sukanle/ABIX/blob/main/docs/abix/api_zh.md)。
+
+这条门禁要求 provider 内嵌 AMC Metadata Region。第三方 `.so` 没有该 region 时没有身份可比，门禁不适用；[棕地 demo](brownfield-demo_zh.md) 不作此声明。
 
 ## 结果
 

@@ -176,23 +176,52 @@ amc target libfoo.so --expect arch=1 --format json
 amc coverage file.abix --binary libfoo.so
 amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
 amc coverage libfoo.so --binary libfoo.so --dwarf      # 声明与检查同一个二进制
+amc coverage file.abix --binary libfoo.so --dwarf --layouts  # header 与二进制布局核对
 ```
 
-| 选项            | 含义                                                                                      |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| `--binary`      | 要检查的二进制（可重复）。支持共享库、可执行文件、可重定位对象与 `.a` 归档                |
-| `--format`      | `text`（默认）或 `json`（`abix.surface/1`）                                               |
-| `--dwarf`       | 同时读取 `.debug_info` 中带 linkage name 的函数，可发现 hidden visibility 导出（需 `-g`） |
-| `--include-std` | 保留 `std::` / `__gnu_cxx::` / `__cxxabiv1::` 符号，而不是当作工具链实例化忽略            |
-| `--ignore`      | 丢弃原始名或 demangle 名包含该子串的符号（可重复）                                        |
-| `--strict`      | 声明的函数在二进制中不存在时也返回失败                                                    |
+| 选项            | 含义                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `--binary`      | 要检查的二进制（可重复）。支持共享库、可执行文件、可重定位对象与 `.a` 归档             |
+| `--format`      | `text`（默认）或 `json`（`abix.surface/1`）                                            |
+| `--dwarf`       | 读取 `.debug_info` 中带 linkage name 的函数；C 函数回退到 `DW_AT_name`（需 `-g`）      |
+| `--layouts`     | 把声明的 record/alias/enum 布局与 `.debug_info` 比较；隐含 `--dwarf`（需 `-g`）        |
+| `--include-std` | 保留 `std::` / `__gnu_cxx::` / `__cxxabiv1::` 符号，而不是当作工具链实例化忽略         |
+| `--ignore`      | 丢弃原始名或 demangle 名包含该子串的符号（可重复）                                     |
+| `--strict`      | 声明的函数在二进制中不存在，或声明的 record 没有 DWARF 定义（`--layouts`）时也返回失败 |
+| `--allow-empty` | 接受完全没有导出函数的二进制（否则门禁返回 `2`）                                       |
 
-证据来自 `.dynsym`（`dlsym` 能看到的集合），并用 `vtable` / `typeinfo` 符号作为类型证据。已声明的类型覆盖其成员，因此声明了 `ns::Foo` 时不会报告 `ns::Foo::bar`。前端记录了 mangled `Function.symbol` 时按它匹配。
+证据来自 `.dynsym`（`dlsym` 能看到的集合），并用 `vtable` / `typeinfo` 符号作为类型证据。已声明的类型覆盖其成员，因此声明了 `ns::Foo` 时不会报告 `ns::Foo::bar`。前端记录了 mangled `Function.symbol` 时按它匹配。`--dwarf` 还会读取带 linkage name 的函数；C 函数没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库仍然可检查。
 
 报告区分：
 
 - **undeclared** —— 二进制导出、artifact 未声明。这是门禁要抓的漂移，返回 `1`。
 - **missing** —— artifact 声明、二进制中未观察到。属于信息项：inline 或从未发射的函数会落在这里；`--strict` 时同样失败。
+
+门禁退出码：covered 为 `0`，drift 为 `1`，二进制完全没有导出函数而 artifact 声明了函数时为 `2`（`no-evidence`）。`no-evidence` 是 fail-closed：hidden visibility、路径写错或 stripped 共享库不能被报告为 covered。只有确实预期空导出面时才使用 `--allow-empty`。`--strict` 还会把声明但未观察到的函数或 record 变成 `drift`。
+
+类型证据只来自 `vtable` / `typeinfo`。二进制没有这类证据时，文本显示 `covered=n/a`，而不是暗示所有声明类型都失败；布局比较请使用 `--layouts`。
+
+加 `--layouts` 时，源码声明的每个 record、alias、enum 都会与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及 `.debug_info` 中存在时的 `DW_AT_alignment`。这正是抓“header 与已交付二进制不一致”的检查：
+
+```bash
+amc coverage libz.abix --binary libz.so --dwarf --layouts
+```
+
+```text
+  layouts: declared=2 compared=2 matched=2 mismatched=0 missing-dwarf=0
+    layout: Widget  header=8 dwarf=8  OK
+    layout: Bits    header=8 dwarf=8  OK
+```
+
+不一致时返回 `1`，并指出具体字段：
+
+```text
+    layout: Widget  header=8 dwarf=16  MISMATCH
+      size: artifact=8 dwarf=16
+      field value: width artifact=4 dwarf=8
+```
+
+没有 `.debug_info` 的二进制不算 mismatch：这些 record 会计入 `missing-dwarf`，结果保持 `covered (layouts unverified)`。`--strict` 会把它变成失败，因此 CI 可以要求布局门禁必须使用 `-g` 构建。`--layouts` 隐含 `--dwarf`。布局来源是 DWARF（`.debug_info`）；目前还不读取 PDB/CodeView，因此没有 DWARF 的 Windows 二进制会被报告为 unverified。
 
 变量不在 `.abix` 模型中，因此数据符号除类型证据外都会被忽略。当 artifact 输入是内嵌 Metadata Region 的二进制时，声明面从该 region 读取。
 

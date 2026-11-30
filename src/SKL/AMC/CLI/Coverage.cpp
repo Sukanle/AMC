@@ -51,13 +51,19 @@ llvm::cl::opt<std::string> coverage_format("format", llvm::cl::desc("Output form
 llvm::cl::opt<bool> coverage_dwarf("dwarf",
     llvm::cl::desc("Also read linkage-named functions from .debug_info (needs a -g build)"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
+llvm::cl::opt<bool> coverage_layouts("layouts",
+    llvm::cl::desc("Compare declared type layouts with .debug_info (implies --dwarf)"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 llvm::cl::opt<bool> coverage_include_std("include-std",
     llvm::cl::desc("Keep std:: / __gnu_cxx:: / __cxxabiv1:: symbols"), llvm::cl::cat(support::cli_category()),
     llvm::cl::sub(coverage_subcommand));
 llvm::cl::list<std::string> coverage_ignore("ignore", llvm::cl::desc("Ignore symbols containing this substring"),
     llvm::cl::value_desc("text"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 llvm::cl::opt<bool> coverage_strict("strict",
-    llvm::cl::desc("Also fail when a declared function is not observed in the binary"),
+    llvm::cl::desc("Also fail on declared-but-unobserved functions and, with --layouts, records without DWARF"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
+llvm::cl::opt<bool> coverage_allow_empty("allow-empty",
+    llvm::cl::desc("Accept a binary that exposes no functions at all (otherwise exit 2)"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 
 }   // namespace
@@ -78,7 +84,8 @@ int cmd_coverage() {
             return fail(amc::ErrorCategory::VALIDATION, "validate", error, artifact_path);
 
         amc::query::SurfaceCoverageOptions options;
-        options.use_dwarf = coverage_dwarf;
+        options.use_dwarf = coverage_dwarf || coverage_layouts;
+        options.verify_layouts = coverage_layouts;
         options.include_std = coverage_include_std;
         options.ignore.assign(coverage_ignore.begin(), coverage_ignore.end());
 
@@ -92,8 +99,20 @@ int cmd_coverage() {
         report.artifact_path = artifact_path;
         report.binaries = binaries;
         report.dwarf_used = options.use_dwarf;
+        report.strict = coverage_strict;
+        report.allow_empty = coverage_allow_empty;
         if (!amc::query::compare_surface(module, surface, report, error))
             return fail(amc::ErrorCategory::INTERNAL, "coverage", error, artifact_path);
+
+        if (options.verify_layouts) {
+            std::vector<amc::query::LayoutType> layouts;
+            for (const std::string &binary : binaries) {
+                if (!amc::query::collect_binary_layouts(binary, layouts, error))
+                    return fail(amc::ErrorCategory::IO, "coverage", error, binary);
+            }
+            if (!amc::query::compare_layouts(module, layouts, report, error))
+                return fail(amc::ErrorCategory::INTERNAL, "coverage", error, artifact_path);
+        }
 
         std::string output;
         if (format == "json")
@@ -102,8 +121,12 @@ int cmd_coverage() {
             amc::query::surface_coverage_to_text(report, output);
         fmt::print("{}", output);
 
-        const bool drift = !report.consistent() || (coverage_strict && !report.missing_functions.empty());
-        return drift ? 1 : 0;
+        switch (report.result()) {
+            case amc::query::CoverageStatus::COVERED:     return 0;
+            case amc::query::CoverageStatus::DRIFT:       return 1;
+            case amc::query::CoverageStatus::NO_EVIDENCE: return 2;
+        }
+        return 1;
     }
 }
 

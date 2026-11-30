@@ -657,6 +657,17 @@ def main() -> int:
             else:
                 report.fail("amc context reads the vector artifact", context.stderr[-400:])
 
+            cpp_out = p0 / "p0_vector_cpp"
+            generated = run([str(amc), "generate", str(vector), "-l", "cpp", "-o", str(cpp_out)])
+            if generated.returncode == 0:
+                check_text = (cpp_out / "amc_abi_check.hpp").read_text(encoding="utf-8")
+                if "offsetof(v4si, underlying)" not in check_text and "sizeof(v4si)" in check_text:
+                    report.ok("a typedef alias keeps size/alignment checks without offsetof on its synthetic field")
+                else:
+                    report.fail("a typedef alias keeps size/alignment checks without offsetof on its synthetic field")
+            else:
+                report.fail("the vector typedef C++ check generates", generated.stderr[-400:])
+
         thiscc = build_case(
             "p0_thiscc",
             "struct S { int v; int get() const; static int make(); };\n"

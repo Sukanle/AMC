@@ -90,11 +90,12 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 
 ### Getting started
 
-| Document                             | 中文                                       | Description                                        |
-| ------------------------------------ | ------------------------------------------ | -------------------------------------------------- |
-| [amc.md](amc/amc.md)                 | [amc_zh.md](amc/amc_zh.md)                 | `amc` CLI, commands, diagnostics                   |
-| [killer-demo.md](amc/killer-demo.md) | [killer-demo_zh.md](amc/killer-demo_zh.md) | zlib across C++/Rust/Zig/Lua and the failure demos |
-| [abic.md](abic/abic.md)              | [abic_zh.md](abic/abic_zh.md)              | `.abic.toml` configuration reference               |
+| Document                                     | 中文                                               | Description                                             |
+| -------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
+| [amc.md](amc/amc.md)                         | [amc_zh.md](amc/amc_zh.md)                         | `amc` CLI, commands, diagnostics                        |
+| [killer-demo.md](amc/killer-demo.md)         | [killer-demo_zh.md](amc/killer-demo_zh.md)         | zlib across C++/Rust/Zig/Lua and the failure demos      |
+| [brownfield-demo.md](amc/brownfield-demo.md) | [brownfield-demo_zh.md](amc/brownfield-demo_zh.md) | a system header/binary contract with no provider source |
+| [abic.md](abic/abic.md)                      | [abic_zh.md](abic/abic_zh.md)                      | `.abic.toml` configuration reference                    |
 
 ### Architecture
 

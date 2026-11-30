@@ -4,10 +4,12 @@
   <a href="killer-demo_zh.md">中文</a> · English
 </p>
 
-One real library, one `.abix` artifact, four consumers, and three failure demonstrations:
+> This is the **source-to-contract** demo: the contract is extracted from provider source in this repository. For the no-source counterpart — a system header plus an already-shipped binary — see the [brownfield demo](brownfield-demo.md). Both demos share the same `amc build` → `.abix` → `amc generate` path; only the origin of the facts differs.
+
+One provider source (a thin, purpose-built C ABI shim over zlib), one `.abix` artifact, four consumers, and three failure demonstrations:
 
 ```text
-C++ provider (zlib)
+C++ provider shim (zlib)
       │  amc build
       ▼
   killer.abix
@@ -60,6 +62,8 @@ local crc = lib.killer_crc32(amc.span_u8(input, 10))
 
 The module carries the `ffi.cdef` text, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout, a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library that is missing a declared symbol. A stale or hand-edited cdef therefore fails when the module loads, before the first call.
 
+This demo executes the **LuaJIT FFI** projection. The Aue Lua 5.4 contract (`amc_lua_contract.hpp`) is generated from the same artifact and checked for the same entry points, but the Aue conformance path is not run here; see [`Aue/README.md`](../../Aue/README.md).
+
 ### 2. Field-width drift is a compile error
 
 `api_bad_layout.hpp` widens `KillerStats::input_bytes` to `uint64_t`. Including it before `amc_abi_check.hpp` fails the build with a size/offset/field-width mismatch. A layout drift is caught when the consumer is rebuilt, not after a production field is read at the wrong offset.
@@ -83,6 +87,8 @@ amc metadata --from-elf --format json libkiller.so
 ```
 
 and compares `metadata_id`. The loader gate refuses to map a library whose identity differs from the contract the consumer compiled against. This is a metadata identity check; it is **not** a signature and does not sandbox the native code. See [ABIX metadata](https://github.com/Sukanle/ABIX/blob/main/docs/abix/api.md).
+
+This gate requires a provider that embeds the AMC Metadata Region. A third-party `.so` without that region has no identity to compare, so the gate does not apply to it; the [brownfield demo](brownfield-demo.md) makes no such claim.
 
 ## Result
 

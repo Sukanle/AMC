@@ -64,6 +64,13 @@ int foo_public(int x) { return x + 1; }
 int foo_optional(int x) { return x + 2; }
 """
 
+C_API = """int all_hidden(int x);
+"""
+
+C_PROVIDER = """#include "c_api.h"
+int all_hidden(int x) { return x + 1; }
+"""
+
 CONFIG = """[package]
 name = "coverage"
 version = "1.0"
@@ -99,6 +106,7 @@ def main() -> int:
     source_root = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else bin_dir.parent.parent
     amc = bin_dir / exe("amc")
     cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("g++")
+    cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not amc.is_file():
         print(f"  [FAIL] amc not found at {amc}", file=sys.stderr)
         return 1
@@ -205,6 +213,38 @@ def main() -> int:
         check("declared but not observed" in output(result), "missing declaration is reported")
         result = run([amc, "coverage", wide_artifact, "--binary", work / "libprovider_vis.so", "--strict"])
         check(result.returncode == 1, "--strict fails on a missing declaration", output(result)[-400:])
+        check("result: drift" in output(result), "--strict reports drift in the text")
+
+        # 7. C has no linkage name in DWARF; `--dwarf` must fall back to
+        #    DW_AT_name. A binary with no observable function at all is
+        #    `no-evidence`, not `covered`, unless `--allow-empty` is passed.
+        if cc:
+            (work / "c_api.h").write_text(C_API, encoding="utf-8")
+            (work / "c_provider.c").write_text(C_PROVIDER, encoding="utf-8")
+            result = run([cc, "-x", "c", "-shared", "-fPIC", "-fvisibility=hidden", "-g", "c_provider.c",
+                          "-o", "libc_hidden.so"], cwd=work)
+            if check(result.returncode == 0, "C hidden-visibility provider built", output(result)[-400:]):
+                c_config = work / "c_api.abic.toml"
+                c_config.write_text(config_text("c_api.h", ["all_hidden"], "c_api.abix"), encoding="utf-8")
+                result = run([amc, "build", "-c", c_config, "-B", work / "c_out"])
+                c_artifact = work / "c_out" / "c_api.abix"
+                if check(result.returncode == 0 and c_artifact.is_file(), "C artifact built",
+                         output(result)[-400:]):
+                    result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so"])
+                    text = output(result)
+                    check(result.returncode == 2, "a binary with no observable functions exits 2", text[-400:])
+                    check("result: no-evidence" in text, "no evidence is named", text[-400:])
+                    check("covered=n/a" in text, "type evidence reports n/a when unavailable")
+                    result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so",
+                                  "--allow-empty"])
+                    check(result.returncode == 0 and "result: covered" in output(result),
+                          "--allow-empty accepts the no-evidence case")
+                    result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so", "--dwarf"])
+                    text = output(result)
+                    check(result.returncode == 0 and "binary=1" in text and "covered=1" in text,
+                          "--dwarf finds a C function through DW_AT_name", text[-400:])
+        else:
+            print("  [SKIP] C DWARF fixture (no C compiler)")
     finally:
         if os.environ.get("KEEP_ARTIFACTS", "") == "1":
             print(f"  [KEEP] retained artifacts: {work}")

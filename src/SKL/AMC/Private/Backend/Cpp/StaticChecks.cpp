@@ -89,6 +89,12 @@ int Emit::static_checks(const char *output) {
             "static_assert(alignof({0}) == ::skl::amc::generated::{1}::{2}::align, "
             "\"ABIX ABI check: align mismatch for {0}\");\n",
             type.name, package, id);
+        // A typedef alias has no fields of its own. The projection records a
+        // synthetic `underlying` field so the alias can be lowered to its
+        // target, but `offsetof(<alias>, underlying)` is not valid C++: the
+        // alias *is* the target type, which has no such member. Keep the
+        // size/alignment checks (valid for the alias spelling) and stop here.
+        if (type.kind == amc::TypeKind::ALIAS) continue;
         // `offsetof` on a polymorphic class is conditionally-supported and its
         // field list does not describe the vptr/virtual-base layout. Keep the
         // size/alignment checks, but do not claim field offsets for it.

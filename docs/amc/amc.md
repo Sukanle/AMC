@@ -216,23 +216,52 @@ Surface coverage gate: compares the exports a compiled binary actually carries w
 amc coverage file.abix --binary libfoo.so
 amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
 amc coverage libfoo.so --binary libfoo.so --dwarf      # declare and inspect the same binary
+amc coverage file.abix --binary libfoo.so --dwarf --layouts  # header vs binary layout check
 ```
 
-| Option          | Meaning                                                                                                         |
-| --------------- | --------------------------------------------------------------------------------------------------------------- |
-| `--binary`      | Binary to inspect (`--binary` may repeat). Shared libraries, executables, relocatable objects and `.a` archives |
-| `--format`      | `text` (default) or `json` (`abix.surface/1`)                                                                   |
-| `--dwarf`       | Also read linkage-named functions from `.debug_info`; finds hidden-visibility exports (needs a `-g` build)      |
-| `--include-std` | Keep `std::` / `__gnu_cxx::` / `__cxxabiv1::` symbols instead of treating them as toolchain instantiations      |
-| `--ignore`      | Drop symbols whose raw or demangled name contains the substring (repeatable)                                    |
-| `--strict`      | Also fail when a declared function is not observed in the binary                                                |
+| Option          | Meaning                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `--binary`      | Binary to inspect (`--binary` may repeat). Shared libraries, executables, relocatable objects and `.a` archives       |
+| `--format`      | `text` (default) or `json` (`abix.surface/1`)                                                                         |
+| `--dwarf`       | Also read linkage-named and C `DW_AT_name` functions from `.debug_info`; finds hidden-visibility exports (needs `-g`) |
+| `--layouts`     | Compare declared record/alias/enum layouts with `.debug_info`; implies `--dwarf` (needs a `-g` build)                 |
+| `--include-std` | Keep `std::` / `__gnu_cxx::` / `__cxxabiv1::` symbols instead of treating them as toolchain instantiations            |
+| `--ignore`      | Drop symbols whose raw or demangled name contains the substring (repeatable)                                          |
+| `--strict`      | Also fail when a declared function is not observed, or a declared record has no DWARF definition (`--layouts`)        |
+| `--allow-empty` | Accept a binary that exposes no functions at all (otherwise the gate exits `2`)                                       |
 
-Evidence comes from `.dynsym` (the set `dlsym` can see), plus `vtable` / `typeinfo` symbols as type evidence. A declared type covers its own members, so `ns::Foo::bar` is not reported when `ns::Foo` is declared. Function and type names are matched through the mangled `Function.symbol` when the frontend recorded one.
+Evidence comes from `.dynsym` (the set `dlsym` can see), plus `vtable` / `typeinfo` symbols as type evidence. A declared type covers its own members, so `ns::Foo::bar` is not reported when `ns::Foo` is declared. Function and type names are matched through the mangled `Function.symbol` when the frontend recorded one. `--dwarf` adds linkage-named functions and, for C, `DW_AT_name`; a C library built with `-fvisibility=hidden -g` is therefore still checkable.
 
 The report separates:
 
 - **undeclared** — exported by the binary, absent from the artifact. This is the drift the gate exists for and it exits `1`.
 - **missing** — declared by the artifact but not observed in the binary. Informational: inline and never-emitted functions land here. `--strict` makes it fail too.
+
+The gate exits `0` when covered, `1` on drift, and `2` when the binary exposes no functions at all while the artifact declares some (`no-evidence`). The `no-evidence` result is fail-closed: a hidden-visibility binary, a wrong path or a stripped shared object must not be reported as covered. Pass `--allow-empty` only when an empty surface is intentional. `--strict` also turns a declared-but-unobserved function or record into `drift`.
+
+Type evidence is limited to `vtable` / `typeinfo` symbols. When the binary has none, the text reports `covered=n/a` instead of implying that every declared type failed; use `--layouts` to compare record layouts against DWARF.
+
+With `--layouts`, every record, alias and enum the source declared is compared with its DWARF definition: byte size, field offsets, field widths, bit-field width and absolute bit offset, and `DW_AT_alignment` when the debug info carries it. This is the check that catches a header and a shipped binary that disagree:
+
+```bash
+amc coverage libz.abix --binary libz.so --dwarf --layouts
+```
+
+```text
+  layouts: declared=2 compared=2 matched=2 mismatched=0 missing-dwarf=0
+    layout: Widget  header=8 dwarf=8  OK
+    layout: Bits    header=8 dwarf=8  OK
+```
+
+A mismatch exits `1` and names the field:
+
+```text
+    layout: Widget  header=8 dwarf=16  MISMATCH
+      size: artifact=8 dwarf=16
+      field value: width artifact=4 dwarf=8
+```
+
+A binary without `.debug_info` is not a mismatch: the records are counted as `missing-dwarf` and the result stays `covered (layouts unverified)`. `--strict` turns that into a failure, so CI can require a `-g` build for the layout gate. `--layouts` implies `--dwarf`. The layout source is DWARF (`.debug_info`); PDB/CodeView is not read yet, so a Windows binary without DWARF is reported as unverified.
 
 Variables are not part of the `.abix` model, so data symbols are ignored except as type evidence. When the artifact input is a binary with an embedded Metadata Region, the declared surface is read from that region.
 

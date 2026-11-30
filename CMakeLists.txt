@@ -1181,6 +1181,12 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-surface-coverage-test
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/surface_coverage_test.py ${CMAKE_BINARY_DIR}/bin
                 ${AMC_SOURCE_DIR})
+    # Header-vs-binary layout check: declared records against DWARF.
+    add_test(
+        NAME amc-layout-coverage-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/layout_coverage_test.py ${CMAKE_BINARY_DIR}/bin
+                ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-layout-coverage-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
     # Fail-closed frontend: unsupported constructs stop the build unless an
     # explicit [[ignore]] acknowledges them.
     add_test(
@@ -1216,6 +1222,15 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-killer-demo-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/killer/killer_demo_test.py
                                           ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     set_tests_properties(amc-killer-demo-test PROPERTIES ENVIRONMENT "${_amc_test_env}" TIMEOUT 300)
+    # Brownfield demo: no provider source at all. A system zlib.h and the
+    # system libz.so are the only inputs; stage 2 deletes the producer config
+    # and consumes the artifact with C++/Rust/Zig/Lua. The coverage gate then
+    # reports the difference between the declared and the exported surface.
+    add_test(
+        NAME amc-brownfield-demo-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/brownfield/brownfield_demo_test.py
+                ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-brownfield-demo-test PROPERTIES ENVIRONMENT "${_amc_test_env}" TIMEOUT 300)
     if(AMC_ABIX_RUNTIME_PROFILE STREQUAL "c")
         # Generated C++ must compile and run without libstdc++ when ABIX is
         # built with the C/freestanding synchronization profile.

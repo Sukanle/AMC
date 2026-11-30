@@ -1,0 +1,15 @@
+[package]
+name = "zlib"
+version = "1.0"
+
+# Brownfield contract: the header belongs to the system, not to this repository.
+# `brownfield_demo_test.py` rewrites this path to the header it finds on the
+# host; set BROWNFIELD_ZLIB_HEADER to point at a different one.
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["/usr/include/zlib.h"]
+symbols = ["z_stream_s", "z_stream", "crc32", "compress2", "uncompress", "compressBound", "zlibVersion"]
+
+[[export]]
+output = "zlib.abix"
