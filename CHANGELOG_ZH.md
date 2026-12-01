@@ -38,6 +38,7 @@
 
 ### 修复
 
+- `[[import]].symbols` 与 `[[export]].symbols` 改为 fail-closed：清单中匹配不到任何声明的条目会让构建以 `symbol '<name>' was not found in the imported files` 失败。此前该清单被当成过滤器，拼错、改名或条件编译导致声明不存在时会静默产出更小的 artifact，而 `amc build` 仍然是绿的。C++ 与 Rust 前端校验导入清单，build/verify 在加载 artifact 后再次校验，并且符号清单已纳入实例化缓存键，避免换清单后复用旧选择。
 - 当二进制没有任何导出函数时，`amc coverage` 改为 fail-closed：`declared_functions > 0 && binary_functions == 0` 现在报告 `no-evidence` 并返回 `2`，而不是 `covered`，除非传入 `--allow-empty`。文本结果与退出码使用同一套 `strict`/layout/evidence 策略（`--strict` 下缺失声明显示 `drift` 而不是 `covered`），`--dwarf` 在没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库也可检查；没有 vtable/typeinfo 证据时类型行显示 `covered=n/a`。
 - 生成的 C++ ABI 校验不再为 typedef 别名发出 `offsetof(<alias>, underlying)`。投影会用合成 `underlying` 字段建模别名，但别名就是目标类型本身，没有该成员；别名只保留 size/align 检查，底层 record 继续保留字段检查。
 - 生成的 module-query thunk 把 manifest 变量改名为 `amc_module_manifest`，避免与较新 ABIX 的 ModuleABI 头中全局 `abix_module_manifest` typedef 冲突。
@@ -46,6 +47,7 @@
 
 ### 破坏性变更
 
+- `symbols` 中匹配不到任何声明的条目现在是硬错误。此前静默放过拼错、改名或条件编译符号的配置会失败，直到清单被修正；删除该条目或修正拼写。
 - `amc build` 在声明面包含前端无法建模的构造（union、packed record、匿名 struct/union 成员、字段名冲突、flexible array member）时现在会失败；此前这些声明被跳过且构建成功。用 `[[ignore]] declaration = "<record>"` 显式接受；曾被静默遗漏的 artifact 需要重新生成。
 - 与 ABIX v0.4 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.4.0)` 成为最低版本；默认 `AMC_ABIX_REF` 为已发布的 `v0.4.0` 分支/tag，该分支会被强制重定向到当前修复版本。
 - `.abix` 容器版本改用打包数值方案并从 `0.4.0` 重新开始（`SKL_ABIX_FORMAT_VERSION == 400000`）。Header 的 version 字段由 `u16` 扩为 `u32`，Header 从 20 字节变为 24 字节；先前 `1`–`5` 计数器写出的 artifact 会被直接拒绝，而不是按旧布局解码。`amc-dump` 输出打包后的数值。

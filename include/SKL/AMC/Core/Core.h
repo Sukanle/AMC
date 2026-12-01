@@ -659,6 +659,13 @@ SKL_AMC_API std::vector<HashRecord> hash_table(const ABIModule &);
 SKL_AMC_API bool build_compatibility(const ABIModule &, const ABIModule &, ABIModule &, std::string &error);
 SKL_AMC_API const char *compatibility_name(CompatibilityKind);
 SKL_AMC_API bool validate(const ABIModule &, std::string &error);
+// An explicit symbol list is a contract, not a filter: every entry must name a
+// declaration that exists in `module`. A listed name that resolves to nothing
+// (a typo, a rename, a symbol removed by conditional compilation) fails with
+// `symbol '<name>' was not found in the imported files` instead of silently
+// shrinking the exported surface. Matching is qualified or short-name, and a
+// field name resolves its owner type.
+SKL_AMC_API bool resolve_symbols(const ABIModule &, const std::vector<std::string> &symbols, std::string &error);
 SKL_AMC_API bool project_symbols(
     const ABIModule &, const std::vector<std::string> &symbols, ABIModule &, std::string &error);
 

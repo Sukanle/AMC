@@ -1649,6 +1649,20 @@ void test_symbol_projection(TestResult &r) {
         std::none_of(projected.types.begin(), projected.types.end(),
             [](const skl::amc::Type &type) { return type.name == "demo::Bar"; }),
         "unselected type omitted");
+
+    // An explicit symbol that matches no declaration is a contract error, not
+    // an empty filter: a typo must not shrink the exported surface silently.
+    error.clear();
+    AMC_TEST(r, !skl::amc::project_symbols(source, {"demo::Foo", "typo_not_here"}, projected, error),
+        "unknown symbol fails projection");
+    AMC_TEST(r, error.find("typo_not_here") != std::string::npos, "unknown symbol is named in the diagnostic");
+
+    const std::vector<std::string> all_known{"demo::Foo", "demo::make_foo"};
+    AMC_TEST(r, skl::amc::resolve_symbols(source, all_known, error), "every known symbol resolves");
+    AMC_TEST(r,
+        !skl::amc::resolve_symbols(source, {"demo::Foo", "demo::missing"}, error)
+            && error.find("demo::missing") != std::string::npos,
+        "resolve_symbols reports the missing entry");
 }
 
 void test_member_symbol_projection(TestResult &r) {

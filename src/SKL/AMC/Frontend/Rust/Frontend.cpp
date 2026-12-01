@@ -1640,8 +1640,10 @@ public:
                 resolve_item(name);
                 continue;
             }
+            bool matched = false;
             for (const auto &function : functions_) {
                 if (function.name != name) continue;
+                matched = true;
                 if (!function.extern_c) {
                     set_error("function '" + name + "' is not extern \"C\"; use [[rust.expose]] to generate a wrapper");
                 } else {
@@ -1649,6 +1651,9 @@ public:
                 }
                 break;
             }
+            // An explicit symbol is a contract: a name that resolves to no
+            // declaration must fail instead of producing a smaller artifact.
+            if (!matched) set_error("symbol '" + name + "' was not found in the imported files");
         }
         // Explicit [[rust.expose]] functions are selected even when they are not
         // listed in [export] symbols. Wrappers are emitted as `extern "C"` raw

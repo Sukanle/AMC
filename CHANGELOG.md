@@ -43,6 +43,7 @@
 
 ### Fixed
 
+- `[[import]].symbols` and `[[export]].symbols` are fail-closed: an entry that matches no declaration now fails with `symbol '<name>' was not found in the imported files`. Previously the list was treated as a filter, so a typo, a rename or a declaration removed by conditional compilation silently produced a smaller artifact while `amc build` stayed green. The C++ and Rust frontends check the imported list, the build/verify pipeline re-checks it after loading the artifact, and the symbol list is part of the instantiation-cache key so changing it cannot reuse an artifact built from a different selection.
 - `amc coverage` is fail-closed when the binary exposes no functions: `declared_functions > 0 && binary_functions == 0` now reports `no-evidence` and exits `2` instead of `covered`, unless `--allow-empty` is passed. The text result follows the same `strict`/layout/evidence policy as the exit code (a `--strict` missing declaration says `drift`, not `covered`), `--dwarf` falls back to `DW_AT_name` so C libraries built with `-fvisibility=hidden -g` are checkable, and the type-evidence line reports `covered=n/a` when no vtable/typeinfo evidence exists.
 - The generated C++ ABI check no longer emits `offsetof(<alias>, underlying)` for a typedef alias. The projection models an alias with a synthetic `underlying` field, but the alias is the target type and has no such member; aliases keep only the size/alignment checks while the underlying record keeps its field checks.
 - The generated module-query thunk names its manifest variable `amc_module_manifest` instead of `abix_module_manifest`, which collided with the global `abix_module_manifest` typedef in ABIX's ModuleABI header on newer ABIX checkouts.
@@ -51,6 +52,7 @@
 
 ### Breaking
 
+- An explicit `symbols` entry that matches no declaration is now a hard error. A configuration that silently listed a typo, a renamed declaration or a conditionally compiled symbol will fail until the list is corrected; remove the entry or fix the spelling.
 - `amc build` now fails when the declared surface contains a construct the frontend cannot model (union, packed record, anonymous struct/union member, colliding field name, flexible array member). Previously those declarations were skipped and the build succeeded. Add `[[ignore]] declaration = "<record>"` to accept a construct explicitly; regenerate any artifact that was produced with a silent omission.
 - Sync with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked/raw interface binding are required. `find_package(ABIX 0.4.0)` is now the floor; the default `AMC_ABIX_REF` is the released `v0.4.0` branch/tag, which is force-redirected to the current fix release.
 - `.abix` container versioning moved to the packed numeric scheme and restarts at `0.4.0` (`SKL_ABIX_FORMAT_VERSION == 400000`). The header version field widened from `u16` to `u32`, the header grew from 20 to 24 bytes, and artifacts written with the previous `1`–`5` counter are rejected instead of being decoded. `amc-dump` reports the packed number.

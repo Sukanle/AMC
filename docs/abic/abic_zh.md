@@ -141,11 +141,14 @@ validation = "boundary"   # none | boundary | debug
 
 `files` 与 `symbols` 为必填。AMC 只扫描列出的文件，而非整个项目。
 
+`symbols` 是契约，不是过滤器：每一项都必须匹配到导入文件中的声明。拼错、改名或条件编译导致声明不存在时，构建会以 `symbol '<name>' was not found in the imported files` 失败，而不是产出一个悄悄变小的 artifact。`[[export]].symbols` 遵循同一规则。
+
 ### `[[export]]`
 
-| 字段     | 类型   | 说明                                 |
-| -------- | ------ | ------------------------------------ |
-| `output` | string | `.abix` 产物的输出路径，相对构建目录 |
+| 字段      | 类型     | 说明                                                                   |
+| --------- | -------- | ---------------------------------------------------------------------- |
+| `output`  | string   | `.abix` 产物的输出路径，相对构建目录                                   |
+| `symbols` | string[] | 可选的投影子集；每一项都必须解析成功，规则与 `[[import]].symbols` 相同 |
 
 ### `[[owned]]` — 释放策略
 

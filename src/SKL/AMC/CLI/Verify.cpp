@@ -137,6 +137,11 @@ int cmd_verify(const fs::path &provider) {
             if (!amc::compilation::parse_exports(config, exports, error))
                 return fail(amc::ErrorCategory::CONFIG, "verify", error, config_path.string());
             const auto *import_table = (*imports)[0].as_table();
+            std::vector<std::string> import_symbols;
+            if (import_table)
+                if (const auto *symbols = (*import_table)["symbols"].as_array())
+                    for (auto &&value : *symbols)
+                        import_symbols.push_back(value.value_or(std::string{}));
             const std::string language =
                 import_table ? import_table->get("language")->value_or(std::string("cpp")) : "cpp";
             const fs::path frontend = amc::compilation::provider_executable(provider, language);
@@ -156,6 +161,8 @@ int cmd_verify(const fs::path &provider) {
                 return fail(read_error_category(error), "read_abix", error, temporary.string());
             full.package_name = config["package"]["name"].value_or("cpp");
             full.package_version = config["package"]["version"].value_or("");
+            if (!amc::resolve_symbols(full, import_symbols, error))
+                return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
             amc::compilation::apply_target_and_layout(config, full);
 
             std::vector<amc::VerifyResult> results;

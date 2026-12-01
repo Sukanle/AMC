@@ -883,6 +883,11 @@ int build_command(const fs::path &provider) {
             if (!amc::compilation::parse_exports(config, exports, error))
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             const auto *import_table = (*imports)[0].as_table();
+            std::vector<std::string> import_symbols;
+            if (import_table)
+                if (const auto *symbols = (*import_table)["symbols"].as_array())
+                    for (auto &&value : *symbols)
+                        import_symbols.push_back(value.value_or(std::string{}));
             const std::string language =
                 import_table ? import_table->get("language")->value_or(std::string("cpp")) : "cpp";
             const fs::path frontend = amc::compilation::provider_executable(provider, language);
@@ -963,6 +968,13 @@ int build_command(const fs::path &provider) {
                             flags_blob += value.value_or("");
                             flags_blob.push_back('\n');
                         }
+                // The frontend emits only the declarations named by `symbols`,
+                // so the list is part of the frontend artifact identity.
+                for (const auto &symbol : import_symbols) {
+                    flags_blob += "symbol:";
+                    flags_blob += symbol;
+                    flags_blob.push_back('\n');
+                }
                 // `[[ignore]]` decides whether the frontend fails closed on an
                 // unsupported construct, so it is part of the cache key: an
                 // entry produced with an acknowledgement must not be reused
@@ -1035,6 +1047,8 @@ int build_command(const fs::path &provider) {
             amc::semantic::SemanticModule semantic = std::move(artifact.semantic);
             full.package_name = config["package"]["name"].value_or("cpp");
             full.package_version = config["package"]["version"].value_or("");
+            if (!amc::resolve_symbols(full, import_symbols, error))
+                return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
             if (!resolve_ownership(config, full, error))
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             if (!resolve_contracts(config, full, error))

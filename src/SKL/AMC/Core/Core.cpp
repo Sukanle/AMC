@@ -1915,12 +1915,56 @@ LoweringResult evaluate_opaque(const ABIModule &module, Hash128 type_id) {
     return result;
 }
 
+static bool symbol_matches_name(const std::string &name, const std::string &symbol) {
+    const auto separator = name.rfind("::");
+    return name == symbol || (separator != std::string::npos && name.substr(separator + 2) == symbol);
+}
+
+bool resolve_symbols(const ABIModule &module, const std::vector<std::string> &symbols, std::string &error) {
+    std::vector<std::string> missing;
+    for (const auto &symbol : symbols) {
+        bool found = false;
+        for (const auto &type : module.types)
+            if (symbol_matches_name(type.name, symbol)) {
+                found = true;
+                break;
+            }
+        if (!found)
+            for (const auto &function : module.functions)
+                if (symbol_matches_name(function.name, symbol)) {
+                    found = true;
+                    break;
+                }
+        if (!found)
+            for (const auto &field : module.fields) {
+                if (symbol_matches_name(field.name, symbol)) {
+                    found = true;
+                    break;
+                }
+                const Type *owner = find_type_by_id(module, field.owner_type);
+                if (owner != nullptr && owner->name + "::" + field.name == symbol) {
+                    found = true;
+                    break;
+                }
+            }
+        if (!found) missing.push_back(symbol);
+    }
+    if (missing.empty()) return true;
+    error = missing.size() == 1 ? "symbol " : "symbols ";
+    for (size_t i = 0; i < missing.size(); ++i) {
+        if (i != 0) error += ", ";
+        error += "'" + missing[i] + "'";
+    }
+    error += missing.size() == 1 ? " was not found in the imported files" : " were not found in the imported files";
+    return false;
+}
+
 bool project_symbols(
     const ABIModule &source, const std::vector<std::string> &symbols, ABIModule &result, std::string &error) {
     if (!validate(source, error)) return false;
+    if (!resolve_symbols(source, symbols, error)) return false;
     auto exact_or_short = [](const std::string &name, const std::string &symbol) {
-        const auto separator = name.rfind("::");
-        return name == symbol || (separator != std::string::npos && name.substr(separator + 2) == symbol);
+        return symbol_matches_name(name, symbol);
     };
     auto has = [&](const std::string &name) {
         return symbols.empty() || std::any_of(symbols.begin(), symbols.end(), [&](const auto &symbol) {

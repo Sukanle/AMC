@@ -142,11 +142,14 @@ Exactly one import per file. It selects the language frontend and the source.
 
 `files` and `symbols` are required. AMC scans only the listed files, not the whole project.
 
+`symbols` is a contract, not a filter: every entry must match a declaration in the imported files. A typo, a rename or a declaration removed by conditional compilation fails the build with `symbol '<name>' was not found in the imported files` instead of producing a smaller artifact. The same rule applies to `[[export]].symbols`.
+
 ### `[[export]]`
 
-| Field    | Type   | Description                                                          |
-| -------- | ------ | -------------------------------------------------------------------- |
-| `output` | string | Output path of the `.abix` artifact, relative to the build directory |
+| Field     | Type     | Description                                                                                                     |
+| --------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `output`  | string   | Output path of the `.abix` artifact, relative to the build directory                                            |
+| `symbols` | string[] | Optional subset of the imported surface to project; every entry must resolve, exactly like `[[import]].symbols` |
 
 ### `[[owned]]` — release policy
 

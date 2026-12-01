@@ -282,6 +282,14 @@ int run_frontend(const char *config_path, const char *output_path) {
         return EXIT_FAILURE;
     }
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
+    // The import symbol list is a contract. A listed declaration that the
+    // frontend did not record is an error, not an empty selection: a typo, a
+    // rename or a declaration removed by conditional compilation must not
+    // silently shrink the artifact while the build stays green.
+    if (!amc::resolve_symbols(module, c.symbols, e)) {
+        fmt::print(stderr, "{}\n", e);
+        return EXIT_FAILURE;
+    }
     // Fail closed: a construct the ABI model cannot represent must not be
     // silently omitted. `[[ignore]]` is the explicit opt-out; without it the
     // provider reports every skipped declaration (file:line:column + reason)

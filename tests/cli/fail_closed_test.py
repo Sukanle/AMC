@@ -179,6 +179,62 @@ def main() -> int:
         )
         check(result.returncode == 0, "non-projectable template records stay opaque instead of failing", result.stderr)
 
+        # An explicit symbol is a contract: a typo must fail instead of
+        # silently shrinking the artifact to the entries that did resolve.
+        typo = root / "typo"
+        typo.mkdir()
+        header, config, result = build(
+            typo,
+            "typo",
+            "int visible_fn(int);\n",
+            ["visible_fn", "typo_not_here"],
+        )
+        check(result.returncode != 0, "a misspelled import symbol fails the build", result.stderr)
+        check("typo_not_here" in result.stderr, "the misspelled symbol is named in the diagnostic")
+        check("not found in the imported files" in result.stderr, "the diagnostic states the symbol was not found")
+        check(not (typo / "out" / "out.abix").is_file(), "no artifact is written for a misspelled symbol")
+
+        export_typo = root / "export_typo"
+        export_typo.mkdir()
+        header, config, result = build(
+            export_typo,
+            "export_typo",
+            "int visible_fn(int);\n",
+            ["visible_fn"],
+            extra='\nsymbols = ["visible_fn", "typo_not_here"]\n',
+        )
+        check(result.returncode != 0, "a misspelled [[export]].symbols entry fails the build", result.stderr)
+        check("typo_not_here" in result.stderr, "the export projection names the misspelled symbol")
+        check(not (export_typo / "out" / "out.abix").is_file(), "no artifact is written for a misspelled export symbol")
+
+        cached_symbols = root / "cached_symbols"
+        cached_symbols.mkdir()
+        symbols_cache = cached_symbols / "cache"
+        header, config, result = build(
+            cached_symbols,
+            "cached_symbols",
+            "int visible_fn(int);\nint hidden_fn(int);\n",
+            ["visible_fn"],
+            extra=f'\n[cache]\ndir = "{symbols_cache}"\n',
+        )
+        check(result.returncode == 0, "the symbol cache fixture builds", result.stderr)
+        config.write_text(
+            config.read_text(encoding="utf-8").replace('["visible_fn"]', '["visible_fn", "hidden_fn"]'),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [str(amc), "build", "-c", str(config), "-B", str(cached_symbols / "out")],
+            capture_output=True,
+            text=True,
+        )
+        check(result.returncode == 0, "changing symbols does not reuse the old frontend artifact", result.stderr)
+        inspect = subprocess.run(
+            [str(amc), "inspect", str(cached_symbols / "out" / "out.abix")],
+            capture_output=True,
+            text=True,
+        )
+        check("functions=2" in inspect.stdout, "the rebuilt artifact contains both selected functions", inspect.stdout)
+
     print(f"  {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
