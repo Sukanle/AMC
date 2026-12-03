@@ -196,22 +196,16 @@ void compare_function(const Function &contract, const Function &match, const Typ
     }
 }
 
-const Type *find_type(const ABIModule &module, Hash128 id) {
-    for (const auto &type : module.types)
-        if (type.id == id) return &type;
-    return nullptr;
-}
-
-bool same_type_layout(const ABIModule &contract, const ABIModule &implementation, Hash128 id) {
-    const Type *before = find_type(contract, id);
-    const Type *after = find_type(implementation, id);
-    if (before == nullptr || after == nullptr) return true;
-    return before->layout_hash.lo == after->layout_hash.lo && before->layout_hash.hi == after->layout_hash.hi;
-}
-
 const Type *lookup_type(const TypeMap &types, Hash128 id) {
     const auto found = types.find(key(id));
     return found == types.end() ? nullptr : found->second;
+}
+
+bool same_type_layout(const TypeMap &contract_types, const TypeMap &implementation_types, Hash128 id) {
+    const Type *before = lookup_type(contract_types, id);
+    const Type *after = lookup_type(implementation_types, id);
+    if (before == nullptr || after == nullptr) return true;
+    return before->layout_hash.lo == after->layout_hash.lo && before->layout_hash.hi == after->layout_hash.hi;
 }
 
 // True when two TypeIDs name the same machine layout but a different
@@ -242,8 +236,45 @@ bool signature_difference_is_encoding_only(const Function &contract, const Funct
     return true;
 }
 
+// compare_call_abi runs once per function. Rebuilding the structural type
+// table and the id -> index map on every call is quadratic in the module size,
+// so keep them for the duration of one `verify_modules`.
+struct CallAbiCache {
+    bool built = false;
+    ir::CallAbiTypeTable table;
+    std::map<TypeKey, uint32_t> index;
+};
+
+void build_call_abi_cache(const ABIModule &module, CallAbiCache &cache) {
+    if (cache.built) return;
+    cache.table = ir::build_call_abi_types(module);
+    for (uint32_t i = 0; i < module.types.size(); ++i)
+        cache.index.emplace(key(module.types[i].id), i);
+    cache.built = true;
+}
+
+ir::CallAbiSignature classify_cached(
+    const ABIModule &module, const Function &function, ir::CallAbiTarget target, CallAbiCache &cache) {
+    build_call_abi_cache(module, cache);
+    const auto type_index = [&](Hash128 id) {
+        const auto found = cache.index.find(key(id));
+        return found == cache.index.end() ? UINT32_MAX : found->second;
+    };
+    std::vector<uint32_t> parameters;
+    parameters.reserve(function.params.size());
+    for (const auto &parameter : function.params)
+        parameters.push_back(type_index(parameter.type_id));
+    ir::CallAbiOptions options;
+    options.has_this = (function.flags & function_has_this) != 0;
+    options.variadic = (function.flags & function_variadic) != 0;
+    ir::CallAbiTarget function_target;
+    if (ir::call_abi_target_for_function(module, function, function_target)) target = function_target;
+    return ir::classify_call(cache.table, target, type_index(function.return_type), parameters, options);
+}
+
 void compare_call_abi(const ABIModule &contract, const ABIModule &implementation, const Function &contract_function,
-    const Function &implementation_function, VerifyResult &result) {
+    const Function &implementation_function, const TypeMap &contract_types, const TypeMap &implementation_types,
+    CallAbiCache &contract_cache, CallAbiCache &implementation_cache, VerifyResult &result) {
     // Signature/calling-convention/parameter differences are already reported
     // by compare_function. Layout drift is reported by compare_type. Only run
     // the call-ABI check when those inputs are identical, so the classifier is
@@ -251,11 +282,11 @@ void compare_call_abi(const ABIModule &contract, const ABIModule &implementation
     if (!(contract_function.signature == implementation_function.signature)
         || contract_function.calling_convention != implementation_function.calling_convention
         || contract_function.params.size() != implementation_function.params.size()
-        || !same_type_layout(contract, implementation, contract_function.return_type))
+        || !same_type_layout(contract_types, implementation_types, contract_function.return_type))
         return;
     for (size_t i = 0; i < contract_function.params.size(); ++i) {
         if (!(contract_function.params[i].type_id == implementation_function.params[i].type_id)
-            || !same_type_layout(contract, implementation, contract_function.params[i].type_id))
+            || !same_type_layout(contract_types, implementation_types, contract_function.params[i].type_id))
             return;
     }
     const CallAbiRecord *before_record = ir::find_call_abi(contract, function_identity(contract_function));
@@ -274,8 +305,9 @@ void compare_call_abi(const ABIModule &contract, const ABIModule &implementation
     }
     ir::CallAbiTarget target;
     if (!ir::call_abi_target_for_module(contract, target)) return;
-    const ir::CallAbiSignature before = ir::classify_function(contract, contract_function, target);
-    const ir::CallAbiSignature after = ir::classify_function(implementation, implementation_function, target);
+    const ir::CallAbiSignature before = classify_cached(contract, contract_function, target, contract_cache);
+    const ir::CallAbiSignature after =
+        classify_cached(implementation, implementation_function, target, implementation_cache);
     const Hash128 before_hash = ir::call_abi_hash(before);
     const Hash128 after_hash = ir::call_abi_hash(after);
     if (before_hash.lo == after_hash.lo && before_hash.hi == after_hash.hi) return;
@@ -471,6 +503,8 @@ bool verify_modules(
     const FieldMap implementation_fields = index_fields(implementation);
     const FunctionMap contract_functions = index_functions(contract);
     const FunctionMap implementation_functions = index_functions(implementation);
+    CallAbiCache contract_call_abi;
+    CallAbiCache implementation_call_abi;
 
     std::map<std::string, std::vector<const Type *>> implementation_by_name;
     for (const auto &type : implementation.types)
@@ -551,8 +585,8 @@ bool verify_modules(
             if (contract_group.size() == 1 && implementation_group.size() == 1) {
                 compare_function(*contract_group.front(), *implementation_group.front(), contract_types,
                     implementation_types, result);
-                compare_call_abi(
-                    contract, implementation, *contract_group.front(), *implementation_group.front(), result);
+                compare_call_abi(contract, implementation, *contract_group.front(), *implementation_group.front(),
+                    contract_types, implementation_types, contract_call_abi, implementation_call_abi, result);
                 matched.insert(implementation_group.front());
                 continue;
             }
@@ -569,7 +603,8 @@ bool verify_modules(
                     continue;
                 }
                 compare_function(*contract_function, *match, contract_types, implementation_types, result);
-                compare_call_abi(contract, implementation, *contract_function, *match, result);
+                compare_call_abi(contract, implementation, *contract_function, *match, contract_types,
+                    implementation_types, contract_call_abi, implementation_call_abi, result);
                 matched.insert(match);
             }
         }

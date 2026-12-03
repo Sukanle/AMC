@@ -776,7 +776,15 @@ add_library(
            ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Cache.cpp)
 target_include_directories(amc-compilation PUBLIC ${AMC_INCLUDE_DIR})
 target_link_libraries(
-    amc-compilation PUBLIC libabix-format libabix-metadata amc-util amc-pass tomlplusplus::tomlplusplus AMC::llvm)
+    amc-compilation
+    PUBLIC
+        libabix-format
+        libabix-metadata
+        amc-util
+        amc-lang
+        amc-pass
+        tomlplusplus::tomlplusplus
+        AMC::llvm)
 target_compile_definitions(amc-compilation PRIVATE AMC_DEFAULT_PROVIDERS_FILE="${AMC_SOURCE_DIR}/providers.toml")
 target_compile_definitions(amc-compilation PRIVATE ${AMC_ABIX_OWNER_LAYOUT_DEFS})
 
@@ -795,8 +803,8 @@ target_include_directories(amc-util PUBLIC ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-util PUBLIC libabix-format fmt::fmt amc-io)
 
 add_library(
-    amc-lang STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Lang.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/CodeIn.cpp
-                    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Codegen.cpp)
+    amc-lang STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Lang.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Target.cpp
+                    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/CodeIn.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Codegen.cpp)
 target_include_directories(amc-lang PUBLIC ${AMC_INCLUDE_DIR})
 target_include_directories(amc-lang PRIVATE ${AMC_GENERATED_INCLUDE_DIR})
 target_link_libraries(amc-lang PUBLIC amc-util amc-llvm fmt::fmt tomlplusplus::tomlplusplus)
@@ -1166,12 +1174,50 @@ if(AMC_BUILD_TESTS AND AMC_INSTALL AND AMC_PYTHON_EXECUTABLE AND NOT AMC_ABIX_FE
 endif()
 
 if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
+    # A MinGW/UCRT64 build targets `*-windows-gnu`, but rustup often defaults to
+    # the MSVC toolchain on Windows. The helper's stable layout probe refuses
+    # cross-target layouts, and MSVC rustc cannot link MinGW archives, so run
+    # the Rust-facing tests with an installed GNU toolchain when one exists.
+    set(AMC_RUST_TEST_TOOLCHAIN "")
+    if(WIN32 AND MINGW)
+        find_program(AMC_RUSTUP_EXECUTABLE rustup)
+        find_program(AMC_RUSTC_EXECUTABLE rustc)
+        if(AMC_RUSTUP_EXECUTABLE AND AMC_RUSTC_EXECUTABLE)
+            execute_process(
+                COMMAND "${AMC_RUSTC_EXECUTABLE}" -vV OUTPUT_VARIABLE _amc_rustc_facts ERROR_QUIET
+                                                                      OUTPUT_STRIP_TRAILING_WHITESPACE)
+            if(_amc_rustc_facts MATCHES "host: ([^\r\n]+)")
+                set(_amc_rustc_host "${CMAKE_MATCH_1}")
+                if(_amc_rustc_host MATCHES "-windows-msvc$")
+                    execute_process(
+                        COMMAND "${AMC_RUSTUP_EXECUTABLE}" toolchain list
+                        OUTPUT_VARIABLE _amc_rustup_toolchains ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+                    if(_amc_rustup_toolchains MATCHES "(^|\n)([A-Za-z0-9._-]+-windows-gnu)")
+                        set(AMC_RUST_TEST_TOOLCHAIN "${CMAKE_MATCH_2}")
+                        message(STATUS "Rust tests use ${AMC_RUST_TEST_TOOLCHAIN} to match the MinGW target")
+                    else()
+                        message(
+                            WARNING "AMC targets windows-gnu but no *-windows-gnu rustup toolchain is installed; "
+                                    "the Rust helper and Rust link tests will fail")
+                    endif()
+                endif()
+            endif()
+        endif()
+    endif()
+    set(_amc_rust_test_env "")
+    if(AMC_RUST_TEST_TOOLCHAIN)
+        set(_amc_rust_test_env "RUSTUP_TOOLCHAIN=${AMC_RUST_TEST_TOOLCHAIN}")
+    endif()
+
     # Most Rust fixtures are standalone `rustc` consumers. They opt into the
     # embedded metadata parser so they do not need an `--extern` dependency;
     # the shared-metadata and Cargo fixtures clear this variable to exercise the
     # default shared projection.
     set(_amc_test_env "ABIX_INCLUDE_DIRS=${AMC_ABIX_INCLUDE_DIRS_ENV}" "CXX=${CMAKE_CXX_COMPILER}"
         "AMC_RUST_EMBEDDED_METADATA=1")
+    if(AMC_RUST_TEST_TOOLCHAIN)
+        list(APPEND _amc_test_env "RUSTUP_TOOLCHAIN=${AMC_RUST_TEST_TOOLCHAIN}")
+    endif()
 
     add_test(
         NAME amc-feature-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/feature_test.py
@@ -1295,6 +1341,22 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-rust-panic-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/panic_test.py
                                          ${CMAKE_BINARY_DIR}/bin)
+    if(_amc_rust_test_env)
+        set_tests_properties(
+            amc-rust-test
+            amc-rust-layout-probe-test
+            amc-rust-semantic-schema-test
+            amc-rust-helper-test
+            amc-rust-expose-test
+            amc-rust-container-adapt-test
+            amc-rust-box-adapt-test
+            amc-rust-shared-metadata-test
+            amc-rust-workspace-example-test
+            amc-rust-contract-test
+            amc-rust-clong-test
+            amc-rust-panic-test
+            PROPERTIES ENVIRONMENT "${_amc_rust_test_env}")
+    endif()
     add_test(
         NAME amc-cancellation-test
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/cancellation/cancellation_test.py

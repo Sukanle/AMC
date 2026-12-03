@@ -53,12 +53,14 @@ skl::amc::ir::Module make_module(size_t count) {
 
         skl::amc::Function function;
         function.name = name;
-        function.signature = skl::amc::hash_text(name + ":signature", 0x5349474eULL);
         function.return_type = module.abi.types[type_index].id;
         skl::amc::Parameter parameter;
         parameter.name = "value";
         parameter.type_id = module.abi.types[type_index].id;
         function.params.push_back(std::move(parameter));
+        // `validate` rejects a signature that differs from the canonical
+        // `signature_hash`, so derive it from the completed function record.
+        function.signature = skl::amc::signature_hash(function);
         module.abi.functions.push_back(std::move(function));
 
         skl::amc::semantic::SemanticFunc semantic;
@@ -67,7 +69,7 @@ skl::amc::ir::Module make_module(size_t count) {
         semantic.qualified = name;
         semantic.unqualified = "fn" + std::to_string(i);
         semantic.return_type = module.semantic.types[type_index].id;
-        semantic.abi_signature = skl::amc::hash_text(name + ":signature", 0x5349474eULL);
+        semantic.abi_signature = module.abi.functions.back().signature;
         skl::amc::semantic::SemanticParam semantic_parameter;
         semantic_parameter.name = "value";
         semantic_parameter.type = module.semantic.types[type_index].id;

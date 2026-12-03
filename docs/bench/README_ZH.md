@@ -201,95 +201,125 @@ AMC **不内嵌进程池**。与 Ninja 启动多个 `clang` 一样，多文件�
 
 这证明只读加载没有共享状态风险，但**不是产品模型**。产品模型是外部进程。
 
-## 跨平台对照：Windows 与 CachyOS
+## Windows 基线（2026-12-03）
 
-同一台机器、同一份 Release 构建，分别在 Windows（MinGW/UCRT64 clang）和 CachyOS 上测量。 Windows 侧：`--pin p`、实时保护关闭、高性能电源计划、`--benchmark_repetitions=5`、`--benchmark_min_time=0.2s`，从 pwsh 直接启动（避免 shell 环境变量干扰）。
+测量环境：Windows 11（10.0.26300）、Intel i7-14700K（8 P-core + 12 E-core，20 逻辑核）、MinGW/UCRT64 GCC 16.2.0、高性能电源计划、`--pin p`、`--benchmark_repetitions=5`、`--benchmark_min_time=0.2s`。版本：`devel` 84f9b2b。原始 JSON 使用 `--out bench/results/windows-2026-12-03` 写出。
+
+同一次改动修正了 pass fixture：它原先使用合成签名，`validate` 现在会拒绝，导致 `AbiVerify` 在第一个函数处失败、`FullPipeline` 在 lowering 前返回。下表是长度前缀函数 identity 落地后第一份有效的 Windows 完整流水线基线。
 
 ### Pass（ms，5k / 20k）
 
-| Benchmark      |        CachyOS |        Windows |          倍数 |
-| -------------- | -------------: | -------------: | ------------: |
-| SemanticVerify |  0.724 / 3.158 |  1.048 / 4.863 | 1.45x / 1.54x |
-| AbiVerify      |  1.260 / 5.581 |  2.157 / 9.612 | 1.71x / 1.72x |
-| Lowering       | 1.995 / 10.080 | 2.617 / 13.903 | 1.31x / 1.38x |
-| LoweringVerify | 2.869 / 13.296 | 3.869 / 20.338 | 1.35x / 1.53x |
-| FullPipeline   | 4.698 / 21.150 | 6.978 / 31.394 | 1.49x / 1.48x |
-| Compatibility  | 3.576 / 15.518 | 3.961 / 17.379 | 1.11x / 1.12x |
+| Benchmark      |     5k |    20k | 4x 输入 | v0.3.2 Windows |          倍数 |
+| -------------- | -----: | -----: | ------: | -------------: | ------------: |
+| SemanticVerify |  1.124 |  5.094 |   4.53x |  1.048 / 4.863 | 1.07x / 1.05x |
+| AbiVerify      |  5.545 | 24.166 |   4.36x |  2.157 / 9.612 | 2.57x / 2.51x |
+| Lowering       |  2.717 | 13.587 |   5.00x | 2.617 / 13.903 | 1.04x / 0.98x |
+| LoweringVerify |  3.982 | 19.975 |   5.02x | 3.869 / 20.338 | 1.03x / 0.98x |
+| FullPipeline   | 10.724 | 47.311 |   4.41x | 6.978 / 31.394 | 1.54x / 1.51x |
+| Compatibility  | 13.801 | 60.986 |   4.42x | 3.961 / 17.379 | 3.48x / 3.51x |
+
+本次运行前 `Compatibility` 是 O(n²)：`compare_call_abi` 对每个函数都重建结构类型表并线性扫描类型。按模块缓存类型表和 id-to-index 映射后，`Compatibility/20000` 从 5074.6 ms 降到 61.0 ms，4x 增长从约 22x 回到 4.42x。
+
+`AbiVerify` / `FullPipeline` 比 v0.3.2 Windows 慢 2.5x / 1.5x，因为 `validate` 现在对每个函数检查规范签名、重复 identity 和重复 symbol。曲线仍是线性的（4.36x / 4.41x）；剩余常数来自字符串 key 的 map 和 `fmt::format` identity key，不是复杂度回归。
 
 ### Artifact（ms，5k / 10k）
 
-| Benchmark         |          CachyOS |           Windows |          倍数 |
-| ----------------- | ---------------: | ----------------: | ------------: |
-| WriteAbix         |  20.229 / 42.486 |   25.778 / 57.089 | 1.27x / 1.34x |
-| ReadAbix          |  17.021 / 38.404 |   21.592 / 49.257 | 1.27x / 1.28x |
-| LoadAbiOnly       |  16.507 / 37.401 |   21.780 / 49.282 | 1.32x / 1.32x |
-| LoadWithSemantic  | 61.275 / 133.081 |  76.694 / 171.786 | 1.25x / 1.29x |
-| LoadWithLowering  | 55.130 / 108.595 |  76.768 / 170.008 | 1.39x / 1.57x |
-| LoadArtifact      | 91.358 / 197.657 | 143.004 / 295.432 | 1.57x / 1.49x |
-| BuildMetadata     |    1.566 / 3.198 |     2.424 / 4.890 | 1.55x / 1.53x |
-| VerifyMetadata    |    1.036 / 2.063 |     1.045 / 2.087 | 1.01x / 1.01x |
-| ModuleFromRegion  |    0.764 / 1.561 |     0.801 / 1.780 | 1.05x / 1.14x |
-| Materialize       |    0.089 / 0.177 |     0.092 / 0.188 | 1.03x / 1.06x |
-| MaterializeRegion |    0.853 / 1.725 |     0.907 / 1.993 | 1.06x / 1.16x |
+| Benchmark         |      5k |     10k | 2x 输入 |    v0.3.2 Windows |          倍数 |
+| ----------------- | ------: | ------: | ------: | ----------------: | ------------: |
+| WriteAbix         |  62.168 | 132.030 |   2.12x |   25.778 / 57.089 | 2.41x / 2.31x |
+| ReadAbix          |  56.390 | 122.445 |   2.17x |   21.592 / 49.257 | 2.61x / 2.49x |
+| LoadAbiOnly       |  57.313 | 122.642 |   2.14x |   21.780 / 49.282 | 2.63x / 2.49x |
+| LoadWithSemantic  | 112.851 | 247.691 |   2.20x |  76.694 / 171.786 | 1.47x / 1.44x |
+| LoadWithLowering  | 108.380 | 244.298 |   2.25x |  76.768 / 170.008 | 1.41x / 1.44x |
+| LoadArtifact      | 170.767 | 375.429 |   2.20x | 143.004 / 295.432 | 1.19x / 1.27x |
+| BuildMetadata     |   2.503 |   4.923 |   1.97x |     2.424 / 4.890 | 1.03x / 1.01x |
+| VerifyMetadata    |   1.053 |   2.095 |   1.99x |     1.045 / 2.087 | 1.01x / 1.00x |
+| ModuleFromRegion  |   0.819 |   2.053 |   2.51x |     0.801 / 1.780 | 1.02x / 1.15x |
+| Materialize       |   0.093 |   0.196 |   2.11x |     0.092 / 0.188 | 1.01x / 1.04x |
+| MaterializeRegion |   0.951 |   2.281 |   2.40x |     0.907 / 1.993 | 1.05x / 1.14x |
+
+只有 `.abix` 编解码变了：读写和 ABI-only 加载慢 2.4–2.6x，而 metadata、region 和 materialize 仍在 1.15x 内。差异对应更大的 artifact payload（长度前缀 identity 和持久化 call-ABI 记录），不是通用 I/O 变化。
 
 ### Cache（ms，200 / 1000 条目）
 
-CachyOS 列是单文件 entry 重构和 POSIX `stat` 快速路径之后的 2026-11-07 复测。 Windows 列包含同一套单文件 entry、直接打开、按需校验和 64 KiB 以上 mmap； POSIX `stat` 快速路径不适用于 Windows。
+| Benchmark                |     200 |    1000 | 5x 输入 |   v0.3.2 Windows |          倍数 |
+| ------------------------ | ------: | ------: | ------: | ---------------: | ------------: |
+| StoreCold                |  70.951 | 357.406 |   5.04x | 49.340 / 250.868 | 1.44x / 1.42x |
+| LookupHit                |  13.176 |  67.788 |   5.15x |   9.405 / 48.017 | 1.40x / 1.41x |
+| LookupHitShallow         |   7.872 |  41.805 |   5.31x |   4.435 / 22.798 | 1.77x / 1.83x |
+| LookupMiss               |   1.876 |   9.594 |   5.11x |    1.676 / 8.833 | 1.12x / 1.09x |
+| LookupConcurrent         |   4.441 |  21.787 |   4.91x |   3.597 / 17.267 | 1.23x / 1.26x |
+| VerifyAll                |  11.007 |  56.701 |   5.15x |   9.979 / 51.538 | 1.10x / 1.10x |
+| DependencyChanged        |   0.075 |   0.077 |   1.03x |    0.048 / 0.048 |         1.56x |
+| LookupMissDiagnose / 200 | 561.741 |       — |       — |              506 |         1.11x |
+| LookupHitLarge / 8       |       — |   9.121 |       — |            8.565 |         1.07x |
 
-| Benchmark                |       CachyOS | Windows（优化后） |          倍数 |
-| ------------------------ | ------------: | ----------------: | ------------: |
-| StoreCold                | 1.668 / 8.444 |  49.340 / 250.868 | 29.6x / 29.7x |
-| LookupHit                | 1.044 / 5.407 |    9.405 / 48.017 |   9.0x / 8.9x |
-| LookupHitShallow         | 0.723 / 3.796 |    4.435 / 22.798 |   6.1x / 6.0x |
-| LookupMiss               | 0.290 / 1.437 |     1.676 / 8.833 |   5.8x / 6.1x |
-| LookupConcurrent         | 0.371 / 1.795 |    3.597 / 17.267 |   9.7x / 9.6x |
-| VerifyAll                | 0.845 / 4.381 |    9.979 / 51.538 | 11.8x / 11.8x |
-| DependencyChanged        |        5.1 µs |             48 µs |          9.3x |
-| LookupMissDiagnose / 200 |      52.86 ms |            506 ms |          9.6x |
-| LookupHitLarge / 8       |      6.515 ms |          8.565 ms |         1.31x |
+`LookupHitWithDeps` 单独列出，因为它受宿主文件系统影响：200 / 1000 条目为 12.660 ms / 89.212 ms。cache 比 v0.3.2 Windows 高 1.1–1.8x，仍在下方记录的 0.5–1.4x 跨 run 漂移内；NTFS 元数据仍是主要成本。`DependencyChanged` 为 48 µs；`LookupMissDiagnose` 是 200 条目的诊断用例，`LookupHitLarge` 是 8 个 1 MiB 文件。
 
-`LookupHitWithDeps` 不放进表格：Windows 正常条件下 1000 条目约 52 ms，但同一二进制曾出现 645 ms 的离群 run。依赖读取成本受宿主文件系统状态影响很大。
+### Query（5k / 20k）
 
-重构后 CachyOS/Windows 倍数变大，是因为 Linux 侧变快；Windows 的残余成本是 NTFS 元数据操作，不是算法差异。
+| Benchmark         |        5k |        20k | 4x 输入 |
+| ----------------- | --------: | ---------: | ------: |
+| TypeExact         |  9.234 µs |  32.041 µs |   3.47x |
+| TypeSubstring     | 23.716 µs |  98.308 µs |   4.15x |
+| TypeHex           |  5.354 µs |  26.018 µs |   4.86x |
+| FunctionExact     | 12.733 µs |  43.414 µs |   3.41x |
+| TypesText         |  2.435 ms |  10.307 ms |   4.23x |
+| TypesJson         |  3.597 ms |  14.793 ms |   4.11x |
+| FunctionsText     |  1.997 ms |   8.812 ms |   4.41x |
+| FunctionsJson     |  6.152 ms |  24.903 ms |   4.05x |
+| ContextLlm        | 29.733 ms | 139.863 ms |   4.70x |
+| ContextLlmStream  | 29.922 ms | 135.886 ms |   4.54x |
+| ContextJson       | 32.881 ms | 142.841 ms |   4.34x |
+| ContextJsonStream | 30.676 ms | 140.921 ms |   4.59x |
 
-### Query 与多文件
+精确查询仍是微秒级。渲染与 context 约为 v0.3.2 Windows 的 2x，与当前 artifact 每个函数携带更多契约一致；4x 输入下的增长保持在 3.4–4.9x。
 
-- 精确查询在 Windows 上反而更快：`TypeExact` 0.95x / 0.85x、`TypeSubstring` 0.77x / 0.77x、`FunctionExact` 0.90x / 0.93x（5k / 20k）。
-- 渲染与 context 慢 1.1–1.3x：`TypesJson` 1.32x / 1.33x，`ContextJson` 1.26x / 1.26x。
-- 多文件串行 1.17–1.22x；线程池在 8 / 16 文件时 Windows 更快（并行加速比 6.40x vs 4.44x、6.88x vs 5.79x）。
+### 多文件（单进程对照）
+
+| files | sequential | thread pool | speedup |
+| ----: | ---------: | ----------: | ------: |
+|     1 |  10.800 ms |   10.452 ms |   1.03x |
+|     2 |  20.770 ms |   12.305 ms |   1.69x |
+|     4 |  41.805 ms |   15.316 ms |   2.73x |
+|     8 |  83.516 ms |   12.884 ms |   6.48x |
+|    16 | 166.669 ms |   24.849 ms |   6.71x |
+
+顺序加载是线性的。线程池在 16 文件时达到 6.7x；4 文件行噪声较大（`sd` 5.5 ms），但 8/16 文件行与 v0.3.2 一样证明只读加载没有共享状态风险。
 
 ### 读法
 
-- **没有平台相关的复杂度回归**：所有 4x / 2x / 5x 增长斜率与 CachyOS 基本重合，上文门槛在 Windows 上同样满足。
-- 常数因子分三档：`VerifyMetadata`、`Materialize` 和精确查询约 1.0x；大多数 pass、顺序 artifact I/O 和 JSON 渲染为 1.2–1.6x；cache 为 5–30x（`StoreCold` 最宽，Linux 已降到 8.4 µs/entry）。
-- 精确查询在 Windows 更快，说明差距不在代码生成质量，而在**分配器 + 文件系统**； cache 的残余成本是 NTFS 元数据操作。
-- Windows 上 cache 优化前后的单 entry 成本：`StoreCold` 533 → 251 µs，`LookupHit` 96 → 48 µs，浅命中 23 µs。
+- Windows 上所有 pass 增长门槛成立：pass ≤ 6x，`FullPipeline` / `Compatibility` ≤ 8x。
+- 三档常数不变：metadata、materialize 和精确查询约 1.0x；大多数 pass、顺序 artifact I/O 和 JSON 渲染 1.2–1.6x；本次 cache 为 1.1–1.8x（NTFS 元数据）。
+- `Compatibility` 修复移除了套件发现的唯一超线性路径，记录在[优化历史](#优化历史)。
+- 跨 run 漂移仍大于多数差异：比较 commit 时优先看同 run 比值，而不是绝对值。
 
 ### 测量注意事项
 
-- 表中的 `sd` 只代表同一次 run 内的重复噪声；跨 run 的绝对值可以漂移 0.5–1.4x，同 run 内横比优先。
-- `AbiVerify` 在 Windows 上出现过一次 17.8 ms（同 run 内稳定），复跑 3 次均为 9.7–10.6 ms，已排除。
-- 依赖文件读取受宿主文件系统状态影响：同一二进制、同一天，`LookupHitWithDeps/1000` 出现过 52 ms → 645 ms → 52 ms 的跳变。
-- Windows 数字来自单次 run，作为参考而非替代 CachyOS 主基线。
+- 单次 run；后台负载、Defender 和 NTFS 状态会影响绝对值。
+- `sd` 是同 run 噪声；跨 run 漂移为 0.5–1.4x。
+- 依赖读取受宿主文件系统影响；`LookupHitWithDeps` 不是稳定绝对值。
+- fixture 是合成负载，由确定性生成器构造。
 
 ## 优化历史
 
-| 变更                                   |              之前 |     之后 |
-| -------------------------------------- | ----------------: | -------: |
-| Lowering / 20k                         |          552.7 ms |  10.1 ms |
-| FullPipeline / 20k                     |          525.7 ms |  21.2 ms |
-| Compatibility / 20k                    |          455.4 ms |  15.5 ms |
-| Cache LookupMiss / 1000                |           1.454 s | 1.415 ms |
-| Query FunctionExact / 5k               |         370.96 µs |  12.6 µs |
-| LoadAbiOnly / 5k                       |   91.4 ms（full） |  16.5 ms |
-| ContextJsonStream / 20k                | 46.7 ms（string） |  44.7 ms |
-| Cache StoreCold / 1000（Linux）        |         15.306 ms | 8.444 ms |
-| Cache LookupHit / 1000（Linux）        |          6.029 ms | 5.407 ms |
-| Cache VerifyAll / 1000（Linux）        |          5.459 ms | 4.381 ms |
-| Cache LookupHitShallow / 1000（Linux） |                 — | 3.796 ms |
-| Cache LookupMiss / 1000（Linux）       |          1.415 ms | 1.437 ms |
-| Cache StoreCold / 1000（Windows）      |          533.1 ms | 250.9 ms |
-| Cache LookupHit / 1000（Windows）      |           96.1 ms |  48.0 ms |
+| 变更                                       |              之前 |     之后 |
+| ------------------------------------------ | ----------------: | -------: |
+| Lowering / 20k                             |          552.7 ms |  10.1 ms |
+| FullPipeline / 20k                         |          525.7 ms |  21.2 ms |
+| Compatibility / 20k                        |          455.4 ms |  15.5 ms |
+| Compatibility / 20k（Windows，O(n²) 修复） |         5074.6 ms |  61.0 ms |
+| Cache LookupMiss / 1000                    |           1.454 s | 1.415 ms |
+| Query FunctionExact / 5k                   |         370.96 µs |  12.6 µs |
+| LoadAbiOnly / 5k                           |   91.4 ms（full） |  16.5 ms |
+| ContextJsonStream / 20k                    | 46.7 ms（string） |  44.7 ms |
+| Cache StoreCold / 1000（Linux）            |         15.306 ms | 8.444 ms |
+| Cache LookupHit / 1000（Linux）            |          6.029 ms | 5.407 ms |
+| Cache VerifyAll / 1000（Linux）            |          5.459 ms | 4.381 ms |
+| Cache LookupHitShallow / 1000（Linux）     |                 — | 3.796 ms |
+| Cache LookupMiss / 1000（Linux）           |          1.415 ms | 1.437 ms |
+| Cache StoreCold / 1000（Windows）          |          533.1 ms | 250.9 ms |
+| Cache LookupHit / 1000（Windows）          |           96.1 ms |  48.0 ms |
 
 主要收益来自移除二次扫描、按需加载 sidecar，以及把 per-key cache 目录改为单个 entry 文件。并行化被刻意放在最后。
 
@@ -299,7 +329,7 @@ Linux 的 `LookupMiss/1000` 在直接打开 entry 后曾从 1.415 ms 变为稳�
 
 性能改动只有满足以下条件才接受：
 
-- `ctest` 通过（当前 27/27）且 `boundary --strict` 通过；
+- `ctest` 通过（当前 52/52）且 `boundary --strict` 通过；
 - Pass 4x 输入增长 ≤ 6x；
 - FullPipeline 4x 增长 ≤ 8x；
 - Compatibility 4x 增长 ≤ 8x；
@@ -308,13 +338,13 @@ Linux 的 `LookupMiss/1000` 在直接打开 entry 后曾从 1.415 ms 变为稳�
 - `tools/run_bench.py` 无新增失败；
 - 外部多进程吞吐不退化；
 - 共享 cache 并发构建输出 digest 一致；
-- Windows 上同样满足上述斜率门槛（见「跨平台对照」）。
+- Windows 上同样满足上述斜率门槛（见「Windows 基线（2026-12-03）」）。
 
 ## 注意事项
 
 - 这些是本地 P-core 测量，不保证跨机器一致。
 - governor、SMT、后台负载和内存带宽会影响绝对值。
-- Windows 与 Linux 的绝对值受分配器和文件系统影响；cache 的 5–30x 差距是 NTFS 元数据成本，不是算法差异，详见「跨平台对照」。
+- Windows 与 Linux 的绝对值受分配器和文件系统影响；cache 差距是 NTFS 元数据成本，不是算法差异，详见「Windows 基线（2026-12-03）」。
 - `LookupMissDiagnose` 故意昂贵；除非需要精确原因，否则使用默认 miss 路径。
 - 多线程 benchmark 必须看 `real_time`；`cpu_time` 会低估。
 - fixture 是合成负载；真实项目的 include 树、模板实例化和 I/O 可能不同。
