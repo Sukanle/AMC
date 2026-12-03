@@ -671,6 +671,18 @@ uint32_t Extractor::access_flags(clang::AccessSpecifier access) {
 uint32_t Extractor::calling_convention(clang::FunctionDecl *d) {
     const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
     if (!prototype) return 0;
+    // An explicit `ms_abi`/`sysv_abi` attribute is part of the contract even
+    // when it names the host's default ABI: on a Windows target Clang records
+    // `ms_abi` as `CC_C` because it is already the default, but keeps the
+    // attribute on an `AttributedType`. The artifact would otherwise claim the
+    // wrong call ABI for a cross-target module.
+    for (const clang::Type *type = d->getType().getTypePtr(); type != nullptr;) {
+        const auto *attributed = llvm::dyn_cast<clang::AttributedType>(type);
+        if (!attributed) break;
+        if (attributed->getAttrKind() == clang::attr::MSABI) return amc::function_cc_win64;
+        if (attributed->getAttrKind() == clang::attr::SysVABI) return amc::function_cc_sysv64;
+        type = attributed->getModifiedType().getTypePtr();
+    }
     switch (prototype->getCallConv()) {
         case clang::CC_C:             return amc::function_cc_c;
         case clang::CC_X86StdCall:    return amc::function_cc_stdcall;
