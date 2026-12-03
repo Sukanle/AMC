@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <stdint.h>
 #include <iterator>
 #include <stdexcept>
@@ -34,12 +35,63 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <fmt/os.h>
 
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
-namespace amc::lang::rust {
+// Lease API layout facts come from ABIX_LEASE_API_JSON (see
+// docs/architecture/abi-metadata.md). The defaults preserve the v1 layout for
+// build systems that do not define the CMake facts.
+#ifndef AMC_ABIX_LEASE_API_VERSION
+#  define AMC_ABIX_LEASE_API_VERSION 1
+#endif
+#ifndef AMC_ABIX_LEASE_API_SIZE
+#  define AMC_ABIX_LEASE_API_SIZE 48
+#endif
+#ifndef AMC_ABIX_LEASE_API_ALIGN
+#  define AMC_ABIX_LEASE_API_ALIGN 8
+#endif
+#ifndef AMC_ABIX_LEASE_ABI_VERSION_OFFSET
+#  define AMC_ABIX_LEASE_ABI_VERSION_OFFSET 0
+#endif
+#ifndef AMC_ABIX_LEASE_STRUCT_SIZE_OFFSET
+#  define AMC_ABIX_LEASE_STRUCT_SIZE_OFFSET 4
+#endif
+#ifndef AMC_ABIX_LEASE_HOST_CONTEXT_OFFSET
+#  define AMC_ABIX_LEASE_HOST_CONTEXT_OFFSET 8
+#endif
+#ifndef AMC_ABIX_LEASE_REGISTRY_CREATE_OFFSET
+#  define AMC_ABIX_LEASE_REGISTRY_CREATE_OFFSET 16
+#endif
+#ifndef AMC_ABIX_LEASE_REGISTRY_DESTROY_OFFSET
+#  define AMC_ABIX_LEASE_REGISTRY_DESTROY_OFFSET 24
+#endif
+#ifndef AMC_ABIX_LEASE_ACQUIRE_OFFSET
+#  define AMC_ABIX_LEASE_ACQUIRE_OFFSET 32
+#endif
+#ifndef AMC_ABIX_LEASE_RELEASE_OFFSET
+#  define AMC_ABIX_LEASE_RELEASE_OFFSET 40
+#endif
+#ifndef AMC_ABIX_LEASE_SUCCESS
+#  define AMC_ABIX_LEASE_SUCCESS 0
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_INVALID
+#  define AMC_ABIX_LEASE_ERROR_INVALID 1
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_NOT_FOUND
+#  define AMC_ABIX_LEASE_ERROR_NOT_FOUND 2
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_STALE_HANDLE
+#  define AMC_ABIX_LEASE_ERROR_STALE_HANDLE 3
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_BUSY
+#  define AMC_ABIX_LEASE_ERROR_BUSY 4
+#endif
+#ifndef AMC_ABIX_LEASE_ERROR_UNLOADING
+#  define AMC_ABIX_LEASE_ERROR_UNLOADING 5
+#endif
+
+namespace skl::amc::lang::rust {
 namespace {
 
 // Thin wrapper over `fmt::memory_buffer` so the emit helpers read like a file
@@ -176,7 +228,7 @@ bool spelling_has_qualifier(const std::string &spelling, const std::string &qual
 // Identifies a type by TypeID so references can be resolved without a hash map.
 class Projector {
 public:
-    explicit Projector(const amc::AbiModule &module, const amc::ir::LoweringResult *lowering)
+    explicit Projector(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering)
         : m(module)
         , lowering(lowering) {
         names.reserve(m.types.size());
@@ -190,9 +242,11 @@ public:
         // Spelling -> type index for value types only. Pointers are excluded so
         // a pointee lookup cannot resolve back to a pointer.
         for (size_t i = 0; i < m.types.size(); ++i)
-            if (m.types[i].kind != amc::TypeKind::pointer)
+            if (m.types[i].kind != amc::TypeKind::POINTER)
                 by_spelling.emplace(normalise_type_spelling(m.types[i].name), static_cast<int>(i));
     }
+
+    const amc::ir::LoweringResult *lowering_result() const { return lowering; }
 
     int index_of(amc::Hash128 id) const {
         // Prefer the lowered contract: it already resolved the semantic entity
@@ -216,8 +270,8 @@ public:
         const int index = index_of(id);
         if (index < 0) return "core::ffi::c_void";
         const auto &type = m.types[static_cast<size_t>(index)];
-        if (type.kind == amc::TypeKind::primitive) return primitive_rust_type(type);
-        if (type.kind == amc::TypeKind::pointer) return pointer_rust_type(type);
+        if (type.kind == amc::TypeKind::PRIMITIVE) return primitive_rust_type(type);
+        if (type.kind == amc::TypeKind::POINTER) return pointer_rust_type(type);
         return names[static_cast<size_t>(index)];
     }
 
@@ -255,6 +309,40 @@ public:
         return (is_const ? "*const " : "*mut ") + base;
     }
 
+    // Rust borrow type for a source `&T` / `&mut T` parameter. Raw pointers
+    // keep the unsafe contract; only references carry the borrow guarantee.
+    std::string borrowed_ref_type(amc::Hash128 id) const {
+        const int index = index_of(id);
+        if (index < 0) return {};
+        const amc::Type &type = m.types[static_cast<size_t>(index)];
+        if (type.kind != amc::TypeKind::POINTER) return {};
+        const std::string &name = type.name;
+        bool mutable_ref = false;
+        std::string pointee;
+        if (name.rfind("&mut", 0) == 0) {
+            mutable_ref = true;
+            pointee = name.substr(4);
+        } else if (!name.empty() && name[0] == '&') {
+            pointee = name.substr(1);
+        } else {
+            return {};
+        }
+        if (pointee.rfind("mut ", 0) == 0) {
+            mutable_ref = true;
+            pointee = pointee.substr(4);
+        } else if (pointee.rfind("const ", 0) == 0) {
+            pointee = pointee.substr(6);
+        }
+        if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos) return {};
+        const auto found = by_spelling.find(normalise_type_spelling(pointee));
+        if (found == by_spelling.end()) return {};
+        const amc::Type &target = m.types[static_cast<size_t>(found->second)];
+        if (target.kind != amc::TypeKind::RECORD) return {};
+        const std::string base = field_type(target.id);
+        if (base.empty() || base == "()" || base == "core::ffi::c_void") return {};
+        return (mutable_ref ? "&mut " : "&") + base;
+    }
+
     // Rust type of the value a pointer points at (for out-parameters).
     std::string pointer_pointee_rust(const amc::Type &type) const {
         const std::string &n = type.name;
@@ -276,12 +364,12 @@ public:
         return base.empty() || base == "()" ? std::string("core::ffi::c_void") : base;
     }
 
-    const amc::AbiModule &m;
+    const amc::ABIModule &m;
 
     const amc::ir::LoweredExposedType *exposed_for(amc::Hash128 type_id) const {
         if (lowering == nullptr) return nullptr;
         for (const auto &record : lowering->exposed)
-            if (record.abi == type_id && record.status == amc::ir::LoweringStatus::lowered) return &record;
+            if (record.abi == type_id && record.status == amc::ir::LoweringStatus::LOWERED) return &record;
         return nullptr;
     }
 
@@ -296,7 +384,61 @@ public:
         return nullptr;
     }
 
+    // A source name is not a Rust identifier: overloads share it. Append a
+    // stable identity suffix only when the owner actually has several entries
+    // with the same projected name.
+    std::string function_projection(const amc::Function &function) const {
+        const std::string base = rust_ident(function.name);
+        size_t count = 0;
+        for (const auto &candidate : m.functions)
+            if (candidate.owner_type == function.owner_type && rust_ident(candidate.name) == base) ++count;
+        if (count <= 1) return base;
+        const amc::Hash128 identity = amc::function_identity(function);
+        return base + fmt::format("_{:08x}", identity.lo);
+    }
+
+    // A value can cross the generated API without the caller proving a raw
+    // pointer contract: primitives, enums and records composed only of those.
+    bool is_safe_value(amc::Hash128 id) const {
+        std::set<std::pair<uint64_t, uint64_t>> seen;
+        return is_safe_value_impl(id, seen);
+    }
+
+    bool is_safe_function(const amc::Function &function) const {
+        const int return_index = index_of(function.return_type);
+        if (return_index < 0) return false;
+        const amc::Type &result = m.types[static_cast<size_t>(return_index)];
+        const bool returns_void =
+            result.kind == amc::TypeKind::PRIMITIVE
+            && (result.primitive_abi & 0xffu) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+        if (!returns_void && !is_safe_value(function.return_type)) return false;
+        for (const auto &parameter : function.params)
+            if (!is_safe_value(parameter.type_id)) return false;
+        return true;
+    }
+
 private:
+    bool is_safe_value_impl(amc::Hash128 id, std::set<std::pair<uint64_t, uint64_t>> &seen) const {
+        const int index = index_of(id);
+        if (index < 0) return false;
+        const amc::Type &type = m.types[static_cast<size_t>(index)];
+        if ((type.flags & amc::type_opaque) != 0) return false;
+        if (!seen.emplace(id.lo, id.hi).second) return true;
+        switch (type.kind) {
+            case amc::TypeKind::PRIMITIVE:
+                return (type.primitive_abi & 0xffu) != static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+            case amc::TypeKind::ENUM: return true;
+            case amc::TypeKind::RECORD:
+                for (uint32_t i = 0; i < type.field_count; ++i)
+                    if (!is_safe_value_impl(m.fields[type.field_begin + i].type_id, seen)) return false;
+                return true;
+            case amc::TypeKind::ALIAS:
+                if (type.field_count == 0) return false;
+                return is_safe_value_impl(m.fields[type.field_begin].type_id, seen);
+            default: return false;
+        }
+    }
+
     std::string resolve_spelling(const std::string &spelling) const {
         const auto found = by_spelling.find(normalise_type_spelling(spelling));
         if (found == by_spelling.end()) return {};
@@ -321,13 +463,15 @@ std::string enum_underlying(uint32_t size) {
     }
 }
 
-void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
+void emit_constants(Output &o, const Projector &p, const amc::Type &type, bool include_layout = true) {
     const std::string &name = p.name_of(type.id);
     o.print("impl {} {{\n", name);
     o.print("    pub const ABIX_TYPE_ID_LO: u64 = {};\n", hex_u64(type.id.lo));
     o.print("    pub const ABIX_TYPE_ID_HI: u64 = {};\n", hex_u64(type.id.hi));
-    o.print("    pub const ABIX_SIZE: usize = {};\n", type.size);
-    o.print("    pub const ABIX_ALIGN: usize = {};\n", type.align);
+    if (include_layout) {
+        o.print("    pub const ABIX_SIZE: usize = {};\n", type.size);
+        o.print("    pub const ABIX_ALIGN: usize = {};\n", type.align);
+    }
     o.print("    pub const ABIX_FIELD_COUNT: u32 = {};\n", type.field_count);
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const auto &field = p.m.fields[type.field_begin + i];
@@ -337,11 +481,33 @@ void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
     o.print("}}\n");
 }
 
+static bool needs_opaque_blob(const amc::ABIModule &module, const amc::Type &type) {
+    // A polymorphic record stores a native vptr/vtable and possibly virtual
+    // base offsets that are not in the field list. Bit-fields likewise have no
+    // portable Rust representation. In both cases an exact byte blob is safer
+    // than a struct whose size/offsets would be wrong.
+    if ((type.flags & amc::type_polymorphic) != 0) return true;
+    for (uint32_t i = 0; i < type.field_count; ++i)
+        if ((module.fields[type.field_begin + i].flags & amc::field_bitfield) != 0) return true;
+    return false;
+}
+
 void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     const std::string &name = p.name_of(type.id);
     // A record with no fields is opaque (a forward declaration): emit an
     // explicitly sized, aligned byte blob instead of an empty struct.
     if (type.field_count == 0) {
+        o.print("#[repr(C, align({}))]\n", type.align == 0 ? 1 : type.align);
+        o.print("pub struct {}([u8; {}]);\n", name, type.size == 0 ? 1 : type.size);
+        emit_constants(o, p, type);
+        return;
+    }
+    // Bit-fields have no portable Rust representation, and a polymorphic
+    // record hides a native vptr/vtable. Keep the whole record as an opaque
+    // byte blob so size/alignment stay exact instead of emitting fields that
+    // do not describe the native object.
+    if (needs_opaque_blob(p.m, type)) {
+        o.print("// Opaque layout is preserved as a byte blob; field access is not projected.\n");
         o.print("#[repr(C, align({}))]\n", type.align == 0 ? 1 : type.align);
         o.print("pub struct {}([u8; {}]);\n", name, type.size == 0 ? 1 : type.size);
         emit_constants(o, p, type);
@@ -414,24 +580,35 @@ void emit_opaque(Output &o, const Projector &p, const amc::Type &type) {
     emit_constants(o, p, type);
 }
 
+void emit_opaque_handle(Output &o, const Projector &p, const amc::Type &type) {
+    // A forward declaration / exposed handle is never constructed by the
+    // consumer and has no known layout. An uninhabited zero-sized struct is
+    // the bindgen-style opaque type: pointers to it are valid, but nothing can
+    // instantiate or size it by accident.
+    o.print("#[repr(C)]\n");
+    o.print("pub struct {} {{ _private: [u8; 0] }}\n", p.name_of(type.id));
+    emit_constants(o, p, type, false);
+}
+
 void emit_type(Output &o, const Projector &p, const amc::Type &type) {
-    // An exposed type is an opaque handle for consumers: emit a sized blob so
-    // the fields are not accessible, even though the producer keeps the layout.
+    // An exposed type is an opaque handle for consumers: emit a zero-sized
+    // opaque type so size/alignment are not claimed, even though the producer
+    // keeps the real layout.
     if ((type.flags & amc::type_opaque) != 0) {
-        emit_opaque(o, p, type);
+        emit_opaque_handle(o, p, type);
         return;
     }
     switch (type.kind) {
-        case amc::TypeKind::record:      emit_record(o, p, type); break;
-        case amc::TypeKind::enumeration: emit_enumeration(o, p, type); break;
-        case amc::TypeKind::alias:       emit_alias(o, p, type); break;
-        case amc::TypeKind::pointer:
+        case amc::TypeKind::RECORD: emit_record(o, p, type); break;
+        case amc::TypeKind::ENUM:   emit_enumeration(o, p, type); break;
+        case amc::TypeKind::ALIAS:  emit_alias(o, p, type); break;
+        case amc::TypeKind::POINTER:
             o.print("pub type {} = {};\n", p.name_of(type.id), p.pointer_rust_type(type));
             break;
-        case amc::TypeKind::array:          emit_opaque(o, p, type); break;
-        case amc::TypeKind::namespace_type: break;
-        case amc::TypeKind::primitive:      break;
-        case amc::TypeKind::function:       break;
+        case amc::TypeKind::ARRAY:     emit_opaque(o, p, type); break;
+        case amc::TypeKind::NAMESPACE: break;
+        case amc::TypeKind::PRIMITIVE: break;
+        case amc::TypeKind::FUNC:      break;
     }
 }
 
@@ -446,28 +623,86 @@ void emit_functions(Output &o, const Projector &p) {
     // runtime loader that resolves them itself.
     const std::string &library = p.m.package_name;
     const bool linkable = !library.empty() && library.find_first_of(" \t\"\\") == std::string::npos;
-    o.print("\n// Free functions declared with the C calling convention.\n");
-    if (linkable) o.print("// Enable `abix_link` to resolve them against `{}` at link time.\n", library);
-    for (const auto *function : free_functions) {
+
+    struct Signature {
+        std::string projection;
         std::string params;
-        for (size_t i = 0; i < function->parameters.size(); ++i) {
-            if (i != 0) params += ", ";
-            const auto &parameter = function->parameters[i];
-            std::string parameter_name =
+        std::string args;
+        bool returns_void = false;
+        bool safe = false;
+    };
+    std::vector<Signature> signatures;
+    signatures.reserve(free_functions.size());
+
+    // Raw entry points stay in one module. Consumers should use the wrappers
+    // below; the module is public so an advanced consumer can reach the exact
+    // C symbol, but doing so opts back into the raw unsafe contract.
+    o.print("\n// Raw C entry points. Use the generated wrappers below for the\n");
+    o.print("// supported safe surface, or `amc_ffi!` when a raw call is required.\n");
+    if (linkable) o.print("// Enable `abix_link` to resolve them against `{}` at link time.\n", library);
+    o.print("#[doc(hidden)]\npub mod raw {{\n    use super::*;\n");
+    for (const auto *function : free_functions) {
+        Signature signature;
+        signature.projection = p.function_projection(*function);
+        for (size_t i = 0; i < function->params.size(); ++i) {
+            const auto &parameter = function->params[i];
+            const std::string parameter_name =
                 parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
-            params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
+            if (i != 0) {
+                signature.params += ", ";
+                signature.args += ", ";
+            }
+            signature.params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
+            signature.args += parameter_name;
         }
         const int return_index = p.index_of(function->return_type);
-        const bool returns_void = return_index >= 0
-                               && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
-                               && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                      == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
-        if (linkable) o.print("#[cfg_attr(abix_link, link(name = {}))]\n", rust_string(library));
-        if (returns_void)
-            o.print("unsafe extern \"C\" {{ pub fn {}({}) -> (); }}\n", rust_ident(function->name), params);
+        signature.returns_void = return_index >= 0
+                              && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
+                              && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                                     == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+        signature.safe = p.is_safe_function(*function);
+        const std::string link_symbol = function->symbol.empty() ? function->name : function->symbol;
+        if (linkable) o.print("    #[cfg_attr(abix_link, link(name = {}))]\n", rust_string(library));
+        o.print("    unsafe extern \"C\" {{\n");
+        if (!link_symbol.empty() && link_symbol != signature.projection)
+            o.print("        #[link_name = {}]\n", rust_string(link_symbol));
+        if (signature.returns_void)
+            o.print("        pub fn {}({}) -> ();\n", signature.projection, signature.params);
         else
-            o.print("unsafe extern \"C\" {{ pub fn {}({}) -> {}; }}\n", rust_ident(function->name), params,
+            o.print("        pub fn {}({}) -> {};\n", signature.projection, signature.params,
                 p.field_type(function->return_type));
+        o.print("    }}\n");
+        signatures.push_back(std::move(signature));
+    }
+    o.print("}}\n\n");
+
+    // Every generated wrapper funnels its raw call through this single macro,
+    // so the `unsafe` block lives in one place instead of being repeated (and
+    // accidentally widened) by consumers.
+    o.print("/// Wrap one raw ABI call in the single generated `unsafe` block.\n");
+    o.print("#[allow(unused_macros)]\nmacro_rules! amc_ffi {{\n");
+    o.print("    ($function:ident($($arg:expr),* $(,)?)) => {{\n");
+    o.print("        unsafe {{ raw::$function($($arg),*) }}\n");
+    o.print("    }};\n}}\n\n");
+
+    for (size_t index = 0; index < free_functions.size(); ++index) {
+        const auto *function = free_functions[index];
+        const Signature &signature = signatures[index];
+        if (signature.safe) {
+            o.print("/// Safe wrapper for the `{}` ABI entry point.\n", function->name);
+            o.print("#[inline]\npub fn {}({})", signature.projection, signature.params);
+        } else {
+            o.print("/// Wrapper for the `{}` ABI entry point.\n", function->name);
+            o.print("///\n/// The caller must uphold the raw pointer / owner contract.\n");
+            o.print("#[inline]\npub unsafe fn {}({})", signature.projection, signature.params);
+        }
+        if (!signature.returns_void) o.print(" -> {}", p.field_type(function->return_type));
+        o.print(" {{\n");
+        if (signature.returns_void)
+            o.print("    amc_ffi!({}({}));\n", signature.projection, signature.args);
+        else
+            o.print("    amc_ffi!({}({}))\n", signature.projection, signature.args);
+        o.print("}}\n");
     }
 }
 
@@ -480,7 +715,7 @@ void emit_owned(Output &o, const Projector &p) {
         const int index = p.index_of(record.type_id);
         if (index < 0) continue;
         const amc::Type &type = p.m.types[static_cast<size_t>(index)];
-        if (type.kind != amc::TypeKind::record) continue;
+        if (type.kind != amc::TypeKind::RECORD) continue;
         const amc::Function *destroy = p.function_by_signature(record.destroy);
         if (!destroy) continue;
         const amc::Function *create = p.function_by_signature(record.create);
@@ -488,14 +723,15 @@ void emit_owned(Output &o, const Projector &p) {
         const std::string wrapper = "Owned" + type_name;
         o.print("pub struct {} {{\n    ptr: *mut {},\n}}\n", wrapper, type_name);
         o.print("impl {} {{\n", wrapper);
-        o.print("    /// Wrap a raw handle returned by the library; `None` when null.\n");
-        o.print("    pub unsafe fn from_raw(ptr: *mut {}) -> Option<Self> {{\n", type_name);
+        o.print("    fn from_ptr(ptr: *mut {}) -> Option<Self> {{\n", type_name);
         o.print("        if ptr.is_null() {{ None }} else {{ Some({} {{ ptr }}) }}\n", wrapper);
         o.print("    }}\n");
+        o.print("    /// Wrap a raw handle returned by the library; `None` when null.\n");
+        o.print("    pub unsafe fn from_raw(ptr: *mut {}) -> Option<Self> {{ Self::from_ptr(ptr) }}\n", type_name);
         if (create) {
             std::string params, args;
-            for (size_t i = 0; i < create->parameters.size(); ++i) {
-                const auto &parameter = create->parameters[i];
+            for (size_t i = 0; i < create->params.size(); ++i) {
+                const auto &parameter = create->params[i];
                 const std::string parameter_name =
                     parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
                 if (i != 0) {
@@ -507,7 +743,7 @@ void emit_owned(Output &o, const Projector &p) {
             }
             o.print("    /// Call `{}` and take ownership of the result.\n", create->name);
             o.print("    pub fn create({}) -> Option<Self> {{\n", params);
-            o.print("        unsafe {{ Self::from_raw({}({})) }}\n", rust_ident(create->name), args);
+            o.print("        Self::from_ptr(amc_ffi!({}({})))\n", p.function_projection(*create), args);
             o.print("    }}\n");
         }
         o.print("    pub fn as_ptr(&self) -> *mut {} {{ self.ptr }}\n", type_name);
@@ -520,8 +756,8 @@ void emit_owned(Output &o, const Projector &p) {
         if (const auto *exposed = p.exposed_for(record.type_id)) {
             for (const auto &method : exposed->methods) {
                 const amc::Function *function = p.function_by_signature(method.abi);
-                if (function == nullptr || function->parameters.empty()) continue;
-                const std::string method_name = rust_field_ident(method.name);
+                if (function == nullptr || function->params.empty()) continue;
+                std::string method_name = rust_field_ident(method.name);
                 if (method_name == "create"
                     || method_name == "destroy"
                     || method_name == "from_raw"
@@ -529,9 +765,16 @@ void emit_owned(Output &o, const Projector &p) {
                     || method_name == "as_ref"
                     || method_name == "into_raw")
                     continue;
+                size_t same_name = 0;
+                for (const auto &candidate : exposed->methods)
+                    if (candidate.name == method.name) ++same_name;
+                if (same_name > 1) {
+                    const amc::Hash128 identity = amc::function_identity(*function);
+                    method_name += fmt::format("_{:08x}", identity.lo);
+                }
                 std::string params, args;
-                for (size_t i = 1; i < function->parameters.size(); ++i) {
-                    const auto &parameter = function->parameters[i];
+                for (size_t i = 1; i < function->params.size(); ++i) {
+                    const auto &parameter = function->params[i];
                     const std::string parameter_name =
                         parameter.name.empty() ? fmt::format("arg{}", i - 1) : rust_field_ident(parameter.name);
                     params += fmt::format(", {}: {}", parameter_name, p.field_type(parameter.type_id));
@@ -539,22 +782,996 @@ void emit_owned(Output &o, const Projector &p) {
                 }
                 const int return_index = p.index_of(function->return_type);
                 const bool returns_void = return_index >= 0
-                                       && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                       && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                        && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                              == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                              == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
                 if (returns_void)
-                    o.print("    pub fn {}(&mut self{}) {{ unsafe {{ {}(self.ptr{}); }} }}\n", method_name, params,
-                        rust_ident(function->name), args);
+                    o.print("    pub fn {}(&mut self{}) {{ amc_ffi!({}(self.ptr{})); }}\n", method_name, params,
+                        p.function_projection(*function), args);
                 else
-                    o.print("    pub fn {}(&mut self{}) -> {} {{ unsafe {{ {}(self.ptr{}) }} }}\n", method_name, params,
-                        p.field_type(function->return_type), rust_ident(function->name), args);
+                    o.print("    pub fn {}(&mut self{}) -> {} {{ amc_ffi!({}(self.ptr{})) }}\n", method_name, params,
+                        p.field_type(function->return_type), p.function_projection(*function), args);
             }
         }
         o.print("}}\n");
         o.print("impl Drop for {} {{\n    fn drop(&mut self) {{\n", wrapper);
-        o.print("        if !self.ptr.is_null() {{ unsafe {{ {}(self.ptr); }} }}\n", rust_ident(destroy->name));
+        o.print("        if !self.ptr.is_null() {{ amc_ffi!({}(self.ptr)); }}\n", p.function_projection(*destroy));
         o.print("    }}\n}}\n");
     }
+}
+
+const amc::Field *find_visible_field(const amc::ABIModule &module, const amc::Type &type, const char *name) {
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const amc::Field &field = module.fields[type.field_begin + i];
+        if ((field.flags & amc::field_base) == 0 && (field.flags & amc::field_bitfield) == 0 && field.name == name)
+            return &field;
+    }
+    return nullptr;
+}
+
+const amc::Field *find_string_flags(const amc::ABIModule &module, const amc::Type &type);
+
+std::string safe_wrapper_name(const Projector &p, amc::Hash128 id, bool borrowed = false) {
+    for (const auto &lowering : p.m.lowerings) {
+        if (lowering.type_id.lo != id.lo || lowering.type_id.hi != id.hi) continue;
+        const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        const int index = p.index_of(id);
+        if (index < 0) continue;
+        const std::string raw_name = p.m.types[static_cast<size_t>(index)].name;
+        std::string suffix = raw_name;
+        std::string prefix;
+        std::string wrapper_prefix;
+        if (kind == amc::LoweringKind::OWNER) {
+            prefix = "abix_owner_";
+            wrapper_prefix = borrowed ? "BorrowedOwnerOf" : "OwnerOf";
+        } else if (kind == amc::LoweringKind::OWNED_STRING) {
+            prefix = "abix_owned_str_";
+            wrapper_prefix = "OwnedString";
+        } else {
+            prefix = "abix_owned_span_";
+            wrapper_prefix = "OwnedSpan";
+        }
+        if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+        return wrapper_prefix + pascal_ident(suffix);
+    }
+    return {};
+}
+
+// A returned owner handle is borrowed when the lowering contract says the
+// interaction is BORROWED; otherwise it is an owned handle. Backends without a
+// lowering sidecar keep the owned default.
+bool returns_borrowed_owner(const Projector &p, const amc::Function &function) {
+    if (p.lowering_result() == nullptr) return false;
+    for (const auto &record : p.lowering_result()->ownership)
+        if (record.abi == function.signature && record.interaction == amc::semantic::InteractionKind::RETURN)
+            return record.ownership == amc::semantic::OwnershipKind::BORROWED;
+    return false;
+}
+
+bool parameter_is_borrowed_owner(const Projector &p, const amc::Function &function, uint32_t index) {
+    if (p.lowering_result() == nullptr) return false;
+    for (const auto &record : p.lowering_result()->ownership)
+        if (record.abi == function.signature
+            && record.interaction == amc::semantic::InteractionKind::PARAM
+            && record.index == index)
+            return record.ownership == amc::semantic::OwnershipKind::BORROWED;
+    return false;
+}
+
+void emit_owner_views(Output &o, const Projector &p) {
+    if (p.m.lowerings.empty()) return;
+    bool has_owned_string = false;
+    for (const auto &lowering : p.m.lowerings)
+        if (static_cast<amc::LoweringKind>(lowering.kind) == amc::LoweringKind::OWNED_STRING) {
+            has_owned_string = true;
+            break;
+        }
+    if (has_owned_string) {
+        o.print(
+            "\n/// Error returned by a generated owned-string view.\n"
+            "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n"
+            "#[non_exhaustive]\n"
+            "pub enum OwnedStringViewError {{\n"
+            "    /// The ABI view does not declare UTF-8 encoding.\n"
+            "    Encoding,\n"
+            "    /// A reserved byte or word is non-zero; the view is not valid.\n"
+            "    Reserved,\n"
+            "    /// The payload is not valid UTF-8.\n"
+            "    Utf8(core::str::Utf8Error),\n"
+            "}}\n"
+            "impl core::fmt::Display for OwnedStringViewError {{\n"
+            "    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n"
+            "        match self {{\n"
+            "            Self::Encoding => f.write_str(\"owned string view is not UTF-8\"),\n"
+            "            Self::Reserved => f.write_str(\"owned string view has a non-zero reserved field\"),\n"
+            "            Self::Utf8(error) => core::fmt::Display::fmt(error, f),\n"
+            "        }}\n"
+            "    }}\n"
+            "}}\n"
+            "impl core::error::Error for OwnedStringViewError {{}}\n");
+    }
+    std::set<std::string> emitted;
+    bool header = false;
+    for (const auto &lowering : p.m.lowerings) {
+        const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        const int index = p.index_of(lowering.type_id);
+        if (index < 0) continue;
+        const amc::Type &type = p.m.types[static_cast<size_t>(index)];
+        const std::string raw_name = p.name_of(lowering.type_id);
+        if (raw_name.empty() || !emitted.emplace(raw_name).second) continue;
+        if (!header) {
+            o.print(
+                "\n// ABIX owner handles and owned views. BorrowedOwnerOf* proves a\n"
+                "// borrowed handle and never destroys; OwnerOf* proves ownership and\n"
+                "// destroys only through `destroy` or `LeaseGuard`; Owned* views own\n"
+                "// their allocation and destroy on Drop.\n");
+            o.print(
+                "#[doc(hidden)]\n"
+                "pub mod __amc_private {{\n"
+                "    pub trait Sealed {{}}\n"
+                "}}\n");
+            header = true;
+        }
+        if (kind == amc::LoweringKind::OWNER) {
+            const amc::Field *object = find_visible_field(p.m, type, "object");
+            const amc::Field *mode = find_visible_field(p.m, type, "mode");
+            const amc::Field *destroy = find_visible_field(p.m, type, "destroy");
+            if (!object || !mode || !destroy) continue;
+            const std::string null_destroy =
+                p.field_type(destroy->type_id).rfind("Option<", 0) == 0 ? "None" : "core::ptr::null_mut()";
+            std::string suffix = raw_name;
+            const std::string prefix = "abix_owner_";
+            if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+            const std::string wrapper = "OwnerOf" + pascal_ident(suffix);
+            const std::string borrowed_wrapper = "BorrowedOwnerOf" + pascal_ident(suffix);
+            const std::string payload = pascal_ident(suffix);
+            const std::string object_type = p.field_type(object->type_id);
+            const auto emit_common_accessors = [&](const std::string &name, bool mutable_access) {
+                o.print("    pub fn as_ref(&self) -> Option<&{}> {{\n", payload);
+                o.print(
+                    "        if self.raw.object.is_null() {{ None }} else {{ Some(unsafe {{ &*(self.raw.object as "
+                    "*const {}) }}) }}\n",
+                    payload);
+                o.print("    }}\n");
+                if (mutable_access) {
+                    o.print("    pub fn as_mut(&mut self) -> Option<&mut {}> {{\n", payload);
+                    o.print(
+                        "        if self.raw.object.is_null() {{ None }} else {{ Some(unsafe {{ &mut *(self.raw.object "
+                        "as *mut {}) }}) }}\n",
+                        payload);
+                    o.print("    }}\n");
+                }
+                o.print("    pub fn object(&self) -> {} {{ self.raw.object }}\n", object_type);
+                o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.module_instance as u64 }}\n");
+                o.print("    pub fn into_handle(self) -> {} {{\n", raw_name);
+                o.print("        let this = core::mem::ManuallyDrop::new(self);\n");
+                o.print("        unsafe {{ core::ptr::read(&this.raw) }}\n    }}\n");
+                o.print("    /// Escape hatch: transfers the raw handle without validation.\n");
+                o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n", raw_name);
+                o.print("}}\n");
+                (void)name;
+            };
+
+            // Owned typestate: construction proves mode 1/2, destruction is
+            // explicit or owned by LeaseGuard. Dropping the wrapper only leaks.
+            o.print("#[must_use = \"owner handles must be destroyed or transferred explicitly\"]\n");
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
+            o.print("impl {} {{\n", wrapper);
+            o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
+            o.print(
+                "        if raw.object.is_null() || (raw.mode != 1 && raw.mode != 2) || raw.destroy.is_null() {{\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print("    /// Escape hatch: the caller must guarantee the raw handle is valid.\n");
+            o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{ Self::from_handle(raw) }}\n", raw_name);
+            o.print("    /// Explicit destruction for an owned handle. The handle validates on\n");
+            o.print("    /// construction and is nulled after this call, so repeated destruction\n");
+            o.print("    /// is a no-op.\n");
+            o.print("    ///\n");
+            o.print("    /// # Safety\n");
+            o.print("    /// The caller must hold the module lease for `module_instance` while\n");
+            o.print("    /// this runs; prefer `LeaseGuard<Self>`, which proves the lease and\n");
+            o.print("    /// calls this from `Drop`. The destroy entry must be\n");
+            o.print("    /// `noexcept`/`nounwind`: an exception or panic must not cross the C ABI.\n");
+            o.print("    pub unsafe fn destroy(&mut self) {{\n");
+            o.print("        if !self.raw.object.is_null()\n");
+            o.print("            && (self.raw.mode == 1 || self.raw.mode == 2)\n");
+            o.print("            && !self.raw.destroy.is_null()\n        {{\n");
+            o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
+            o.print("                unsafe {{ core::mem::transmute(self.raw.destroy) }};\n");
+            o.print("            unsafe {{ destroy(self.raw.object); }}\n        }}\n");
+            o.print("        self.raw.object = core::ptr::null_mut();\n");
+            o.print("        self.raw.mode = 0;\n");
+            o.print("        self.raw.destroy = {};\n", null_destroy);
+            o.print("    }}\n");
+            emit_common_accessors(wrapper, true);
+            o.print("impl __amc_private::Sealed for {} {{}}\n", wrapper);
+            o.print(
+                "impl LeaseOwned for {} {{\n    fn destroy_handle(&mut self) {{ unsafe {{ self.destroy(); }} }}\n}}\n",
+                wrapper);
+
+            // Borrowed typestate: mode 0, no destroy rune and no Drop.
+            o.print("#[must_use = \"borrowed owner handles must be transferred explicitly\"]\n");
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", borrowed_wrapper, raw_name);
+            o.print("impl {} {{\n", borrowed_wrapper);
+            o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
+            o.print("        if raw.object.is_null() || raw.mode != 0 {{\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print("    /// Escape hatch: the caller must guarantee the raw handle is valid.\n");
+            o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{ Self::from_handle(raw) }}\n", raw_name);
+            emit_common_accessors(borrowed_wrapper, false);
+        } else {
+            const amc::Field *view = find_visible_field(p.m, type, "view");
+            const amc::Field *owner = find_visible_field(p.m, type, "owner");
+            if (!view || !owner) continue;
+            std::string suffix = raw_name;
+            const std::string prefix = kind == amc::LoweringKind::OWNED_STRING ? "abix_owned_str_" : "abix_owned_span_";
+            if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+            const std::string wrapper =
+                (kind == amc::LoweringKind::OWNED_STRING ? "OwnedString" : "OwnedSpan") + pascal_ident(suffix);
+            const std::string view_type = p.field_type(view->type_id);
+            o.print("#[must_use = \"owned views must be dropped or converted explicitly\"]\n");
+            o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
+            o.print("impl {} {{\n", wrapper);
+            o.print("    pub fn from_handle(raw: {}) -> Option<Self> {{\n", raw_name);
+            o.print("        if raw.owner.object.is_null()\n");
+            o.print("            || (raw.owner.mode != 1 && raw.owner.mode != 2)\n");
+            o.print("            || raw.owner.destroy.is_null()\n        {{\n");
+            o.print("            None\n        }} else {{\n            Some(Self {{ raw }})\n        }}\n    }}\n");
+            o.print("    /// Escape hatch: the caller must guarantee the raw handle is valid.\n");
+            o.print("    pub unsafe fn from_raw(raw: {}) -> Option<Self> {{ Self::from_handle(raw) }}\n", raw_name);
+            o.print("    pub fn view(&self) -> &{} {{ &self.raw.view }}\n", view_type);
+            o.print("    pub fn module_instance(&self) -> u64 {{ self.raw.owner.module_instance as u64 }}\n");
+            const int view_index = p.index_of(view->type_id);
+            const amc::Field *encoding = nullptr;
+            const amc::Field *flags = nullptr;
+            const amc::Field *data = nullptr;
+            const amc::Field *length = nullptr;
+            bool utf8_view = true;
+            if (view_index >= 0) {
+                const amc::Type &view_type_record = p.m.types[static_cast<size_t>(view_index)];
+                encoding = find_visible_field(p.m, view_type_record, "encoding");
+                flags = find_string_flags(p.m, view_type_record);
+                data = find_visible_field(p.m, view_type_record, "data");
+                length = find_visible_field(p.m, view_type_record, "len");
+                utf8_view = view_type_record.string_encoding == 0 || view_type_record.name == "abix_str_utf8";
+            }
+            if (data != nullptr && length != nullptr) {
+                const int data_index = p.index_of(data->type_id);
+                const std::string element = data_index >= 0
+                                              ? p.pointer_pointee_rust(p.m.types[static_cast<size_t>(data_index)])
+                                              : std::string("u8");
+                if (kind == amc::LoweringKind::OWNED_STRING) {
+                    o.print("    /// Borrowed bytes of the owned string; the length comes from the ABI view.\n");
+                    o.print("    pub fn as_bytes(&self) -> &[{}] {{\n", element);
+                    o.print("        let data = self.raw.{}.{}.cast::<{}>();\n", view->name, data->name, element);
+                    o.print("        let len = self.raw.{}.{} as usize;\n", view->name, length->name);
+                    o.print(
+                        "        if data.is_null() || len == 0 {{ &[] }} else {{ unsafe {{ "
+                        "core::slice::from_raw_parts(data, len) }} }}\n    }}\n");
+                    if (!utf8_view) {
+                        // Non-UTF-8 typed owned views expose bytes only. A
+                        // &str would either fail at runtime or, worse, decode
+                        // a byte-compatible payload with the wrong semantics.
+                    } else if (encoding != nullptr && flags != nullptr) {
+                        // ABI-SPEC requires a UTF-8 view to carry encoding 0
+                        // and zero flag bits. `from_utf8` alone would accept a
+                        // differently encoded payload whose bytes happen to be
+                        // valid UTF-8, so refuse the view before reading it.
+                        o.print("    /// Validated UTF-8 view of the owned string. Rejects a non-UTF-8\n");
+                        o.print("    /// encoding tag and a non-zero flags field before checking the payload.\n");
+                        o.print("    pub fn as_str(&self) -> Result<&str, OwnedStringViewError> {{\n");
+                        o.print("        if self.raw.{}.{} != 0 {{ return Err(OwnedStringViewError::Encoding); }}\n",
+                            view->name, encoding->name);
+                        o.print("        if self.raw.{}.{} != 0 {{ return Err(OwnedStringViewError::Reserved); }}\n",
+                            view->name, flags->name);
+                        o.print("        core::str::from_utf8(self.as_bytes()).map_err(OwnedStringViewError::Utf8)\n");
+                        o.print("    }}\n");
+                    } else {
+                        o.print("    /// Validated UTF-8 view of the owned string.\n");
+                        o.print(
+                            "    pub fn as_str(&self) -> Result<&str, core::str::Utf8Error> {{ "
+                            "core::str::from_utf8(self.as_bytes()) }}\n");
+                    }
+                } else {
+                    o.print("    /// Borrowed elements of the owned span; the length comes from the ABI view.\n");
+                    o.print("    pub fn as_slice(&self) -> &[{}] {{\n", element);
+                    o.print("        let data = self.raw.view.{}.cast::<{}>();\n", data->name, element);
+                    o.print("        let len = self.raw.view.{} as usize;\n", length->name);
+                    o.print(
+                        "        if data.is_null() || len == 0 {{ &[] }} else {{ unsafe {{ "
+                        "core::slice::from_raw_parts(data, len) }} }}\n    }}\n");
+                    o.print("    pub fn len(&self) -> usize {{ self.raw.view.{} as usize }}\n", length->name);
+                    o.print("    pub fn is_empty(&self) -> bool {{ self.len() == 0 }}\n");
+                }
+            }
+            o.print("    pub fn into_handle(self) -> {} {{\n", raw_name);
+            o.print("        let this = core::mem::ManuallyDrop::new(self);\n");
+            o.print("        unsafe {{ core::ptr::read(&this.raw) }}\n    }}\n");
+            o.print("    /// Escape hatch: transfers the raw handle without validation.\n");
+            o.print("    pub unsafe fn into_raw(self) -> {} {{ self.into_handle() }}\n", raw_name);
+            o.print("    fn release(&mut self) {{\n");
+            o.print("        if !self.raw.owner.destroy.is_null()\n");
+            o.print("            && (self.raw.owner.mode == 1 || self.raw.owner.mode == 2)\n        {{\n");
+            o.print("            let destroy: unsafe extern \"C\" fn(*mut core::ffi::c_void) =\n");
+            o.print("                unsafe {{ core::mem::transmute(self.raw.owner.destroy) }};\n");
+            o.print(
+                "            if !self.raw.owner.object.is_null() {{ unsafe {{ destroy(self.raw.owner.object); }} }}\n");
+            o.print("        }}\n        self.raw.owner.object = core::ptr::null_mut();\n");
+            o.print("        self.raw.owner.mode = 0;\n");
+            o.print("        self.raw.owner.destroy = core::ptr::null_mut();\n    }}\n}}\n");
+            o.print("impl Drop for {} {{\n    fn drop(&mut self) {{ self.release(); }}\n}}\n", wrapper);
+            o.print("impl __amc_private::Sealed for {} {{}}\n", wrapper);
+            o.print("impl LeaseOwned for {} {{\n    fn destroy_handle(&mut self) {{ self.release(); }}\n}}\n", wrapper);
+        }
+    }
+}
+
+bool has_owner_views(const Projector &p) {
+    for (const auto &lowering : p.m.lowerings) {
+        const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        if (p.index_of(lowering.type_id) >= 0) return true;
+    }
+    return false;
+}
+
+void emit_lease_guard(Output &o, const Projector &p) {
+    if (!has_owner_views(p)) return;
+
+    std::string source = R"rust(
+// ABIX lease C ABI v1. The layout and status facts are generated from
+// ABIX_LEASE_API_JSON / OwnerLeaseABI.h; the declaration itself is projected once
+// into the language binding.
+#[allow(non_camel_case_types)]
+pub mod amc_lease {
+    #[allow(non_camel_case_types)]
+    pub type abix_lease_registry = core::ffi::c_void;
+    #[allow(non_camel_case_types)]
+    pub type abix_lease = u64;
+    #[allow(non_camel_case_types)]
+    pub type abix_module_instance = u64;
+    #[allow(non_camel_case_types)]
+    pub type abix_status = i32;
+
+    pub const ABIX_SUCCESS: abix_status = @LEASE_SUCCESS@;
+    pub const ABIX_ERROR_INVALID: abix_status = @LEASE_ERROR_INVALID@;
+    pub const ABIX_ERROR_NOT_FOUND: abix_status = @LEASE_ERROR_NOT_FOUND@;
+    pub const ABIX_ERROR_STALE_HANDLE: abix_status = @LEASE_ERROR_STALE_HANDLE@;
+    pub const ABIX_ERROR_BUSY: abix_status = @LEASE_ERROR_BUSY@;
+    pub const ABIX_ERROR_UNLOADING: abix_status = @LEASE_ERROR_UNLOADING@;
+    pub const ABIX_LEASE_INVALID: abix_lease = 0;
+    pub const ABIX_LEASE_API_VERSION: u32 = @LEASE_API_VERSION@;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    #[allow(non_camel_case_types)]
+    pub struct abix_lease_api {
+        pub abi_version: u32,
+        pub struct_size: u32,
+        pub host_context: *mut core::ffi::c_void,
+        pub registry_create: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, *mut *mut abix_lease_registry) -> abix_status,
+        >,
+        pub registry_destroy: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, *mut abix_lease_registry) -> abix_status,
+        >,
+        pub acquire: Option<
+            unsafe extern "C" fn(
+                *mut core::ffi::c_void,
+                *mut abix_lease_registry,
+                abix_module_instance,
+                *mut abix_lease,
+            ) -> abix_status,
+        >,
+        pub release: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, *mut abix_lease_registry, abix_lease),
+        >,
+    }
+
+    const _: () = assert!(core::mem::size_of::<abix_lease_api>() == @LEASE_SIZE@);
+    const _: () = assert!(core::mem::align_of::<abix_lease_api>() == @LEASE_ALIGN@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, abi_version) == @LEASE_ABI_VERSION_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, struct_size) == @LEASE_STRUCT_SIZE_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, host_context) == @LEASE_HOST_CONTEXT_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, registry_create) == @LEASE_REGISTRY_CREATE_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, registry_destroy) == @LEASE_REGISTRY_DESTROY_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, acquire) == @LEASE_ACQUIRE_OFFSET@);
+    const _: () = assert!(core::mem::offset_of!(abix_lease_api, release) == @LEASE_RELEASE_OFFSET@);
+}
+
+pub use amc_lease::{
+    abix_lease, abix_lease_api, abix_lease_registry, abix_module_instance, abix_status, ABIX_ERROR_BUSY,
+    ABIX_ERROR_INVALID, ABIX_ERROR_NOT_FOUND, ABIX_ERROR_STALE_HANDLE, ABIX_ERROR_UNLOADING, ABIX_LEASE_API_VERSION,
+    ABIX_LEASE_INVALID, ABIX_SUCCESS,
+};
+
+/// Owner wrappers a `LeaseGuard` can hold. `destroy_handle` destroys the
+/// owner before the guard releases the module lease; borrowed handles do not
+/// implement it, so `LeaseGuard<BorrowedOwnerOf*>` does not type-check.
+pub trait LeaseOwned: __amc_private::Sealed {
+    fn destroy_handle(&mut self);
+}
+
+/// Releases a lease unless disarmed. `acquire`/`adopt` use it while calling
+/// user code, so a panic cannot leak the lease token.
+struct LeaseReleaseGuard {
+    api: *const abix_lease_api,
+    registry: *mut abix_lease_registry,
+    lease: abix_lease,
+}
+
+impl LeaseReleaseGuard {
+    fn disarm(&mut self) {
+        self.lease = ABIX_LEASE_INVALID;
+    }
+}
+
+impl Drop for LeaseReleaseGuard {
+    fn drop(&mut self) {
+        if self.lease == ABIX_LEASE_INVALID || self.api.is_null() || self.registry.is_null() {
+            self.lease = ABIX_LEASE_INVALID;
+            return;
+        }
+        unsafe {
+            if let Some(release) = (*self.api).release {
+                release((*self.api).host_context, self.registry, self.lease);
+            }
+        }
+        self.lease = ABIX_LEASE_INVALID;
+    }
+}
+
+/// Lease-aware owner guard: acquire -> create -> destroy -> release.
+///
+/// The consumer supplies the Host function table and registry. Dropping the
+/// guard destroys the owner first, then releases the lease. It is move-only and
+/// deliberately not `Clone`.
+#[must_use = "LeaseGuard releases the module lease on drop"]
+pub struct LeaseGuard<O: LeaseOwned> {
+    owner: Option<O>,
+    api: *const abix_lease_api,
+    registry: *mut abix_lease_registry,
+    lease: abix_lease,
+}
+
+impl<O: LeaseOwned> LeaseGuard<O> {
+    pub unsafe fn acquire<F>(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+        module: abix_module_instance,
+        create: F,
+    ) -> Option<Self>
+    where
+        F: FnOnce() -> Option<O>,
+    {
+        if !Self::valid_api(api) || registry.is_null() {
+            return None;
+        }
+        let acquire = (*api).acquire?;
+        let mut lease = ABIX_LEASE_INVALID;
+        if acquire((*api).host_context, registry, module, &mut lease) != ABIX_SUCCESS
+            || lease == ABIX_LEASE_INVALID
+        {
+            return None;
+        }
+        let token = lease;
+        let mut release = LeaseReleaseGuard {
+            api,
+            registry,
+            lease: token,
+        };
+        match create() {
+            Some(owner) => {
+                release.disarm();
+                Some(Self {
+                    owner: Some(owner),
+                    api,
+                    registry,
+                    lease: token,
+                })
+            }
+            None => None,
+        }
+    }
+
+    pub unsafe fn adopt(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+        lease: abix_lease,
+        owner: Option<O>,
+    ) -> Option<Self> {
+        if !Self::valid_api(api) || registry.is_null() || lease == ABIX_LEASE_INVALID {
+            Self::release_lease(api, registry, lease);
+            return None;
+        }
+        let owner = match owner {
+            Some(owner) => owner,
+            None => {
+                Self::release_lease(api, registry, lease);
+                return None;
+            }
+        };
+        let mut release = LeaseReleaseGuard {
+            api,
+            registry,
+            lease,
+        };
+        release.disarm();
+        Some(Self {
+            owner: Some(owner),
+            api,
+            registry,
+            lease,
+        })
+    }
+
+    pub fn owner(&self) -> &O {
+        self.owner.as_ref().expect("LeaseGuard owner")
+    }
+
+    pub fn lease(&self) -> abix_lease {
+        self.lease
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.owner.is_some() && self.lease != ABIX_LEASE_INVALID
+    }
+
+    fn valid_api(api: *const abix_lease_api) -> bool {
+        if api.is_null() {
+            return false;
+        }
+        let api = unsafe { &*api };
+        api.abi_version == ABIX_LEASE_API_VERSION
+            && api.struct_size as usize >= core::mem::size_of::<abix_lease_api>()
+            && api.acquire.is_some()
+            && api.release.is_some()
+    }
+
+    unsafe fn release_lease(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+        lease: abix_lease,
+    ) {
+        if !Self::valid_api(api) || registry.is_null() || lease == ABIX_LEASE_INVALID {
+            return;
+        }
+        if let Some(release) = (*api).release {
+            release((*api).host_context, registry, lease);
+        }
+    }
+}
+
+impl<O: LeaseOwned> Drop for LeaseGuard<O> {
+    fn drop(&mut self) {
+        // Release through a guard so an owner's Drop cannot skip the lease
+        // release if it unwinds.
+        let _release = LeaseReleaseGuard {
+            api: self.api,
+            registry: self.registry,
+            lease: self.lease,
+        };
+        self.lease = ABIX_LEASE_INVALID;
+        if let Some(mut owner) = self.owner.take() {
+            owner.destroy_handle();
+        }
+        self.api = core::ptr::null();
+        self.registry = core::ptr::null_mut();
+    }
+}
+
+/// Error returned by the safe lease API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LeaseError {
+    InvalidApi,
+    InvalidRegistry,
+    AcquireFailed(abix_status),
+    CreateFailed,
+}
+
+impl core::fmt::Display for LeaseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidApi => f.write_str("invalid ABIX lease API"),
+            Self::InvalidRegistry => f.write_str("invalid ABIX lease registry"),
+            Self::AcquireFailed(status) => core::write!(f, "ABIX lease acquire failed with status {}", status),
+            Self::CreateFailed => f.write_str("owner creation failed"),
+        }
+    }
+}
+
+impl core::error::Error for LeaseError {}
+
+/// Validated lease Host for safe consumers.
+///
+/// The application supplies an already-validated C ABI table and registry;
+/// `LeaseHost` never creates one. Both must stay alive for the rest of the
+/// process because guards release through their addresses on drop.
+pub struct LeaseHost {
+    api: &'static abix_lease_api,
+    registry: core::ptr::NonNull<abix_lease_registry>,
+}
+
+impl LeaseHost {
+    pub fn new(
+        api: &'static abix_lease_api,
+        registry: core::ptr::NonNull<abix_lease_registry>,
+    ) -> Result<Self, LeaseError> {
+        Self::validate(api)?;
+        Ok(Self { api, registry })
+    }
+
+    /// Escape hatch: `api` and `registry` must remain valid for the rest of
+    /// the process; a dangling address makes the safe methods unsound.
+    pub unsafe fn from_raw(
+        api: *const abix_lease_api,
+        registry: *mut abix_lease_registry,
+    ) -> Result<Self, LeaseError> {
+        if api.is_null() {
+            return Err(LeaseError::InvalidApi);
+        }
+        let api = &*api;
+        Self::validate(api)?;
+        let registry = core::ptr::NonNull::new(registry).ok_or(LeaseError::InvalidRegistry)?;
+        Ok(Self { api, registry })
+    }
+
+    pub fn api(&self) -> &'static abix_lease_api {
+        self.api
+    }
+
+    pub fn guard<O: LeaseOwned, F>(
+        &self,
+        module: abix_module_instance,
+        create: F,
+    ) -> Result<LeaseGuard<O>, LeaseError>
+    where
+        F: FnOnce() -> Option<O>,
+    {
+        let acquire = self.api.acquire.ok_or(LeaseError::InvalidApi)?;
+        let mut lease = ABIX_LEASE_INVALID;
+        let status = unsafe {
+            acquire(
+                self.api.host_context,
+                self.registry.as_ptr(),
+                module,
+                &mut lease,
+            )
+        };
+        if status != ABIX_SUCCESS || lease == ABIX_LEASE_INVALID {
+            return Err(LeaseError::AcquireFailed(status));
+        }
+        let token = lease;
+        let mut release = LeaseReleaseGuard {
+            api: self.api as *const abix_lease_api,
+            registry: self.registry.as_ptr(),
+            lease: token,
+        };
+        match create() {
+            Some(owner) => {
+                release.disarm();
+                Ok(LeaseGuard {
+                    owner: Some(owner),
+                    api: self.api as *const abix_lease_api,
+                    registry: self.registry.as_ptr(),
+                    lease: token,
+                })
+            }
+            None => Err(LeaseError::CreateFailed),
+        }
+    }
+
+    fn validate(api: &abix_lease_api) -> Result<(), LeaseError> {
+        if api.abi_version != ABIX_LEASE_API_VERSION
+            || (api.struct_size as usize) < core::mem::size_of::<abix_lease_api>()
+            || api.acquire.is_none()
+            || api.release.is_none()
+        {
+            return Err(LeaseError::InvalidApi);
+        }
+        Ok(())
+    }
+}
+)rust";
+
+    const auto substitute = [&](const char *token, auto value) {
+        const std::string text = std::to_string(value);
+        size_t position = 0;
+        while ((position = source.find(token, position)) != std::string::npos) {
+            source.replace(position, std::string(token).size(), text);
+            position += text.size();
+        }
+    };
+    substitute("@LEASE_SUCCESS@", AMC_ABIX_LEASE_SUCCESS);
+    substitute("@LEASE_ERROR_INVALID@", AMC_ABIX_LEASE_ERROR_INVALID);
+    substitute("@LEASE_ERROR_NOT_FOUND@", AMC_ABIX_LEASE_ERROR_NOT_FOUND);
+    substitute("@LEASE_ERROR_STALE_HANDLE@", AMC_ABIX_LEASE_ERROR_STALE_HANDLE);
+    substitute("@LEASE_ERROR_BUSY@", AMC_ABIX_LEASE_ERROR_BUSY);
+    substitute("@LEASE_ERROR_UNLOADING@", AMC_ABIX_LEASE_ERROR_UNLOADING);
+    substitute("@LEASE_API_VERSION@", AMC_ABIX_LEASE_API_VERSION);
+    substitute("@LEASE_SIZE@", AMC_ABIX_LEASE_API_SIZE);
+    substitute("@LEASE_ALIGN@", AMC_ABIX_LEASE_API_ALIGN);
+    substitute("@LEASE_ABI_VERSION_OFFSET@", AMC_ABIX_LEASE_ABI_VERSION_OFFSET);
+    substitute("@LEASE_STRUCT_SIZE_OFFSET@", AMC_ABIX_LEASE_STRUCT_SIZE_OFFSET);
+    substitute("@LEASE_HOST_CONTEXT_OFFSET@", AMC_ABIX_LEASE_HOST_CONTEXT_OFFSET);
+    substitute("@LEASE_REGISTRY_CREATE_OFFSET@", AMC_ABIX_LEASE_REGISTRY_CREATE_OFFSET);
+    substitute("@LEASE_REGISTRY_DESTROY_OFFSET@", AMC_ABIX_LEASE_REGISTRY_DESTROY_OFFSET);
+    substitute("@LEASE_ACQUIRE_OFFSET@", AMC_ABIX_LEASE_ACQUIRE_OFFSET);
+    substitute("@LEASE_RELEASE_OFFSET@", AMC_ABIX_LEASE_RELEASE_OFFSET);
+    o.print("{}", source);
+}
+
+struct BorrowedView {
+    enum class Kind {
+        None,
+        Utf8,    // &str
+        Bytes,   // &[u8], a non-UTF-8 8-bit encoding
+        Units,   // &[u16] / &[u32]
+        Slice    // &[T] from an abix_span
+    } kind = Kind::None;
+    std::string raw_name;
+    std::string element;
+    std::string data_field;
+    std::string data_type;
+    std::string len_field;
+    std::string len_type;
+    std::string encoding_field;
+    std::string flags_field;
+    uint32_t encoding = 0;
+    uint32_t unit_width = 1;
+};
+
+inline uint32_t encoding_unit_width(uint32_t encoding) {
+    switch (encoding) {
+        case 1:
+        case 2:  return 2;
+        case 3:
+        case 4:  return 4;
+        default: return 1;
+    }
+}
+
+inline std::string unit_type(uint32_t width) {
+    if (width == 2) return "u16";
+    if (width == 4) return "u32";
+    return "u8";
+}
+
+const amc::Field *find_string_flags(const amc::ABIModule &module, const amc::Type &type) {
+    if (const auto *field = find_visible_field(module, type, "flags")) return field;
+    return find_visible_field(module, type, "reserved");
+}
+
+// ABIX-STD borrowed boundary types can be rebuilt from safe Rust borrows:
+// `&str` -> abix_str_utf8 and `&[T]` -> abix_span_<T>. Anything else keeps the
+// raw unsafe contract.
+BorrowedView borrowed_view(const Projector &p, amc::Hash128 id) {
+    BorrowedView view;
+    const int index = p.index_of(id);
+    if (index < 0) return view;
+    const amc::Type &type = p.m.types[static_cast<size_t>(index)];
+    if (type.kind != amc::TypeKind::RECORD) return view;
+    const bool is_typed_text = type.string_encoding != amc::string_encoding_absent;
+    const bool is_legacy_utf8 = type.name == "abix_str_utf8";
+    const bool is_string = is_typed_text || is_legacy_utf8;
+    const bool is_slice = type.name.rfind("abix_span_", 0) == 0;
+    if (!is_string && !is_slice) return view;
+    const amc::Field *data = find_visible_field(p.m, type, "data");
+    const amc::Field *len = find_visible_field(p.m, type, "len");
+    if (data == nullptr || len == nullptr) return view;
+    view.raw_name = type.name;
+    view.data_field = data->name;
+    view.data_type = p.field_type(data->type_id);
+    view.len_field = len->name;
+    view.len_type = p.field_type(len->type_id);
+    const int data_index = p.index_of(data->type_id);
+    if (data_index < 0) return view;
+    view.element = p.pointer_pointee_rust(p.m.types[static_cast<size_t>(data_index)]);
+    if (is_string) {
+        const amc::Field *encoding = find_visible_field(p.m, type, "encoding");
+        const amc::Field *flags = find_string_flags(p.m, type);
+        if (encoding == nullptr || flags == nullptr) return view;
+        view.encoding = is_typed_text ? type.string_encoding : 0;
+        if (!amc::string_encoding_is_known(view.encoding)) return view;
+        view.unit_width = encoding_unit_width(view.encoding);
+        view.encoding_field = encoding->name;
+        view.flags_field = flags->name;
+        if (view.encoding == 0) {
+            view.kind = BorrowedView::Kind::Utf8;
+        } else if (view.unit_width == 1) {
+            view.kind = BorrowedView::Kind::Bytes;
+        } else {
+            view.kind = BorrowedView::Kind::Units;
+        }
+    } else {
+        view.kind = BorrowedView::Kind::Slice;
+    }
+    return view;
+}
+
+void emit_safe_facade(Output &o, const Projector &p) {
+    struct SafeParam {
+        std::string name;
+        std::string type;
+        std::string arg;
+        std::string prelude;
+    };
+    struct SafeFunction {
+        const amc::Function *function = nullptr;
+        std::vector<SafeParam> params;
+        std::string return_type;
+        std::string wrapper_return;
+        bool returns_void = false;
+    };
+    std::vector<SafeFunction> functions;
+    std::vector<std::string> reexports;
+    for (const auto &function : p.m.functions) {
+        if (function.owner_type.lo != 0 || function.owner_type.hi != 0) continue;
+        SafeFunction entry;
+        entry.function = &function;
+        entry.returns_void = false;
+        bool has_wrapper = false;
+        bool eligible = true;
+        for (size_t i = 0; i < function.params.size(); ++i) {
+            const auto &parameter = function.params[i];
+            const std::string parameter_name =
+                parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
+            const std::string wrapper = safe_wrapper_name(
+                p, parameter.type_id, parameter_is_borrowed_owner(p, function, static_cast<uint32_t>(i)));
+            if (!wrapper.empty()) {
+                entry.params.push_back({parameter_name, wrapper, parameter_name + ".into_handle()", {}});
+                has_wrapper = true;
+                continue;
+            }
+            if (p.is_safe_value(parameter.type_id)) {
+                entry.params.push_back({parameter_name, p.field_type(parameter.type_id), parameter_name, {}});
+                continue;
+            }
+            const std::string borrow = p.borrowed_ref_type(parameter.type_id);
+            if (!borrow.empty()) {
+                entry.params.push_back({parameter_name, borrow, parameter_name, {}});
+                has_wrapper = true;
+                continue;
+            }
+            const BorrowedView view = borrowed_view(p, parameter.type_id);
+            if (view.kind != BorrowedView::Kind::None) {
+                std::string prelude = "let "
+                                    + parameter_name
+                                    + "_view = "
+                                    + view.raw_name
+                                    + " { "
+                                    + view.data_field
+                                    + ": "
+                                    + parameter_name
+                                    + ".as_ptr() as "
+                                    + view.data_type
+                                    + ", "
+                                    + view.len_field
+                                    + ": "
+                                    + parameter_name
+                                    + ".len() as "
+                                    + view.len_type;
+                if (view.kind == BorrowedView::Kind::Utf8
+                    || view.kind == BorrowedView::Kind::Bytes
+                    || view.kind == BorrowedView::Kind::Units) {
+                    prelude += ", "
+                             + view.encoding_field
+                             + ": "
+                             + fmt::to_string(view.encoding)
+                             + ", "
+                             + view.flags_field
+                             + ": 0";
+                }
+                prelude += " };";
+                std::string type;
+                switch (view.kind) {
+                    case BorrowedView::Kind::Utf8:  type = "&str"; break;
+                    case BorrowedView::Kind::Bytes: type = "&[" + unit_type(view.unit_width) + "]"; break;
+                    case BorrowedView::Kind::Units: type = "&[" + unit_type(view.unit_width) + "]"; break;
+                    case BorrowedView::Kind::Slice: type = "&[" + view.element + "]"; break;
+                    case BorrowedView::Kind::None:  break;
+                }
+                entry.params.push_back({parameter_name, type, parameter_name + "_view", prelude});
+                has_wrapper = true;
+                continue;
+            }
+            eligible = false;
+            break;
+        }
+        if (!eligible) continue;
+        const int return_index = p.index_of(function.return_type);
+        if (return_index >= 0) {
+            const amc::Type &result = p.m.types[static_cast<size_t>(return_index)];
+            entry.returns_void =
+                result.kind == amc::TypeKind::PRIMITIVE
+                && (result.primitive_abi & 0xffu) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+        }
+        if (!entry.returns_void) {
+            const std::string wrapper = safe_wrapper_name(p, function.return_type, returns_borrowed_owner(p, function));
+            if (!wrapper.empty()) {
+                entry.wrapper_return = wrapper;
+                entry.return_type = wrapper;
+                has_wrapper = true;
+            } else if (p.is_safe_value(function.return_type)) {
+                entry.return_type = p.field_type(function.return_type);
+            } else {
+                continue;
+            }
+        }
+        if (!has_wrapper) {
+            if (p.is_safe_function(function)) reexports.push_back(p.function_projection(function));
+            continue;
+        }
+        functions.push_back(std::move(entry));
+    }
+    if (functions.empty() && reexports.empty()) return;
+
+    o.print("\n// Safe facade: the public surface avoids raw handles and unsafe blocks.\n");
+    o.print("pub mod safe {{\n    use super::*;\n");
+    if (!reexports.empty()) {
+        o.print("    pub use super::{{");
+        for (size_t i = 0; i < reexports.size(); ++i) {
+            if (i != 0) o.print(", ");
+            o.print("{}", reexports[i]);
+        }
+        o.print("}};\n");
+    }
+    if (has_owner_views(p)) o.print("    pub use super::{{LeaseError, LeaseGuard, LeaseHost}};\n");
+    if (!functions.empty())
+        o.print(
+            "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
+            "    #[non_exhaustive]\n"
+            "    pub enum OwnerError {{ InvalidHandle }}\n"
+            "    impl core::fmt::Display for OwnerError {{\n"
+            "        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n"
+            "            f.write_str(\"owner handle failed validation\")\n"
+            "        }}\n"
+            "    }}\n"
+            "    impl core::error::Error for OwnerError {{}}\n");
+    for (const auto &entry : functions) {
+        const amc::Function &function = *entry.function;
+        const std::string name = p.function_projection(function);
+        o.print("    /// Safe wrapper for `{}`: raw pointers stay hidden and owners are validated.\n", function.name);
+        o.print("    #[inline]\n    pub fn {}(", name);
+        for (size_t i = 0; i < entry.params.size(); ++i) {
+            if (i != 0) o.print(", ");
+            o.print("{}: {}", entry.params[i].name, entry.params[i].type);
+        }
+        o.print(")");
+        if (entry.wrapper_return.empty() && !entry.returns_void) o.print(" -> {}", entry.return_type);
+        if (!entry.wrapper_return.empty()) o.print(" -> Result<{}, OwnerError>", entry.wrapper_return);
+        o.print(" {{\n");
+        for (const auto &param : entry.params)
+            if (!param.prelude.empty()) o.print("        {}\n", param.prelude);
+        o.print("        ");
+        std::string args;
+        for (size_t i = 0; i < entry.params.size(); ++i) {
+            if (i != 0) args += ", ";
+            args += entry.params[i].arg;
+        }
+        if (!entry.wrapper_return.empty()) {
+            o.print("{}::from_handle(unsafe {{ super::{}({}) }}).ok_or(OwnerError::InvalidHandle)\n",
+                entry.wrapper_return, name, args);
+        } else if (entry.returns_void) {
+            o.print("unsafe {{ super::{}({}) }};\n", name, args);
+        } else {
+            o.print("unsafe {{ super::{}({}) }}\n", name, args);
+        }
+        o.print("    }}\n");
+    }
+    o.print("}}\n");
 }
 
 void emit_capability_contracts(Output &o, const Projector &p) {
@@ -605,9 +1822,19 @@ void emit_interface_proxies(Output &o, const Projector &p) {
         "pub struct InterfaceMethodEntry {{\n    pub signature_lo: u64,\n    pub signature_hi: u64,\n"
         "    pub entry: usize,\n    pub slot: u32,\n    pub flags: u32,\n}}\n");
     o.print("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\n");
+    o.print("#[non_exhaustive]\n");
     o.print(
         "pub enum BindError {{\n    InterfaceNotFound,\n    VersionMismatch,\n    MethodMissing,\n"
         "    SignatureMismatch,\n}}\n");
+    o.print("impl core::fmt::Display for BindError {{\n");
+    o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+    o.print("        f.write_str(match self {{\n");
+    o.print("            Self::InterfaceNotFound => \"interface not found\",\n");
+    o.print("            Self::VersionMismatch => \"interface version mismatch\",\n");
+    o.print("            Self::MethodMissing => \"interface method missing\",\n");
+    o.print("            Self::SignatureMismatch => \"interface method signature mismatch\",\n");
+    o.print("        }})\n    }}\n}}\n");
+    o.print("impl core::error::Error for BindError {{}}\n");
     o.print("/// Opaque module/loader lease held by an interface proxy.\n");
     o.print("pub struct InterfaceLease {{\n    raw: *mut core::ffi::c_void,\n");
     o.print("    release: unsafe extern \"C\" fn(*mut core::ffi::c_void),\n}}\n");
@@ -635,9 +1862,9 @@ void emit_interface_proxies(Output &o, const Projector &p) {
                 params += ", " + p.field_type(method->parameters[i].type_id);
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             o.print("    {}: unsafe extern \"C\" fn({}){},\n", rust_field_ident(method->name), params,
                 returns_void ? "" : " -> " + p.field_type(method->return_type));
         }
@@ -686,9 +1913,9 @@ void emit_interface_proxies(Output &o, const Projector &p) {
                 params += ", " + p.field_type(method->parameters[i].type_id);
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             o.print(
                 "            {}: core::mem::transmute::<usize, unsafe extern \"C\" fn({}){}>(entries[Self::{}_SLOT as "
                 "usize]),\n",
@@ -711,9 +1938,9 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             }
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             if (returns_void)
                 o.print("    pub fn {}(&self{}) {{ unsafe {{ (self.{})(self.object{}) }} }}\n",
                     rust_field_ident(method->name), params.empty() ? "" : ", " + params, rust_field_ident(method->name),
@@ -727,14 +1954,14 @@ void emit_interface_proxies(Output &o, const Projector &p) {
     }
 }
 
-const amc::ErrorSet *find_error_set(const amc::AbiModule &module, amc::Hash128 id) {
+const amc::ErrorSet *find_error_set(const amc::ABIModule &module, amc::Hash128 id) {
     if (id.lo == 0 && id.hi == 0) return nullptr;
     for (const auto &set : module.error_sets)
         if (set.id == id) return &set;
     return nullptr;
 }
 
-const amc::ErrorCode *find_error_code(const amc::AbiModule &module, const amc::ErrorSet &set, int32_t value) {
+const amc::ErrorCode *find_error_code(const amc::ABIModule &module, const amc::ErrorSet &set, int32_t value) {
     for (uint32_t i = 0; i < set.code_count; ++i) {
         const auto &code = module.error_codes[set.code_begin + i];
         if (code.value == value) return &code;
@@ -777,6 +2004,13 @@ void emit_error_sets(Output &o, const Projector &p) {
             o.print("            {} => \"{}\",\n", condition,
                 amc::generic_condition_name(static_cast<amc::GenericCondition>(condition)));
         o.print("            _ => \"unknown\",\n        }}\n    }}\n}}\n");
+        o.print("impl core::fmt::Display for {} {{\n", type);
+        o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+        o.print(
+            "        core::write!(f, \"{{}} (code {{}}, condition {{}})\", self.name(), self.0, "
+            "self.condition_name())\n");
+        o.print("    }}\n}}\n");
+        o.print("impl core::error::Error for {} {{}}\n", type);
     }
 }
 
@@ -789,16 +2023,16 @@ void emit_errors(Output &o, const Projector &p) {
     for (const auto &record : p.m.errors) {
         if (record.function_index >= p.m.functions.size()) continue;
         const amc::Function &function = p.m.functions[record.function_index];
-        const std::string function_rust = rust_ident(function.name);
+        const std::string function_rust = p.function_projection(function);
         const amc::ErrorSet *set = find_error_set(p.m, record.error_set);
         const std::string error_type = set != nullptr ? pascal_ident(set->name) : pascal_ident(function.name) + "Error";
-        if (record.status_source == amc::StatusSource::return_field) {
+        if (record.status_source == amc::StatusSource::RETURN_FIELD) {
             // A Result return: the status and value are fields of the returned
             // record, so no out-parameter is involved.
             const int result_index = p.index_of(function.return_type);
             if (result_index < 0) continue;
             const amc::Type &result = p.m.types[static_cast<size_t>(result_index)];
-            if (result.kind != amc::TypeKind::record) continue;
+            if (result.kind != amc::TypeKind::RECORD) continue;
             if (record.status_parameter >= result.field_count || record.value_parameter >= result.field_count) continue;
             const amc::Field &status_field = p.m.fields[result.field_begin + record.status_parameter];
             const amc::Field &value_field = p.m.fields[result.field_begin + record.value_parameter];
@@ -808,8 +2042,8 @@ void emit_errors(Output &o, const Projector &p) {
             const std::string value_access = rust_field_ident(value_field.name);
 
             std::string params, call_args;
-            for (size_t i = 0; i < function.parameters.size(); ++i) {
-                const auto &parameter = function.parameters[i];
+            for (size_t i = 0; i < function.params.size(); ++i) {
+                const auto &parameter = function.params[i];
                 const std::string parameter_name =
                     parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
                 if (i != 0) {
@@ -824,9 +2058,14 @@ void emit_errors(Output &o, const Projector &p) {
                 o.print("pub struct {}(pub {});\n", error_type, status_rust);
                 o.print(
                     "impl {} {{\n    pub const SUCCESS: {} = {};\n}}\n", error_type, status_rust, record.success_value);
+                o.print("impl core::fmt::Display for {} {{\n", error_type);
+                o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+                o.print("        core::write!(f, \"ABI error status {{}}\", self.0)\n");
+                o.print("    }}\n}}\n");
+                o.print("impl core::error::Error for {} {{}}\n", error_type);
             }
             o.print("pub fn {}({}) -> Result<{}, {}> {{\n", function_rust + "_result", params, value_rust, error_type);
-            o.print("    let result = unsafe {{ {}({}) }};\n", function_rust, call_args);
+            o.print("    let result = amc_ffi!({}({}));\n", function_rust, call_args);
             if (set != nullptr)
                 o.print("    if result.{} == {} {{\n", status_access, record.success_value);
             else
@@ -835,20 +2074,20 @@ void emit_errors(Output &o, const Projector &p) {
             o.print("    }} else {{\n        Err({}(result.{}))\n    }}\n}}\n", error_type, status_access);
             continue;
         }
-        if (record.status_source != amc::StatusSource::return_value) continue;   // return-value status only
+        if (record.status_source != amc::StatusSource::RETURN_VALUE) continue;   // return-value status only
         if (record.value_parameter == UINT32_MAX) continue;
-        if (record.value_parameter >= function.parameters.size()) continue;
-        const int value_index = p.index_of(function.parameters[record.value_parameter].type_id);
+        if (record.value_parameter >= function.params.size()) continue;
+        const int value_index = p.index_of(function.params[record.value_parameter].type_id);
         if (value_index < 0) continue;
         const amc::Type &value_type = p.m.types[static_cast<size_t>(value_index)];
-        if (value_type.kind != amc::TypeKind::pointer) continue;
+        if (value_type.kind != amc::TypeKind::POINTER) continue;
         const std::string value_rust = p.pointer_pointee_rust(value_type);
         const std::string status_rust = p.field_type(function.return_type);
 
         std::string params, call_args;
-        for (size_t i = 0; i < function.parameters.size(); ++i) {
+        for (size_t i = 0; i < function.params.size(); ++i) {
             const bool is_value = (i == record.value_parameter);
-            const auto &parameter = function.parameters[i];
+            const auto &parameter = function.params[i];
             const std::string parameter_name =
                 parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
             if (!call_args.empty()) call_args += ", ";
@@ -865,10 +2104,15 @@ void emit_errors(Output &o, const Projector &p) {
             o.print("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\n");
             o.print("pub struct {}(pub {});\n", error_type, status_rust);
             o.print("impl {} {{\n    pub const SUCCESS: {} = {};\n}}\n", error_type, status_rust, record.success_value);
+            o.print("impl core::fmt::Display for {} {{\n", error_type);
+            o.print("    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n");
+            o.print("        core::write!(f, \"ABI error status {{}}\", self.0)\n");
+            o.print("    }}\n}}\n");
+            o.print("impl core::error::Error for {} {{}}\n", error_type);
         }
         o.print("pub fn {}({}) -> Result<{}, {}> {{\n", function_rust + "_result", params, value_rust, error_type);
         o.print("    let mut value: {} = core::default::Default::default();\n", value_rust);
-        o.print("    let status = unsafe {{ {}({}) }};\n", function_rust, call_args);
+        o.print("    let status = amc_ffi!({}({}));\n", function_rust, call_args);
         if (set != nullptr)
             o.print(
                 "    if status == {} {{ Ok(value) }} else {{ Err({}(status)) }}\n", record.success_value, error_type);
@@ -884,7 +2128,7 @@ void emit_errors(Output &o, const Projector &p) {
 // A successful instantiation is not by itself a contract match.
 void emit_lowerings(Output &o, const Projector &p) {
     for (const auto &record : p.m.lowerings) {
-        if (record.status != static_cast<uint32_t>(amc::LoweringStatus::needs_adapter)) continue;
+        if (record.status != static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER)) continue;
         const int concrete = p.index_of(record.type_id);
         const int canonical = p.index_of(record.contract_type);
         if (concrete < 0 || canonical < 0) continue;
@@ -926,7 +2170,7 @@ void emit_view_adapters(Output &o, const Projector &p) {
         o.print("\n// ABIX-STD container adapter: {} -> {} via accessors.\n", source_name, target_name);
         o.print("pub unsafe fn {}_view(value: *const {}) -> {} {{\n", source_name, source_name, target_name);
         o.print("    {} {{ {}: {}(value), {}: {}(value) as _ }}\n", target_name, rust_field_ident(target_data.name),
-            rust_ident(data->name), rust_field_ident(target_len.name), rust_ident(size->name));
+            p.function_projection(*data), rust_field_ident(target_len.name), p.function_projection(*size));
         o.print("}}\n");
     }
 }
@@ -942,19 +2186,22 @@ void emit_range_adapters(Output &o, const Projector &p) {
         const std::string source_name = p.name_of(adapter.source_type);
         o.print("\n// ABIX-STD range adapter: {} (length + indexed access).\n", source_name);
         o.print("pub unsafe fn {}_len(value: *const {}) -> u64 {{\n", source_name, source_name);
-        o.print("    {}(value) as _\n}}\n", rust_ident(size->name));
+        o.print("    {}(value) as _\n}}\n", p.function_projection(*size));
         o.print("pub unsafe fn {}_at(value: *const {}, index: u64) -> {} {{\n", source_name, source_name,
             p.field_type(at->return_type));
-        o.print("    {}(value, index as _)\n}}\n", rust_ident(at->name));
+        o.print("    {}(value, index as _)\n}}\n", p.function_projection(*at));
     }
 }
 
 void emit_abi_checks(Output &o, const Projector &p) {
     bool any = false;
     for (const auto &type : p.m.types) {
-        if (type.kind != amc::TypeKind::record || type.name.empty()) continue;
+        if (type.kind != amc::TypeKind::RECORD || type.name.empty()) continue;
         if (!is_projectable_name(type.name)) continue;
         if (!is_rust_identifier(p.name_of(type.id))) continue;
+        // An opaque handle has no consumed layout: do not assert a size or
+        // alignment that the artifact cannot know.
+        if ((type.flags & amc::type_opaque) != 0) continue;
         if (!any) {
             o.print("\n// Compile-time ABI assertions: a layout drift is a compile error.\n");
             any = true;
@@ -962,9 +2209,7 @@ void emit_abi_checks(Output &o, const Projector &p) {
         const std::string &name = p.name_of(type.id);
         o.print("const _: () = assert!(core::mem::size_of::<{}>() == {});\n", name, type.size);
         o.print("const _: () = assert!(core::mem::align_of::<{}>() == {});\n", name, type.align == 0 ? 1 : type.align);
-        // An opaque handle is projected as a byte blob, so its fields have no
-        // Rust names to assert against.
-        if ((type.flags & amc::type_opaque) != 0) continue;
+        if (needs_opaque_blob(p.m, type)) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = p.m.fields[type.field_begin + i];
             if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;
@@ -975,7 +2220,7 @@ void emit_abi_checks(Output &o, const Projector &p) {
     }
 }
 
-bool emit_metadata_region(Output &o, const amc::AbiModule &m, std::string &error) {
+bool emit_metadata_region(Output &o, const amc::ABIModule &m, std::string &error) {
     amc::MetadataOptions options;
     std::vector<uint8_t> region;
     if (!amc::build_metadata_region(m, options, region, error)) return false;
@@ -1005,19 +2250,19 @@ std::string primitive_rust_type(const amc::Type &type) {
 std::string primitive_rust_type(uint32_t primitive_abi) {
     const uint32_t kind = primitive_abi & 0xffu;
     const uint32_t width = (primitive_abi & amc::primitive_width_mask) >> amc::primitive_width_shift;
-    switch (static_cast<amc::PrimitiveAbiKind>(kind)) {
-        case amc::PrimitiveAbiKind::void_:          return "()";
-        case amc::PrimitiveAbiKind::bool_:          return "bool";
-        case amc::PrimitiveAbiKind::char_signed:
-        case amc::PrimitiveAbiKind::char_unsigned:  return "core::ffi::c_char";
-        case amc::PrimitiveAbiKind::schar:          return "core::ffi::c_schar";
-        case amc::PrimitiveAbiKind::uchar:          return "core::ffi::c_uchar";
-        case amc::PrimitiveAbiKind::char8:          return "u8";
-        case amc::PrimitiveAbiKind::char16:         return "u16";
-        case amc::PrimitiveAbiKind::char32:         return "u32";
-        case amc::PrimitiveAbiKind::wchar_signed:   return width == 2 ? "i16" : "i32";
-        case amc::PrimitiveAbiKind::wchar_unsigned: return width == 2 ? "u16" : "u32";
-        case amc::PrimitiveAbiKind::sint:
+    switch (static_cast<amc::PrimitiveABIKind>(kind)) {
+        case amc::PrimitiveABIKind::AMC_VOID:           return "()";
+        case amc::PrimitiveABIKind::AMC_BOOL:           return "bool";
+        case amc::PrimitiveABIKind::AMC_CHAR_SIGNED:
+        case amc::PrimitiveABIKind::AMC_CHAR_UNSIGNED:  return "core::ffi::c_char";
+        case amc::PrimitiveABIKind::AMC_SCHAR:          return "core::ffi::c_schar";
+        case amc::PrimitiveABIKind::AMC_UCHAR:          return "core::ffi::c_uchar";
+        case amc::PrimitiveABIKind::AMC_CHAR8:          return "u8";
+        case amc::PrimitiveABIKind::AMC_CHAR16:         return "u16";
+        case amc::PrimitiveABIKind::AMC_CHAR32:         return "u32";
+        case amc::PrimitiveABIKind::AMC_WCHAR_SIGNED:   return width == 2 ? "i16" : "i32";
+        case amc::PrimitiveABIKind::AMC_WCHAR_UNSIGNED: return width == 2 ? "u16" : "u32";
+        case amc::PrimitiveABIKind::AMC_SINT:
             switch (width) {
                 case 1:  return "i8";
                 case 2:  return "i16";
@@ -1026,7 +2271,7 @@ std::string primitive_rust_type(uint32_t primitive_abi) {
                 case 4:
                 default: return "core::ffi::c_int";
             }
-        case amc::PrimitiveAbiKind::uint:
+        case amc::PrimitiveABIKind::AMC_UINT:
             switch (width) {
                 case 1:  return "u8";
                 case 2:  return "u16";
@@ -1035,37 +2280,47 @@ std::string primitive_rust_type(uint32_t primitive_abi) {
                 case 4:
                 default: return "core::ffi::c_uint";
             }
-        case amc::PrimitiveAbiKind::floating: {
+        case amc::PrimitiveABIKind::AMC_FLOAT: {
             switch (static_cast<amc::FloatFormat>(
                 (primitive_abi & amc::primitive_format_mask) >> amc::primitive_format_shift)) {
-                case amc::FloatFormat::ieee32:            return "core::ffi::c_float";
-                case amc::FloatFormat::ieee64:            return "core::ffi::c_double";
-                case amc::FloatFormat::ieee16:            return "u16";
-                case amc::FloatFormat::bf16:              return "u16";
-                case amc::FloatFormat::ieee128:           return "u128";
-                case amc::FloatFormat::x87_80:            return "u128";
-                case amc::FloatFormat::ppc_double_double: return "u128";
-                case amc::FloatFormat::none:
+                case amc::FloatFormat::IEEE32:            return "core::ffi::c_float";
+                case amc::FloatFormat::IEEE64:            return "core::ffi::c_double";
+                case amc::FloatFormat::IEEE16:            return "u16";
+                case amc::FloatFormat::BF16:              return "u16";
+                case amc::FloatFormat::IEEE128:           return "u128";
+                case amc::FloatFormat::X87_80:            return "u128";
+                case amc::FloatFormat::PPC_DOUBLE_DOUBLE: return "u128";
+                case amc::FloatFormat::NONE:
                 default:                                  return "core::ffi::c_double";
             }
         }
-        case amc::PrimitiveAbiKind::none:
-        default:                          return "core::ffi::c_void";
+        case amc::PrimitiveABIKind::AMC_NONE:
+        default:                              return "core::ffi::c_void";
     }
 }
 
-std::string generate_projection(const amc::AbiModule &module, const amc::ir::LoweringResult *lowering) {
+std::string generate_projection(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering) {
     Projector projector(module, lowering);
     fmt::memory_buffer buffer;
     Output o{buffer};
     o.print(AMC_GENERATED_FILE_WARNING("//"));
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
         module.os, module.target_abi);
-    o.print("#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_imports)]\n");
-    o.print("#![allow(unexpected_cfgs, unknown_lints)]\n");
+    const char *module_mode = std::getenv("AMC_RUST_MODULE");
+    const bool rust_module = module_mode != nullptr && *module_mode != '\0' && std::string(module_mode) != "0";
+    if (!rust_module) {
+        o.print(
+            "#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_imports, "
+            "unsafe_code)]\n");
+        o.print("#![allow(unexpected_cfgs, unknown_lints)]\n");
+    }
     o.print("use core::ffi;\n\n");
     o.print("pub const ABIX_PACKAGE_NAME: &str = {};\n", rust_string(module.package_name));
     o.print("pub const ABIX_PACKAGE_VERSION: &str = {};\n", rust_string(module.package_version));
+    o.print("/// Boundary validation recorded in the artifact. Safe `&str` entry points\n");
+    o.print("/// validate regardless of this policy; it applies to generated raw checks.\n");
+    o.print("pub const AMC_VALIDATION: &str = \"{}\";\n",
+        module.validation == 0 ? "none" : (module.validation == 2 ? "debug" : "boundary"));
     o.print("/// Library expected to own the exported symbols; used by `#[link]` under `abix_link`.\n");
     o.print("pub const ABIX_LIBRARY_NAME: &str = {};\n", rust_string(module.package_name));
 
@@ -1082,6 +2337,9 @@ std::string generate_projection(const amc::AbiModule &module, const amc::ir::Low
     }
     emit_functions(o, projector);
     emit_owned(o, projector);
+    emit_owner_views(o, projector);
+    emit_lease_guard(o, projector);
+    emit_safe_facade(o, projector);
     emit_capability_contracts(o, projector);
     emit_interface_proxies(o, projector);
     emit_error_sets(o, projector);
@@ -1090,15 +2348,34 @@ std::string generate_projection(const amc::AbiModule &module, const amc::ir::Low
     emit_view_adapters(o, projector);
     emit_range_adapters(o, projector);
     emit_abi_checks(o, projector);
-    std::string error;
-    if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
+    const char *no_metadata = std::getenv("AMC_RUST_NO_METADATA");
+    const bool omit_metadata = no_metadata != nullptr && *no_metadata != '\0' && std::string(no_metadata) != "0";
+    if (!omit_metadata) {
+        std::string error;
+        if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
+    }
 
-    // A zero-allocation reader for the embedded ABIX Metadata Region. Emitted as a
-    // nested `metadata` module so a consumer can inspect the ABI facts the library
-    // was described with (type ids, layout hashes, sizes, calling conventions)
-    // without any C++ toolchain and without parsing `.abix` offline.
-
-    o.print("{}", amc::backend::read_codein_text("Rust/MetaData.rs"));
+    // A zero-allocation reader for the ABIX Metadata Region. The default
+    // projection embeds the parser so a generated file is self-contained:
+    // `skl-abix-metadata` is a local, unpublished crate. Consumers that have
+    // the crate can opt into the small shared form with
+    // `--rust-shared-metadata`; `--rust-embedded-metadata` names the default.
+    // `--rust-no-metadata` omits both the region bytes and the reader for a
+    // minimal binding file.
+    if (omit_metadata) return fmt::to_string(buffer);
+    const char *embedded_metadata = std::getenv("AMC_RUST_EMBEDDED_METADATA");
+    const bool force_embedded =
+        embedded_metadata != nullptr && *embedded_metadata != '\0' && std::string(embedded_metadata) != "0";
+    const char *shared_metadata = std::getenv("AMC_RUST_SHARED_METADATA");
+    const bool use_shared_metadata = !force_embedded
+                                  && shared_metadata != nullptr
+                                  && *shared_metadata != '\0'
+                                  && std::string(shared_metadata) != "0";
+    if (use_shared_metadata) {
+        o.print("pub use skl_abix_metadata::metadata;\n");
+    } else {
+        o.print("{}", amc::backend::read_codein_text("Rust/MetaData.rs"));
+    }
     return fmt::to_string(buffer);
 }
 
@@ -1114,7 +2391,7 @@ int run_backend(const char *input, const char *output) {
         fmt::print(stderr, "{}\n", error);
         return 1;
     }
-    amc::AbiModule module = std::move(artifact.abi);
+    amc::ABIModule module = std::move(artifact.abi);
     amc::ir::LoweringResult lowering = std::move(artifact.lowering);
     std::string lowering_error;
     if (!amc::ir::apply_lowering_contracts(lowering, module, lowering_error)) {
@@ -1144,4 +2421,4 @@ int run_backend(const char *input, const char *output) {
     return 0;
 }
 
-}   // namespace amc::lang::rust
+}   // namespace skl::amc::lang::rust

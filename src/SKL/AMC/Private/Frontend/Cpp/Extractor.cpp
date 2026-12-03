@@ -1,15 +1,22 @@
 #include "SKL/AMC/Private/Frontend/Cpp/Extractor.h"
 
-namespace amc::lang::frontend::cpp {
+#include <llvm/Support/Path.h>
+#include <llvm/Support/raw_ostream.h>
 
-Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::AbiModule &m,
-    const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s)
+namespace skl::amc::lang::frontend::cpp {
+
+Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
+    const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
+    std::vector<UnsupportedDecl> &u, std::string base)
     : ctx(c)
+    , mangle(c.createMangleContext())
     , wanted(wanted)
     , module(m)
     , adapts(a)
     , adaptations(out)
-    , semantic(s) {}
+    , semantic(s)
+    , unsupported(u)
+    , source_base(std::move(base)) {}
 
 bool Extractor::VisitRecordDecl(clang::RecordDecl *d) {
     if (amc::lang::cancellation_requested()) return false;
@@ -91,11 +98,75 @@ bool Extractor::VisitDecl(clang::Decl *d) {
 
 std::string Extractor::name(const clang::NamedDecl *d) const { return d->getQualifiedNameAsString(); }
 
+std::string Extractor::symbol(const clang::FunctionDecl *d) const {
+    if (d == nullptr || mangle == nullptr) return {};
+    // A C-linkage declaration is exported under its source name; mangling it
+    // would produce an internal C++ name that no provider exports.
+    if (!mangle->shouldMangleDeclName(d)) return d->getNameAsString();
+    // C++ overloads share a source name; the mangled name is the linker
+    // identity the generated Rust/Zig externs must bind.
+    std::string text;
+    llvm::raw_string_ostream stream(text);
+    if (const auto *ctor = llvm::dyn_cast<clang::CXXConstructorDecl>(d))
+        mangle->mangleName(clang::GlobalDecl(ctor, clang::Ctor_Complete), stream);
+    else if (const auto *dtor = llvm::dyn_cast<clang::CXXDestructorDecl>(d))
+        mangle->mangleName(clang::GlobalDecl(dtor, clang::Dtor_Complete), stream);
+    else
+        mangle->mangleName(clang::GlobalDecl(d), stream);
+    stream.flush();
+    return text;
+}
+
 bool Extractor::plain_identifier(const std::string &s) {
     if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;
     for (const char c : s)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
     return true;
+}
+
+bool Extractor::projected_name(const std::string &s) {
+    if (s.rfind("abix_", 0) == 0) return true;
+    if (s.find("std::") != std::string::npos) return false;
+    if (s.rfind("__gnu_cxx::", 0) == 0 || s.rfind("__cxxabiv1::", 0) == 0) return false;
+    if (s.find('<') != std::string::npos || s.find('&') != std::string::npos) return false;
+    return true;
+}
+
+void Extractor::report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason,
+    amc::Hash128 type_id, bool is_record_layout) {
+    if (!projected_name(declaration)) return;
+    if (!unsupported_seen.insert(declaration).second) return;
+    UnsupportedDecl entry;
+    entry.declaration = declaration;
+    entry.reason = reason;
+    entry.type_id = type_id;
+    entry.is_record_layout = is_record_layout;
+    if (d != nullptr) {
+        const auto presumed = ctx.getSourceManager().getPresumedLoc(d->getLocation());
+        if (!presumed.isInvalid()) {
+            entry.file = presumed.getFilename() != nullptr ? presumed.getFilename() : "";
+            entry.line = presumed.getLine();
+            entry.column = presumed.getColumn();
+        }
+    }
+    unsupported.push_back(std::move(entry));
+}
+
+std::string Extractor::stable_source(const std::string &file) const {
+    if (file.empty()) return file;
+    const llvm::StringRef path(file);
+    const llvm::StringRef base(source_base);
+    if (path.size() > base.size() && path.starts_with(base) && llvm::sys::path::is_separator(path[base.size()])) {
+        // Keep the path as declared relative to the configuration, so two
+        // checkouts at different absolute paths produce the same artifact.
+        return path.drop_front(base.size() + 1).str();
+    }
+    if (llvm::sys::path::is_absolute(path)) {
+        // A header outside the configuration directory has no portable
+        // relative spelling; the basename is deterministic and bounded.
+        return llvm::sys::path::filename(path).str();
+    }
+    return file;
 }
 
 void Extractor::record_source(amc::Hash128 type_id, clang::SourceLocation location) {
@@ -104,7 +175,7 @@ void Extractor::record_source(amc::Hash128 type_id, clang::SourceLocation locati
     if (presumed.isInvalid()) return;
     amc::SourceOrigin origin;
     origin.type_id = type_id;
-    origin.file = presumed.getFilename() != nullptr ? presumed.getFilename() : "";
+    origin.file = stable_source(presumed.getFilename() != nullptr ? presumed.getFilename() : "");
     origin.line = presumed.getLine();
     origin.column = presumed.getColumn();
     module.sources.push_back(std::move(origin));
@@ -115,7 +186,7 @@ amc::semantic::SourceLocation Extractor::semantic_source(clang::SourceLocation l
     if (location.isInvalid()) return out;
     const auto presumed = ctx.getSourceManager().getPresumedLoc(location);
     if (presumed.isInvalid()) return out;
-    out.file = presumed.getFilename() != nullptr ? presumed.getFilename() : "";
+    out.file = stable_source(presumed.getFilename() != nullptr ? presumed.getFilename() : "");
     out.line = presumed.getLine();
     out.column = presumed.getColumn();
     return out;
@@ -134,17 +205,17 @@ amc::Hash128 Extractor::source_hash(clang::SourceRange range, uint64_t domain) c
 }
 
 amc::semantic::SemanticTypeKind Extractor::semantic_type_kind(clang::QualType type) {
-    if (type->isLValueReferenceType()) return amc::semantic::SemanticTypeKind::lvalue_reference;
-    if (type->isRValueReferenceType()) return amc::semantic::SemanticTypeKind::rvalue_reference;
-    if (type->isPointerType()) return amc::semantic::SemanticTypeKind::pointer;
-    if (type->isArrayType()) return amc::semantic::SemanticTypeKind::array;
-    if (type->isFunctionType()) return amc::semantic::SemanticTypeKind::function;
-    if (type->isMemberPointerType()) return amc::semantic::SemanticTypeKind::member_pointer;
-    if (type->isRecordType()) return amc::semantic::SemanticTypeKind::record;
-    if (type->isEnumeralType()) return amc::semantic::SemanticTypeKind::enumeration;
-    if (type->isBuiltinType()) return amc::semantic::SemanticTypeKind::builtin;
-    if (type->isDependentType()) return amc::semantic::SemanticTypeKind::dependent;
-    return amc::semantic::SemanticTypeKind::unknown;
+    if (type->isLValueReferenceType()) return amc::semantic::SemanticTypeKind::LVREF;
+    if (type->isRValueReferenceType()) return amc::semantic::SemanticTypeKind::RVREF;
+    if (type->isPointerType()) return amc::semantic::SemanticTypeKind::POINTER;
+    if (type->isArrayType()) return amc::semantic::SemanticTypeKind::ARRAY;
+    if (type->isFunctionType()) return amc::semantic::SemanticTypeKind::FUNC;
+    if (type->isMemberPointerType()) return amc::semantic::SemanticTypeKind::MEMPTR;
+    if (type->isRecordType()) return amc::semantic::SemanticTypeKind::RECORD;
+    if (type->isEnumeralType()) return amc::semantic::SemanticTypeKind::ENUM;
+    if (type->isBuiltinType()) return amc::semantic::SemanticTypeKind::BUILTIN;
+    if (type->isDependentType()) return amc::semantic::SemanticTypeKind::DEPEND;
+    return amc::semantic::SemanticTypeKind::UNKNOWN;
 }
 
 amc::semantic::SemanticTypeId Extractor::semantic_type_id(clang::QualType type) {
@@ -153,11 +224,11 @@ amc::semantic::SemanticTypeId Extractor::semantic_type_id(clang::QualType type) 
     qualifiers.is_const = type.isConstQualified();
     qualifiers.is_volatile = type.isVolatileQualified();
     qualifiers.is_restrict = type.isRestrictQualified();
-    amc::semantic::ValueCategory category = amc::semantic::ValueCategory::value;
+    amc::semantic::ValueCategory category = amc::semantic::ValueCategory::VALUE;
     if (type->isLValueReferenceType())
-        category = amc::semantic::ValueCategory::lvalue;
+        category = amc::semantic::ValueCategory::LVALUE;
     else if (type->isRValueReferenceType())
-        category = amc::semantic::ValueCategory::xvalue;
+        category = amc::semantic::ValueCategory::XVALUE;
     const std::string spelling = canonical.getAsString();
     const std::string key = spelling
                           + (qualifiers.is_const ? "|c" : "")
@@ -182,7 +253,7 @@ amc::semantic::SemanticTypeId Extractor::semantic_type_id(clang::QualType type) 
         amc::semantic::SemanticType record;
         record.id = id;
         record.kind = kind;
-        record.qualified_name = spelling;
+        record.qualified = spelling;
         record.qualifiers = qualifiers;
         record.element = element;
         semantic.types.push_back(std::move(record));
@@ -190,17 +261,17 @@ amc::semantic::SemanticTypeId Extractor::semantic_type_id(clang::QualType type) 
     return id;
 }
 
-amc::semantic::InstantiationOrigin Extractor::instantiation_origin(clang::TemplateSpecializationKind kind) {
+amc::semantic::InstOrigin Extractor::instantiation_origin(clang::TemplateSpecializationKind kind) {
     switch (kind) {
         case clang::TSK_ExplicitSpecialization:
         case clang::TSK_ExplicitInstantiationDeclaration:
-        case clang::TSK_ExplicitInstantiationDefinition:  return amc::semantic::InstantiationOrigin::explicit_source;
-        case clang::TSK_ImplicitInstantiation:            return amc::semantic::InstantiationOrigin::implicit_compiler;
-        default:                                          return amc::semantic::InstantiationOrigin::implicit_compiler;
+        case clang::TSK_ExplicitInstantiationDefinition:  return amc::semantic::InstOrigin::EXPLICIT_SOURCE;
+        case clang::TSK_ImplicitInstantiation:            return amc::semantic::InstOrigin::IMPLICIT_COMPILER;
+        default:                                          return amc::semantic::InstOrigin::IMPLICIT_COMPILER;
     }
 }
 
-void Extractor::append_argument_key(std::string &out, const amc::semantic::TemplateArgument &argument) {
+void Extractor::append_argument_key(std::string &out, const amc::semantic::TemplateArg &argument) {
     out += std::to_string(static_cast<uint32_t>(argument.kind));
     out += ":";
     out += std::to_string(argument.type.value.lo);
@@ -219,29 +290,29 @@ void Extractor::append_argument_key(std::string &out, const amc::semantic::Templ
     out += ";";
 }
 
-amc::semantic::TemplateArgument Extractor::convert_argument(const clang::TemplateArgument &argument) {
-    amc::semantic::TemplateArgument out;
+amc::semantic::TemplateArg Extractor::convert_argument(const clang::TemplateArgument &argument) {
+    amc::semantic::TemplateArg out;
     switch (argument.getKind()) {
         case clang::TemplateArgument::Type:
-            out.kind = amc::semantic::TemplateArgumentKind::type;
+            out.kind = amc::semantic::TemplateArgKind::TYPE;
             out.type = semantic_type_id(argument.getAsType());
             break;
         case clang::TemplateArgument::Integral:
-            out.kind = amc::semantic::TemplateArgumentKind::integral;
+            out.kind = amc::semantic::TemplateArgKind::INTEGRAL;
             out.value = argument.getAsIntegral().getSExtValue();
             break;
         case clang::TemplateArgument::Template:
-            out.kind = amc::semantic::TemplateArgumentKind::template_;
+            out.kind = amc::semantic::TemplateArgKind::TEMPLATE;
             if (auto *decl = argument.getAsTemplate().getAsTemplateDecl())
                 out.template_decl = ensure_template_decl(decl);
             break;
         case clang::TemplateArgument::TemplateExpansion:
-            out.kind = amc::semantic::TemplateArgumentKind::pack;
+            out.kind = amc::semantic::TemplateArgKind::PACK;
             if (auto *decl = argument.getAsTemplateOrTemplatePattern().getAsTemplateDecl())
                 out.template_decl = ensure_template_decl(decl);
             break;
         case clang::TemplateArgument::Pack: {
-            out.kind = amc::semantic::TemplateArgumentKind::pack;
+            out.kind = amc::semantic::TemplateArgKind::PACK;
             std::string key;
             for (const auto &child : argument.pack_elements()) {
                 const auto converted = convert_argument(child);
@@ -250,7 +321,7 @@ amc::semantic::TemplateArgument Extractor::convert_argument(const clang::Templat
             out.canonical = amc::hash_text(key, 0x5041434bULL);
             break;
         }
-        default: out.kind = amc::semantic::TemplateArgumentKind::other; break;
+        default: out.kind = amc::semantic::TemplateArgKind::OTHER; break;
     }
     return out;
 }
@@ -260,8 +331,8 @@ amc::semantic::TemplateDeclId Extractor::ensure_template_decl(clang::TemplateDec
     if (found != semantic_templates.end()) return found->second;
 
     amc::semantic::TemplateDecl record;
-    record.kind = llvm::isa<clang::ClassTemplateDecl>(decl) ? amc::semantic::TemplateKind::class_
-                                                            : amc::semantic::TemplateKind::function;
+    record.kind = llvm::isa<clang::ClassTemplateDecl>(decl) ? amc::semantic::TemplateTypeKind::CLASS
+                                                            : amc::semantic::TemplateTypeKind::FUNC;
     record.qualified_name = decl->getQualifiedNameAsString();
     if (const clang::TemplateParameterList *parameters = decl->getTemplateParameters()) {
         if (const clang::Expr *require = parameters->getRequiresClause())
@@ -270,11 +341,11 @@ amc::semantic::TemplateDeclId Extractor::ensure_template_decl(clang::TemplateDec
             record.requires_hash = amc::hash_text(record.requires_source, 0x52455153ULL);
         for (unsigned i = 0; i < parameters->size(); ++i) {
             const clang::NamedDecl *parameter = parameters->getParam(i);
-            amc::semantic::TemplateParameter out;
+            amc::semantic::TemplateParam out;
             out.index = i;
             out.name = parameter->getNameAsString();
             if (auto *type = llvm::dyn_cast<clang::TemplateTypeParmDecl>(parameter)) {
-                out.kind = amc::semantic::TemplateParameterKind::type;
+                out.kind = amc::semantic::TemplateParamKind::TYPE;
                 if (type->hasDefaultArgument())
                     out.default_argument = source_hash(type->getDefaultArgument().getSourceRange(), 0x44454641ULL);
                 if (type->hasTypeConstraint()) {
@@ -286,11 +357,11 @@ amc::semantic::TemplateDeclId Extractor::ensure_template_decl(clang::TemplateDec
                     }
                 }
             } else if (auto *non_type = llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(parameter)) {
-                out.kind = amc::semantic::TemplateParameterKind::non_type;
+                out.kind = amc::semantic::TemplateParamKind::NON;
                 if (non_type->hasDefaultArgument())
                     out.default_argument = source_hash(non_type->getDefaultArgument().getSourceRange(), 0x44454641ULL);
             } else if (auto *template_parameter = llvm::dyn_cast<clang::TemplateTemplateParmDecl>(parameter)) {
-                out.kind = amc::semantic::TemplateParameterKind::template_template;
+                out.kind = amc::semantic::TemplateParamKind::TEMPLATE;
                 if (template_parameter->hasDefaultArgument())
                     out.default_argument =
                         source_hash(template_parameter->getDefaultArgument().getSourceRange(), 0x44454641ULL);
@@ -312,13 +383,13 @@ void Extractor::record_template_instance(clang::TemplateDecl *decl, llvm::ArrayR
     clang::TemplateSpecializationKind kind, clang::NamedDecl *instantiated) {
     if (decl == nullptr) return;
     const amc::semantic::TemplateDeclId declaration = ensure_template_decl(decl);
-    std::vector<amc::semantic::TemplateArgument> semantic_arguments;
-    std::vector<amc::semantic::TemplateArgumentKey> keys;
+    std::vector<amc::semantic::TemplateArg> semantic_arguments;
+    std::vector<amc::semantic::TemplateArgKey> keys;
     semantic_arguments.reserve(arguments.size());
     keys.reserve(arguments.size());
     for (const auto &argument : arguments) {
         auto converted = convert_argument(argument);
-        amc::semantic::TemplateArgumentKey key;
+        amc::semantic::TemplateArgKey key;
         key.kind = converted.kind;
         key.type = converted.type;
         key.value = converted.value;
@@ -332,10 +403,10 @@ void Extractor::record_template_instance(clang::TemplateDecl *decl, llvm::ArrayR
         declaration, keys, explicit_specialization, amc::semantic::semantic_rules_version);
     if (!semantic_instances.insert(instance).second) return;
 
-    amc::semantic::TemplateInstance record;
+    amc::semantic::TemplateInst record;
     record.id = instance;
     record.declaration = declaration;
-    record.arguments = std::move(semantic_arguments);
+    record.args = std::move(semantic_arguments);
     record.origin = instantiation_origin(kind);
     record.is_explicit_specialization = explicit_specialization;
     record.constraint.evaluated = false;
@@ -345,22 +416,22 @@ void Extractor::record_template_instance(clang::TemplateDecl *decl, llvm::ArrayR
 
     if (instantiated != nullptr) {
         if (auto *specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(instantiated)) {
-            record.result = amc::semantic::semantic_type_identity(amc::semantic::SemanticTypeKind::template_instance,
-                specialization->getQualifiedNameAsString(), {}, amc::semantic::ValueCategory::value, {}, {}, instance,
+            record.result = amc::semantic::semantic_type_identity(amc::semantic::SemanticTypeKind::TEMINST,
+                specialization->getQualifiedNameAsString(), {}, amc::semantic::ValueCategory::VALUE, {}, {}, instance,
                 amc::semantic::semantic_rules_version)
                                 .value;
         } else if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(instantiated)) {
-            amc::semantic::SemanticFunctionKind function_kind = amc::semantic::SemanticFunctionKind::free_function;
+            auto function_kind = amc::semantic::SemanticFuncKind::FREE;
             amc::semantic::SemanticTypeId owner;
             if (auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(function)) {
                 if (llvm::isa<clang::CXXConstructorDecl>(method))
-                    function_kind = amc::semantic::SemanticFunctionKind::constructor;
+                    function_kind = amc::semantic::SemanticFuncKind::CREATE;
                 else if (llvm::isa<clang::CXXDestructorDecl>(method))
-                    function_kind = amc::semantic::SemanticFunctionKind::destructor;
+                    function_kind = amc::semantic::SemanticFuncKind::DESTORY;
                 else if (llvm::isa<clang::CXXConversionDecl>(method))
-                    function_kind = amc::semantic::SemanticFunctionKind::conversion;
+                    function_kind = amc::semantic::SemanticFuncKind::CONVERSION;
                 else
-                    function_kind = amc::semantic::SemanticFunctionKind::member_function;
+                    function_kind = amc::semantic::SemanticFuncKind::MEMBER;
                 owner = semantic_type_id(ctx.getCanonicalTagType(method->getParent()));
             }
             std::vector<amc::semantic::SemanticTypeId> parameters;
@@ -368,7 +439,7 @@ void Extractor::record_template_instance(clang::TemplateDecl *decl, llvm::ArrayR
             for (const auto *parameter : function->parameters())
                 parameters.push_back(semantic_type_id(parameter->getType()));
             record.result = amc::semantic::semantic_function_identity(function_kind, owner, function->getNameAsString(),
-                parameters, {}, amc::semantic::ValueCategory::value, instance, amc::semantic::semantic_rules_version)
+                parameters, {}, amc::semantic::ValueCategory::VALUE, instance, amc::semantic::semantic_rules_version)
                                 .value;
         }
     }
@@ -389,8 +460,8 @@ void Extractor::add_namespaces(const clang::NamedDecl *d) {
         if (ids.count(e)) continue;
         amc::Type t;
         t.name = e;
-        t.kind = amc::TypeKind::namespace_type;
-        t.id = amc::hash_text(t.name, 0x54595045);
+        t.kind = amc::TypeKind::NAMESPACE;
+        amc::assign_type_identity(t);
         t.size = t.align = 1;
         ids.emplace(t.name, t.id);
         module.types.push_back(std::move(t));
@@ -438,7 +509,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
     if (qt->isDependentType()) {
         amc::Type t;
         t.name = s;
-        t.id = amc::hash_text(s, 0x54595045);
+        amc::assign_type_identity(t);
         t.size = t.align = 1;
         ids.emplace(s, t.id);
         module.types.push_back(std::move(t));
@@ -462,10 +533,11 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         const std::string type_name = alias_named ? original : s;
         amc::Type t;
         t.name = type_name;
-        t.kind = amc::TypeKind::record;
-        t.id = amc::hash_text(type_name, 0x54595045);
+        t.kind = amc::TypeKind::RECORD;
+        amc::assign_type_identity(t);
         t.size = 1;
         t.align = 1;
+        t.flags = amc::type_opaque;
         ids.emplace(s, t.id);
         if (alias_named) ids.emplace(original, t.id);
         module.types.push_back(std::move(t));
@@ -508,10 +580,11 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         }
         amc::Type t;
         t.name = opaque_name;
-        t.kind = amc::TypeKind::record;
-        t.id = amc::hash_text(opaque_name, 0x54595045);
+        t.kind = amc::TypeKind::RECORD;
+        amc::assign_type_identity(t);
         t.size = 1;
         t.align = 1;
+        t.flags = amc::type_opaque;
         ids.emplace(s, t.id);
         ids.emplace(opaque_name, t.id);
         module.types.push_back(std::move(t));
@@ -521,13 +594,13 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         add_enum(enumeration->getDecl());
         auto found = ids.find(name(enumeration->getDecl()));
         if (found != ids.end()) return found->second;
-        return amc::hash_text(s, 0x54595045);
+        return amc::type_identity(s);
     }
     amc::Type t;
     t.name = s;
     t.size = uint32_t(ctx.getTypeSize(qt) / 8);
     t.align = uint32_t(ctx.getTypeAlign(qt) / 8);
-    t.kind = amc::TypeKind::primitive;
+    t.kind = amc::TypeKind::PRIMITIVE;
     // Primitives are identified by their ABI descriptor, not their spelling,
     // so that ABI-equal types (long/long long, ...) share one TypeID and the
     // abstract C kind (double, long double) is preserved for target-dependent
@@ -550,7 +623,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
     clang::QualType pointee_type;
     bool is_pointer = false;
     if (const auto *p = qt->getAs<clang::PointerType>()) {
-        t.kind = amc::TypeKind::pointer;
+        t.kind = amc::TypeKind::POINTER;
         t.name = p->getPointeeType().getAsString() + "*";
         t.size = ctx.getTypeSize(qt) / 8;
         t.align = ctx.getTypeAlign(qt) / 8;
@@ -558,27 +631,39 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         pointee_type = p->getPointeeType();
     }
     if (const auto *a = llvm::dyn_cast<clang::ConstantArrayType>(qt.getTypePtr())) {
-        t.kind = amc::TypeKind::array;
+        t.kind = amc::TypeKind::ARRAY;
         t.array_count = uint32_t(a->getSize().getZExtValue());
+        t.element_type = add_type(a->getElementType());
+    }
+    // Pointer identity is the pointee TypeID plus constness, not the spelling.
+    // Resolve the pointee first; a record registers its TypeID before its
+    // fields, so a self-referential `Node*` terminates.
+    amc::Hash128 pointee_id{};
+    if (is_pointer) {
+        const clang::QualType unqualified = pointee_type.getUnqualifiedType();
+        pointee_id = pointee_type->isFunctionType() ? amc::hash_text(pointee_type.getAsString(), 0x54595045)
+                                                    : add_type(unqualified);
+        if (!(pointee_id == amc::Hash128{})) t.id = amc::pointer_type_id(pointee_id, pointee_type.isConstQualified());
     }
     ids[s] = t.id;
+    // Pointer spellings repeat (`Node*`, `Node *`, `const Node*`); reuse the
+    // canonical TypeID instead of emitting a duplicate type record.
+    for (const auto &existing : module.types)
+        if (existing.id == t.id) return t.id;
     module.types.push_back(t);
-    // Record the pointee AFTER registering this pointer, so a self-referential
-    // type (a node with a pointer to itself) terminates instead of recursing.
-    if (is_pointer && !pointee_type->isFunctionType() && !pointee_type->isVoidType()) {
-        const amc::Hash128 pointee_id = add_type(pointee_type);
+    if (is_pointer && !pointee_type->isFunctionType() && !(pointee_id == amc::Hash128{})) {
         const uint32_t flags = pointee_type.isConstQualified() ? amc::pointee_const : 0u;
-        if (!(pointee_id == amc::Hash128{})) module.pointees.push_back({t.id, pointee_id, flags});
+        module.pointees.push_back({t.id, pointee_id, flags});
     }
     return t.id;
 }
 
 uint32_t Extractor::access_flags(clang::AccessSpecifier access) {
     switch (access) {
-        case clang::AS_public:    return amc::visibility_flags(amc::Visibility::public_);
-        case clang::AS_protected: return amc::visibility_flags(amc::Visibility::protected_);
-        case clang::AS_private:   return amc::visibility_flags(amc::Visibility::private_);
-        case clang::AS_none:      return amc::visibility_flags(amc::Visibility::none);
+        case clang::AS_public:    return amc::visibility_flags(amc::Visibility::PUBLIC);
+        case clang::AS_protected: return amc::visibility_flags(amc::Visibility::PROTECTED);
+        case clang::AS_private:   return amc::visibility_flags(amc::Visibility::PRIVATE);
+        case clang::AS_none:      return amc::visibility_flags(amc::Visibility::NONE);
     }
     return 0;
 }
@@ -586,31 +671,84 @@ uint32_t Extractor::access_flags(clang::AccessSpecifier access) {
 uint32_t Extractor::calling_convention(clang::FunctionDecl *d) {
     const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
     if (!prototype) return 0;
+    // An explicit `ms_abi`/`sysv_abi` attribute is part of the contract even
+    // when it names the host's default ABI: on a Windows target Clang records
+    // `ms_abi` as `CC_C` because it is already the default, but keeps the
+    // attribute on an `AttributedType`. The artifact would otherwise claim the
+    // wrong call ABI for a cross-target module.
+    for (const clang::Type *type = d->getType().getTypePtr(); type != nullptr;) {
+        const auto *attributed = llvm::dyn_cast<clang::AttributedType>(type);
+        if (!attributed) break;
+        if (attributed->getAttrKind() == clang::attr::MSABI) return amc::function_cc_win64;
+        if (attributed->getAttrKind() == clang::attr::SysVABI) return amc::function_cc_sysv64;
+        type = attributed->getModifiedType().getTypePtr();
+    }
     switch (prototype->getCallConv()) {
-        case clang::CC_C:           return 1;
-        case clang::CC_X86StdCall:  return 2;
-        case clang::CC_X86FastCall: return 3;
-        case clang::CC_X86ThisCall: return 4;
-        default:                    return d->hasAttr<clang::AArch64SVEPcsAttr>() ? 5 : 0;
+        case clang::CC_C:             return amc::function_cc_c;
+        case clang::CC_X86StdCall:    return amc::function_cc_stdcall;
+        case clang::CC_X86FastCall:   return amc::function_cc_fastcall;
+        case clang::CC_X86ThisCall:   return amc::function_cc_thiscall;
+        case clang::CC_X86_64SysV:    return amc::function_cc_sysv64;
+        case clang::CC_Win64:         return amc::function_cc_win64;
+        case clang::CC_X86VectorCall: return amc::function_cc_vectorcall;
+        case clang::CC_X86RegCall:    return amc::function_cc_regcall;
+        default:
+            return d->hasAttr<clang::AArch64SVEPcsAttr>() ? amc::function_cc_aarch64_sve : amc::function_cc_unspecified;
     }
 }
 
 void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_name) {
-    const auto record_name = forced_name.empty() ? name(d) : forced_name;
+    std::string record_name = forced_name.empty() ? name(d) : forced_name;
+    if (forced_name.empty() && d->getName().empty()) {
+        // An anonymous union/struct has no stable name: Clang's qualified
+        // spelling contains the absolute file position. A per-parent ordinal
+        // keeps the diagnostic and the projected name stable across checkouts.
+        const clang::DeclContext *context = d->getDeclContext();
+        std::string prefix;
+        if (const auto *parent = llvm::dyn_cast<clang::NamedDecl>(clang::Decl::castFromDeclContext(context))) {
+            const std::string parent_name = parent->getQualifiedNameAsString();
+            if (!parent_name.empty()) prefix = parent_name + "::";
+        }
+        record_name = prefix + "__anonymous" + std::to_string(anonymous_counters[context]++);
+    }
     if (ids.count(record_name) != 0) return;
     if (d->isDependentContext() || ctx.getCanonicalTagType(d)->isDependentType()) return;
     if (!d->isCompleteDefinition()) return;
+    // Union and packed layouts are validated by Clang, but the projectors do
+    // not generate union or packed bindings. Treat them as unsupported rather
+    // than emitting a struct whose size, alignment or field offsets are wrong.
+    std::string unsupported_reason;
+    if (d->isUnion()) unsupported_reason = "union layout is not modelled; no union binding is generated";
+    if (d->hasAttr<clang::PackedAttr>() || d->hasAttr<clang::MaxFieldAlignmentAttr>()) {
+        if (!unsupported_reason.empty()) unsupported_reason += "; ";
+        unsupported_reason += "packed record layout is not modelled; no packed binding is generated";
+    }
+    amc::Type identity;
+    identity.name = record_name;
+    const amc::Hash128 record_id = amc::assign_type_identity(identity);
+    if (!unsupported_reason.empty()) report_unsupported(d, record_name, unsupported_reason, record_id, true);
     add_namespaces(d);
     amc::Type t;
     t.name = record_name;
-    t.kind = amc::TypeKind::record;
+    t.kind = amc::TypeKind::RECORD;
+    t.string_encoding = identity.string_encoding;
+    t.string_flags = identity.string_flags;
     if (d->getDescribedClassTemplate()) t.flags |= amc::type_template_primary;
-    t.id = amc::hash_text(t.name, 0x54595045);
+    if (d->isPolymorphic() || d->getNumVBases() != 0) t.flags |= amc::type_polymorphic;
+    // C++ `offsetof` is conditionally-supported unless the type is
+    // standard-layout, and a private/protected member cannot be named in the
+    // generated check expression at all. Record the fact once here; the C++
+    // check emitter turns it into a size/alignment-only assertion.
+    if (!d->isStandardLayout()) t.flags |= amc::type_non_standard_layout;
+    t.id = record_id;
     auto &l = ctx.getASTRecordLayout(d);
     auto qt = ctx.getCanonicalTagType(d);
     t.size = uint32_t(ctx.getTypeSize(qt) / 8);
     t.align = uint32_t(ctx.getTypeAlign(qt) / 8);
-    t.field_begin = uint32_t(module.fields.size());
+    // Direct fields are collected separately: resolving a field type can add
+    // nested record fields to the global table, and the parent's field range
+    // must not absorb them.
+    std::vector<amc::Field> own_fields;
     ids[record_name] = t.id;
     // Also resolve references spelled the Clang way (e.g. a specialization
     // named `abix_span<int>` exported under the alias `abix_span_i32`).
@@ -629,24 +767,56 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
                 base.isVirtual() ? l.getVBaseClassOffset(base_record) : l.getBaseClassOffset(base_record);
             x.offset = static_cast<uint32_t>(offset.getQuantity());
         }
-        module.fields.push_back(std::move(x));
+        own_fields.push_back(std::move(x));
     }
     for (auto *f : d->fields()) {
-        // Anonymous implementation fields have no stable ABI name and
-        // cannot participate in name-based compatibility or Map IR.
-        if (f->getName().empty()) continue;
+        // A flexible array member has no fixed size, so it cannot contribute a
+        // stable field record; `add_type` would not even be able to size it.
+        if (f->getType()->isIncompleteArrayType()) {
+            const std::string fname = f->getName().empty() ? "(anonymous)" : f->getNameAsString();
+            report_unsupported(
+                f, record_name + "::" + fname, "flexible array member has no fixed size in the ABI model", t.id);
+            continue;
+        }
+        // An unnamed bitfield is padding; it affects layout but needs no field.
+        if (f->getName().empty()) {
+            if (f->isBitField()) continue;
+            // An anonymous struct/union member has no stable ABI name, and its
+            // members are injected at overlapping offsets that the flat field
+            // model cannot represent. Keep a synthetic layout-only field so an
+            // accepted `[[ignore]]` still produces the right size and offsets.
+            amc::Field placeholder;
+            placeholder.owner_type = t.id;
+            placeholder.name = "__anonymous" + std::to_string(f->getFieldIndex());
+            placeholder.type_id = add_type(f->getType());
+            placeholder.offset = uint32_t(l.getFieldOffset(f->getFieldIndex()) / 8);
+            placeholder.flags = access_flags(f->getAccess());
+            own_fields.push_back(std::move(placeholder));
+            report_unsupported(
+                f, record_name + "::(anonymous)", "anonymous struct/union member has no stable field name", t.id);
+            continue;
+        }
         const std::string fname = f->getNameAsString();
+        if (const auto *field_record = f->getType()->getAsCXXRecordDecl();
+            field_record != nullptr && !field_record->isCompleteDefinition()) {
+            report_unsupported(
+                f, record_name + "::" + fname, "field type is incomplete, so its layout is unknown", t.id);
+        }
         // Skip if a field with the same name already exists in this type.
         // (libc++ std::string has both __long and __short inside an
         // anonymous union, each with fields named __data_, __size_, etc.)
         bool dup = false;
-        for (uint32_t j = module.types[record_index].field_begin; j < module.fields.size(); ++j) {
-            if (module.fields[j].name == fname) {
+        for (const auto &existing : own_fields) {
+            if (existing.name == fname) {
                 dup = true;
                 break;
             }
         }
-        if (dup) continue;
+        if (dup) {
+            report_unsupported(f, record_name + "::" + fname,
+                "field name collides with an earlier field; the later declaration is not projected", t.id);
+            continue;
+        }
         amc::Field x;
         x.owner_type = t.id;
         x.name = std::move(fname);
@@ -659,14 +829,16 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
             x.flags |= uint32_t(bit_offset % 8) << amc::field_bit_offset_shift;
             x.flags |= f->getBitWidthValue() << amc::field_bit_width_shift;
         }
-        module.fields.push_back(x);
+        own_fields.push_back(std::move(x));
     }
-    module.types[record_index].field_count = uint32_t(module.fields.size()) - module.types[record_index].field_begin;
-    std::vector<amc::Field> layout_fields;
-    for (uint32_t i = 0; i < module.types[record_index].field_count; ++i)
-        layout_fields.push_back(module.fields[module.types[record_index].field_begin + i]);
-    module.types[record_index].layout_hash =
-        amc::canonical_layout_hash(module, module.types[record_index], layout_fields);
+    t.field_begin = uint32_t(module.fields.size());
+    t.field_count = uint32_t(own_fields.size());
+    t.layout_hash = amc::canonical_layout_hash(module, t, own_fields);
+    for (auto &field : own_fields)
+        module.fields.push_back(std::move(field));
+    module.types[record_index].field_begin = t.field_begin;
+    module.types[record_index].field_count = t.field_count;
+    module.types[record_index].layout_hash = t.layout_hash;
 }
 
 void Extractor::add_enum(clang::EnumDecl *d) {
@@ -674,8 +846,8 @@ void Extractor::add_enum(clang::EnumDecl *d) {
     if (ids.count(name(d)) != 0) return;
     amc::Type t;
     t.name = name(d);
-    t.kind = amc::TypeKind::enumeration;
-    t.id = amc::hash_text(t.name, 0x54595045);
+    t.kind = amc::TypeKind::ENUM;
+    amc::assign_type_identity(t);
     t.size = uint32_t(ctx.getTypeSize(d->getIntegerType()) / 8);
     t.align = uint32_t(ctx.getTypeAlign(d->getIntegerType()) / 8);
     ids[t.name] = t.id;
@@ -705,8 +877,8 @@ void Extractor::add_alias(clang::TypedefNameDecl *d) {
     }
     amc::Type t;
     t.name = alias_name;
-    t.kind = amc::TypeKind::alias;
-    t.id = amc::hash_text(t.name, 0x54595045);
+    t.kind = amc::TypeKind::ALIAS;
+    amc::assign_type_identity(t);
     // Guard against incomplete underlying types (an uninstantiated template
     // must not be queried for its layout).
     if (underlying_type->isIncompleteType()) {
@@ -765,8 +937,8 @@ amc::Hash128 Extractor::register_native_type(const std::string &record_name) {
     if (found != ids.end()) return found->second;
     amc::Type t;
     t.name = record_name;
-    t.kind = amc::TypeKind::record;
-    t.id = amc::hash_text(record_name, 0x54595045);
+    t.kind = amc::TypeKind::RECORD;
+    amc::assign_type_identity(t);
     t.size = t.align = 1;
     ids.emplace(record_name, t.id);
     module.types.push_back(std::move(t));
@@ -776,41 +948,41 @@ amc::Hash128 Extractor::register_native_type(const std::string &record_name) {
 bool Extractor::detect_native(
     clang::QualType qt, const amc::lang::AdaptDecl *&decl, NativeKind &kind, clang::QualType &element) {
     decl = nullptr;
-    kind = NativeKind::none;
+    kind = NativeKind::NONE;
     const bool lvalue_ref = qt->isLValueReferenceType();
     if (lvalue_ref && !qt.getNonReferenceType().isConstQualified()) return false;
     const clang::QualType value = qt.getNonReferenceType().getUnqualifiedType();
     const auto *record = value->getAsCXXRecordDecl();
     if (record == nullptr) return false;
     const std::string qualified = record->getQualifiedNameAsString();
-    NativeKind candidate = NativeKind::none;
+    NativeKind candidate = NativeKind::NONE;
     if (qualified == "std::basic_string")
-        candidate = NativeKind::string;
+        candidate = NativeKind::STRING;
     else if (qualified == "std::basic_string_view")
-        candidate = NativeKind::string_view;
+        candidate = NativeKind::STRING_VIEW;
     else if (qualified == "std::vector")
-        candidate = NativeKind::vector;
+        candidate = NativeKind::VECTOR;
     else if (qualified == "std::span")
-        candidate = NativeKind::span;
+        candidate = NativeKind::SPAN;
     else
         return false;
     const auto *spec = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
     if (spec == nullptr) return false;
     const auto &args = spec->getTemplateArgs();
     if (args.size() < 1 || args[0].getKind() != clang::TemplateArgument::Type) return false;
-    if (candidate == NativeKind::string || candidate == NativeKind::string_view) {
+    if (candidate == NativeKind::STRING || candidate == NativeKind::STRING_VIEW) {
         // The code unit must be C `char`; the boundary view is UTF-8 bytes.
         const clang::QualType unit = args[0].getAsType().getUnqualifiedType();
         if (!unit->isCharType() || ctx.getTypeSize(unit) != 8) return false;
         element = unit;
     } else {
         const clang::QualType value_type = args[0].getAsType();
-        if (candidate == NativeKind::span && !value_type.isConstQualified()) return false;
+        if (candidate == NativeKind::SPAN && !value_type.isConstQualified()) return false;
         element = value_type.getUnqualifiedType();
     }
     for (const auto &adapt : adapts) {
         if (native_kind_of(adapt.native) != candidate) continue;
-        if ((candidate == NativeKind::vector || candidate == NativeKind::span)
+        if ((candidate == NativeKind::VECTOR || candidate == NativeKind::SPAN)
             && !element_matches(adapt.element, element))
             continue;
         decl = &adapt;
@@ -838,19 +1010,25 @@ void Extractor::add_function(clang::FunctionDecl *d) {
     amc::Function f;
     if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d)) {
         if (const auto *owner = method->getParent()) {
-            f.owner_type = amc::hash_text(name(owner), 0x54595045);
+            f.owner_type = amc::type_identity(name(owner));
             if (ids.count(name(owner)) == 0) add_record(const_cast<clang::CXXRecordDecl *>(owner));
         }
     }
     f.name = name(d);
+    f.symbol = symbol(d);
     f.calling_convention = calling_convention(d);
     f.flags = access_flags(d->getAccess());
+    if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d); method != nullptr && !method->isStatic())
+        f.flags |= amc::function_has_this;
+    if (const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
+        prototype != nullptr && prototype->isVariadic())
+        f.flags |= amc::function_variadic;
     f.return_type = add_type(d->getReturnType());
     for (auto *p : d->parameters()) {
         amc::Parameter q;
         q.name = p->getNameAsString();
         const amc::lang::AdaptDecl *decl = nullptr;
-        NativeKind kind = NativeKind::none;
+        NativeKind kind = NativeKind::NONE;
         clang::QualType element;
         if (detect_native(p->getType(), decl, kind, element)) {
             NativeAdapt adapt;
@@ -864,10 +1042,10 @@ void Extractor::add_function(clang::FunctionDecl *d) {
         } else {
             q.type_id = add_type(p->getType());
         }
-        f.parameters.push_back(q);
+        f.params.push_back(q);
     }
     f.signature = amc::signature_hash(f);
     module.functions.push_back(std::move(f));
 }
 
-}   // namespace amc::lang::frontend::cpp
+}   // namespace skl::amc::lang::frontend::cpp

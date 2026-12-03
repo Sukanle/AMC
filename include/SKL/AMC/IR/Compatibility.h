@@ -16,20 +16,21 @@
 #ifndef AMC_IR_COMPATIBILITY_H
 #define AMC_IR_COMPATIBILITY_H
 
+#include "SKL/AMC/Export.h"
 #include "SKL/AMC/IR/Verify.h"
 
 #include <string>
 
-namespace amc::ir {
+namespace skl::amc::ir {
 
 // Stable IR-layer policy facade. Query and Pass consume this instead of
 // depending on one another; the implementation remains in Core/Verify.
 using CompatibilityResult = amc::VerifyResult;
 using CompatibilityChange = amc::VerifyChange;
 
-bool compare_contracts(
-    const AbiModule &contract, const AbiModule &implementation, CompatibilityResult &result, std::string &error);
+SKL_AMC_API bool compare_contracts(
+    const ABIModule &contract, const ABIModule &implementation, CompatibilityResult &result, std::string &error);
 
-}   // namespace amc::ir
+}   // namespace skl::amc::ir
 
 #endif   // AMC_IR_COMPATIBILITY_H

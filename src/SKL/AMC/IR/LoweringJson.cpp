@@ -15,21 +15,23 @@
  */
 #include "SKL/AMC/IR/LoweringJson.h"
 
+#include "SKL/AMC/IR/Reflect.h"
+#include "SKL/AMC/Semantic/Reflect.h"
+
+#include "SKL/AMC/Private/Support/File.h"
 #include "SKL/AMC/Support/Json.h"
 
 #include <cerrno>
 #include <cstdlib>
-#include <exception>
-#include <fstream>
-#include <iterator>
 #include <set>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include <fmt/format.h>
 
-namespace amc::ir {
+namespace skl::amc::ir {
 namespace {
 
 constexpr std::string_view lowering_schema = "amc.lowering/1";
@@ -62,96 +64,36 @@ Hash128 hash_from_hex(const std::string &text) {
     return value;
 }
 
-const char *status_name(LoweringStatus status) {
-    switch (status) {
-        case LoweringStatus::lowered:  return "lowered";
-        case LoweringStatus::opaque:   return "opaque";
-        case LoweringStatus::rejected: return "rejected";
-    }
-    return "rejected";
-}
+const char *status_name(LoweringStatus status) { return skl::amc::reflect::enum_name(status, "rejected"); }
 
 LoweringStatus parse_status(const std::string &name) {
-    if (name == "lowered") return LoweringStatus::lowered;
-    if (name == "opaque") return LoweringStatus::opaque;
-    return LoweringStatus::rejected;
+    return skl::amc::reflect::enum_value<LoweringStatus>(name, LoweringStatus::REJECTED);
 }
 
-const char *reason_name(LoweringReason reason) {
-    switch (reason) {
-        case LoweringReason::ok:                        return "ok";
-        case LoweringReason::missing_abi_type:          return "missing_abi_type";
-        case LoweringReason::missing_abi_function:      return "missing_abi_function";
-        case LoweringReason::ambiguous_abi_function:    return "ambiguous_abi_function";
-        case LoweringReason::missing_semantic_record:   return "missing_semantic_record";
-        case LoweringReason::layout_unverified:         return "layout_unverified";
-        case LoweringReason::ownership_unresolved:      return "ownership_unresolved";
-        case LoweringReason::template_not_materialized: return "template_not_materialized";
-    }
-    return "missing_abi_type";
-}
+const char *reason_name(LoweringReason reason) { return skl::amc::reflect::enum_name(reason, "missing_abi_type"); }
 
 LoweringReason parse_reason(const std::string &name) {
-    if (name == "ok") return LoweringReason::ok;
-    if (name == "missing_abi_function") return LoweringReason::missing_abi_function;
-    if (name == "ambiguous_abi_function") return LoweringReason::ambiguous_abi_function;
-    if (name == "missing_semantic_record") return LoweringReason::missing_semantic_record;
-    if (name == "layout_unverified") return LoweringReason::layout_unverified;
-    if (name == "ownership_unresolved") return LoweringReason::ownership_unresolved;
-    if (name == "template_not_materialized") return LoweringReason::template_not_materialized;
-    return LoweringReason::missing_abi_type;
+    return skl::amc::reflect::enum_value<LoweringReason>(name, LoweringReason::MISSING_ABI_TYPE);
 }
 
-const char *interaction_name(semantic::InteractionKind kind) {
-    return kind == semantic::InteractionKind::return_value ? "return_value" : "parameter";
-}
+const char *interaction_name(semantic::InteractionKind kind) { return skl::amc::reflect::enum_name(kind, "parameter"); }
 
-const char *ownership_name(semantic::OwnershipKind kind) {
-    switch (kind) {
-        case semantic::OwnershipKind::unspecified: return "unspecified";
-        case semantic::OwnershipKind::borrowed:    return "borrowed";
-        case semantic::OwnershipKind::owned:       return "owned";
-        case semantic::OwnershipKind::shared:      return "shared";
-        case semantic::OwnershipKind::opaque:      return "opaque";
-        case semantic::OwnershipKind::transferred: return "transferred";
-    }
-    return "unspecified";
-}
+const char *ownership_name(semantic::OwnershipKind kind) { return skl::amc::reflect::enum_name(kind, "unspecified"); }
 
 semantic::OwnershipKind parse_ownership(const std::string &name) {
-    if (name == "borrowed") return semantic::OwnershipKind::borrowed;
-    if (name == "owned") return semantic::OwnershipKind::owned;
-    if (name == "shared") return semantic::OwnershipKind::shared;
-    if (name == "opaque") return semantic::OwnershipKind::opaque;
-    if (name == "transferred") return semantic::OwnershipKind::transferred;
-    return semantic::OwnershipKind::unspecified;
+    return skl::amc::reflect::enum_value<semantic::OwnershipKind>(name, semantic::OwnershipKind::UNSPECIFIED);
 }
 
-const char *lifetime_name(semantic::LifetimeKind kind) {
-    switch (kind) {
-        case semantic::LifetimeKind::unknown: return "unknown";
-        case semantic::LifetimeKind::static_: return "static";
-        case semantic::LifetimeKind::caller:  return "caller";
-        case semantic::LifetimeKind::owner:   return "owner";
-        case semantic::LifetimeKind::scope:   return "scope";
-    }
-    return "unknown";
-}
+const char *lifetime_name(semantic::LifetimeKind kind) { return skl::amc::reflect::enum_name(kind, "unknown"); }
 
 semantic::LifetimeKind parse_lifetime(const std::string &name) {
-    if (name == "static") return semantic::LifetimeKind::static_;
-    if (name == "caller") return semantic::LifetimeKind::caller;
-    if (name == "owner") return semantic::LifetimeKind::owner;
-    if (name == "scope") return semantic::LifetimeKind::scope;
-    return semantic::LifetimeKind::unknown;
+    return skl::amc::reflect::enum_value<semantic::LifetimeKind>(name, semantic::LifetimeKind::UNKNOWN);
 }
 
-const char *mutability_name(semantic::Mutability value) {
-    return value == semantic::Mutability::mutable_ ? "mutable" : "immutable";
-}
+const char *mutability_name(semantic::Mutability value) { return skl::amc::reflect::enum_name(value, "immutable"); }
 
 semantic::Mutability parse_mutability(const std::string &name) {
-    return name == "mutable" ? semantic::Mutability::mutable_ : semantic::Mutability::immutable;
+    return skl::amc::reflect::enum_value<semantic::Mutability>(name, semantic::Mutability::IMMUTABLE);
 }
 
 const Json *field(const Json &object, const char *name) { return object.is_object() ? object.find(name) : nullptr; }
@@ -301,31 +243,21 @@ bool write_lowering_json(const LoweringResult &result, const std::string &path, 
     }
     root.set("templates", std::move(templates));
 
-    try {
-        std::ofstream output(path, std::ios::binary | std::ios::trunc);
-        if (!output) {
-            error = "cannot write lowering sidecar: " + path;
-            return false;
-        }
-        output << root.dump_pretty(2) << '\n';
-        if (!output.good()) {
-            error = "cannot write lowering sidecar: " + path;
-            return false;
-        }
-    } catch (const std::exception &e) {
-        error = "cannot write lowering sidecar: " + path + ": " + e.what();
+    const std::string text = root.dump_pretty(2) + '\n';
+    if (auto err = amc::support::write_text_file(path, text)) {
+        error = "cannot write lowering sidecar: " + path + ": " + amc::support::error_message(std::move(err));
         return false;
     }
     return true;
 }
 
 bool read_lowering_json(const std::string &path, LoweringResult &result, std::string &error) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        error = "cannot read lowering sidecar: " + path;
+    auto text_or = amc::support::read_text_file(path);
+    if (!text_or) {
+        error = "cannot read lowering sidecar: " + path + ": " + text_or.getError().message();
         return false;
     }
-    const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const std::string text = std::move(*text_or);
 
     Json root;
     if (!parse_json(text, root, error)) {
@@ -385,7 +317,7 @@ bool read_lowering_json(const std::string &path, LoweringResult &result, std::st
     if (const Json *functions = field(root, "functions"); functions != nullptr && functions->is_array()) {
         for (const auto &value : functions->items()) {
             LoweredFunction function;
-            function.semantic = semantic::SemanticFunctionId{hash_field(value, "semantic")};
+            function.semantic = semantic::SemanticFuncId{hash_field(value, "semantic")};
             function.abi = hash_field(value, "abi");
             function.abi_index = static_cast<uint32_t>(number_field(value, "abi_index"));
             function.name = string_field(value, "name");
@@ -408,11 +340,11 @@ bool read_lowering_json(const std::string &path, LoweringResult &result, std::st
     if (const Json *ownership = field(root, "ownership"); ownership != nullptr && ownership->is_array()) {
         for (const auto &value : ownership->items()) {
             LoweredOwnership contract;
-            contract.function = semantic::SemanticFunctionId{hash_field(value, "function")};
+            contract.function = semantic::SemanticFuncId{hash_field(value, "function")};
             contract.abi = hash_field(value, "abi");
             contract.interaction = string_field(value, "interaction") == "return_value"
-                                     ? semantic::InteractionKind::return_value
-                                     : semantic::InteractionKind::parameter;
+                                     ? semantic::InteractionKind::RETURN
+                                     : semantic::InteractionKind::PARAM;
             contract.index = static_cast<uint32_t>(number_field(value, "index"));
             contract.ownership = parse_ownership(string_field(value, "ownership"));
             contract.lifetime = parse_lifetime(string_field(value, "lifetime"));
@@ -452,7 +384,7 @@ bool read_lowering_json(const std::string &path, LoweringResult &result, std::st
     if (const Json *templates = field(root, "templates"); templates != nullptr && templates->is_array()) {
         for (const auto &value : templates->items()) {
             LoweredTemplateInstance instance;
-            instance.instance = semantic::TemplateInstanceId{hash_field(value, "instance")};
+            instance.instance = semantic::TemplateInstId{hash_field(value, "instance")};
             instance.result = hash_field(value, "result");
             instance.abi_type = hash_field(value, "abi_type");
             instance.abi_function = hash_field(value, "abi_function");
@@ -467,16 +399,14 @@ bool read_lowering_json(const std::string &path, LoweringResult &result, std::st
 
 bool load_lowering_sidecar(const std::string &artifact_path, LoweringResult &result, std::string &error) {
     const std::string path = artifact_path + ".lowering";
-    std::ifstream probe(path, std::ios::binary);
-    if (!probe) {
+    if (!amc::support::path_exists(path)) {
         result = {};
         return true;
     }
-    probe.close();
     return read_lowering_json(path, result, error);
 }
 
-bool validate_lowering_references(const LoweringResult &result, const AbiModule &module, std::string &error) {
+bool validate_lowering_references(const LoweringResult &result, const ABIModule &module, std::string &error) {
     if (result.types.empty() && result.functions.empty() && result.ownership.empty() && result.exposed.empty())
         return true;
 
@@ -505,13 +435,13 @@ bool validate_lowering_references(const LoweringResult &result, const AbiModule 
         return false;
     };
     for (const auto &type : result.types) {
-        if (type.status != LoweringStatus::lowered) continue;
+        if (type.status != LoweringStatus::LOWERED) continue;
         if (!valid(type.abi) || !has_type(type.abi)) return missing_type(type.name, type.abi);
         if (type.abi_index < module.types.size() && module.types[type.abi_index].id == type.abi) continue;
         return missing_type(type.name, type.abi);
     }
     for (const auto &function : result.functions) {
-        if (function.status != LoweringStatus::lowered) continue;
+        if (function.status != LoweringStatus::LOWERED) continue;
         if (!valid(function.abi) || !has_function(function.abi)) return missing_function(function.name, function.abi);
         if (function.abi_index < module.functions.size()
             && module.functions[function.abi_index].signature == function.abi)
@@ -521,7 +451,7 @@ bool validate_lowering_references(const LoweringResult &result, const AbiModule 
     for (const auto &contract : result.ownership)
         if (!valid(contract.abi) || !has_function(contract.abi)) return missing_function("ownership", contract.abi);
     for (const auto &record : result.exposed) {
-        if (record.status != LoweringStatus::lowered) continue;
+        if (record.status != LoweringStatus::LOWERED) continue;
         if (!valid(record.abi) || !has_type(record.abi)) return missing_type(record.name, record.abi);
         if (valid(record.create) && !has_function(record.create))
             return missing_function(record.name + "::create", record.create);
@@ -533,7 +463,7 @@ bool validate_lowering_references(const LoweringResult &result, const AbiModule 
     return true;
 }
 
-bool apply_lowering_contracts(const LoweringResult &result, AbiModule &module, std::string &error) {
+bool apply_lowering_contracts(const LoweringResult &result, ABIModule &module, std::string &error) {
     if (result.types.empty() && result.functions.empty() && result.ownership.empty() && result.exposed.empty())
         return true;
 
@@ -548,7 +478,7 @@ bool apply_lowering_contracts(const LoweringResult &result, AbiModule &module, s
         const auto &function = module.functions[i];
         function_ids[function.signature.lo].insert(function.signature.hi);
         parameter_base[i] = running;
-        running += static_cast<uint32_t>(function.parameters.size());
+        running += static_cast<uint32_t>(function.params.size());
     }
 
     const auto has_type = [&](Hash128 id) {
@@ -576,7 +506,7 @@ bool apply_lowering_contracts(const LoweringResult &result, AbiModule &module, s
     // An exposed handle is a create/destroy pair even when no explicit
     // `[[owned]]` record was written by the frontend.
     for (const auto &record : result.exposed) {
-        if (record.status != LoweringStatus::lowered
+        if (record.status != LoweringStatus::LOWERED
             || !has_type(record.abi)
             || !has_function(record.create)
             || !has_function(record.destroy))
@@ -596,20 +526,20 @@ bool apply_lowering_contracts(const LoweringResult &result, AbiModule &module, s
         if (slot < 0) continue;
 
         OwnershipContract applied;
-        applied.target = contract.interaction == semantic::InteractionKind::return_value ? OwnershipTarget::return_value
-                                                                                         : OwnershipTarget::parameter;
-        if (applied.target == OwnershipTarget::parameter) {
+        applied.target = contract.interaction == semantic::InteractionKind::RETURN ? OwnershipTarget::RETURN
+                                                                                   : OwnershipTarget::PARAM;
+        if (applied.target == OwnershipTarget::PARAM) {
             applied.target_index = parameter_base[static_cast<size_t>(slot)] + contract.index;
-            if (contract.index >= module.functions[static_cast<size_t>(slot)].parameters.size()) continue;
+            if (contract.index >= module.functions[static_cast<size_t>(slot)].params.size()) continue;
         } else {
             applied.target_index = static_cast<uint32_t>(slot);
         }
         switch (contract.ownership) {
-            case semantic::OwnershipKind::borrowed:    applied.mode = OwnershipMode::borrowed; break;
-            case semantic::OwnershipKind::owned:       applied.mode = OwnershipMode::owned; break;
-            case semantic::OwnershipKind::shared:      applied.mode = OwnershipMode::owned; break;
-            case semantic::OwnershipKind::transferred: applied.mode = OwnershipMode::owned; break;
-            default:                                   applied.mode = OwnershipMode::unspecified; break;
+            case semantic::OwnershipKind::BORROWED:    applied.mode = OwnershipMode::BORROWED; break;
+            case semantic::OwnershipKind::OWNED:       applied.mode = OwnershipMode::OWNED; break;
+            case semantic::OwnershipKind::SHARED:      applied.mode = OwnershipMode::OWNED; break;
+            case semantic::OwnershipKind::TRANSFERRED: applied.mode = OwnershipMode::OWNED; break;
+            default:                                   applied.mode = OwnershipMode::UNSPECIFIED; break;
         }
         applied.release = contract.release;
 
@@ -628,8 +558,8 @@ bool apply_lowering_contracts(const LoweringResult &result, AbiModule &module, s
         // `[[owned]]` create/destroy pair a backend projects as a handle. The
         // lowering result names both ABI functions, so the backend does not
         // resolve either by spelling.
-        if (applied.target == OwnershipTarget::return_value
-            && applied.mode == OwnershipMode::owned
+        if (applied.target == OwnershipTarget::RETURN
+            && applied.mode == OwnershipMode::OWNED
             && valid(contract.release)
             && has_function(contract.release)) {
             const Function *create = function_at(contract.abi);
@@ -647,4 +577,4 @@ bool apply_lowering_contracts(const LoweringResult &result, AbiModule &module, s
     return true;
 }
 
-}   // namespace amc::ir
+}   // namespace skl::amc::ir

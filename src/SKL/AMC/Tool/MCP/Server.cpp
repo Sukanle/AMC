@@ -15,9 +15,9 @@
  */
 #include "SKL/AMC/Tool/MCP.h"
 
-namespace amc::mcp {
+namespace skl::amc::mcp {
 
-using namespace amc::util;
+using namespace skl::amc::util;
 
 // --- JSON-RPC plumbing ---------------------------------------------------
 
@@ -83,7 +83,7 @@ void handle_request(const amc::Json &request) {
         capabilities.set("tools", amc::Json::object());
         amc::Json server = amc::Json::object();
         server.set("name", "amc-mcp");
-        server.set("version", "0.3.3");
+        server.set("version", "0.4.0");
         amc::Json result = amc::Json::object();
         result.set("protocolVersion", protocol);
         result.set("capabilities", std::move(capabilities));
@@ -153,4 +153,4 @@ void handle_request(const amc::Json &request) {
     respond(make_error(id, -32'601, "method not found: " + method));
 }
 
-}   // namespace amc::mcp
+}   // namespace skl::amc::mcp

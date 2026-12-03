@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Compilation/Cache.h"
+
+#include "SKL/AMC/Compilation/Reflect.h"
+#include "SKL/AMC/Private/Support/File.h"
 #include "SKL/AMC/Support/Process.h"
 
 #include <algorithm>
@@ -24,13 +27,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <filesystem>
-#include <fstream>
 
 #include <fmt/format.h>
 
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/raw_ostream.h"
 
-namespace amc {
+namespace skl::amc {
 namespace {
 
 namespace fs = std::filesystem;
@@ -122,10 +127,10 @@ bool valid_artifact_name(const std::string &name) {
 }
 
 bool read_file(const fs::path &path, std::string &out) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) return false;
-    out.assign((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    return input.good() || input.eof();
+    auto bytes = amc::support::read_binary_file(path.string());
+    if (!bytes) return false;
+    out.assign(bytes->begin(), bytes->end());
+    return true;
 }
 
 void put_u32(std::string &out, uint32_t value) {
@@ -401,23 +406,13 @@ void write_counters(const fs::path &root, const CacheCounters &counters) {
                            + "stores "
                            + std::to_string(counters.stores)
                            + "\n";
-    std::error_code ec;
-    fs::create_directories(root, ec);
-    if (ec) return;
+    if (auto err = amc::support::make_directories(root.string())) return;
     const fs::path path = root / kStatsName;
     const fs::path temporary = root / ".stats.tmp";
-    {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        if (!output) return;
-        output.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!output) {
-            fs::remove(temporary, ec);
-            return;
-        }
-    }
-    fs::remove(path, ec);
-    fs::rename(temporary, path, ec);
-    if (ec) fs::remove(temporary, ec);
+    if (auto err = amc::support::write_text_file(temporary.string(), text)) return;
+    llvm::sys::fs::remove(path.string());
+    const std::error_code rename_ec = llvm::sys::fs::rename(temporary.string(), path.string());
+    if (rename_ec) llvm::sys::fs::remove(temporary.string());
 }
 
 bool same_dependencies(const std::vector<CacheDependency> &a, const std::vector<CacheDependency> &b) {
@@ -437,80 +432,80 @@ struct EntryFile {
 };
 
 enum class EntryRead {
-    ok,
-    missing,     // no entry file for this key
-    malformed,   // an entry exists but its header/manifest is unusable
+    OK,
+    MISSING,     // no entry file for this key
+    MALFORMED,   // an entry exists but its header/manifest is unusable
 };
 
 EntryRead read_entry_file(const fs::path &file, EntryFile &out, std::string &error) {
-    std::ifstream input(file, std::ios::binary);
-    if (!input) {
+    auto buffer = llvm::MemoryBuffer::getFile(file.string());
+    if (!buffer) {
         error = "cache entry is missing";
-        return EntryRead::missing;
+        return EntryRead::MISSING;
     }
-    char header[kEntryHeaderSize];
-    if (!input.read(header, static_cast<std::streamsize>(kEntryHeaderSize))) {
+    const llvm::StringRef data = (*buffer)->getBuffer();
+    if (data.size() < kEntryHeaderSize) {
         error = "cache entry is truncated";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
+    const char *header = data.data();
     if (memcmp(header, kEntryMagic, 8) != 0) {
         error = "cache entry magic is unknown";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
     const uint32_t format = get_u32(header + 8);
     const uint32_t manifest_size = get_u32(header + 16);
     const uint32_t artifact_count = get_u32(header + 20);
     if (format != kEntryFormatVersion) {
         error = "cache entry format is unsupported";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
     if (manifest_size == 0 || artifact_count > kEntryMaxArtifacts) {
         error = "cache entry header is malformed";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
     const uint64_t table_size = 8ull * artifact_count;
     uint64_t body_size = 0;
     if (add_overflows(table_size, manifest_size, body_size)) {
         error = "cache entry header is malformed";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
-    std::string body(static_cast<size_t>(body_size), '\0');
-    if (!input.read(body.data(), static_cast<std::streamsize>(body_size))) {
+    if (body_size > data.size() - kEntryHeaderSize) {
         error = "cache entry is truncated";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
+    const char *body = header + kEntryHeaderSize;
 
     std::vector<uint64_t> sizes(artifact_count, 0);
     uint64_t total = 0;
     if (add_overflows(kEntryHeaderSize, body_size, total)) {
         error = "cache entry header is malformed";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
     const uint64_t payload_offset = total;
     for (uint32_t i = 0; i < artifact_count; ++i) {
-        sizes[i] = get_u64(body.data() + 8ull * i);
+        sizes[i] = get_u64(body + 8ull * i);
         if (add_overflows(total, sizes[i], total)) {
             error = "cache entry header is malformed";
-            return EntryRead::malformed;
+            return EntryRead::MALFORMED;
         }
     }
 
     Manifest manifest;
-    if (!manifest_parse(body.substr(static_cast<size_t>(table_size)), manifest, error)) return EntryRead::malformed;
+    const std::string manifest_text(body + table_size, static_cast<size_t>(body_size - table_size));
+    if (!manifest_parse(manifest_text, manifest, error)) return EntryRead::MALFORMED;
     if (manifest.artifacts.size() != artifact_count) {
         error = "cache entry manifest does not match its size table";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
-    std::error_code ec;
-    const auto file_size = fs::file_size(file, ec);
-    if (ec || static_cast<uint64_t>(file_size) != total) {
+    if (static_cast<uint64_t>(data.size()) != total) {
         error = "cache entry size does not match its header";
-        return EntryRead::malformed;
+        return EntryRead::MALFORMED;
     }
     out.manifest = std::move(manifest);
     out.sizes = std::move(sizes);
     out.payload_offset = payload_offset;
-    return EntryRead::ok;
+    return EntryRead::OK;
 }
 
 uint64_t artifact_offset(const EntryFile &entry, size_t index) {
@@ -551,18 +546,19 @@ bool read_entry_payload(
         out.assign(data.data() + offset, static_cast<size_t>(size));
         return true;
     }
-    std::ifstream input(file, std::ios::binary);
-    if (!input) {
+    const uint64_t offset = artifact_offset(entry, index);
+    const uint64_t size = entry.sizes[index];
+    auto buffer = llvm::MemoryBuffer::getFileSlice(file.string(), size, offset);
+    if (!buffer) {
         error = "cache entry is missing";
         return false;
     }
-    input.seekg(static_cast<std::streamoff>(artifact_offset(entry, index)));
-    const size_t size = static_cast<size_t>(entry.sizes[index]);
-    out.assign(size, '\0');
-    if (size != 0 && !input.read(out.data(), static_cast<std::streamsize>(size))) {
+    const llvm::StringRef data = (*buffer)->getBuffer();
+    if (data.size() != size) {
         error = "cache entry is truncated";
         return false;
     }
+    out.assign(data.data(), data.size());
     return true;
 }
 
@@ -651,16 +647,7 @@ Hash128 digest_bytes(const void *data, size_t size, uint64_t domain) {
 
 Hash128 digest_text(const std::string &text, uint64_t domain) { return hash_text(text, domain); }
 
-const char *cache_status_name(CacheStatus status) {
-    switch (status) {
-        case CacheStatus::hit:              return "hit";
-        case CacheStatus::miss:             return "miss";
-        case CacheStatus::corrupted:        return "corrupted";
-        case CacheStatus::invalid_manifest: return "invalid_manifest";
-        case CacheStatus::schema_mismatch:  return "schema_mismatch";
-    }
-    return "unknown";
-}
+const char *cache_status_name(CacheStatus status) { return reflect::enum_name(status, "unknown"); }
 
 InstantiationCache::InstantiationCache(std::string root)
     : _root(std::move(root)) {}
@@ -712,10 +699,8 @@ bool InstantiationCache::store(const InstantiationBuildInputs &inputs,
         return false;
     }
 
-    std::error_code ec;
-    fs::create_directories(_root, ec);
-    if (ec) {
-        error = "cannot create cache root: " + ec.message();
+    if (auto err = amc::support::make_directories(_root)) {
+        error = "cannot create cache root: " + amc::support::error_message(std::move(err));
         return false;
     }
     const fs::path entry = entry_file(manifest.build_key);
@@ -727,7 +712,7 @@ bool InstantiationCache::store(const InstantiationBuildInputs &inputs,
     const auto equivalent = [&](const fs::path &path) {
         EntryFile existing;
         std::string ignored;
-        return read_entry_file(path, existing, ignored) == EntryRead::ok
+        return read_entry_file(path, existing, ignored) == EntryRead::OK
             && existing.manifest.build_key == manifest.build_key
             && same_dependencies(existing.manifest.dependencies, manifest.dependencies)
             && verify_entry_payload(path, existing, ignored);
@@ -753,17 +738,18 @@ bool InstantiationCache::store(const InstantiationBuildInputs &inputs,
                              + std::to_string(next_sequence());
     const fs::path temporary = fs::path(_root) / (".tmp-" + suffix);
     {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        if (!output) {
+        std::error_code ec;
+        llvm::raw_fd_ostream output(temporary.string(), ec, llvm::sys::fs::OF_None);
+        if (ec) {
             error = "cannot write cache entry: " + temporary.string();
             return false;
         }
-        output.write(blob.data(), static_cast<std::streamsize>(blob.size()));
+        output.write(blob.data(), blob.size());
         for (const auto &artifact : artifacts)
-            output.write(artifact.second.data(), static_cast<std::streamsize>(artifact.second.size()));
+            output.write(artifact.second.data(), artifact.second.size());
         output.close();
-        if (!output) {
-            fs::remove(temporary, ec);
+        if (output.has_error()) {
+            llvm::sys::fs::remove(temporary.string());
             error = "cannot write cache entry: " + temporary.string();
             return false;
         }
@@ -772,9 +758,10 @@ bool InstantiationCache::store(const InstantiationBuildInputs &inputs,
     // the on-disk size is checked before publishing. verify()/lookup() still
     // re-hash whatever they read back.
     const uint64_t expected_size = blob.size() + payload_size;
-    const auto written = fs::file_size(temporary, ec);
-    if (ec || static_cast<uint64_t>(written) != expected_size) {
-        fs::remove(temporary, ec);
+    uint64_t written = 0;
+    const std::error_code size_ec = llvm::sys::fs::file_size(temporary.string(), written);
+    if (size_ec || written != expected_size) {
+        llvm::sys::fs::remove(temporary.string());
         error = "cannot write cache entry: " + temporary.string();
         return false;
     }
@@ -783,22 +770,22 @@ bool InstantiationCache::store(const InstantiationBuildInputs &inputs,
     // or damaged one is replaced below. `equivalent` already opens the entry, so
     // no separate existence check is needed.
     if (equivalent(entry)) {
-        fs::remove(temporary, ec);
+        llvm::consumeError(amc::support::remove_path(temporary.string()));
         return true;
     }
-    fs::remove(entry, ec);
-    fs::rename(temporary, entry, ec);
-    if (ec) {
+    llvm::consumeError(amc::support::remove_path(entry.string()));
+    if (auto err = amc::support::rename_path(temporary.string(), entry.string())) {
+        llvm::consumeError(std::move(err));
         // Another writer may have won between the check and the rename.
         if (equivalent(entry)) {
-            fs::remove(temporary, ec);
+            llvm::consumeError(amc::support::remove_path(temporary.string()));
             return true;
         }
-        fs::remove(entry, ec);
-        fs::rename(temporary, entry, ec);
-        if (ec) {
-            fs::remove(temporary, ec);
-            error = "cannot commit cache entry: " + ec.message();
+        llvm::consumeError(amc::support::remove_path(entry.string()));
+        if (auto retry = amc::support::rename_path(temporary.string(), entry.string())) {
+            const std::string message = amc::support::error_message(std::move(retry));
+            llvm::consumeError(amc::support::remove_path(temporary.string()));
+            error = "cannot commit cache entry: " + message;
             return false;
         }
     }
@@ -810,34 +797,27 @@ CacheLookup InstantiationCache::lookup(const InstantiationBuildInputs &inputs, c
     result.build_key = instantiation_build_key(inputs);
     result.entry = entry_file(result.build_key);
     const fs::path entry = result.entry;
-    std::error_code ec;
-#if !defined(_WIN32)
-    // POSIX: a missing entry is cheaper to detect with stat() than by
-    // constructing an ifstream. Windows keeps the direct-open path because
-    // CreateFile-based metadata operations are much more expensive there.
-    if (!fs::exists(entry, ec)) {
-        result.status = CacheStatus::miss;
+    if (!amc::support::path_exists(entry.string())) {
+        result.status = CacheStatus::MISS;
         result.reason = cache_reason_not_found;
-    } else
-#endif
-    {
+    } else {
         EntryFile file;
         std::string error;
         const EntryRead read = read_entry_file(entry, file, error);
-        if (read == EntryRead::missing) {
-            result.status = CacheStatus::miss;
+        if (read == EntryRead::MISSING) {
+            result.status = CacheStatus::MISS;
             result.reason = cache_reason_not_found;
-        } else if (read == EntryRead::malformed) {
-            result.status = CacheStatus::invalid_manifest;
+        } else if (read == EntryRead::MALFORMED) {
+            result.status = CacheStatus::INVALID_MANIFEST;
             result.reason = cache_reason_invalid_manifest;
         } else if (file.manifest.schema_version != instantiation_schema_version
                    || file.manifest.protocol_version != instantiation_protocol_version) {
-            result.status = CacheStatus::schema_mismatch;
+            result.status = CacheStatus::SCHEMA_MISMATCH;
             result.reason = file.manifest.schema_version != instantiation_schema_version
                               ? cache_reason_schema_version_changed
                               : cache_reason_protocol_version_changed;
         } else if (options.verify_artifacts && !verify_entry_payload(entry, file, error)) {
-            result.status = CacheStatus::corrupted;
+            result.status = CacheStatus::CORRUPTED;
             result.reason = cache_reason_corrupted_artifact;
         } else {
             // The entry is only reusable while every recorded dependency still
@@ -850,11 +830,11 @@ CacheLookup InstantiationCache::lookup(const InstantiationBuildInputs &inputs, c
                     break;
                 }
             if (!dependencies_ok) {
-                result.status = CacheStatus::miss;
+                result.status = CacheStatus::MISS;
                 result.reason = cache_reason_dependency_changed;
                 return result;
             }
-            result.status = CacheStatus::hit;
+            result.status = CacheStatus::HIT;
             result.reason = cache_reason_hit;
             result.artifacts = file.manifest.artifacts;
             result.dependencies = file.manifest.dependencies;
@@ -864,19 +844,21 @@ CacheLookup InstantiationCache::lookup(const InstantiationBuildInputs &inputs, c
     // Fast path: only the "entry not found" case needs the diagnostic scan.
     // Invalid manifests, corrupted entries, schema drift and dependency changes
     // already carry a precise status/reason.
-    if (!options.diagnose || result.status != CacheStatus::miss || result.reason != cache_reason_not_found)
+    if (!options.diagnose || result.status != CacheStatus::MISS || result.reason != cache_reason_not_found)
         return result;
 
     // Diagnose a miss against any same-template entry so incremental builds can
     // report why they rebuilt.
     const Hash128 desired_template = instantiation_template_signature(inputs.request);
     const Hash128 desired_request = instantiation_request_id(inputs.request);
-    for (const auto &item : fs::directory_iterator(fs::path(_root), ec)) {
-        if (!item.is_regular_file(ec)) continue;
-        if (item.path().extension() != kEntrySuffix) continue;
+    const auto entries = amc::support::list_directory(_root);
+    if (!entries) return result;
+    for (const auto &item : *entries) {
+        if (item.directory) continue;
+        if (llvm::sys::path::extension(item.path) != kEntrySuffix) continue;
         EntryFile other;
         std::string ignored;
-        if (read_entry_file(item.path(), other, ignored) != EntryRead::ok) continue;
+        if (read_entry_file(fs::path(item.path), other, ignored) != EntryRead::OK) continue;
         if (!(other.manifest.template_signature == desired_template)) continue;
         if (!(other.manifest.request_id == desired_request)) {
             result.reason = cache_reason_target_changed;
@@ -904,7 +886,7 @@ bool InstantiationCache::read_artifact(
     const CacheLookup &lookup, const std::string &name, std::string &out, std::string &error) const {
     error.clear();
     EntryFile file;
-    if (read_entry_file(fs::path(lookup.entry), file, error) != EntryRead::ok) return false;
+    if (read_entry_file(fs::path(lookup.entry), file, error) != EntryRead::OK) return false;
     for (size_t i = 0; i < file.manifest.artifacts.size(); ++i) {
         if (file.manifest.artifacts[i].name != name) continue;
         if (!read_entry_payload(fs::path(lookup.entry), file, i, out, error)) return false;
@@ -921,7 +903,7 @@ bool InstantiationCache::read_artifact(
 bool InstantiationCache::verify(const Hash128 &build_key, std::string &error) const {
     const fs::path entry = entry_file(build_key);
     EntryFile file;
-    if (read_entry_file(entry, file, error) != EntryRead::ok) return false;
+    if (read_entry_file(entry, file, error) != EntryRead::OK) return false;
     if (file.manifest.schema_version != instantiation_schema_version) {
         error = "artifact schema version mismatch";
         return false;
@@ -934,53 +916,59 @@ bool InstantiationCache::verify(const Hash128 &build_key, std::string &error) co
 }
 
 size_t InstantiationCache::verify_all(std::vector<std::string> &failures) const {
-    std::error_code ec;
+    const auto entries = amc::support::list_directory(_root);
+    if (!entries) return 0;
     size_t checked = 0;
-    for (const auto &item : fs::directory_iterator(fs::path(_root), ec)) {
-        if (!item.is_regular_file(ec)) continue;
-        if (item.path().extension() != kEntrySuffix) continue;
+    for (const auto &item : *entries) {
+        if (item.directory) continue;
+        if (llvm::sys::path::extension(item.path) != kEntrySuffix) continue;
         ++checked;
         EntryFile file;
         std::string error;
-        if (read_entry_file(item.path(), file, error) != EntryRead::ok
-            || !verify_entry_payload(item.path(), file, error))
-            failures.push_back(item.path().filename().string() + ": " + error);
+        const fs::path path(item.path);
+        if (read_entry_file(path, file, error) != EntryRead::OK || !verify_entry_payload(path, file, error))
+            failures.push_back(llvm::sys::path::filename(item.path).str() + ": " + error);
     }
     return checked;
 }
 
 size_t InstantiationCache::entries() const {
-    std::error_code ec;
+    const auto entries = amc::support::list_directory(_root);
+    if (!entries) return 0;
     size_t count = 0;
-    for (const auto &item : fs::directory_iterator(fs::path(_root), ec)) {
-        if (!item.is_regular_file(ec)) continue;
-        if (item.path().extension() == kEntrySuffix) ++count;
-    }
+    for (const auto &item : *entries)
+        if (!item.directory && llvm::sys::path::extension(item.path) == kEntrySuffix) ++count;
     return count;
 }
 
 size_t InstantiationCache::clear() const {
-    std::error_code ec;
-    std::vector<fs::path> remove;
+    const auto entries = amc::support::list_directory(_root);
+    if (!entries) return 0;
+    struct RemoveItem {
+        std::string path;
+        bool directory = false;
+    };
+    std::vector<RemoveItem> remove;
     // Only the top level is walked: shard directories are removed whole, so a
     // recursive iterator would be invalidated while it is being deleted.
-    for (const auto &item : fs::directory_iterator(fs::path(_root), ec)) {
-        if (item.is_directory(ec)) {
+    for (const auto &item : *entries) {
+        if (item.directory) {
             // Entries used to be directories; remove leftovers too.
-            remove.push_back(item.path());
+            remove.push_back({item.path, true});
             continue;
         }
-        const std::string name = item.path().filename().string();
-        if (item.path().extension() == kEntrySuffix || name.rfind(".tmp-", 0) == 0) remove.push_back(item.path());
+        const std::string name = llvm::sys::path::filename(item.path).str();
+        if (llvm::sys::path::extension(item.path) == kEntrySuffix || name.rfind(".tmp-", 0) == 0)
+            remove.push_back({item.path, false});
     }
-    for (const auto &path : remove)
-        fs::remove_all(path, ec);
+    for (const auto &item : remove)
+        llvm::consumeError(amc::support::remove_path(item.path, item.directory));
     return remove.size();
 }
 
 void InstantiationCache::record_lookup(CacheStatus status) const {
     CacheCounters counters = read_counters(fs::path(_root));
-    if (status == CacheStatus::hit)
+    if (status == CacheStatus::HIT)
         ++counters.hits;
     else
         ++counters.misses;
@@ -995,18 +983,18 @@ void InstantiationCache::record_store() const {
 
 CacheStats InstantiationCache::stats() const {
     CacheStats result;
-    std::error_code ec;
-    const auto now = fs::file_time_type::clock::now();
+    const auto entries = amc::support::list_directory(_root);
+    if (!entries) return result;
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
     bool first = true;
-    for (const auto &item : fs::directory_iterator(fs::path(_root), ec)) {
-        if (!item.is_regular_file(ec)) continue;
-        if (item.path().extension() != kEntrySuffix) continue;
+    for (const auto &item : *entries) {
+        if (item.directory) continue;
+        if (llvm::sys::path::extension(item.path) != kEntrySuffix) continue;
         ++result.entries;
-        const auto bytes = fs::file_size(item.path(), ec);
-        if (!ec) result.bytes += bytes;
-        const auto mtime = fs::last_write_time(item.path(), ec);
-        if (ec) continue;
-        const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - mtime).count();
+        result.bytes += item.size;
+        const auto age =
+            std::chrono::duration_cast<std::chrono::seconds>(now - std::chrono::nanoseconds(item.modification_time))
+                .count();
         const uint64_t seconds = age < 0 ? 0 : static_cast<uint64_t>(age);
         if (first) {
             result.oldest_age_seconds = seconds;
@@ -1026,36 +1014,34 @@ CacheStats InstantiationCache::stats() const {
 
 PruneResult InstantiationCache::prune(const PruneOptions &options, bool dry_run) const {
     struct Item {
-        fs::path path;
+        std::string path;
         uint64_t bytes = 0;
-        fs::file_time_type mtime{};
+        int64_t mtime = 0;
     };
     PruneResult result;
-    std::error_code ec;
+    const auto entries = amc::support::list_directory(_root);
+    if (!entries) return result;
     std::vector<Item> items;
     uint64_t total = 0;
-    for (const auto &entry : fs::directory_iterator(fs::path(_root), ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        if (entry.path().extension() != kEntrySuffix) continue;
-        const auto bytes = fs::file_size(entry.path(), ec);
-        if (ec) continue;
-        const auto mtime = fs::last_write_time(entry.path(), ec);
-        if (ec) continue;
-        items.push_back({entry.path(), static_cast<uint64_t>(bytes), mtime});
-        total += static_cast<uint64_t>(bytes);
+    for (const auto &entry : *entries) {
+        if (entry.directory) continue;
+        if (llvm::sys::path::extension(entry.path) != kEntrySuffix) continue;
+        items.push_back({entry.path, entry.size, entry.modification_time});
+        total += entry.size;
     }
     std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.mtime < b.mtime; });
 
-    const auto now = fs::file_time_type::clock::now();
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
     for (const auto &item : items) {
         bool remove = false;
         if (options.max_age_seconds != 0) {
-            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - item.mtime).count();
+            const auto age =
+                std::chrono::duration_cast<std::chrono::seconds>(now - std::chrono::nanoseconds(item.mtime)).count();
             if (age >= 0 && static_cast<uint64_t>(age) > options.max_age_seconds) remove = true;
         }
         if (!remove && options.max_bytes != 0 && total > options.max_bytes) remove = true;
         if (!remove) continue;
-        if (!dry_run) fs::remove(item.path, ec);
+        if (!dry_run) llvm::consumeError(amc::support::remove_path(item.path));
         total -= item.bytes;
         ++result.removed;
         result.freed_bytes += item.bytes;
@@ -1063,4 +1049,4 @@ PruneResult InstantiationCache::prune(const PruneOptions &options, bool dry_run)
     return result;
 }
 
-}   // namespace amc
+}   // namespace skl::amc

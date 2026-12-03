@@ -21,11 +21,12 @@
 #include "SKL/AMC/IR/LoweringJson.h"
 #include "SKL/AMC/Lang/Lang.h"
 
-#include <fmt/os.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <string>
 
-namespace amc::lang::cpp {
+namespace skl::amc::lang::cpp {
 
 namespace backend = backend::cpp;
 
@@ -41,7 +42,7 @@ int run_backend(const char *input, const char *output) {
         fmt::print(stderr, "{}\n", e);
         return 1;
     }
-    amc::AbiModule m = std::move(artifact.abi);
+    amc::ABIModule m = std::move(artifact.abi);
     amc::ir::LoweringResult lowering = std::move(artifact.lowering);
     std::string lowering_error;
     if (!amc::ir::apply_lowering_contracts(lowering, m, lowering_error)) {
@@ -50,7 +51,12 @@ int run_backend(const char *input, const char *output) {
     }
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
 
-    auto o = fmt::output_file(output);
+    std::error_code ec;
+    llvm::raw_fd_ostream o(output, ec, llvm::sys::fs::OF_Text);
+    if (ec) {
+        fmt::print(stderr, "cannot write {}: {}\n", output, ec.message());
+        return 1;
+    }
     std::string error;
     const auto report = [&](int status) {
         if (!error.empty()) fmt::print(stderr, "{}\n", error);
@@ -61,11 +67,17 @@ int run_backend(const char *input, const char *output) {
     if (const int status = emit.projection(error); status != 0) return report(status);
     emit.interfaces();
     emit.handles(lowering);
+    emit.owner_views();
     emit.named_error_sets();
     emit.error_boundaries();
     emit.native_type_traits();
-    emit.static_checks(output);
+    if (const int status = emit.static_checks(output); status != 0) return report(status);
+    o.close();
+    if (o.has_error()) {
+        fmt::print(stderr, "cannot write {}: {}\n", output, o.error().message());
+        return 1;
+    }
     return 0;
 }
 
-}   // namespace amc::lang::cpp
+}   // namespace skl::amc::lang::cpp

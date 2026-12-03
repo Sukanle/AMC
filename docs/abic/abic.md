@@ -40,7 +40,7 @@
 | Declare output         | `[[export]]`                | Where the `.abix` artifact is written                                      |
 | Declare ownership      | `[[owned]]`, `[[contract]]` | Release policies and per-interaction ownership modes                       |
 | Declare error boundary | `[[error]]`                 | Where a function reports status and carries its result                     |
-| Declare target         | `[target]`                  | Target platform facts used for verification                                |
+| Declare target         | `[[import]].triple`         | Compiler target; `[target]` only holds optional assertions                 |
 
 ## Format: TOML
 
@@ -55,6 +55,7 @@ version = "2.0"
 
 [[import]]
 language = "cpp"                       # cpp | rust (frontends); lua/zig are generate-only
+triple = "x86_64-pc-windows-msvc"       # compiler target; "host" = toolchain default
 flags = ["-std=c++17"]
 # compile_commands = "compile_commands.json"   # optional, replaces flags
 files = ["src/foo.hpp", "src/bar.hpp"]
@@ -91,19 +92,32 @@ template = "abix_std::abix_span"
 args = ["int32_t"]
 as = "abix_span_i32"
 
-# Target platform facts (integers; `endianness` is a keyword).
+# Optional target assertions. The target itself comes from [[import]].triple.
 [target]
-arch = 1
-os = 1
-abi = 1
 pointer_bits = 64
-endianness = "little"                  # little | big
+c_long_bits = 32
 
 [[export]]
 output = "build/mylib.abix"
 ```
 
 ## Configuration Section Details
+
+### Global: `validation`
+
+```toml
+validation = "boundary"   # none | boundary | debug
+```
+
+`validation` is the global runtime boundary policy for generated code. It is recorded in the `.abix` artifact (optional `VALIDATION` section) so `amc generate` projects the same policy `amc build` used. It is a code-generation policy, not an ABI fact: it does not enter `TypeID`, `LayoutHash`, `CALL_ABI` or `ABIHash`.
+
+| Value      | Generated behaviour                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `none`     | No generated boundary checks. Use only for trusted, hot paths.                                                                                                                                                |
+| `boundary` | Every generated boundary entry validates typed string views (known encoding, matching type-level tag, valid flags, canonical empty). A violation aborts the call path. This is the default: the wire can lie. |
+| `debug`    | The same checks are compiled only when `NDEBUG` is not defined.                                                                                                                                               |
+
+The policy applies to generated C++ thunks and Zig slice/accessor helpers. The Rust safe facade still validates `&str` regardless of the policy; `none` never turns a checked `&str` into unchecked bytes. A typed string view's `encoding`/`flags` remains a wire value: `validation` controls whether generated code checks it, not whether the contract exists.
 
 ### `[package]`
 
@@ -123,22 +137,28 @@ Exactly one import per file. It selects the language frontend and the source.
 | `symbols`          | string[] | Types and functions that form the exported ABI surface                                      |
 | `flags`            | string[] | Compiler flags for the frontend (optional)                                                  |
 | `compile_commands` | string   | `compile_commands.json` path; when present it replaces `flags` (optional)                   |
+| `triple`           | string   | LLVM target triple; `host` selects the toolchain default; omitted = host                    |
 
 `files` and `symbols` are required. AMC scans only the listed files, not the whole project.
 
+For `cpp` and `rust` imports, `triple` selects the compiler target and therefore the mangling ABI (Itanium vs MSVC), layouts and calling convention. When it is omitted, AMC uses the toolchain default for C++ and the rustc host triple for Rust. `[target]` only holds optional data-model assertions and never selects the compiler. The removed `arch` / `os` / `abi` / `endianness` keys are rejected with a migration message. Use `triple = "host"` to select the toolchain default explicitly. A `triple` cannot be combined with a `-target`/`--target` flag in `flags`.
+
+`symbols` is a contract, not a filter: every entry must match a declaration in the imported files. A typo, a rename or a declaration removed by conditional compilation fails the build with `symbol '<name>' was not found in the imported files` instead of producing a smaller artifact. The same rule applies to `[[export]].symbols`.
+
 ### `[[export]]`
 
-| Field    | Type   | Description                                                          |
-| -------- | ------ | -------------------------------------------------------------------- |
-| `output` | string | Output path of the `.abix` artifact, relative to the build directory |
+| Field     | Type     | Description                                                                                                     |
+| --------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `output`  | string   | Output path of the `.abix` artifact, relative to the build directory                                            |
+| `symbols` | string[] | Optional subset of the imported surface to project; every entry must resolve, exactly like `[[import]].symbols` |
 
 ### `[[owned]]` — release policy
 
-| Field     | Type   | Description                                         |
-| --------- | ------ | --------------------------------------------------- |
-| `type`    | string | Value type whose lifetime is managed by the library |
-| `create`  | string | Factory function name (optional)                    |
-| `destroy` | string | Release function name (required)                    |
+| Field     | Type   | Description                                                                     |
+| --------- | ------ | ------------------------------------------------------------------------------- |
+| `type`    | string | Value type whose lifetime is managed by the library                             |
+| `create`  | string | Factory function name (optional; `auto` emits a `Box::new` thunk for Rust)      |
+| `destroy` | string | Release function name (required; `auto` emits a `Box::from_raw` thunk for Rust) |
 
 ### `[[contract]]` — per-interaction ownership
 
@@ -269,13 +289,25 @@ Required when `[[expose]]` is present.
 
 ### `[[adapt]]` — native↔ABIX-STD parameter adaptation
 
-| Field     | Type   | Description                                                                                     |
-| --------- | ------ | ----------------------------------------------------------------------------------------------- |
-| `native`  | string | Native kind: `std::string`, `std::string_view`, `std::vector` or `std::span`                    |
-| `target`  | string | ABIX-STD boundary type the parameter is marshalled onto (e.g. `abix_str_utf8`, `abix_span_i32`) |
-| `element` | string | Element spelling for `std::vector`/`std::span` (e.g. `int32_t`); ignored otherwise              |
+| Field      | Type   | Description                                                                                                                                                                                                                                                                       |
+| ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `native`   | string | Native kind: `std::string`, `std::string_view`, `std::vector`, `std::span`, `String`, `&str`, `Vec`, `&[T]`, `Option` or `Box`                                                                                                                                                    |
+| `target`   | string | ABIX-STD boundary type the parameter is marshalled onto (e.g. `abix_str_utf8`, `abix_span_i32`, `abix_owner_<T>`, `abix_owned_str_utf8`, `abix_owned_span_<T>`)                                                                                                                   |
+| `element`  | string | Element spelling for `std::vector`/`std::span` (e.g. `int32_t`); ignored otherwise                                                                                                                                                                                                |
+| `encoding` | string | Optional ABIX-STD encoding for a string adaptation (`utf8`, `utf16le`, ..., `gbk`, `cp932`, `cp949`). It desugars `target` into `abix_text_<enc>`; it is not a per-parameter annotation. `bytes` has no typed view; `latin1`, `shift_jis` and `euc_kr` are rejected as ambiguous. |
 
-An STL type must not cross the boundary raw (see [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §18): a declared mapping is required before `[[expose]]` will adapt a method that takes it. On a match the generated thunk takes the boundary type and marshals it onto the native type (`std::string(data, len)`, `std::vector<T>(data, data + len)`, ...); the adapter is generated and linked, never inferred. Only **parameters** are adapted — a return value mapped to a borrowed view would dangle, so returns still need their own contract. A non-const lvalue reference and a mutable `std::span<T>` are not adapted (writing back through a borrowed view is not modelled).
+An STL type must not cross the boundary raw (see [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §18): a declared mapping is required before `[[expose]]` will adapt a method that takes it. `encoding = "gbk"` is configuration sugar: the target becomes `abix_text_gbk`, so the encoding is part of the type identity rather than a note on the parameter. On a match the generated thunk takes the boundary type and marshals it onto the native type (`std::string(data, len)`, `std::vector<T>(data, data + len)`, ...); the adapter is generated and linked, never inferred. Only **parameters** are adapted — a return value mapped to a borrowed view would dangle, so returns still need their own contract. Rust `String`/`&str`/`Vec`/`&[T]`/`Option` use the `[[rust.expose]]` wrapper and a generated `#[repr(C)]` boundary struct; `Vec`/`Option` accept primitive or local `#[repr(C)]` elements (owned `Vec` requires `Clone`), and `Box` maps to an explicit `*mut T` handle and requires an explicit `[[owned]]` create/destroy pair plus `[[contract]]` ownership modes. A non-const lvalue reference and a mutable `std::span<T>` are not adapted (writing back through a borrowed view is not modelled).
+
+### `[[ignore]]` — acknowledge an unsupported construct
+
+| Field         | Type   | Description                                                         |
+| ------------- | ------ | ------------------------------------------------------------------- |
+| `declaration` | string | Qualified declaration to accept, e.g. `ns::PackedHeader` or `Value` |
+| `reason`      | string | Optional note kept with the configuration; documentation only       |
+
+The C++ frontend is **fail-closed**: a declaration it cannot represent faithfully in the ABI model is reported with `file:line:column` and a reason, and `amc build` returns non-zero instead of writing an artifact that silently omits it. This covers union records, packed records (`__attribute__((packed))`, `#pragma pack`), anonymous struct/union members, colliding field names and flexible array members. `declaration` names the record; it also covers diagnostics reported below it (`Anon` covers `Anon::(anonymous)`). An `[[ignore]]` that matches nothing produces a warning, so a stale acknowledgement is visible. The Rust frontend does not yet report skipped items through this gate.
+
+Ignoring a construct is an explicit promise that the producer and consumer agree on the omitted representation; it is not a substitute for a contract. Only names that the backend projects field-by-field are subject to the gate: STL, template and reference spellings stay opaque blobs, so their internal layout cannot corrupt a binding.
 
 ### `[[interface]]` — a named interface contract
 
@@ -299,15 +331,16 @@ The binding maps `(interface_id, slot)` to an adapter function signature; the ad
 
 ### `[target]`
 
-| Field          | Type   | Description                           |
-| -------------- | ------ | ------------------------------------- |
-| `arch`         | uint   | Target architecture code              |
-| `os`           | uint   | Target OS code                        |
-| `abi`          | uint   | Target ABI code                       |
-| `pointer_bits` | uint   | Pointer width in bits (`0` = unknown) |
-| `endianness`   | string | `little` / `big`                      |
+| Field          | Type | Description                                                 |
+| -------------- | ---- | ----------------------------------------------------------- |
+| `pointer_bits` | uint | Optional assertion; must be `64` when present               |
+| `c_long_bits`  | uint | Optional assertion; `32` or `64`, otherwise derived from OS |
 
-`[target]` describes the **target platform**; unknown facts are reported as `unverifiable` by runtime verification rather than assumed compatible. See [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10.
+`[target]` is an optional **assertion block**, not a second source of target facts. The concrete architecture, OS, ABI, pointer width and endianness are derived from `[[import]].triple` and recorded in the artifact. An assertion that disagrees with the derived facts is a configuration error.
+
+The former `arch`, `os`, `abi` and `endianness` keys were removed and are rejected with a migration message. Runtime verification still reads the recorded facts, so unknown facts are reported as `unverifiable` rather than assumed compatible. See [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10.
+
+> **Platform support:** AMC and ABIX support 64-bit platforms only; 32-bit and 16-bit targets are rejected. See [platform support](../architecture/platform-support.md).
 
 ## Runtime Modes
 
@@ -383,7 +416,7 @@ symbols = ["Foo"]
 output = "build/minimal.abix"
 ```
 
-AMC fills in defaults for the optional fields (no contracts, no target facts).
+AMC records the compiler target facts and fills in defaults for the optional contracts.
 
 ## Design Principles
 

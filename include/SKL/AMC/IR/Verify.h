@@ -17,11 +17,12 @@
 #define AMC_VERIFY_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 
 #include <string>
 #include <vector>
 
-namespace amc {
+namespace skl::amc {
 
 // AI-P1: verify that a runtime implementation still matches its frozen ABI
 // contract.
@@ -35,27 +36,36 @@ namespace amc {
 // must be an explicit decision. Ownership and error-boundary differences are
 // reported as contract drift without being folded into layout compatibility.
 enum class ChangeKind {
-    type_added,
-    type_removed,
-    layout_changed,
-    field_added,
-    field_removed,
-    field_offset_changed,
-    field_type_changed,
-    function_added,
-    function_removed,
-    function_signature_changed,
-    function_parameter_changed,
-    calling_convention_changed,
-    ownership_changed,
-    error_boundary_changed,
-    interface_changed,
+    TYPE_ADDED,
+    TYPE_REMOVED,
+    LAYOUT_CHANGED,
+    FIELD_ADDED,
+    FIELD_REMOVED,
+    FIELD_OFFSET_CHANGED,
+    FIELD_TYPE_CHANGED,
+    FUNCTION_ADDED,
+    FUNCTION_REMOVED,
+    FUNCTION_SIGNATURE_CHANGED,
+    FUNCTION_SYMBOL_CHANGED,
+    FUNCTION_PARAMETER_CHANGED,
+    CALLING_CONVENTION_CHANGED,
+    CALL_ABI_CHANGED,
+    CALL_ABI_UNSUPPORTED,
+    OWNERSHIP_CHANGED,
+    ERROR_BOUNDARY_CHANGED,
+    INTERFACE_CHANGED,
+    // A type-level string encoding changed while the layout and call ABI did
+    // not. This is binary-compatible but contract-breaking.
+    TYPE_ENCODING_CHANGED,
+    // The generated boundary-validation policy changed (none/boundary/debug).
+    // It is a code-generation policy, not a machine-ABI fact.
+    VALIDATION_CHANGED,
 };
 
-const char *change_kind_name(ChangeKind kind);
+SKL_AMC_API const char *change_kind_name(ChangeKind kind);
 
 struct VerifyChange {
-    ChangeKind kind = ChangeKind::type_removed;
+    ChangeKind kind = ChangeKind::TYPE_REMOVED;
     std::string type;     // owning type name (may be empty for free functions)
     std::string name;     // field / function name when applicable
     std::string detail;   // human-readable explanation
@@ -66,17 +76,21 @@ struct VerifyResult {
     std::string contract_path;
     std::string implementation_path;
     bool consistent = true;
+    // False when a change breaks machine compatibility (layout, call ABI,
+    // symbol, ownership, ...). A pure `TYPE_ENCODING_CHANGED` leaves this true:
+    // the bits can be exchanged, but the contract is different.
+    bool binary_compatible = true;
     std::vector<VerifyChange> changes;
 };
 
-bool verify_modules(
-    const AbiModule &contract, const AbiModule &implementation, VerifyResult &result, std::string &error);
+SKL_AMC_API bool verify_modules(
+    const ABIModule &contract, const ABIModule &implementation, VerifyResult &result, std::string &error);
 
-std::string verify_result_to_text(const VerifyResult &result);
-std::string verify_result_to_json(const VerifyResult &result);
-std::string verify_report_to_text(const std::vector<VerifyResult> &results);
-std::string verify_report_to_json(const std::vector<VerifyResult> &results, bool consistent);
+SKL_AMC_API std::string verify_result_to_text(const VerifyResult &result);
+SKL_AMC_API std::string verify_result_to_json(const VerifyResult &result);
+SKL_AMC_API std::string verify_report_to_text(const std::vector<VerifyResult> &results);
+SKL_AMC_API std::string verify_report_to_json(const std::vector<VerifyResult> &results, bool consistent);
 
-}   // namespace amc
+}   // namespace skl::amc
 
 #endif

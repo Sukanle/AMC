@@ -1,0 +1,17 @@
+[package]
+name = "killer_zlib"
+version = "1.0"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["api.hpp"]
+symbols = ["KillerStats", "abix_span_u8", "killer_crc32", "killer_verify", "killer_compress", "killer_uncompress", "killer_last_stats"]
+
+[[export]]
+output = "killer.abix"
+
+[[instantiate]]
+template = "abix_std::abix_span"
+args = ["uint8_t"]
+as = "abix_span_u8"

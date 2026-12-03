@@ -22,11 +22,12 @@ void check(bool condition, const char *what) {
     }
 }
 
-using amc::test::lease::HostLeaseRegistry;
 using skl::abix::poly::invalid_module_instance;
+using skl::abix::poly::module_lease_count;
 using skl::abix::poly::module_state;
 using skl::abix::poly::ModuleControl;
 using skl::abix::poly::ModuleState;
+using skl::amc::test::lease::HostLeaseRegistry;
 
 abix_lease_registry *new_registry(const abix_lease_api &api) {
     abix_lease_registry *registry = nullptr;
@@ -49,7 +50,7 @@ void registry_lifecycle(HostLeaseRegistry &host, const abix_lease_api &api) {
     abix_lease lease = ABIX_LEASE_INVALID;
     check(api.acquire(api.host_context, registry, control.id, &lease) == ABIX_SUCCESS, "acquire");
     check(lease != ABIX_LEASE_INVALID, "lease token is valid");
-    check(control.leases.load() == 1, "module lease count is 1");
+    check(module_lease_count(control) == 1, "module lease count is 1");
 
     // A live lease blocks registry destruction and closes the registry.
     check(api.registry_destroy(api.host_context, registry) == ABIX_ERROR_BUSY, "destroy with live lease is busy");
@@ -59,7 +60,7 @@ void registry_lifecycle(HostLeaseRegistry &host, const abix_lease_api &api) {
     check(rejected == ABIX_LEASE_INVALID, "rejected acquire leaves no token");
 
     api.release(api.host_context, registry, lease);
-    check(control.leases.load() == 0, "release drops the module lease count");
+    check(module_lease_count(control) == 0, "release drops the module lease count");
     check(api.registry_destroy(api.host_context, registry) == ABIX_SUCCESS, "destroy after release");
     check(api.registry_destroy(api.host_context, registry) == ABIX_ERROR_INVALID, "double destroy is invalid");
 }
@@ -74,15 +75,15 @@ void duplicate_release_and_token_reuse(HostLeaseRegistry &host, const abix_lease
     check(api.acquire(api.host_context, registry, control.id, &first) == ABIX_SUCCESS, "first acquire");
     check(api.acquire(api.host_context, registry, control.id, &second) == ABIX_SUCCESS, "second acquire");
     check(first != second, "tokens are not reused while live");
-    check(control.leases.load() == 2, "two live leases");
+    check(module_lease_count(control) == 2, "two live leases");
 
     api.release(api.host_context, registry, first);
-    check(control.leases.load() == 1, "first release");
+    check(module_lease_count(control) == 1, "first release");
     api.release(api.host_context, registry, first);
-    check(control.leases.load() == 1, "duplicate release is a no-op");
+    check(module_lease_count(control) == 1, "duplicate release is a no-op");
 
     api.release(api.host_context, registry, second);
-    check(control.leases.load() == 0, "second release");
+    check(module_lease_count(control) == 0, "second release");
     check(api.registry_destroy(api.host_context, registry) == ABIX_SUCCESS, "destroy registry");
 }
 
@@ -105,7 +106,7 @@ void draining_and_busy(HostLeaseRegistry &host, const abix_lease_api &api) {
 
     // Destroying the object and releasing the lease is still allowed.
     api.release(api.host_context, registry, lease);
-    check(control.leases.load() == 0, "draining lease released");
+    check(module_lease_count(control) == 0, "draining lease released");
     check(host.unregister_module(control.id) == ABIX_SUCCESS, "unregister retry succeeds");
     check(module_state(control) == ModuleState::unloaded, "module is unloaded");
     check(api.registry_destroy(api.host_context, registry) == ABIX_SUCCESS, "destroy registry");
@@ -131,12 +132,12 @@ void independent_registries(HostLeaseRegistry &host, const abix_lease_api &api) 
     check(api.acquire(api.host_context, registry_a, control.id, &token_a) == ABIX_SUCCESS, "registry A acquire");
     check(api.acquire(api.host_context, registry_b, control.id, &token_b) == ABIX_SUCCESS, "registry B acquire");
     check(token_a == token_b, "tokens are registry-scoped and may have the same value");
-    check(control.leases.load() == 2, "both registries hold a lease");
+    check(module_lease_count(control) == 2, "both registries hold a lease");
 
     api.release(api.host_context, registry_a, token_a);
-    check(control.leases.load() == 1, "releasing A does not affect B");
+    check(module_lease_count(control) == 1, "releasing A does not affect B");
     api.release(api.host_context, registry_b, token_b);
-    check(control.leases.load() == 0, "releasing B");
+    check(module_lease_count(control) == 0, "releasing B");
 
     check(api.registry_destroy(api.host_context, registry_a) == ABIX_SUCCESS, "destroy A");
     check(api.registry_destroy(api.host_context, registry_b) == ABIX_SUCCESS, "destroy B");
@@ -149,7 +150,7 @@ void concurrent_duplicate_release(HostLeaseRegistry &host, const abix_lease_api 
 
     abix_lease lease = ABIX_LEASE_INVALID;
     check(api.acquire(api.host_context, registry, control.id, &lease) == ABIX_SUCCESS, "acquire for race");
-    check(control.leases.load() == 1, "one lease before race");
+    check(module_lease_count(control) == 1, "one lease before race");
 
     std::vector<std::thread> threads;
     threads.reserve(8);
@@ -158,9 +159,9 @@ void concurrent_duplicate_release(HostLeaseRegistry &host, const abix_lease_api 
     for (std::thread &thread : threads)
         thread.join();
 
-    check(control.leases.load() == 0, "concurrent duplicate release decrements at most once");
+    check(module_lease_count(control) == 0, "concurrent duplicate release decrements at most once");
     api.release(api.host_context, registry, lease);
-    check(control.leases.load() == 0, "post-race duplicate release is a no-op");
+    check(module_lease_count(control) == 0, "post-race duplicate release is a no-op");
     check(api.registry_destroy(api.host_context, registry) == ABIX_SUCCESS, "destroy registry after race");
 }
 

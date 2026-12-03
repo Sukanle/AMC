@@ -23,23 +23,24 @@
 #include <utility>
 #include <vector>
 
+#include "SKL/AMC/Export.h"
 #include "ljson/json.h"
 
-namespace amc {
+namespace skl::amc {
 
-class Json {
+class SKL_AMC_API Json {
 public:
     using Array = std::vector<Json>;
     using Member = std::pair<std::string, Json>;
     using Object = std::vector<Member>;
 
     enum class Type {
-        null,
-        boolean,
-        number,
-        string,
-        array,
-        object
+        NULL_,
+        BOOLEAN,
+        NUMBER,
+        STRING,
+        ARRAY,
+        OBJECT,
     };
 
     Json();
@@ -109,8 +110,8 @@ private:
     mutable std::list<Json> find_cache_;
 };
 
-bool parse_json(std::string_view text, Json &value, std::string &error);
+SKL_AMC_API bool parse_json(std::string_view text, Json &value, std::string &error);
 
-}   // namespace amc
+}   // namespace skl::amc
 
 #endif

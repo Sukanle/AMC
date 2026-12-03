@@ -20,10 +20,14 @@
 
 #include "SKL/AMC/Diagnostics/Error.h"
 
-namespace amc::util {
+namespace skl::amc::util {
 
 // Process-wide error envelope selector, set once from `--error-format`.
 extern amc::ErrorFormat g_error_format;
+// True when `--error-format` was seen; `--format json` must not override it.
+extern bool g_error_format_explicit;
+// True when `--error-format` had an unsupported value.
+extern bool g_error_format_invalid;
 
 // Prints `error` through the selected envelope and returns 1 (convenience for
 // `return fail(...)` paths). Callers pass the file/detail that located the
@@ -36,6 +40,6 @@ int usage_error(const std::string &message);
 // Maps a free-form load error to the right category (I/O vs format).
 amc::ErrorCategory read_error_category(const std::string &message);
 
-}   // namespace amc::util
+}   // namespace skl::amc::util
 
 #endif   // AMC_UTIL_ERROR_H

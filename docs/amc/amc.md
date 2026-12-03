@@ -42,6 +42,7 @@ version = "1.0"
 
 [[import]]
 language = "cpp"
+triple = "aarch64-pc-windows-msvc"
 flags = ["-std=c++17"]
 files = ["math_api.hpp"]
 symbols = ["math::add", "math::Point"]
@@ -49,6 +50,8 @@ symbols = ["math::add", "math::Point"]
 [[export]]
 output = "build/math_api.abix"
 ```
+
+A `symbols` entry selects a source entity, so listing `math::add` imports every overload of `add`. Each ABI entry keeps the source name and separately records the Clang-mangled linker symbol; Rust and Zig use unique generated names plus that symbol.
 
 A module may also declare optional **contracts**. They are semantic contracts, not layout facts, and never change `TypeID`/`LayoutHash`:
 
@@ -75,14 +78,13 @@ function = "div"
 success = 0
 value = 2
 
-# Target platform facts, for runtime verification.
+# Optional target assertions; the target comes from [[import]].triple.
 [target]
-arch = 1
-os = 1
-abi = 1
 pointer_bits = 64
-endianness = "little"
+c_long_bits = 32
 ```
+
+`[[import]].triple` selects the C++ compiler target (and therefore the mangling ABI); `[target]` only holds optional data-model assertions. Omitting `triple` uses the toolchain default.
 
 See [`abic.md`](../abic/abic.md) for the complete reference.
 
@@ -95,6 +97,8 @@ Runs the configured frontend, projects the requested symbols and writes the `.ab
 ```bash
 amc build -c package.abic.toml [-B <build_dir>]
 ```
+
+The C++ frontend is fail-closed: a union, packed record, anonymous struct/union member, flexible array member or colliding field name in the declared surface stops the build with `file:line:column` and a reason. Accept a construct explicitly with `[[ignore]] declaration = "<record>"` in `.abic.toml`; a stale acknowledgement is reported as a warning. See [`abic.md`](../abic/abic.md#ignore--acknowledge-an-unsupported-construct).
 
 ### Instantiation cache
 
@@ -113,6 +117,8 @@ amc inspect  file.abix      # one-line summary
 amc validate file.abix      # structural + hash validation
 amc inspect  libfoo.so      # decode the embedded Metadata Region
 ```
+
+`validate` also recomputes function signatures, interface method signatures and interface identities. A stale or tampered signature is rejected instead of being trusted as an opaque provider value.
 
 ### `amc query`
 
@@ -140,8 +146,10 @@ amc context file.abix --format json --no-names
 
 ```bash
 amc diff v1.abix v2.abix [-o report.abix]
-amc compatibility v1.abix v2.abix        # exit 1 when incompatible
+amc compatibility v1.abix v2.abix        # exit 1 when the ABI is not identical
 ```
+
+`diff` and `compatibility` use the same change model as `verify`: removed/added types, layout changes, field changes, function-signature changes and type-level string-encoding changes are all reported. `diff` and `verify` exit 1 on contract drift; `compatibility` exits 1 only on a **binary** break. A pure `type_encoding_changed` is reported as `layout-compatible, semantically breaking`: the bits and call ABI are unchanged, so `amc compatibility` succeeds, while `amc diff`/`verify` still flag the contract change. `-o` still writes the map-compatible report for `diff`, but a map is an adapter input, not a binary compatibility verdict; use `amc adapter` when a mapping is actually wanted.
 
 ### `amc verify`
 
@@ -152,7 +160,10 @@ amc verify -c package.abic.toml [-B <build_dir>]
 amc verify contract.abix implementation.abix
 amc verify contract.abix implementation.abix --format diagnostics
 amc verify contract.abix implementation.abix --format diagnostics-json
+amc verify --allow-unsupported-call-abi contract.abix implementation.abix
 ```
+
+A target without a call-ABI classifier (AArch64, RISC-V) fails by default with `call_abi_unsupported`. `--allow-unsupported-call-abi` opts into layout-only verification; it does not claim call compatibility.
 
 `--format diagnostics` emits `file:line:column: error: ABI <kind> ...` lines using the contract's Source Origin, for editors and CI annotations.
 
@@ -181,7 +192,9 @@ amc verify contract.abix implementation.abix --format diagnostics-json
 
 Pass, verify and build diagnostics use the same aggregation model; `abix.error/1` remains the single-error envelope selected by `--error-format json`.
 
-Verification also reports calling-convention, ownership-contract and error-boundary drift (`calling_convention_changed`, `ownership_changed`, `error_boundary_changed`). These are contract-level changes: they never enter `TypeID`/`LayoutHash`, and ownership/error differences are not folded into the layout compatibility classification.
+Verification also reports calling-convention, call-ABI, ownership-contract and error-boundary drift (`calling_convention_changed`, `call_abi_changed`, `ownership_changed`, `error_boundary_changed`). These are contract-level changes: they never enter `TypeID`/`LayoutHash`, and ownership/error differences are not folded into the layout compatibility classification. A type-level string encoding is part of `TypeID` but not `LayoutHash`/`CALL_ABI`; changing it reports `type_encoding_changed` and sets `binary=compatible`, so the artifact pair remains usable as a binary drop-in while the text contract is different. A change to the global `validation` policy is reported as `validation_changed`; it is also a code-generation policy, not a machine-ABI fact, so `amc compatibility` stays compatible while `diff`/`verify` report the policy drift.
+
+Call ABI is a separate compatibility dimension. Its digest is stored in the optional `CALL_ABI` section, keyed by function signature, and includes register/stack shape (sret, `this`, variadic, eightbyte classes, vector registers, spill slots, stack offsets and required stack alignment). An array must carry an explicit element TypeID; a missing identity makes the function unsupported instead of guessed from the source spelling. The digest is deliberately not folded into `signature_hash`: two functions can share a nominal signature and still be uncallable across a boundary. `verify`, `diff` and `compatibility` recompute the digest when a record is missing, so an artifact without `CALL_ABI` is not treated as automatically compatible.
 
 ### `amc target`
 
@@ -195,6 +208,65 @@ amc target libfoo.so --expect arch=1 --format json
 
 `platform`, `layout` and `calling_convention` are reported independently; an unknown fact is `unverifiable`, never `compatible`. The exit status is `1` when any checked dimension is `incompatible`.
 
+### `amc coverage`
+
+Surface coverage gate: compares the exports a compiled binary actually carries with the surface the artifact declares. `amc diff` can only compare two `.abix` files, so a symbol that was never declared — a header missing from `[[import]].files`, a type missing from `[[import]].symbols`, a forgotten `[[expose]]` — is invisible to it. The dynamic symbol table is the ground truth for "what the ABI actually is".
+
+```bash
+amc coverage file.abix --binary libfoo.so
+amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
+amc coverage libfoo.so --binary libfoo.so --dwarf      # declare and inspect the same binary
+amc coverage file.abix --binary libfoo.so --dwarf --layouts  # header vs binary layout check
+```
+
+| Option          | Meaning                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `--binary`      | Binary to inspect (`--binary` may repeat). Shared libraries, executables, relocatable objects and `.a` archives       |
+| `--format`      | `text` (default) or `json` (`abix.surface/1`)                                                                         |
+| `--dwarf`       | Also read linkage-named and C `DW_AT_name` functions from `.debug_info`; finds hidden-visibility exports (needs `-g`) |
+| `--layouts`     | Compare declared record/alias/enum layouts with `.debug_info`; implies `--dwarf` (needs a `-g` build)                 |
+| `--include-std` | Keep `std::` / `__gnu_cxx::` / `__cxxabiv1::` symbols instead of treating them as toolchain instantiations            |
+| `--ignore`      | Drop symbols whose raw or demangled name contains the substring (repeatable)                                          |
+| `--strict`      | Also fail when a declared function is not observed, or a declared record has no DWARF definition (`--layouts`)        |
+| `--allow-empty` | Accept a binary that exposes no functions at all (otherwise the gate exits `2`)                                       |
+
+Evidence comes from `.dynsym` (the set `dlsym` can see), plus `vtable` / `typeinfo` symbols as type evidence. A declared type covers its own members, so `ns::Foo::bar` is not reported when `ns::Foo` is declared. Function and type names are matched through the mangled `Function.symbol` when the frontend recorded one. `--dwarf` adds linkage-named functions and, for C, `DW_AT_name`; a C library built with `-fvisibility=hidden -g` is therefore still checkable.
+
+The report separates:
+
+- **undeclared** — exported by the binary, absent from the artifact. This is the drift the gate exists for and it exits `1`.
+- **missing** — declared by the artifact but not observed in the binary. Informational: inline and never-emitted functions land here. `--strict` makes it fail too.
+
+The gate exits `0` when covered, `1` on drift, and `2` when the binary exposes no functions at all while the artifact declares some (`no-evidence`). The `no-evidence` result is fail-closed: a hidden-visibility binary, a wrong path or a stripped shared object must not be reported as covered. Pass `--allow-empty` only when an empty surface is intentional. `--strict` also turns a declared-but-unobserved function or record into `drift`.
+
+Type evidence is limited to `vtable` / `typeinfo` symbols. When the binary has none, the text reports `covered=n/a` instead of implying that every declared type failed; use `--layouts` to compare record layouts against DWARF.
+
+With `--layouts`, every record, alias and enum the source declared is compared with its DWARF definition: byte size, field offsets, field widths, bit-field width and absolute bit offset, and `DW_AT_alignment` when the debug info carries it. This is the check that catches a header and a shipped binary that disagree:
+
+```bash
+amc coverage libz.abix --binary libz.so --dwarf --layouts
+```
+
+```text
+  layouts: declared=2 compared=2 matched=2 mismatched=0 missing-dwarf=0
+    layout: Widget  header=8 dwarf=8  OK
+    layout: Bits    header=8 dwarf=8  OK
+```
+
+A mismatch exits `1` and names the field:
+
+```text
+    layout: Widget  header=8 dwarf=16  MISMATCH
+      size: artifact=8 dwarf=16
+      field value: width artifact=4 dwarf=8
+```
+
+A binary without `.debug_info` is not a mismatch: the records are counted as `missing-dwarf` and the result stays `covered (layouts unverified)`. `--strict` turns that into a failure, so CI can require a `-g` build for the layout gate. `--layouts` implies `--dwarf`. The layout source is DWARF (`.debug_info`); PDB/CodeView is not read yet, so a Windows binary without DWARF is reported as unverified.
+
+Variables are not part of the `.abix` model, so data symbols are ignored except as type evidence. When the artifact input is a binary with an embedded Metadata Region, the declared surface is read from that region.
+
+The command composes with `amc verify`: coverage answers "is everything in the binary declared", `verify` answers "did the declared contract change".
+
 ### `amc generate`
 
 ```bash
@@ -203,9 +275,12 @@ amc generate file.abix -l rust -o generated.rs     # Rust `repr(C)` projection
 amc generate file.abix -l zig  -o generated.zig    # Zig `extern` projection
 amc generate file.abix -l lua  -o aue_contract.hpp # Aue contract (header)
 amc generate file.abix -l lua  -o conformance.lua  # generated Lua test case
+amc generate file.abix -l lua --lua-ffi -o gen-lua # LuaJIT FFI binding module
 ```
 
 The Lua projection emits an `aue::Contract` consumed by Aue (`Aue/README.md`): function entries plus record field descriptors. L1 pre-builds the name → entry index once at registration, and record metatables resolve fields through a pre-built offset index; unsupported field kinds stay inaccessible instead of being guessed.
+
+`--lua-ffi` emits `amc_lua_ffi.lua` instead: a module a LuaJIT consumer loads directly (`dofile`/`require`) for a C ABI it does not own, the Lua analogue of the Rust and Zig projections. It contains the `ffi.cdef` text for the declared records and free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout (the runtime counterpart of the generated C++ `static_assert` header), a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library missing a declared symbol. Aggregates the FFI cannot describe exactly (bit-fields, a vptr, an unmodelled field) are kept as byte blobs, and functions with a non-C calling convention or an unspellable parameter are skipped with a comment rather than guessed.
 
 The C++ provider writes `amc_generated.hpp` (the projection) and, next to it, `amc_abi_check.hpp` — a compile-time ABI check that turns layout drift into an ordinary compiler/clangd diagnostic while editing, with no clangd plugin:
 
@@ -251,13 +326,13 @@ With `--typed`, it also emits an `abix::adapter<Source, Target>` specialization 
 
 ```cpp
 #define ABIX_ADAPTER_TYPED 1
-#include "amc_generated.hpp"   // amc_generated::ns_Foo_ABIX
+#include "amc_generated.hpp"   // skl::amc::generated::ns_Foo_ABIX
 #include "adapter_foo.hpp"
-abix::adapter<amc_generated::ns_Foo_v2_ABIX,
-              amc_generated::ns_Foo_v2_ABIX>::apply(&v2, &v1);
+abix::adapter<skl::amc::generated::ns_Foo_v2_ABIX,
+              skl::amc::generated::ns_Foo_v2_ABIX>::apply(&v2, &v1);
 ```
 
-`--typed-namespace <ns>` overrides the projection namespace (default `amc_generated`).
+`--typed-namespace <ns>` overrides the projection namespace (default `skl::amc::generated`).
 
 `--shim` emits the adapter as a translation unit with a C ABI, so it can be compiled into a standalone shim shared library:
 

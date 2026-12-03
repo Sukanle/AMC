@@ -15,26 +15,16 @@
  */
 #include "SKL/AMC/Diagnostics/Error.h"
 
+#include "SKL/AMC/Diagnostics/Reflect.h"
+
 #include <cctype>
 #include <utility>
 
 #include <fmt/format.h>
 
-namespace amc {
+namespace skl::amc {
 
-const char *error_category_name(ErrorCategory category) {
-    switch (category) {
-        case ErrorCategory::usage:         return "usage";
-        case ErrorCategory::config:        return "config";
-        case ErrorCategory::io:            return "io";
-        case ErrorCategory::provider:      return "provider";
-        case ErrorCategory::format:        return "format";
-        case ErrorCategory::validation:    return "validation";
-        case ErrorCategory::compatibility: return "compatibility";
-        case ErrorCategory::internal:      return "internal";
-    }
-    return "internal";
-}
+const char *error_category_name(ErrorCategory category) { return reflect::enum_name(category, "internal"); }
 
 std::string error_code(ErrorCategory category) {
     std::string name = error_category_name(category);
@@ -45,7 +35,7 @@ std::string error_code(ErrorCategory category) {
 
 Error make_error(ErrorCategory category, std::string stage, std::string message, std::string file, std::string detail) {
     Error error;
-    error.code = make_error_code(amc_error_from_category(category));
+    error.code = make_error(amc_error_from_category(category));
     error.category = category;
     error.stage = std::move(stage);
     error.message = std::move(message);
@@ -99,7 +89,7 @@ std::string error_to_json(const Error &error) {
     output += ",\"category\":\"";
     output += error_category_name(error.category);
     output += '"';
-    if (error.code.failed()) {
+    if (error.code.is_valid()) {
         output += ",\"domain\":\"0x";
         output += fmt::format("{:016x}", error.code.domain);
         output += "\"";
@@ -137,16 +127,16 @@ std::string error_to_text(const Error &error) {
 
 bool parse_error_format(std::string_view value, ErrorFormat &format) {
     if (value == "text") {
-        format = ErrorFormat::text;
+        format = ErrorFormat::TEXT;
         return true;
     }
     if (value == "json") {
-        format = ErrorFormat::json;
+        format = ErrorFormat::JSON;
         return true;
     }
     return false;
 }
 
-const char *error_format_name(ErrorFormat format) { return format == ErrorFormat::json ? "json" : "text"; }
+const char *error_format_name(ErrorFormat format) { return reflect::enum_name(format, "text"); }
 
-}   // namespace amc
+}   // namespace skl::amc

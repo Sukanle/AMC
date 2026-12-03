@@ -9,6 +9,8 @@
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclTemplate.h>
+#include <clang/AST/GlobalDecl.h>
+#include <clang/AST/Mangle.h>
 #include <clang/AST/RecordLayout.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/TemplateBase.h>
@@ -18,17 +20,33 @@
 
 #include <algorithm>
 #include <cctype>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-namespace amc::lang::frontend::cpp {
+namespace skl::amc::lang::frontend::cpp {
+
+// A declaration the frontend cannot represent faithfully in the ABI model.
+// The provider reports these instead of silently writing an artifact that
+// omits or mis-describes them; `[[ignore]]` in the configuration is the only
+// way to accept one.
+struct UnsupportedDecl {
+    std::string declaration;
+    std::string reason;
+    std::string file;
+    amc::Hash128 type_id{};          // owning/affected type, when the construct is a record layout
+    bool is_record_layout = false;   // union/packed record: project as an opaque blob if accepted
+    unsigned line = 0;
+    unsigned column = 0;
+};
 
 class Extractor : public clang::RecursiveASTVisitor<Extractor> {
 public:
-    Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::AbiModule &m,
-        const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s);
+    Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
+        const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
+        std::vector<UnsupportedDecl> &unsupported, std::string source_base);
     bool VisitRecordDecl(clang::RecordDecl *d);
     bool VisitEnumDecl(clang::EnumDecl *d);
     bool VisitTypedefNameDecl(clang::TypedefNameDecl *d);
@@ -40,21 +58,39 @@ public:
 
 private:
     clang::ASTContext &ctx;
+    std::unique_ptr<clang::MangleContext> mangle;
     const std::set<std::string> &wanted;
-    amc::AbiModule &module;
+    amc::ABIModule &module;
     const std::vector<amc::lang::AdaptDecl> &adapts;
     std::vector<NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
+    std::vector<UnsupportedDecl> &unsupported;
+    std::set<std::string> unsupported_seen;
+    // Directory of the `.abic.toml`; source locations are stored relative to it
+    // so an artifact does not depend on the checkout path.
+    std::string source_base;
     std::unordered_map<std::string, amc::Hash128> ids;
+    // Anonymous unions/structs have no stable qualified name; Clang's
+    // `getQualifiedNameAsString()` embeds an absolute file position. Assign a
+    // per-parent ordinal instead so diagnostics and projections are stable.
+    std::unordered_map<const clang::DeclContext *, unsigned> anonymous_counters;
     std::unordered_map<std::string, amc::semantic::SemanticTypeId> semantic_type_ids;
     std::unordered_map<const clang::TemplateDecl *, amc::semantic::TemplateDeclId> semantic_templates;
     std::set<amc::semantic::SemanticTypeId> semantic_type_records;
-    std::set<amc::semantic::TemplateInstanceId> semantic_instances;
+    std::set<amc::semantic::TemplateInstId> semantic_instances;
     // Dedup keyed by ABI descriptor, so spellings that share an ABI (e.g.
     // `long` / `long long`) collapse onto one type record with one TypeID.
     std::unordered_map<std::string, amc::Hash128> primitive_ids;
     std::string name(const clang::NamedDecl *d) const;
+    std::string symbol(const clang::FunctionDecl *d) const;
     static bool plain_identifier(const std::string &s);
+    // A record is projected field-by-field only when its name is a plain ABI
+    // entity. STL/template/reference spellings are intentionally opaque blobs,
+    // so an unsupported construct inside them cannot corrupt a binding.
+    static bool projected_name(const std::string &s);
+    void report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason,
+        amc::Hash128 type_id = {}, bool is_record_layout = false);
+    std::string stable_source(const std::string &file) const;
     void record_source(amc::Hash128 type_id, clang::SourceLocation location);
 
     amc::semantic::SourceLocation semantic_source(clang::SourceLocation location) const;
@@ -67,11 +103,11 @@ private:
 
     amc::semantic::SemanticTypeId semantic_type_id(clang::QualType type);
 
-    static amc::semantic::InstantiationOrigin instantiation_origin(clang::TemplateSpecializationKind kind);
+    static amc::semantic::InstOrigin instantiation_origin(clang::TemplateSpecializationKind kind);
 
-    static void append_argument_key(std::string &out, const amc::semantic::TemplateArgument &argument);
+    static void append_argument_key(std::string &out, const amc::semantic::TemplateArg &argument);
 
-    amc::semantic::TemplateArgument convert_argument(const clang::TemplateArgument &argument);
+    amc::semantic::TemplateArg convert_argument(const clang::TemplateArgument &argument);
 
     amc::semantic::TemplateDeclId ensure_template_decl(clang::TemplateDecl *decl);
 
@@ -115,4 +151,4 @@ private:
     void add_function(clang::FunctionDecl *d);
 };
 
-}   // namespace amc::lang::frontend::cpp
+}   // namespace skl::amc::lang::frontend::cpp

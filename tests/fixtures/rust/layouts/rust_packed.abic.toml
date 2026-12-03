@@ -1,0 +1,12 @@
+[package]
+name = "rust_packed"
+version = "0.1"
+
+[[import]]
+language = "rust"
+files = ["rust_packed.rs"]
+symbols = ["RustPacked"]
+
+
+[[export]]
+output = "rust_packed.abix"

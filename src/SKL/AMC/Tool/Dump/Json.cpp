@@ -15,6 +15,7 @@
  */
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Tool/Dump.h"
+#include "SKL/AMC/Version.h"
 
 #include "SKL/AMC/Util/Hex.h"
 #include "SKL/AMC/Util/Json.h"
@@ -25,9 +26,9 @@
 #include <string>
 #include <vector>
 
-namespace amc::dump {
+namespace skl::amc::dump {
 
-using namespace amc::util;
+using namespace skl::amc::util;
 
 void write_json_primitive_abi(const amc::Type &type, std::string &output) {
     const uint32_t width = (type.primitive_abi & amc::primitive_width_mask) >> amc::primitive_width_shift;
@@ -66,15 +67,20 @@ void write_json_operations(const std::vector<amc::MapOperation> &operations, std
     output += "]";
 }
 
-void write_json(const amc::AbiModule &module, std::string &output) {
+void write_json(const amc::ABIModule &module, std::string &output) {
     output += "{\n";
     indent(output, 1);
-    output += "\"artifact\": {\"format_version\": 4, \"hash_algorithm\": 0, \"layout_encoding_version\": ";
+    output += "\"artifact\": {\"format_version\": ";
+    output += fmt::to_string(static_cast<unsigned>(SKL_ABIX_FORMAT_VERSION));
+    output += ", \"hash_algorithm\": 0, \"layout_encoding_version\": ";
     output += fmt::to_string(module.layout_encoding_version);
+    output += ", \"validation\": ";
+    json_string(output, module.validation == 0 ? "none" : (module.validation == 2 ? "debug" : "boundary"));
     output +=
         ", \"sections\": [\"strings\", \"identity\", \"target\", \"types\", \"fields\", "
         "\"functions\", \"parameters\", \"symbols\", \"hash_descriptor\", "
-        "\"hash_table\", \"compatibility\", \"maps\", \"map_operations\", \"layout_encoding\"]},\n";
+        "\"hash_table\", \"compatibility\", \"maps\", \"map_operations\", \"layout_encoding\", \"type_strings\", "
+        "\"validation\"]},\n";
     indent(output, 1);
     output += "\"package\": {\"name\": ";
     json_string(output, module.package_name);
@@ -117,7 +123,7 @@ void write_json(const amc::AbiModule &module, std::string &output) {
     output += "]},\n";
     indent(output, 1);
     output +=
-        "\"runtime_descriptor\": {\"type_id_bits\": 128, \"registry\": \"runtime::Registry\", "
+        "\"runtime_descriptor\": {\"type_id_bits\": 128, \"registry\": \"runtime::TypeRegistry\", "
         "\"type_count\": ";
     output += fmt::to_string(module.types.size());
     output += ", \"function_count\": ";
@@ -151,10 +157,15 @@ void write_json(const amc::AbiModule &module, std::string &output) {
         output += ", \"array_count\": ";
         output += fmt::to_string(type.array_count);
         output += ", \"primitive_abi\": ";
-        if (type.kind == amc::TypeKind::primitive)
+        if (type.kind == amc::TypeKind::PRIMITIVE)
             write_json_primitive_abi(type, output);
         else
             output += "null";
+        output += ", \"string_encoding\": ";
+        if (type.string_encoding == amc::string_encoding_absent)
+            output += "null";
+        else
+            output += fmt::to_string(type.string_encoding);
         output += "}";
         output += (i + 1 == module.types.size() ? "\n" : ",\n");
     }
@@ -198,8 +209,8 @@ void write_json(const amc::AbiModule &module, std::string &output) {
         output += ", \"flags\": ";
         output += fmt::to_string(function.flags);
         output += ", \"parameters\": [";
-        for (size_t p = 0; p < function.parameters.size(); ++p) {
-            const auto &parameter = function.parameters[p];
+        for (size_t p = 0; p < function.params.size(); ++p) {
+            const auto &parameter = function.params[p];
             if (p) output += ", ";
             output += "{\"name\": ";
             json_string(output, parameter.name);
@@ -222,8 +233,8 @@ void write_json(const amc::AbiModule &module, std::string &output) {
         output += "{\"name\": ";
         json_string(output, symbol.name);
         output += ", \"kind\": ";
-        json_string(output, symbol.kind == amc::SymbolKind::type    ? "type"
-                            : symbol.kind == amc::SymbolKind::field ? "field"
+        json_string(output, symbol.kind == amc::SymbolKind::TYPE    ? "type"
+                            : symbol.kind == amc::SymbolKind::FIELD ? "field"
                                                                     : "function");
         output += ", \"target_index\": ";
         output += fmt::to_string(symbol.target_index);
@@ -276,4 +287,4 @@ void write_json(const amc::AbiModule &module, std::string &output) {
     output += "]\n}\n";
 }
 
-}   // namespace amc::dump
+}   // namespace skl::amc::dump

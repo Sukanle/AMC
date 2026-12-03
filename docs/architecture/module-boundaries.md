@@ -53,6 +53,7 @@ Rules:
 - Private headers are installed only with `-DAMC_INSTALL_PRIVATE_HEADERS=ON`.
 - CodeIn holds stable skeletons; dynamic loops and conditionals stay in C++.
 - `amc-llvm` is the single interface target for LLVM/Clang include paths, definitions and dynamic/static link selection.
+- `include/SKL/AMC/Export.h` is the single export/visibility contract and `include/SKL/AMC/Version.h` the single version system (packed numeric major.minor.patch, shared with ABIX); the shared library option, SONAME and C++ ABI rules live in [cpp-abi-policy.md](cpp-abi-policy.md).
 - Performance baselines and regression gates live in [Benchmarks](../bench/README.md).
 
 ## Dependency Rules
@@ -185,7 +186,7 @@ CTest runs both `--contracts-only` and `--strict` as `amc-boundary-contracts` an
 
 - EPCD 0.1 is a required Core dependency; the build accepts an installed package or fetches/uses a repository-local checkout, and links `EPCD::Interface` for registration when available
 - `SKL/AMC/Error.h` defines the stable `AMCErr` static domain, `from_std_errc`, `error_message`, and idempotent `register_errors`
-- `amc::Error` carries `skl::epcd::ErrorCode`; `abix.error/1` adds optional `domain` / `value` while keeping the existing fields stable
+- `amc::Error` carries `skl::epcd::Error`; `abix.error/1` adds optional `domain` / `value` while keeping the existing fields stable
 - `[[error]]` v2 requires a domain, maps `GenericCondition`, and supports `return_field`; `[[error-set]]` / `[[error-set.code]]` validate, serialize and round-trip stable error-code tables
 - Rust, C++ and Zig project named error sets with stable numeric values, names and generic conditions; typed Result wrappers use the named set when present and preserve unknown codes numerically
 - the interop suite checks the named error-set projection and typed Result behavior across Rust, C++ and Zig
@@ -194,7 +195,7 @@ CTest runs both `--contracts-only` and `--strict` as `amc-boundary-contracts` an
 
 | Item                                    | Target                                                   | Status       |
 | --------------------------------------- | -------------------------------------------------------- | ------------ |
-| `Core/Core.h` (`AbiModule`)             | `IR/` ABI view                                           | remaining    |
+| `Core/Core.h` (`ABIModule`)             | `IR/` ABI view                                           | remaining    |
 | `Semantic/*`                            | `IR/` semantic view                                      | remaining    |
 | `Lang/C++/Frontend.cpp`                 | `Frontend/Cpp/`                                          | moved        |
 | `Lang/C++/Backend.cpp`                  | `Backend/Cpp/`                                           | moved        |

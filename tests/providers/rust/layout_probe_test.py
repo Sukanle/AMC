@@ -21,7 +21,24 @@ import sys
 import tempfile
 from pathlib import Path
 
-# Types/fields in tests/fixtures/rust_demo.rs that participate in the probe.
+import contextlib
+
+
+@contextlib.contextmanager
+def preserved_directory(prefix: str):
+    """Keep the work directory when KEEP_ARTIFACTS=1 or --keep-artifacts."""
+    work = tempfile.mkdtemp(prefix=prefix)
+    keep = os.environ.get("KEEP_ARTIFACTS", "") == "1" or "--keep-artifacts" in sys.argv[1:]
+    try:
+        yield work
+    finally:
+        if keep:
+            print("  kept artifacts in " + work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+# Types/fields in tests/fixtures/rust/demo/rust_demo.rs that participate in the probe.
 CASES = {
     "RustPoint": ["x", "y"],
     "RustRect": ["origin", "width", "height"],
@@ -147,8 +164,8 @@ def main() -> int:
         return 1
 
     fixture_dir = source_root / "tests" / "fixtures"
-    config = fixture_dir / "rust_demo.abic.toml"
-    source = fixture_dir / "rust_demo.rs"
+    config = fixture_dir / "rust" / "demo" / "rust_demo.abic.toml"
+    source = fixture_dir / "rust" / "demo" / "rust_demo.rs"
 
     # R0 toolchain facts: the configured target must agree with rustc's Host
     # facts for the Host layout probe. Cross-target probe is a later step.
@@ -161,21 +178,8 @@ def main() -> int:
     release = next((line.split(":", 1)[1].strip() for line in version.stdout.splitlines()
                     if line.startswith("release:")), "<unknown>")
     info(f"rustc {release} host={host}")
-    cfg = run([rustc, "--print", "cfg"])
-    pointer_width = next((m.group(1) for m in re.finditer(r'target_pointer_width="(\d+)"', cfg.stdout)), "")
-    target_endian = next((m.group(1) for m in re.finditer(r'target_endian="(\w+)"', cfg.stdout)), "")
-    config_text = config.read_text(encoding="utf-8")
-    configured_pointer = next((m.group(1) for m in re.finditer(r"pointer_bits\s*=\s*(\d+)", config_text)), "")
-    configured_endian = next((m.group(1) for m in re.finditer(r'endianness\s*=\s*"([^"]+)"', config_text)), "")
-    if configured_pointer != pointer_width:
-        fail(f"configured pointer_bits={configured_pointer} but rustc Host pointer_width={pointer_width}")
-        return 1
-    if configured_endian != target_endian:
-        fail(f"configured endianness={configured_endian} but rustc Host endian={target_endian}")
-        return 1
-    pass_(f"configured target matches rustc Host facts ({pointer_width}-bit, {target_endian})")
 
-    with tempfile.TemporaryDirectory(prefix="amc-rust-layout-") as temporary:
+    with preserved_directory("amc-rust-layout-") as temporary:
         work = Path(temporary)
         try:
             artifact = build_artifact(amc, config, work / "build")
@@ -222,46 +226,34 @@ def main() -> int:
             return 1
         print("  [PASS] AMC layout matches rustc probe")
 
-        # Target-aware fallback: a 32-bit target must change pointer/usize/isize
-        # and the default c_long width without relying on the Host.
-        try:
-            config_text = config.read_text(encoding="utf-8")
-            config_text = config_text.replace("pointer_bits = 64", "pointer_bits = 32")
-            config32 = work / "rust_demo32.abic.toml"
-            config32.write_text(config_text, encoding="utf-8")
-            shutil.copyfile(source, work / "rust_demo.rs")
-            artifact32 = build_artifact(amc, config32, work / "build32")
-            buffer32 = query_layout(amc, artifact32, "RustBuffer")
-            fields32 = {field["name"]: field["offset"] for field in buffer32.get("fields", [])}
-            intptrs32 = query_layout(amc, artifact32, "RustIntPtrs")
-            int_fields32 = {field["name"]: field["offset"] for field in intptrs32.get("fields", [])}
-            checks = [
-                ("32-bit RustBuffer size", buffer32.get("size"), 8),
-                ("32-bit RustBuffer.len offset", fields32.get("len"), 4),
-                ("32-bit RustIntPtrs size", intptrs32.get("size"), 8),
-                ("32-bit RustIntPtrs.signed offset", int_fields32.get("signed"), 0),
-                ("32-bit RustIntPtrs.unsigned offset", int_fields32.get("unsigned"), 4),
-            ]
-            for description, actual, expected in checks:
-                if actual != expected:
-                    fail(f"{description}: amc={actual} expected={expected}")
-                    failures += 1
-                else:
-                    pass_(f"{description} = {expected}")
-        except RuntimeError as error:
-            print(f"  [FAIL] 32-bit target check: {error}", file=sys.stderr)
-            return 1
+        # 64-bit only: a 32-bit target is rejected, not projected best-effort.
+        config_text = config.read_text(encoding="utf-8")
+        config_text = config_text.replace(
+            "[[export]]", "[target]\npointer_bits = 32\n\n[[export]]", 1)
+        config32 = work / "rust_demo32.abic.toml"
+        config32.write_text(config_text, encoding="utf-8")
+        shutil.copyfile(source, work / "rust_demo.rs")
+        result32 = run([str(amc), "build", "-c", str(config32), "-B", str(work / "build32")])
+        rejection = (result32.stderr or "") + (result32.stdout or "")
+        if result32.returncode == 0:
+            fail("32-bit target was accepted")
+            failures += 1
+        elif "64-bit targets only" not in rejection:
+            fail(f"32-bit target rejected without the 64-bit policy diagnostic: {rejection.strip()[-300:]}")
+            failures += 1
+        else:
+            pass_("32-bit target is rejected (64-bit platforms only)")
 
         if failures:
-            print(f"  [FAIL] {failures} target-aware layout mismatch(es)")
+            print(f"  [FAIL] {failures} target policy mismatch(es)")
             return 1
-        print("  [PASS] target-aware pointer widths match the configured target")
+        print("  [PASS] target policy is 64-bit only")
 
         # Packed structs are layout-only for now: the backends do not yet emit
         # repr(C, packed), so this fixture is not sent through amc generate.
         try:
-            packed_config = fixture_dir / "rust_packed.abic.toml"
-            packed_source = fixture_dir / "rust_packed.rs"
+            packed_config = fixture_dir / "rust" / "layouts" / "rust_packed.abic.toml"
+            packed_source = fixture_dir / "rust" / "layouts" / "rust_packed.rs"
             packed_artifact = build_artifact(amc, packed_config, work / "packed-build", "rust_packed.abix")
             packed_probe_source = work / "probe_packed.rs"
             packed_probe_exe = work / exe_name("probe_packed")
@@ -301,8 +293,8 @@ def main() -> int:
         # packed(N) and unions are layout-only too: the backends do not emit
         # them yet, so they stay out of the projection conformance path.
         try:
-            advanced_config = fixture_dir / "rust_advanced.abic.toml"
-            advanced_source = fixture_dir / "rust_advanced.rs"
+            advanced_config = fixture_dir / "rust" / "semantics" / "rust_advanced.abic.toml"
+            advanced_source = fixture_dir / "rust" / "semantics" / "rust_advanced.rs"
             advanced_artifact = build_artifact(amc, advanced_config, work / "advanced-build",
                                                "rust_advanced.abix")
             advanced_probe_source = work / "probe_advanced.rs"

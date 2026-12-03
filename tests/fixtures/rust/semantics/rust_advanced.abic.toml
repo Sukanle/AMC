@@ -1,0 +1,12 @@
+[package]
+name = "rust_advanced"
+version = "0.1"
+
+[[import]]
+language = "rust"
+files = ["rust_advanced.rs"]
+symbols = ["RustPacked2", "RustUnion"]
+
+
+[[export]]
+output = "rust_advanced.abix"

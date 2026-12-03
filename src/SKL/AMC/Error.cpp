@@ -22,7 +22,7 @@
 #include <cstddef>
 #include <cstdio>
 
-namespace amc {
+namespace skl::amc {
 namespace {
 
 #ifdef AMC_HAS_EPCD_INTERFACE
@@ -47,8 +47,8 @@ bool registration_available(::skl::epcd::iface::CategoryStatus status) noexcept 
 
 }   // namespace
 
-std::string error_message(const ::skl::epcd::ErrorCode &code) {
-    if (code.ok()) return "success";
+std::string error_message(const ::skl::epcd::Error &code) {
+    if (!code.is_valid()) return "uninitialized error";
 
     if (code.domain == AMCErr_domain.descriptor.domain) {
         if (const char *text = ::skl::epcd::message(AMCErr_domain, code.value); text != nullptr) return text;
@@ -85,4 +85,4 @@ bool errors_registered() noexcept {
 [[maybe_unused]] const bool amc_epcd_registration = register_errors();
 #endif
 
-}   // namespace amc
+}   // namespace skl::amc

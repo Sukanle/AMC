@@ -24,7 +24,7 @@ def exe(name):
 
 def main():
     argv = [arg for arg in sys.argv[1:] if arg != "--keep-artifacts"]
-    keep = "--keep-artifacts" in sys.argv[1:]
+    keep = "--keep-artifacts" in sys.argv[1:] or os.environ.get("KEEP_ARTIFACTS", "") == "1"
     if not argv:
         print("usage: provider_path_test.py <amc_bin_dir> [source_root]", file=sys.stderr)
         return 2
@@ -58,7 +58,7 @@ def main():
 
     try:
         for name in ("rust_demo.rs", "rust_demo.abic.toml"):
-            shutil.copyfile(os.path.join(fixtures, name), os.path.join(work, name))
+            shutil.copyfile(os.path.join(fixtures, "rust", "demo", name), os.path.join(work, name))
         config = os.path.join(work, "rust_demo.abic.toml")
         out = os.path.join(work, "out")
         result = subprocess.run(

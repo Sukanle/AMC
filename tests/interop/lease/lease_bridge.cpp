@@ -18,7 +18,7 @@ using SetFn = int32_t (*)(void *, int32_t);
 using LiveFn = int32_t (*)(void);
 
 struct HostState {
-    amc::test::lease::HostLeaseRegistry modules;
+    skl::amc::test::lease::HostLeaseRegistry modules;
     abix_lease_api api;
     std::mutex registry_mutex;
     abix_lease_registry *registry = nullptr;
@@ -144,5 +144,5 @@ extern "C" int32_t lease_host_registry_destroy(void) {
 }
 
 extern "C" uint32_t lease_host_leases(LeaseBridge *bridge) {
-    return bridge != nullptr ? bridge->control.leases.load(std::memory_order_acquire) : 0;
+    return bridge != nullptr ? skl::abix::poly::module_lease_count(bridge->control) : 0;
 }

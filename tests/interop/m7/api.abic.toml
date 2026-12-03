@@ -68,10 +68,3 @@ methods = ["l3_session_get", "l3_session_set"]
 
 [[export]]
 output = "m7.abix"
-
-[target]
-arch = 1
-os = 1
-abi = 1
-pointer_bits = 64
-endianness = "little"

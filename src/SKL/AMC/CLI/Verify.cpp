@@ -13,13 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include "SKL/AMC/Private/Support/File.h"
+#include "SKL/AMC/Support/CommandLine.h"
 #include "SKL/AMC/CLI/Support.h"
 #include "SKL/AMC/Support/Process.h"
 #include "SKL/AMC/Core/Adapter.h"
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Diagnostics/Error.h"
 #include "SKL/AMC/Artifact/Metadata.h"
+#include "SKL/AMC/Artifact/Reflect.h"
 #include "SKL/AMC/IR/Verify.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Diagnostics/Verify.h"
 #include "SKL/AMC/Pass/Compatibility.h"
 #include "SKL/AMC/Util/Error.h"
@@ -31,39 +35,58 @@
 #include <string>
 #include <vector>
 
+#include <llvm/Support/CommandLine.h>
+
 #include <fmt/format.h>
 
 namespace fs = std::filesystem;
-using amc::util::fail;
-using amc::util::g_error_format;
-using amc::util::read_error_category;
-using amc::util::usage_error;
+using skl::amc::util::fail;
+using skl::amc::util::g_error_format;
+using skl::amc::util::read_error_category;
+using skl::amc::util::usage_error;
 
-namespace amc::cli {
+namespace skl::amc::cli {
+namespace {
 
-int cmd_verify(char **args, int arg_count, const fs::path &provider) {
-    const std::string command = args[1];
-    if (command == "verify") {
-        fs::path config_path;
-        fs::path build_dir;
-        std::vector<std::string> positionals;
-        std::string format = "text";
-        for (int i = 2; i < arg_count; ++i) {
-            const std::string argument = args[i];
-            if ((argument == "-c" || argument == "-B" || argument == "--format") && i + 1 < arg_count) {
-                const std::string value = args[++i];
-                if (argument == "-c")
-                    config_path = value;
-                else if (argument == "-B")
-                    build_dir = fs::absolute(value);
-                else
-                    format = value;
-            } else if (argument.rfind("--format=", 0) == 0) {
-                format = argument.substr(std::string("--format=").size());
-            } else {
-                positionals.push_back(argument);
-            }
-        }
+llvm::cl::SubCommand verify_subcommand("verify", "Verify a contract against an implementation");
+llvm::cl::list<std::string> verify_inputs(llvm::cl::Positional,
+    llvm::cl::desc("[<contract.abix> <implementation.abix>]"), llvm::cl::ZeroOrMore,
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand));
+llvm::cl::opt<std::string> verify_config("c", llvm::cl::desc("Build a frontend result from a configuration"),
+    llvm::cl::value_desc("file.abic.toml"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand));
+llvm::cl::opt<std::string> verify_build_dir("B", llvm::cl::desc("Build directory"), llvm::cl::value_desc("dir"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand));
+llvm::cl::opt<std::string> verify_format("format", llvm::cl::desc("Output format"),
+    llvm::cl::value_desc("text|json|diagnostics|diagnostics-json"), llvm::cl::init("text"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand), support::format_callback());
+llvm::cl::opt<bool> verify_allow_unsupported_call_abi("allow-unsupported-call-abi",
+    llvm::cl::desc("Do not fail when a target has no call-ABI classifier (layout-only verification)"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand));
+
+// A missing classifier is not evidence of compatibility. Keep this in the CLI
+// rather than the shared artifact-layer library: it is a verification policy,
+// not a new exported symbol.
+void report_unsupported_call_abi(
+    const amc::ABIModule &contract, const amc::ABIModule &implementation, amc::VerifyResult &result) {
+    if (contract.functions.empty() && implementation.functions.empty()) return;
+    amc::ir::CallAbiTarget target;
+    const bool contract_supported = amc::ir::call_abi_target_for_module(contract, target);
+    const bool implementation_supported = amc::ir::call_abi_target_for_module(implementation, target);
+    if (contract_supported && implementation_supported) return;
+    const uint32_t arch = contract_supported ? implementation.arch : contract.arch;
+    result.consistent = false;
+    result.changes.push_back({amc::ChangeKind::CALL_ABI_UNSUPPORTED, {}, {},
+        fmt::format("no call-ABI classifier for arch {}; call compatibility is unverified", arch)});
+}
+
+}   // namespace
+
+int cmd_verify(const fs::path &provider) {
+    const fs::path config_path = verify_config.getValue();
+    const fs::path build_dir = verify_build_dir.empty() ? fs::path{} : fs::absolute(verify_build_dir.getValue());
+    const std::vector<std::string> positionals(verify_inputs.begin(), verify_inputs.end());
+    const std::string &format = verify_format;
+    {
         if (format != "text" && format != "json" && format != "diagnostics" && format != "diagnostics-json")
             return usage_error("verify --format must be text, json, diagnostics or diagnostics-json");
         const bool json_output = format == "json";
@@ -74,7 +97,7 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
             // Two-file form: amc verify <contract.abix> <implementation.abix>
             if (positionals.size() != 2)
                 return usage_error("verify expects <contract.abix> <implementation.abix> or -c <file>.abic.toml");
-            amc::AbiModule contract, implementation;
+            amc::ABIModule contract, implementation;
             std::string error;
             if (!amc::load_module_source(positionals[0], contract, error))
                 return fail(read_error_category(error), "read_abix", error, positionals[0]);
@@ -85,7 +108,8 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
             context.strict = false;
             amc::diagnostics::DiagnosticList compatibility_diagnostics;
             if (!amc::pass::compare_modules(contract, implementation, result, context, compatibility_diagnostics))
-                return fail(amc::ErrorCategory::internal, "verify", error);
+                return fail(amc::ErrorCategory::INTERNAL, "verify", error);
+            if (!verify_allow_unsupported_call_abi) report_unsupported_call_abi(contract, implementation, result);
             result.contract_path = positionals[0];
             result.implementation_path = positionals[1];
             if (diagnostics)
@@ -107,12 +131,17 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
             const auto *imports = config["import"].as_array();
             if (!imports || imports->size() != 1)
                 return fail(
-                    amc::ErrorCategory::config, "verify", "MVP requires exactly one [[import]]", config_path.string());
+                    amc::ErrorCategory::CONFIG, "verify", "MVP requires exactly one [[import]]", config_path.string());
             std::vector<amc::compilation::ExportSpec> exports;
             std::string error;
             if (!amc::compilation::parse_exports(config, exports, error))
-                return fail(amc::ErrorCategory::config, "verify", error, config_path.string());
+                return fail(amc::ErrorCategory::CONFIG, "verify", error, config_path.string());
             const auto *import_table = (*imports)[0].as_table();
+            std::vector<std::string> import_symbols;
+            if (import_table)
+                if (const auto *symbols = (*import_table)["symbols"].as_array())
+                    for (auto &&value : *symbols)
+                        import_symbols.push_back(value.value_or(std::string{}));
             const std::string language =
                 import_table ? import_table->get("language")->value_or(std::string("cpp")) : "cpp";
             const fs::path frontend = amc::compilation::provider_executable(provider, language);
@@ -120,20 +149,21 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
             const fs::path base = build_dir.empty() ? fs::absolute(config_path).parent_path() : build_dir;
             const std::string process_suffix = amc::support::unique_process_suffix();
             const fs::path temporary = base / ".amc" / ("verify-frontend-" + process_suffix + ".abix");
-            std::error_code ec;
-            fs::create_directories(temporary.parent_path(), ec);
-            if (ec)
-                return fail(
-                    amc::ErrorCategory::io, "verify", "cannot create build directory", base.string(), ec.message());
-            if (!amc::compilation::dispatch_provider(frontend, "frontend", config_path, temporary, error))
-                return fail(amc::ErrorCategory::provider, "frontend", error, config_path.string());
+            if (auto err = amc::support::make_directories(temporary.parent_path().string()))
+                return fail(amc::ErrorCategory::IO, "verify", "cannot create build directory", base.string(),
+                    amc::support::error_message(std::move(err)));
+            if (!amc::compilation::dispatch_provider(
+                    frontend, amc::support::Capability::FRONTEND, config_path, temporary, error))
+                return fail(amc::ErrorCategory::PROVIDER, "frontend", error, config_path.string());
 
-            amc::AbiModule full;
+            amc::ABIModule full;
             if (!amc::read_abix(temporary.string(), full, error))
                 return fail(read_error_category(error), "read_abix", error, temporary.string());
             full.package_name = config["package"]["name"].value_or("cpp");
             full.package_version = config["package"]["version"].value_or("");
-            amc::compilation::apply_target_and_layout(config, full);
+            if (!amc::resolve_symbols(full, import_symbols, error))
+                return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
+            amc::recompute_layout_hashes(full);
 
             std::vector<amc::VerifyResult> results;
             std::string diagnostics_buffer;
@@ -142,19 +172,20 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
             for (size_t index = 0; index < exports.size(); ++index) {
                 const auto &spec = exports[index];
                 const fs::path reference = spec.output.is_absolute() ? spec.output : base / spec.output;
-                if (!fs::exists(reference)) {
-                    fs::remove(temporary, ec);
-                    return fail(amc::ErrorCategory::io, "verify", "reference contract artifact not found",
+                if (!amc::support::path_exists(reference.string())) {
+                    llvm::consumeError(amc::support::remove_path(temporary.string()));
+                    return fail(amc::ErrorCategory::IO, "verify", "reference contract artifact not found",
                         reference.string(), "build the contract before verifying");
                 }
-                amc::AbiModule projected;
+                amc::ABIModule projected;
                 if (!amc::project_symbols(full, spec.symbols, projected, error))
-                    return fail(amc::ErrorCategory::validation, "project_symbols", error, config_path.string());
+                    return fail(amc::ErrorCategory::VALIDATION, "project_symbols", error, config_path.string());
                 const fs::path fresh = base / ".amc" / fmt::format("verify-{}-{}.abix", process_suffix, index);
+                amc::ir::recompute_call_abi(projected);
                 if (!amc::write_abix(projected, fresh.string(), error))
-                    return fail(amc::ErrorCategory::io, "write_abix", error, fresh.string());
+                    return fail(amc::ErrorCategory::IO, "write_abix", error, fresh.string());
 
-                amc::AbiModule contract;
+                amc::ABIModule contract;
                 if (!amc::read_abix(reference.string(), contract, error))
                     return fail(read_error_category(error), "read_abix", error, reference.string());
                 amc::VerifyResult result;
@@ -162,7 +193,8 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
                 context.strict = false;
                 amc::diagnostics::DiagnosticList compatibility_diagnostics;
                 if (!amc::pass::compare_modules(contract, projected, result, context, compatibility_diagnostics))
-                    return fail(amc::ErrorCategory::internal, "verify", error);
+                    return fail(amc::ErrorCategory::INTERNAL, "verify", error);
+                if (!verify_allow_unsupported_call_abi) report_unsupported_call_abi(contract, projected, result);
                 result.contract_path = reference.string();
                 result.implementation_path = config_path.string() + " (regenerated)";
                 consistent = consistent && result.consistent;
@@ -173,9 +205,9 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
                         std::make_move_iterator(converted.end()));
                 }
                 results.push_back(std::move(result));
-                fs::remove(fresh, ec);
+                llvm::consumeError(amc::support::remove_path(fresh.string()));
             }
-            fs::remove(temporary, ec);
+            llvm::consumeError(amc::support::remove_path(temporary.string()));
 
             if (diagnostics)
                 fmt::print("{}", diagnostics_buffer);
@@ -186,20 +218,24 @@ int cmd_verify(char **args, int arg_count, const fs::path &provider) {
                                              : amc::verify_report_to_text(results));
             return consistent ? 0 : 1;
         } catch (const toml::parse_error &error) {
-            return fail(amc::ErrorCategory::config, "verify", std::string(error.description()), config_path.string());
+            return fail(amc::ErrorCategory::CONFIG, "verify", std::string(error.description()), config_path.string());
         }
     }
-    return usage_error(command + ": unsupported subcommand");
 }
 
 namespace {
 
+llvm::cl::SubCommand target_subcommand("target", "Inspect or verify target facts");
+llvm::cl::opt<std::string> target_input(llvm::cl::Positional, llvm::cl::desc("<file.abix|binary>"), llvm::cl::Required,
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(target_subcommand));
+llvm::cl::opt<std::string> target_expect("expect", llvm::cl::desc("Expected target facts"),
+    llvm::cl::value_desc("arch=..,os=.."), llvm::cl::cat(support::cli_category()), llvm::cl::sub(target_subcommand));
+llvm::cl::opt<std::string> target_format("format", llvm::cl::desc("Output format"), llvm::cl::value_desc("text|json"),
+    llvm::cl::init("text"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(target_subcommand),
+    support::format_callback());
+
 const char *target_status_name(amc::TargetVerificationStatus status) {
-    switch (status) {
-        case amc::TargetVerificationStatus::compatible:   return "compatible";
-        case amc::TargetVerificationStatus::incompatible: return "incompatible";
-        default:                                          return "unverifiable";
-    }
+    return skl::amc::reflect::enum_name(status, "unverifiable");
 }
 
 // Parse `key=value,key=value` into a TargetExpectation (0 = do not check).
@@ -245,43 +281,23 @@ amc::TargetExpectation parse_expectation(const std::string &spec) {
 // target. Verification reports platform / layout / calling convention
 // independently; an unknown fact is `unverifiable`, never `compatible`. Exit
 // status is 1 when any checked dimension is incompatible.
-int cmd_target(char **args, int arg_count) {
-    fs::path input;
-    std::string expect;
-    std::string format = "text";
-    for (int i = 2; i < arg_count; ++i) {
-        const std::string argument = args[i];
-        if ((argument == "--expect" || argument == "--format") && i + 1 < arg_count) {
-            const std::string value = args[++i];
-            if (argument == "--expect")
-                expect = value;
-            else
-                format = value;
-        } else if (argument.rfind("--expect=", 0) == 0) {
-            expect = argument.substr(std::string("--expect=").size());
-        } else if (argument.rfind("--format=", 0) == 0) {
-            format = argument.substr(std::string("--format=").size());
-        } else if (input.empty()) {
-            input = argument;
-        } else {
-            return usage_error("target expects <file.abix|binary> [--expect arch=..,os=..] [--format text|json]");
-        }
-    }
-    if (input.empty())
-        return usage_error("target expects <file.abix|binary> [--expect arch=..,os=..] [--format text|json]");
+int cmd_target() {
+    const fs::path input = target_input.getValue();
+    const std::string &expect = target_expect;
+    const std::string &format = target_format;
     if (format != "text" && format != "json") return usage_error("target --format must be text or json");
 
-    amc::AbiModule module;
+    amc::ABIModule module;
     std::string error;
     if (!amc::load_module_source(input.string(), module, error))
         return fail(read_error_category(error), "read_abix", error, input.string());
     amc::MetadataOptions options;
     std::vector<uint8_t> region;
     if (!amc::build_metadata_region(module, options, region, error))
-        return fail(amc::ErrorCategory::internal, "target", error, input.string());
+        return fail(amc::ErrorCategory::INTERNAL, "target", error, input.string());
     amc::TargetDescription target;
     if (!amc::read_target_description(region, target, error))
-        return fail(amc::ErrorCategory::internal, "target", error, input.string());
+        return fail(amc::ErrorCategory::INTERNAL, "target", error, input.string());
 
     if (expect.empty()) {
         if (format == "json")
@@ -301,10 +317,10 @@ int cmd_target(char **args, int arg_count) {
 
     amc::AbiVerificationReport report;
     if (!amc::verify_abi(region, parse_expectation(expect), report, error))
-        return fail(amc::ErrorCategory::internal, "target", error, input.string());
-    const bool incompatible = report.platform == amc::TargetVerificationStatus::incompatible
-                           || report.layout == amc::TargetVerificationStatus::incompatible
-                           || report.calling_convention == amc::TargetVerificationStatus::incompatible;
+        return fail(amc::ErrorCategory::INTERNAL, "target", error, input.string());
+    const bool incompatible = report.platform == amc::TargetVerificationStatus::INCOMPATIBLE
+                           || report.layout == amc::TargetVerificationStatus::INCOMPATIBLE
+                           || report.calling_convention == amc::TargetVerificationStatus::INCOMPATIBLE;
     if (format == "json") {
         std::string reasons;
         for (const auto &reason : report.reasons) {
@@ -325,4 +341,11 @@ int cmd_target(char **args, int arg_count) {
     return incompatible ? 1 : 0;
 }
 
-}   // namespace amc::cli
+namespace {
+const bool verify_registered = amc::support::register_command_handler(amc::support::Command::VERIFY,
+    [](const fs::path &executable_dir) { return cmd_verify(executable_dir / "amc-cpp"); });
+const bool target_registered = amc::support::register_command_handler(
+    amc::support::Command::TARGET, [](const fs::path &) { return cmd_target(); });
+}   // namespace
+
+}   // namespace skl::amc::cli

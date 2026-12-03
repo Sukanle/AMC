@@ -27,7 +27,7 @@ def exe(name):
 
 def main():
     argv = [arg for arg in sys.argv[1:] if arg != "--keep-artifacts"]
-    keep = "--keep-artifacts" in sys.argv[1:]
+    keep = "--keep-artifacts" in sys.argv[1:] or os.environ.get("KEEP_ARTIFACTS", "") == "1"
     if not argv:
         print("usage: c_long_default_test.py <amc_bin_dir> [source_root]", file=sys.stderr)
         return 2
@@ -59,18 +59,11 @@ def main():
     def output(r):
         return (r.stdout or "") + (r.stderr or "")
 
-    def build_case(name, os_value, c_long_bits=None):
+    def build_case(name, triple, c_long_bits=None):
         config = os.path.join(work, name + ".abic.toml")
-        target = [
-            "[target]",
-            "arch = 0",
-            "os = " + str(os_value),
-            "abi = 1",
-            "pointer_bits = 64",
-            'endianness = "little"',
-        ]
+        target = []
         if c_long_bits is not None:
-            target.append("c_long_bits = " + str(c_long_bits))
+            target = ["[target]", "c_long_bits = " + str(c_long_bits), ""]
         text = "\n".join([
             "[package]",
             'name = "rust_clongs"',
@@ -78,11 +71,11 @@ def main():
             "",
             "[[import]]",
             'language = "rust"',
+            'triple = "' + triple + '"',
             'files = ["rust_clongs.rs"]',
             'symbols = ["RustCLongs"]',
             "",
             *target,
-            "",
             "[[export]]",
             'output = "rust_clongs.abix"',
             "",
@@ -108,29 +101,29 @@ def main():
         return layout.get("size"), layout.get("align"), fields
 
     try:
-        shutil.copyfile(os.path.join(fixtures, "rust_clongs.rs"),
+        shutil.copyfile(os.path.join(fixtures, "rust", "layouts", "rust_clongs.rs"),
                         os.path.join(work, "rust_clongs.rs"))
 
-        linux = build_case("linux", 0)
+        linux = build_case("linux", "x86_64-unknown-linux-gnu")
         if linux:
             size, align, fields = linux
             check(size == 16 and align == 8, "Linux x64 c_long is 8 bytes", f"size={size} align={align}")
             check(fields.get("signed") == 0 and fields.get("unsigned") == 8,
                   "Linux x64 c_long offsets", str(fields))
 
-        macos = build_case("macos", 2)
+        macos = build_case("macos", "x86_64-apple-darwin")
         if macos:
             size, align, fields = macos
             check(size == 16 and align == 8, "macOS x64 c_long is 8 bytes", f"size={size} align={align}")
 
-        windows = build_case("windows", 1)
+        windows = build_case("windows", "x86_64-pc-windows-msvc")
         if windows:
             size, align, fields = windows
             check(size == 8 and align == 4, "Windows x64 c_long defaults to 4 bytes", f"size={size} align={align}")
             check(fields.get("signed") == 0 and fields.get("unsigned") == 4,
                   "Windows x64 c_long offsets", str(fields))
 
-        override = build_case("windows_override", 1, c_long_bits=64)
+        override = build_case("windows_override", "x86_64-pc-windows-msvc", c_long_bits=64)
         if override:
             size, align, fields = override
             check(size == 16 and align == 8, "explicit c_long_bits overrides the OS default",

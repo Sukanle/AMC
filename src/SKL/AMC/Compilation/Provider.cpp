@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Compilation/Provider.h"
+#include "SKL/AMC/Private/Support/File.h"
+#include "SKL/AMC/Support/Language.h"
 
 #include "SKL/AMC/Support/Json.h"
 #include "SKL/AMC/Util/Error.h"
@@ -46,7 +48,7 @@
 #  include <unistd.h>
 #endif
 
-namespace amc::compilation {
+namespace skl::amc::compilation {
 namespace fs = std::filesystem;
 using amc::util::fail;
 
@@ -57,11 +59,10 @@ fs::path manifest_path(const fs::path &executable_dir) {
         override_path != nullptr && *override_path != '\0')
         return fs::path(override_path);
     const fs::path beside_executable = executable_dir / "amc-providers.toml";
-    std::error_code ec;
-    if (fs::is_regular_file(beside_executable, ec)) return beside_executable;
+    if (amc::support::is_regular_file(beside_executable.string())) return beside_executable;
 #ifdef AMC_DEFAULT_PROVIDERS_FILE
     const fs::path source_tree = AMC_DEFAULT_PROVIDERS_FILE;
-    if (fs::is_regular_file(source_tree, ec)) return source_tree;
+    if (amc::support::is_regular_file(source_tree.string())) return source_tree;
 #endif
     return beside_executable;
 }
@@ -86,8 +87,7 @@ bool read_string_array(const toml::table &table, const char *key, std::vector<st
 bool load_provider_manifest(const fs::path &executable_dir, ProviderManifest &manifest, std::string &error) {
     manifest = {};
     const fs::path path = manifest_path(executable_dir);
-    std::error_code ec;
-    if (!fs::is_regular_file(path, ec)) {
+    if (!amc::support::is_regular_file(path.string())) {
         error = "provider manifest not found: " + path.string();
         return false;
     }
@@ -125,6 +125,7 @@ bool load_provider_manifest(const fs::path &executable_dir, ProviderManifest &ma
             if (const auto executable = (*spec)["executable"].value<std::string>()) provider.executable = *executable;
             if (const auto protocol = (*spec)["protocol"].value<std::string>()) provider.protocol = *protocol;
             if (const auto contract = (*spec)["contract"].value<std::string>()) provider.contract = *contract;
+            if (const auto maturity = (*spec)["maturity"].value<std::string>()) provider.maturity = *maturity;
 
             if (!read_string_array(*spec, "roles", provider.roles, error)
                 || !read_string_array(*spec, "features", provider.features, error)) {
@@ -192,11 +193,12 @@ std::string describe_provider(const ProviderManifestEntry &provider) {
         line += " " + role;
     line += " protocol=" + provider.protocol;
     if (!provider.contract.empty()) line += " contract=" + provider.contract;
+    if (!provider.maturity.empty()) line += " maturity=" + provider.maturity;
     return line;
 }
 
 fs::path provider_executable(const fs::path &base_provider, const std::string &language) {
-    if (language.empty() || language == "cpp") return base_provider;
+    if (language.empty() || amc::support::language_from(language) == amc::support::Language::CPP) return base_provider;
     ProviderManifest manifest;
     std::string manifest_error;
     if (load_provider_manifest(base_provider.parent_path(), manifest, manifest_error)) {
@@ -508,8 +510,9 @@ bool provider_protocol_compatible(const amc::Json &message) {
 
 }   // namespace
 
-bool dispatch_provider(const fs::path &provider, const char *capability, const fs::path &input, const fs::path &output,
-    std::string &error) {
+bool dispatch_provider(const fs::path &provider, amc::support::Capability capability, const fs::path &input,
+    const fs::path &output, std::string &error) {
+    const char *capability_name = amc::support::capability_name(capability);
     ProviderProcess child;
     if (!provider_spawn(provider, child, error)) return false;
     const int timeout_ms = provider_timeout_ms();
@@ -546,20 +549,20 @@ bool dispatch_provider(const fs::path &provider, const char *capability, const f
     bool advertised = false;
     if (const auto *entries = capabilities.find("capabilities"); entries != nullptr && entries->is_array()) {
         for (const auto &entry : entries->items()) {
-            if (entry.as_string() == capability) {
+            if (entry.as_string() == capability_name) {
                 advertised = true;
                 break;
             }
         }
     }
-    if (!advertised) return fail_and_wait(fmt::format("provider does not advertise capability `{}`", capability));
+    if (!advertised) return fail_and_wait(fmt::format("provider does not advertise capability `{}`", capability_name));
 
-    const bool project = std::string(capability) == "backend";
+    const bool project = capability == amc::support::Capability::BACKEND;
     amc::Json work = amc::Json::object();
     work.set("schema", "abix.plugin/1");
     work.set("id", amc::Json(3));
     work.set("type", project ? "PROJECT" : "ANALYZE");
-    if (!project) work.set("capability", capability);
+    if (!project) work.set("capability", capability_name);
     work.set("input", input.string());
     work.set("output", output.string());
     if (!provider_send(child, work)) return fail_and_wait(project ? "cannot send PROJECT" : "cannot send ANALYZE");
@@ -591,17 +594,15 @@ int generate(
     const fs::path &provider, const fs::path &input, const fs::path &destination, const std::string &extension) {
     fs::path output = destination;
     if (destination.extension() != extension) output /= ("amc_generated" + extension);
-    std::error_code ec;
     if (!output.parent_path().empty()) {
-        fs::create_directories(output.parent_path(), ec);
-        if (ec)
-            return fail(
-                amc::ErrorCategory::io, "generate", "cannot create output directory", output.string(), ec.message());
+        if (auto err = amc::support::make_directories(output.parent_path().string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create output directory", output.string(),
+                amc::support::error_message(std::move(err)));
     }
     std::string error;
-    if (!dispatch_provider(provider, "backend", input, output, error))
-        return fail(amc::ErrorCategory::provider, "backend", error, input.string());
+    if (!dispatch_provider(provider, amc::support::Capability::BACKEND, input, output, error))
+        return fail(amc::ErrorCategory::PROVIDER, "backend", error, input.string());
     return 0;
 }
 
-}   // namespace amc::compilation
+}   // namespace skl::amc::compilation

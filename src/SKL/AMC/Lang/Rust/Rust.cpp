@@ -18,14 +18,14 @@
 #include "SKL/AMC/Lang/Lang.h"
 
 int main(int argc, char **argv) {
-    static const amc::lang::Provider provider{
+    static const skl::amc::lang::Provider provider{
         "rust",
         {
-          {"frontend", amc::lang::rust::run_frontend},
-          {"backend", amc::lang::rust::run_backend},
+          {skl::amc::support::Capability::FRONTEND, skl::amc::lang::rust::run_frontend},
+          {skl::amc::support::Capability::BACKEND, skl::amc::lang::rust::run_backend},
           },
-        "0.3.3",
-        {"ownership", "error", "target"},
+        SKL_AMC_VERSION_STRING,
+        {"ownership", "error", "target", "semantics", "cargo", "edition"},
     };
-    return amc::lang::run_provider(argc, argv, provider);
+    return skl::amc::lang::run_provider(argc, argv, provider);
 }

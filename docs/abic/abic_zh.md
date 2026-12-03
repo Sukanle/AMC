@@ -55,6 +55,7 @@ version = "2.0"
 
 [[import]]
 language = "cpp"                       # cpp | rust（前端）；lua/zig 仅用于 generate
+triple = "x86_64-pc-windows-msvc"       # 编译器 target；"host" = 工具链默认
 flags = ["-std=c++17"]
 # compile_commands = "compile_commands.json"   # 可选，存在时替代 flags
 files = ["src/foo.hpp", "src/bar.hpp"]
@@ -90,19 +91,32 @@ template = "abix_std::abix_span"
 args = ["int32_t"]
 as = "abix_span_i32"
 
-# 目标平台事实（整数；`endianness` 为关键字）
+# 可选的目标断言；target 本身来自 [[import]].triple。
 [target]
-arch = 1
-os = 1
-abi = 1
 pointer_bits = 64
-endianness = "little"                  # little | big
+c_long_bits = 32
 
 [[export]]
 output = "build/mylib.abix"
 ```
 
 ## 配置节详解
+
+### 全局：`validation`
+
+```toml
+validation = "boundary"   # none | boundary | debug
+```
+
+`validation` 是生成代码的全局运行期边界策略，记录在 `.abix` artifact 的可选 `VALIDATION` section 中，因此 `amc generate` 会沿用 `amc build` 的策略。它是代码生成策略，不是 ABI 事实：不进入 `TypeID`、`LayoutHash`、`CALL_ABI` 或 `ABIHash`。
+
+| 值         | 生成行为                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `none`     | 不生成边界检查。仅用于完全可信的热路径。                                                                                                  |
+| `boundary` | 每个生成的边界入口校验 typed string view（编码已知、与类型级标签一致、flags 合法、空值规范）。违反时中止调用路径。默认值：wire 可以撒谎。 |
+| `debug`    | 同样的检查只在未定义 `NDEBUG` 时编译。                                                                                                    |
+
+该策略作用于生成的 C++ thunk 与 Zig slice/accessor helper。Rust safe facade 无论策略如何都校验 `&str`；`none` 不会把带检查的 `&str` 变成未检查的字节。typed string view 的 `encoding`/`flags` 仍是 wire 值：`validation` 决定生成代码是否检查它，而不是决定契约是否存在。
 
 ### `[package]`
 
@@ -122,14 +136,20 @@ output = "build/mylib.abix"
 | `symbols`          | string[] | 构成导出 ABI 表面的类型与函数                                         |
 | `flags`            | string[] | 传给前端的编译 flag（可选）                                           |
 | `compile_commands` | string   | `compile_commands.json` 路径；存在时替代 `flags`（可选）              |
+| `triple`           | string   | LLVM target triple；`host` 表示工具链默认；省略时使用 host            |
 
 `files` 与 `symbols` 为必填。AMC 只扫描列出的文件，而非整个项目。
 
+对 `cpp` 与 `rust` import，`triple` 决定编译器 target，从而决定 mangling ABI （Itanium 或 MSVC）、布局与调用约定。省略时，C++ 使用工具链默认 target，Rust 使用 rustc host triple。`[target]` 只保存可选的数据模型断言，不选择编译器；已移除的 `arch` / `os` / `abi` / `endianness` 会带迁移提示被拒绝。可用 `triple = "host"` 显式选择工具链默认 target。`triple` 不能与 `flags` 中的 `-target`/`--target` 同时使用。
+
+`symbols` 是契约，不是过滤器：每一项都必须匹配到导入文件中的声明。拼错、改名或条件编译导致声明不存在时，构建会以 `symbol '<name>' was not found in the imported files` 失败，而不是产出一个悄悄变小的 artifact。`[[export]].symbols` 遵循同一规则。
+
 ### `[[export]]`
 
-| 字段     | 类型   | 说明                                 |
-| -------- | ------ | ------------------------------------ |
-| `output` | string | `.abix` 产物的输出路径，相对构建目录 |
+| 字段      | 类型     | 说明                                                                   |
+| --------- | -------- | ---------------------------------------------------------------------- |
+| `output`  | string   | `.abix` 产物的输出路径，相对构建目录                                   |
+| `symbols` | string[] | 可选的投影子集；每一项都必须解析成功，规则与 `[[import]].symbols` 相同 |
 
 ### `[[owned]]` — 释放策略
 
@@ -268,13 +288,25 @@ C++ 前端生成 `abix_<Type>_create/_destroy/_<method>` **thunk** 并登记为 
 
 ### `[[adapt]]` — native↔ABIX-STD 参数适配
 
-| 字段      | 类型   | 说明                                                                      |
-| --------- | ------ | ------------------------------------------------------------------------- |
-| `native`  | string | 原生种类：`std::string`、`std::string_view`、`std::vector` 或 `std::span` |
-| `target`  | string | 参数被马歇尔到的 ABIX-STD 边界类型（如 `abix_str_utf8`、`abix_span_i32`） |
-| `element` | string | `std::vector`/`std::span` 的元素拼写（如 `int32_t`）；其它种类忽略        |
+| 字段       | 类型   | 说明                                                                                                                                                                                                             |
+| ---------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `native`   | string | 原生种类：`std::string`、`std::string_view`、`std::vector`、`std::span`、`String`、`&str`、`Vec`、`&[T]`、`Option` 或 `Box`                                                                                      |
+| `target`   | string | 参数被马歇尔到的 ABIX-STD 边界类型（如 `abix_str_utf8`、`abix_span_i32`、`abix_owner_<T>`、`abix_owned_str_utf8`、`abix_owned_span_<T>`）                                                                        |
+| `element`  | string | `std::vector`/`std::span` 的元素拼写（如 `int32_t`）；其它种类忽略                                                                                                                                               |
+| `encoding` | string | 可选 ABIX-STD 字符串编码（`utf8`、`utf16le`、...、`gbk`、`cp932`、`cp949`）。它把 `target` desugar 成 `abix_text_<enc>`，不是参数级注解。`bytes` 没有 typed view；`latin1`、`shift_jis`、`euc_kr` 因歧义被拒绝。 |
 
-STL 类型不能裸穿边界（见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §18）：必须显式声明映射，`[[expose]]` 才会适配使用它的方法。命中后生成的 thunk 参数取边界类型，并在调用点马歇尔回原生类型（`std::string(data, len)`、`std::vector<T>(data, data + len)` 等）；适配器被真正生成并链接，绝不推断。**仅适配参数**——返回值映射为借用视图会悬垂，仍需自己的契约。非常量左值引用与可变的 `std::span<T>` 不适配（不建模通过借用视图回写）。
+STL 类型不能裸穿边界（见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §18）：必须显式声明映射，`[[expose]]` 才会适配使用它的方法。`encoding = "gbk"` 是配置糖：target 变成 `abix_text_gbk`，编码进入类型身份，而不是参数上的一行备注。命中后生成的 thunk 参数取边界类型，并在调用点马歇尔回原生类型（`std::string(data, len)`、`std::vector<T>(data, data + len)` 等）；适配器被真正生成并链接，绝不推断。**仅适配参数**——返回值映射为借用视图会悬垂，仍需自己的契约。非常量左值引用与可变的 `std::span<T>` 不适配（不建模通过借用视图回写）。Rust 的 `String`/`&str`/`Vec`/`&[T]`/`Option` 通过 `[[rust.expose]]` 生成 wrapper 和 `#[repr(C)]` 边界结构；`Vec`/`Option` 接受 primitive 或本地 `#[repr(C)]` 元素（owned `Vec` 要求 `Clone`），`Box` 映射为显式 `*mut T` handle，并要求显式 `[[owned]]` create/destroy 与 `[[contract]]` 所有权模式。
+
+### `[[ignore]]` — 显式接受不支持的构造
+
+| 字段          | 类型   | 说明                                                   |
+| ------------- | ------ | ------------------------------------------------------ |
+| `declaration` | string | 要接受的限定声明名，例如 `ns::PackedHeader` 或 `Value` |
+| `reason`      | string | 可选备注，随配置保留；仅用于文档                       |
+
+C++ 前端默认 **fail-closed**：无法在 ABI 模型中忠实表达的声明会带 `file:line:column` 和原因报告，`amc build` 返回非零，而不是写出一份静默遗漏该声明的 artifact。当前覆盖 union、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member。`declaration` 指定 record 名，也会覆盖其下的诊断（`Anon` 覆盖 `Anon::(anonymous)`）。匹配不到任何诊断的 `[[ignore]]` 会产生警告，避免过期签字悄悄残留。Rust 前端尚未接入同一门禁。
+
+执行 ignore 表示生产者与消费者明确同意被省略的表示，不能替代契约。只有后端会逐字段投影的名字才进入这道门禁：STL、模板和引用拼写按 opaque blob 处理，其内部布局不会污染绑定。
 
 ### `[[interface]]` — 命名接口契约
 
@@ -298,15 +330,18 @@ STL 类型不能裸穿边界（见 [`ABI-SPEC.md`](https://github.com/Sukanle/AB
 
 ### `[target]`
 
-| 字段           | 类型   | 说明                        |
-| -------------- | ------ | --------------------------- |
-| `arch`         | uint   | 目标架构码                  |
-| `os`           | uint   | 目标 OS 码                  |
-| `abi`          | uint   | 目标 ABI 码                 |
-| `pointer_bits` | uint   | 指针宽度（bit，`0` = 未知） |
-| `endianness`   | string | `little` / `big`            |
+| 字段           | 类型 | 说明                                   |
+| -------------- | ---- | -------------------------------------- |
+| `pointer_bits` | uint | 可选断言；存在时必须为 `64`            |
+| `c_long_bits`  | uint | 可选断言；`32` 或 `64`，否则由 OS 推导 |
 
-`[target]` 描述**目标平台**；未知事实在运行期验证中报告为 `unverifiable`，而不是假定兼容。见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10。
+`[target]` 是可选**断言块**，不是第二份 target facts。具体 arch、OS、ABI、指针宽度和端序都由 `[[import]].triple` 推导并记录到 artifact；断言与推导结果冲突是配置错误。
+
+`arch`、`os`、`abi`、`endianness` 已移除，并会带迁移提示被拒绝。运行期验证仍读取 artifact 中记录的 facts；未知事实报告为 `unverifiable`，而不是假定兼容。见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10。
+
+> **平台支持：** AMC 与 ABIX 只支持 64 位平台；32 位和 16 位目标会被拒绝。见[平台支持](../architecture/platform-support_zh.md)。
+
+> **平台支持：** `pointer_bits` 必须为 `64`。AMC 与 ABIX 只支持 64 位平台；32 位和 16 位目标会被拒绝。见[平台支持](../architecture/platform-support_zh.md)。
 
 ## 运行模式
 
@@ -382,7 +417,7 @@ symbols = ["Foo"]
 output = "build/minimal.abix"
 ```
 
-AMC 会为可选字段补全默认值（无契约、无目标事实）。
+AMC 会记录编译器实际使用的 target 事实，并为可选契约补全默认值。
 
 ## 设计原则
 

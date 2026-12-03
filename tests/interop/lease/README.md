@@ -1,6 +1,6 @@
 # AMC Host lease fixture
 
-This directory is AMC's reference Host implementation of the ABIX cross-language lease C ABI (`SKL/ABIX/Interface/LeaseABI.h`).
+This directory is AMC's reference Host implementation of the ABIX cross-language lease C ABI (`SKL/ABIX/Interface/OwnerLeaseABI.h`).
 
 ABIX owns the contract; the Host owns the registry, the module table and the function table. The fixture proves the contract end to end without adding a runtime dependency to the compiler.
 
@@ -8,7 +8,7 @@ ABIX owns the contract; the Host owns the registry, the module table and the fun
 
 | File                                    | Role                                                                                                                          |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `host_lease.hpp` / `host_lease.cpp`     | Host-owned `abix_lease_registry`, module table and `abix_lease_api` implementation                                            |
+| `host_lease.hpp`                        | Forwards to the public `SKL/AMC/Support/LeaseRegistry.h` runtime                                                              |
 | `host_lease_test.cpp`                   | C++ contract test: lifecycle, duplicate release, draining, registry CLOSING/BUSY, concurrent release, acquire/unregister race |
 | `lease_bridge.hpp` / `lease_bridge.cpp` | C ABI bridge that loads a provider and exposes the Host function table to Rust/Zig                                            |
 | `provider.cpp`                          | Minimal provider module with `lease_object_create` / `destroy`                                                                |
@@ -23,6 +23,8 @@ ABIX owns the contract; the Host owns the registry, the module table and the fun
 - the registry is registry-scoped, so equal token values in two registries are unrelated;
 - `registry_destroy` enters CLOSING, returns BUSY while leases are live, and rejects new acquires;
 - `unregister_module` begins draining and returns BUSY while leases are live;
+- pin/unpin hooks may re-enter `acquire` / `release` / `find_module`; a re-entrant acquire fails closed instead of deadlocking;
+- a `find_module` snapshot and an in-flight acquire keep the control alive; unregister returns BUSY until they are dropped;
 - a duplicate release decrements at most once, including under concurrency;
 - acquire and unregister cannot both succeed for the same unload;
 - two DSOs may share one Host registry;
@@ -31,6 +33,8 @@ ABIX owns the contract; the Host owns the registry, the module table and the fun
 ## Not covered yet
 
 - registry creation/destruction from Rust/Zig (by contract, only the Host does this; consumers receive the function table).
+
+Generated C++ and Rust `LeaseGuard<OwnerOf*>` consumers are covered by `tests/providers/rust/box_adapt_test.py`, which links the public `libabix-format` runtime and a real Rust provider.
 
 ## Run
 

@@ -14,24 +14,31 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Compilation/Build.h"
+#include "SKL/AMC/Private/Support/File.h"
+#include "SKL/AMC/Support/CommandLine.h"
+#include "SKL/AMC/Support/Owned.h"
+#include "SKL/AMC/Support/OwnerLayout.h"
 #include "SKL/AMC/Support/Process.h"
 #include "SKL/AMC/Compilation/Config.h"
 #include "SKL/AMC/Compilation/Meta.h"
 #include "SKL/AMC/Compilation/Provider.h"
 #include "SKL/AMC/Diagnostics/Diagnostics.h"
 #include "SKL/AMC/IR/Artifact.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/IR/LoweringJson.h"
+#include "SKL/AMC/Lang/Target.h"
 #include "SKL/AMC/Pass/Lowering.h"
 #include "SKL/AMC/Pass/Pipeline.h"
 #include "SKL/AMC/Semantic/Serialize.h"
 #include "SKL/AMC/Semantic/Sync.h"
 #include "SKL/AMC/Util/Error.h"
 
+#include <llvm/Support/CommandLine.h>
+#include <llvm/Support/FileSystem.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -39,7 +46,45 @@
 
 #include "SKL/AMC/Compilation/Cache.h"
 
-namespace amc::compilation {
+namespace skl::amc::compilation {
+namespace {
+
+// A name-based configuration reference is only safe when it names one ABI
+// entry. Overloads share the source name, so selecting the first match would
+// silently bind an arbitrary call shape; fail closed with the same diagnostic
+// used by [[interface]] / [[implements]].
+const amc::Function *find_unique_function(
+    const amc::ABIModule &module, const std::string &name, const char *what, std::string &error) {
+    const amc::Function *found = nullptr;
+    size_t count = 0;
+    for (const auto &function : module.functions)
+        if (function.name == name) {
+            if (found == nullptr) found = &function;
+            ++count;
+        }
+    if (count == 0) {
+        error = std::string(what) + " references unknown function: " + name;
+        return nullptr;
+    }
+    if (count > 1) {
+        error = std::string(what)
+              + " is ambiguous over overloads: "
+              + name
+              + " (reference a unique symbol or thunk, not the overloaded source name)";
+        return nullptr;
+    }
+    return found;
+}
+
+int find_unique_function_index(
+    const amc::ABIModule &module, const std::string &name, const char *what, std::string &error) {
+    const amc::Function *function = find_unique_function(module, name, what, error);
+    if (function == nullptr) return -1;
+    return static_cast<int>(function - module.functions.data());
+}
+
+}   // namespace
+
 namespace fs = std::filesystem;
 using amc::util::fail;
 using amc::util::read_error_category;
@@ -50,17 +95,12 @@ namespace {
 // Resolve the `[[owned]]` ownership declarations against the frontend module:
 // map each declared value type and its create/destroy entry points to their
 // stable TypeID / signature hashes before projection.
-bool resolve_ownership(const toml::table &config, amc::AbiModule &module, std::string &error) {
+bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::string &error) {
     const auto *owned = config["owned"].as_array();
     if (!owned) return true;
     const auto find_type = [&](const std::string &name) -> const amc::Type * {
         for (const auto &type : module.types)
             if (type.name == name) return &type;
-        return nullptr;
-    };
-    const auto find_function = [&](const std::string &name) -> const amc::Function * {
-        for (const auto &function : module.functions)
-            if (function.name == name) return &function;
         return nullptr;
     };
     for (auto &&entry : *owned) {
@@ -78,22 +118,18 @@ bool resolve_ownership(const toml::table &config, amc::AbiModule &module, std::s
         }
         amc::OwnedType record;
         record.type_id = type->id;
-        const std::string create = (*table)["create"].value_or("");
-        const std::string destroy = (*table)["destroy"].value_or("");
+        std::string create = (*table)["create"].value_or("");
+        std::string destroy = (*table)["destroy"].value_or("");
+        if (create == "auto") create = amc::support::auto_create_name(type_name);
+        if (destroy == "auto") destroy = amc::support::auto_destroy_name(type_name);
         if (!create.empty()) {
-            const amc::Function *function = find_function(create);
-            if (!function) {
-                error = "[[owned]] references unknown create function: " + create;
-                return false;
-            }
+            const amc::Function *function = find_unique_function(module, create, "[[owned]] create", error);
+            if (!function) return false;
             record.create = function->signature;
         }
         if (!destroy.empty()) {
-            const amc::Function *function = find_function(destroy);
-            if (!function) {
-                error = "[[owned]] references unknown destroy function: " + destroy;
-                return false;
-            }
+            const amc::Function *function = find_unique_function(module, destroy, "[[owned]] destroy", error);
+            if (!function) return false;
             record.destroy = function->signature;
         }
         if (destroy.empty()) {
@@ -106,29 +142,27 @@ bool resolve_ownership(const toml::table &config, amc::AbiModule &module, std::s
 }
 
 amc::OwnershipMode parse_ownership_mode(const std::string &mode) {
-    if (mode == "borrowed" || mode == "borrow") return amc::OwnershipMode::borrowed;
-    if (mode == "owned") return amc::OwnershipMode::owned;
-    if (mode == "copy") return amc::OwnershipMode::copy;
-    return amc::OwnershipMode::unspecified;
+    if (mode == "borrowed" || mode == "borrow") return amc::OwnershipMode::BORROWED;
+    // `owned-view` is the ABIX owned-view parameter transport: the callee copies
+    // the payload and releases the caller's allocation through the owner. It is
+    // an owned interaction, not a borrowed one.
+    if (mode == "owned" || mode == "owned-view" || mode == "owned_view") return amc::OwnershipMode::OWNED;
+    if (mode == "copy") return amc::OwnershipMode::COPY;
+    return amc::OwnershipMode::UNSPECIFIED;
 }
 
 // Resolve `[[contract]]` declarations into per-interaction ownership records:
 // the mode of a function's return value and of its positional parameters, and
 // the release entry point of an `owned` return.
-bool resolve_contracts(const toml::table &config, amc::AbiModule &module, std::string &error) {
+bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::string &error) {
     const auto *contracts = config["contract"].as_array();
     if (!contracts) return true;
     std::vector<uint32_t> parameter_base(module.functions.size(), 0);
     uint32_t running = 0;
     for (size_t i = 0; i < module.functions.size(); ++i) {
         parameter_base[i] = running;
-        running += static_cast<uint32_t>(module.functions[i].parameters.size());
+        running += static_cast<uint32_t>(module.functions[i].params.size());
     }
-    const auto function_index = [&](const std::string &name) -> int {
-        for (size_t i = 0; i < module.functions.size(); ++i)
-            if (module.functions[i].name == name) return static_cast<int>(i);
-        return -1;
-    };
     for (auto &&entry : *contracts) {
         const auto *table = entry.as_table();
         if (!table) continue;
@@ -137,28 +171,48 @@ bool resolve_contracts(const toml::table &config, amc::AbiModule &module, std::s
             error = "[[contract]] requires a function";
             return false;
         }
-        const int index = function_index(function_name);
-        if (index < 0) {
-            error = "[[contract]] references unknown function: " + function_name;
-            return false;
-        }
+        const int index = find_unique_function_index(module, function_name, "[[contract]]", error);
+        if (index < 0) return false;
         const amc::Function &function = module.functions[static_cast<size_t>(index)];
         const std::string returns = (*table)["returns"].value_or("");
         if (!returns.empty()) {
             amc::OwnershipContract contract;
-            contract.target = amc::OwnershipTarget::return_value;
+            contract.target = amc::OwnershipTarget::RETURN;
             contract.target_index = static_cast<uint32_t>(index);
             contract.mode = parse_ownership_mode(returns);
             const std::string release = (*table)["release"].value_or("");
-            if (!release.empty()) {
-                const int release_index = function_index(release);
-                if (release_index < 0) {
-                    error = "[[contract]] references unknown release function: " + release;
+            if (release == "auto") {
+                const auto find_type_by_id = [&](amc::Hash128 id) -> const amc::Type * {
+                    for (const auto &type : module.types)
+                        if (type.id == id) return &type;
+                    return nullptr;
+                };
+                amc::Hash128 pointee{};
+                if (const amc::Type *return_type = find_type_by_id(function.return_type);
+                    return_type != nullptr && return_type->kind == amc::TypeKind::POINTER) {
+                    for (const auto &ref : module.pointees)
+                        if (ref.pointer == return_type->id) {
+                            pointee = ref.pointee;
+                            break;
+                        }
+                }
+                const amc::OwnedType *owned = nullptr;
+                for (const auto &record : module.owned)
+                    if (record.type_id == pointee) {
+                        owned = &record;
+                        break;
+                    }
+                if (owned == nullptr || owned->destroy == amc::Hash128{}) {
+                    error = "[[contract]] release = \"auto\" requires [[owned]] for the return type: " + function_name;
                     return false;
                 }
+                contract.release = owned->destroy;
+            } else if (!release.empty()) {
+                const int release_index = find_unique_function_index(module, release, "[[contract]] release", error);
+                if (release_index < 0) return false;
                 contract.release = module.functions[static_cast<size_t>(release_index)].signature;
             }
-            if (contract.mode == amc::OwnershipMode::owned && release.empty()) {
+            if (contract.mode == amc::OwnershipMode::OWNED && release.empty()) {
                 error = "[[contract]] owned return requires a release function: " + function_name;
                 return false;
             }
@@ -172,12 +226,12 @@ bool resolve_contracts(const toml::table &config, amc::AbiModule &module, std::s
                     ++position;
                     continue;
                 }
-                if (position >= function.parameters.size()) {
+                if (position >= function.params.size()) {
                     error = "[[contract]] has more params than " + function_name + " declares";
                     return false;
                 }
                 amc::OwnershipContract contract;
-                contract.target = amc::OwnershipTarget::parameter;
+                contract.target = amc::OwnershipTarget::PARAM;
                 contract.target_index = parameter_base[static_cast<size_t>(index)] + static_cast<uint32_t>(position);
                 contract.mode = parse_ownership_mode(mode);
                 module.contracts.push_back(contract);
@@ -227,7 +281,7 @@ bool parse_error_domain(const toml::table &table, const std::string &function, u
 // is accepted verbatim so a future/unknown condition keeps its numeric identity.
 bool parse_condition_node(const toml::node *node, int32_t &condition) {
     if (node == nullptr) {
-        condition = static_cast<int32_t>(amc::GenericCondition::unknown);
+        condition = static_cast<int32_t>(amc::GenericCondition::UNKNOWN);
         return true;
     }
     if (const auto value = node->value<int64_t>()) {
@@ -255,7 +309,7 @@ bool parse_error_condition(
 
 // Resolve `[[error-set]]` declarations into named code tables. The set identity
 // is a hash of its name; codes are appended to the module-wide code table.
-bool resolve_error_sets(const toml::table &config, amc::AbiModule &module, std::string &error) {
+bool resolve_error_sets(const toml::table &config, amc::ABIModule &module, std::string &error) {
     const auto *sets = config["error-set"].as_array();
     if (!sets) return true;
     for (auto &&entry : *sets) {
@@ -322,15 +376,66 @@ bool resolve_error_sets(const toml::table &config, amc::AbiModule &module, std::
 }
 
 // Resolve `[[error]]` declarations into per-function error-boundary records.
-bool resolve_errors(const toml::table &config, amc::AbiModule &module, std::string &error) {
+bool auto_link_rust_error_set(const amc::semantic::SemanticModule &semantic, const std::string &function_name,
+    amc::ErrorContract &contract, amc::ABIModule &module) {
+    if (contract.error_set.lo != 0 || contract.error_set.hi != 0) return true;
+    const amc::semantic::RustError *matched = nullptr;
+    for (const auto &candidate : semantic.rust.errors) {
+        for (const auto &function : candidate.functions) {
+            const std::string suffix = "::" + function_name;
+            const bool same = function == function_name
+                           || (function.size() >= suffix.size()
+                               && function.compare(function.size() - suffix.size(), suffix.size(), suffix) == 0);
+            if (same) {
+                matched = &candidate;
+                break;
+            }
+        }
+        if (matched != nullptr) break;
+    }
+    if (matched == nullptr || matched->name.empty()) return true;
+
+    amc::ErrorSet *set = nullptr;
+    for (auto &candidate : module.error_sets)
+        if (candidate.name == matched->name) {
+            set = &candidate;
+            break;
+        }
+    if (set == nullptr) {
+        amc::ErrorSet created;
+        created.id = amc::error_set_identity(matched->name);
+        created.name = matched->name;
+        created.domain = contract.domain;
+        created.condition = static_cast<int32_t>(amc::GenericCondition::UNKNOWN);
+        created.code_begin = static_cast<uint32_t>(module.error_codes.size());
+        for (const auto &variant : matched->variants) {
+            int64_t value = 0;
+            try {
+                value = std::stoll(variant.discriminant);
+            } catch (...) {
+                continue;
+            }
+            if (value <= 0 || value > INT32_MAX) continue;
+            amc::ErrorCode code;
+            code.set_id = created.id;
+            code.name = variant.name;
+            code.value = static_cast<int32_t>(value);
+            code.condition = static_cast<int32_t>(amc::GenericCondition::UNKNOWN);
+            module.error_codes.push_back(std::move(code));
+            ++created.code_count;
+        }
+        module.error_sets.push_back(std::move(created));
+        set = &module.error_sets.back();
+    }
+    contract.error_set = set->id;
+    return true;
+}
+
+bool resolve_errors(const toml::table &config, amc::ABIModule &module, const amc::semantic::SemanticModule &semantic,
+    std::string &error) {
     if (!resolve_error_sets(config, module, error)) return false;
     const auto *errors = config["error"].as_array();
     if (!errors) return true;
-    const auto function_index = [&](const std::string &name) -> int {
-        for (size_t i = 0; i < module.functions.size(); ++i)
-            if (module.functions[i].name == name) return static_cast<int>(i);
-        return -1;
-    };
     for (auto &&entry : *errors) {
         const auto *table = entry.as_table();
         if (!table) continue;
@@ -339,11 +444,8 @@ bool resolve_errors(const toml::table &config, amc::AbiModule &module, std::stri
             error = "[[error]] requires a function";
             return false;
         }
-        const int index = function_index(function_name);
-        if (index < 0) {
-            error = "[[error]] references unknown function: " + function_name;
-            return false;
-        }
+        const int index = find_unique_function_index(module, function_name, "[[error]]", error);
+        if (index < 0) return false;
         amc::ErrorContract contract;
         contract.function_index = static_cast<uint32_t>(index);
         if (!parse_error_domain(*table, function_name, contract.domain, error)) return false;
@@ -363,15 +465,16 @@ bool resolve_errors(const toml::table &config, amc::AbiModule &module, std::stri
             contract.error_set = found->id;
         }
         const std::string status = (*table)["status"].value_or(std::string("return"));
-        contract.status_source = status == "parameter" ? amc::StatusSource::parameter : amc::StatusSource::return_value;
+        contract.status_source = status == "parameter" ? amc::StatusSource::PARAMETER : amc::StatusSource::RETURN_VALUE;
         contract.success_value = (*table)["success"].value_or(int64_t{0});
         const int64_t value = (*table)["value"].value_or(int64_t{-1});
         contract.value_parameter = value < 0 ? UINT32_MAX : static_cast<uint32_t>(value);
         if (contract.value_parameter != UINT32_MAX
-            && contract.value_parameter >= module.functions[static_cast<size_t>(index)].parameters.size()) {
+            && contract.value_parameter >= module.functions[static_cast<size_t>(index)].params.size()) {
             error = "[[error]] value parameter is out of range: " + function_name;
             return false;
         }
+        auto_link_rust_error_set(semantic, function_name, contract, module);
         module.errors.push_back(contract);
     }
     return true;
@@ -392,7 +495,7 @@ bool resolve_errors(const toml::table &config, amc::AbiModule &module, std::stri
 //   interface = "IRenderer"
 //   type = "Renderer"
 //   methods = ["Renderer_draw", "Renderer_resize"]
-bool resolve_interfaces(const toml::table &config, amc::AbiModule &module, std::string &error) {
+bool resolve_interfaces(const toml::table &config, amc::ABIModule &module, std::string &error) {
     const auto *interfaces = config["interface"].as_array();
     if (interfaces) {
         for (auto &&entry : *interfaces) {
@@ -421,13 +524,20 @@ bool resolve_interfaces(const toml::table &config, amc::AbiModule &module, std::
             for (auto &&value : *methods) {
                 const std::string method_name = value.value_or("");
                 const amc::Function *function = nullptr;
+                size_t matches = 0;
                 for (const auto &candidate : module.functions)
                     if (candidate.name == method_name) {
-                        function = &candidate;
-                        break;
+                        if (function == nullptr) function = &candidate;
+                        ++matches;
                     }
-                if (!function) {
+                if (matches == 0) {
                     error = "[[interface]] method references an unknown function: " + method_name;
+                    return false;
+                }
+                if (matches > 1) {
+                    error = "[[interface]] method is ambiguous over overloads: "
+                          + method_name
+                          + " (give each overload a distinct exported name or thunk)";
                     return false;
                 }
                 amc::InterfaceMethod method;
@@ -435,7 +545,7 @@ bool resolve_interfaces(const toml::table &config, amc::AbiModule &module, std::
                 method.name = function->name;
                 method.signature = function->signature;
                 method.return_type = function->return_type;
-                method.parameters = function->parameters;
+                method.parameters = function->params;
                 method.slot = record.method_count;
                 module.interface_methods.push_back(std::move(method));
                 ++record.method_count;
@@ -492,13 +602,20 @@ bool resolve_interfaces(const toml::table &config, amc::AbiModule &module, std::
             for (auto &&value : *methods) {
                 const std::string function_name = value.value_or("");
                 const amc::Function *function = nullptr;
+                size_t matches = 0;
                 for (const auto &candidate : module.functions)
                     if (candidate.name == function_name) {
-                        function = &candidate;
-                        break;
+                        if (function == nullptr) function = &candidate;
+                        ++matches;
                     }
-                if (!function) {
+                if (matches == 0) {
                     error = "[[implements]] method references an unknown function: " + function_name;
+                    return false;
+                }
+                if (matches > 1) {
+                    error = "[[implements]] method is ambiguous over overloads: "
+                          + function_name
+                          + " (bind a distinct thunk symbol instead)";
                     return false;
                 }
                 amc::MethodBinding binding;
@@ -558,8 +675,8 @@ std::vector<std::string> parse_makefile_dependencies(const std::string &text) {
 // is an interaction-level fact: lowering links it to the ABI signature and the
 // parameter index once, so each backend consumes the result instead of
 // re-resolving names.
-void attach_semantic_ownership(amc::AbiModule &module, amc::semantic::SemanticModule &semantic) {
-    const auto semantic_id = [&](amc::Hash128 signature) -> amc::semantic::SemanticFunctionId {
+void attach_semantic_ownership(amc::ABIModule &module, amc::semantic::SemanticModule &semantic) {
+    const auto semantic_id = [&](amc::Hash128 signature) -> amc::semantic::SemanticFuncId {
         for (const auto &function : semantic.functions)
             if (function.abi_signature == signature) return function.id;
         return {};
@@ -568,49 +685,49 @@ void attach_semantic_ownership(amc::AbiModule &module, amc::semantic::SemanticMo
     uint32_t running = 0;
     for (size_t i = 0; i < module.functions.size(); ++i) {
         parameter_base[i] = running;
-        running += static_cast<uint32_t>(module.functions[i].parameters.size());
+        running += static_cast<uint32_t>(module.functions[i].params.size());
     }
     const auto function_for_parameter = [&](uint32_t target_index) -> int {
         for (size_t i = 0; i < module.functions.size(); ++i)
             if (target_index >= parameter_base[i]
-                && target_index < parameter_base[i] + module.functions[i].parameters.size())
+                && target_index < parameter_base[i] + module.functions[i].params.size())
                 return static_cast<int>(i);
         return -1;
     };
-    const auto duplicate = [&](const amc::semantic::SemanticOwnership &candidate) {
+    const auto duplicate = [&](const amc::semantic::SemanticOwner &candidate) {
         for (auto &existing : semantic.ownership)
             if (existing.function == candidate.function
                 && existing.interaction == candidate.interaction
                 && existing.index == candidate.index) {
                 if (!existing.release.valid()) existing.release = candidate.release;
-                if (existing.ownership == amc::semantic::OwnershipKind::unspecified)
+                if (existing.ownership == amc::semantic::OwnershipKind::UNSPECIFIED)
                     existing.ownership = candidate.ownership;
-                if (existing.lifetime == amc::semantic::LifetimeKind::unknown) existing.lifetime = candidate.lifetime;
+                if (existing.lifetime == amc::semantic::LifetimeKind::UNKNOWN) existing.lifetime = candidate.lifetime;
                 return true;
             }
         return false;
     };
 
     for (const auto &contract : module.contracts) {
-        amc::semantic::SemanticOwnership ownership;
+        amc::semantic::SemanticOwner ownership;
         uint32_t function_index = contract.target_index;
-        if (contract.target == amc::OwnershipTarget::parameter) {
+        if (contract.target == amc::OwnershipTarget::PARAM) {
             const int index = function_for_parameter(contract.target_index);
             if (index < 0) continue;
             function_index = static_cast<uint32_t>(index);
-            ownership.interaction = amc::semantic::InteractionKind::parameter;
+            ownership.interaction = amc::semantic::InteractionKind::PARAM;
             ownership.index = contract.target_index - parameter_base[function_index];
         } else {
-            ownership.interaction = amc::semantic::InteractionKind::return_value;
+            ownership.interaction = amc::semantic::InteractionKind::RETURN;
         }
         if (function_index >= module.functions.size()) continue;
         ownership.function = semantic_id(module.functions[function_index].signature);
         if (!ownership.function.valid()) continue;
         switch (contract.mode) {
-            case amc::OwnershipMode::borrowed: ownership.ownership = amc::semantic::OwnershipKind::borrowed; break;
-            case amc::OwnershipMode::owned:    ownership.ownership = amc::semantic::OwnershipKind::owned; break;
-            case amc::OwnershipMode::copy:     ownership.ownership = amc::semantic::OwnershipKind::transferred; break;
-            default:                           ownership.ownership = amc::semantic::OwnershipKind::unspecified; break;
+            case amc::OwnershipMode::BORROWED: ownership.ownership = amc::semantic::OwnershipKind::BORROWED; break;
+            case amc::OwnershipMode::OWNED:    ownership.ownership = amc::semantic::OwnershipKind::OWNED; break;
+            case amc::OwnershipMode::COPY:     ownership.ownership = amc::semantic::OwnershipKind::TRANSFERRED; break;
+            default:                           ownership.ownership = amc::semantic::OwnershipKind::UNSPECIFIED; break;
         }
         ownership.release = semantic_id(contract.release);
         if (!duplicate(ownership)) semantic.ownership.push_back(std::move(ownership));
@@ -619,12 +736,12 @@ void attach_semantic_ownership(amc::AbiModule &module, amc::semantic::SemanticMo
     // `[[owned]]` is a create/destroy pair. Record the create return value as an
     // owned interaction so the same lowering result carries the handle policy.
     for (const auto &record : module.owned) {
-        amc::semantic::SemanticOwnership ownership;
+        amc::semantic::SemanticOwner ownership;
         ownership.function = semantic_id(record.create);
         if (!ownership.function.valid()) continue;
-        ownership.interaction = amc::semantic::InteractionKind::return_value;
-        ownership.ownership = amc::semantic::OwnershipKind::owned;
-        ownership.lifetime = amc::semantic::LifetimeKind::caller;
+        ownership.interaction = amc::semantic::InteractionKind::RETURN;
+        ownership.ownership = amc::semantic::OwnershipKind::OWNED;
+        ownership.lifetime = amc::semantic::LifetimeKind::CALLER;
         ownership.release = semantic_id(record.destroy);
         if (!duplicate(ownership)) semantic.ownership.push_back(std::move(ownership));
     }
@@ -633,7 +750,7 @@ void attach_semantic_ownership(amc::AbiModule &module, amc::semantic::SemanticMo
 // Keep only the lowered entities that survive symbol projection. The lowering
 // sidecar describes the artifact it sits next to, not the whole frontend
 // module, so an unexported entity must not appear in `<artifact>.lowering`.
-amc::ir::LoweringResult project_lowering(const amc::ir::LoweringResult &lowering, const amc::AbiModule &projected) {
+amc::ir::LoweringResult project_lowering(const amc::ir::LoweringResult &lowering, const amc::ABIModule &projected) {
     std::set<std::pair<uint64_t, uint64_t>> types;
     std::set<std::pair<uint64_t, uint64_t>> functions;
     for (const auto &type : projected.types)
@@ -684,78 +801,94 @@ amc::ir::LoweringResult project_lowering(const amc::ir::LoweringResult &lowering
     return result;
 }
 
+bool read_binary_string(const fs::path &path, std::string &out) {
+    auto bytes = amc::support::read_binary_file(path.string());
+    if (!bytes) return false;
+    out.assign(bytes->begin(), bytes->end());
+    return true;
+}
+
+bool read_text_string(const fs::path &path, std::string &out) {
+    auto text = amc::support::read_text_file(path.string());
+    if (!text) return false;
+    out = std::move(*text);
+    return true;
+}
+
 bool copy_file(const fs::path &from, const fs::path &to, std::string &error) {
-    std::ifstream input(from, std::ios::binary);
-    if (!input) {
-        error = "cannot read cached artifact: " + from.string();
+    const std::error_code ec = llvm::sys::fs::copy_file(from.string(), to.string());
+    if (ec) {
+        error = "cannot copy frontend artifact: " + from.string() + " -> " + to.string() + ": " + ec.message();
         return false;
     }
-    std::ofstream output(to, std::ios::binary | std::ios::trunc);
-    if (!output) {
-        error = "cannot write frontend artifact: " + to.string();
-        return false;
-    }
-    output << input.rdbuf();
-    return static_cast<bool>(output);
+    return true;
 }
 
 bool write_bytes(const fs::path &to, const std::string &bytes, std::string &error) {
-    std::ofstream output(to, std::ios::binary | std::ios::trunc);
-    if (!output) {
-        error = "cannot write frontend artifact: " + to.string();
+    const llvm::ArrayRef<uint8_t> data(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
+    if (auto err = amc::support::write_binary_file(to.string(), data)) {
+        error = "cannot write frontend artifact: " + to.string() + ": " + amc::support::error_message(std::move(err));
         return false;
     }
-    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return static_cast<bool>(output);
+    return true;
 }
 
 }   // namespace
 
-int build_command(char **args, int arg_count, const fs::path &provider) {
-    const std::string command = args[1];
-    if (command == "build") {
-        fs::path config_path;
-        fs::path build_dir;
-        fs::path cache_dir;
-        std::vector<std::string> cli_deps;
-        for (int i = 2; i < arg_count; ++i) {
-            const std::string argument = args[i];
-            if ((argument == "-c" || argument == "-B" || argument == "--cache") && i + 1 < arg_count) {
-                const fs::path value = args[++i];
-                if (argument == "-c")
-                    config_path = value;
-                else if (argument == "-B")
-                    build_dir = fs::absolute(value);
-                else
-                    cache_dir = fs::absolute(value);
-            } else if (argument == "--deps" && i + 1 < arg_count) {
-                std::string list = args[++i];
-                size_t start = 0;
-                while (start <= list.size()) {
-                    const size_t comma = list.find(',', start);
-                    const std::string item = list.substr(start, comma == std::string::npos ? comma : comma - start);
-                    if (!item.empty()) cli_deps.push_back(item);
-                    if (comma == std::string::npos) break;
-                    start = comma + 1;
-                }
-            } else if (config_path.empty()) {
-                config_path = argument;
-            } else {
-                return usage_error("unexpected build argument: " + argument);
-            }
+namespace {
+
+llvm::cl::SubCommand build_subcommand("build", "Compile a .abic.toml configuration");
+llvm::cl::opt<std::string> build_config("c", llvm::cl::desc("Configuration file"),
+    llvm::cl::value_desc("file.abic.toml"), llvm::cl::cat(amc::support::cli_category()),
+    llvm::cl::sub(build_subcommand));
+llvm::cl::opt<std::string> build_config_positional(llvm::cl::Positional, llvm::cl::desc("[file.abic.toml]"),
+    llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
+llvm::cl::opt<std::string> build_build_dir("B", llvm::cl::desc("Build directory"), llvm::cl::value_desc("dir"),
+    llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
+llvm::cl::opt<std::string> build_cache_dir("cache", llvm::cl::desc("Instantiation cache directory"),
+    llvm::cl::value_desc("dir"), llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
+llvm::cl::opt<std::string> build_deps("deps", llvm::cl::desc("Comma-separated dependency files"),
+    llvm::cl::value_desc("files"), llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
+
+}   // namespace
+
+int build_command(const fs::path &provider) {
+    if (!build_config.empty() && !build_config_positional.empty())
+        return usage_error("build accepts either -c <config> or one positional config");
+    const fs::path config_path =
+        !build_config.empty() ? fs::path(build_config.getValue()) : fs::path(build_config_positional.getValue());
+    const fs::path build_dir = build_build_dir.empty() ? fs::path{} : fs::absolute(build_build_dir.getValue());
+    fs::path cache_dir = build_cache_dir.empty() ? fs::path{} : fs::absolute(build_cache_dir.getValue());
+    std::vector<std::string> cli_deps;
+    {
+        std::string list = build_deps;
+        size_t start = 0;
+        while (start <= list.size()) {
+            const size_t comma = list.find(',', start);
+            const std::string item = list.substr(start, comma == std::string::npos ? comma : comma - start);
+            if (!item.empty()) cli_deps.push_back(item);
+            if (comma == std::string::npos) break;
+            start = comma + 1;
         }
-        if (config_path.empty()) return usage_error("build expects -c <file>.abic.toml");
+    }
+    if (config_path.empty()) return usage_error("build expects -c <file>.abic.toml");
+    {
         try {
             const auto config = toml::parse_file(config_path.string());
             const auto *imports = config["import"].as_array();
             if (!imports || imports->size() != 1)
                 return fail(
-                    amc::ErrorCategory::config, "build", "MVP requires exactly one [[import]]", config_path.string());
+                    amc::ErrorCategory::CONFIG, "build", "MVP requires exactly one [[import]]", config_path.string());
             std::vector<amc::compilation::ExportSpec> exports;
             std::string error;
             if (!amc::compilation::parse_exports(config, exports, error))
-                return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             const auto *import_table = (*imports)[0].as_table();
+            std::vector<std::string> import_symbols;
+            if (import_table)
+                if (const auto *symbols = (*import_table)["symbols"].as_array())
+                    for (auto &&value : *symbols)
+                        import_symbols.push_back(value.value_or(std::string{}));
             const std::string language =
                 import_table ? import_table->get("language")->value_or(std::string("cpp")) : "cpp";
             const fs::path frontend = amc::compilation::provider_executable(provider, language);
@@ -765,11 +898,9 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
             // process so they never clobber each other's frontend output.
             const fs::path temporary = base / ".amc" / ("frontend-" + amc::support::unique_process_suffix() + ".abix");
             const fs::path semantic_temporary = fs::path(temporary.string() + ".semantic");
-            std::error_code ec;
-            fs::create_directories(temporary.parent_path(), ec);
-            if (ec)
-                return fail(
-                    amc::ErrorCategory::io, "build", "cannot create build directory", base.string(), ec.message());
+            if (auto err = amc::support::make_directories(temporary.parent_path().string()))
+                return fail(amc::ErrorCategory::IO, "build", "cannot create build directory", base.string(),
+                    amc::support::error_message(std::move(err)));
 
             // M3.4: reuse a cached frontend artifact when every input that can
             // change it is identical. The source digest covers the declared
@@ -786,16 +917,36 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                         if (!dep.empty()) dep_files.push_back(dep);
                     }
 
-            uint32_t key_arch = 0, key_os = 0, key_abi = 0, key_pointer_bits = 0, key_endianness = 0;
+            amc::lang::TargetSpec target_spec;
+            if (import_table) target_spec.triple = (*import_table)["triple"].value_or("");
+            if (target_spec.triple.empty() && language == "rust") target_spec.triple = amc::lang::default_rust_triple();
             if (const auto *target = config["target"].as_table()) {
-                if (auto value = (*target)["arch"].value<int64_t>()) key_arch = static_cast<uint32_t>(*value);
-                if (auto value = (*target)["os"].value<int64_t>()) key_os = static_cast<uint32_t>(*value);
-                if (auto value = (*target)["abi"].value<int64_t>()) key_abi = static_cast<uint32_t>(*value);
-                if (auto value = (*target)["pointer_bits"].value<int64_t>())
-                    key_pointer_bits = static_cast<uint32_t>(*value);
-                const std::string endianness = (*target)["endianness"].value_or(std::string{});
-                if (!endianness.empty()) key_endianness = endianness == "little" ? 1u : (endianness == "big" ? 2u : 0u);
+                if (auto value = (*target)["pointer_bits"].value<int64_t>()) {
+                    if (*value == 0)
+                        target_spec.pointer_bits = amc::lang::PointerBits::Unspecified;
+                    else if (*value == 64)
+                        target_spec.pointer_bits = amc::lang::PointerBits::Bits64;
+                    else
+                        return fail(amc::ErrorCategory::CONFIG, "build",
+                            "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported",
+                            config_path.string());
+                }
+                if (auto value = (*target)["c_long_bits"].value<int64_t>()) {
+                    if (*value == 0)
+                        target_spec.c_long_bits = amc::lang::CLongBits::Unspecified;
+                    else if (*value == 32)
+                        target_spec.c_long_bits = amc::lang::CLongBits::Bits32;
+                    else if (*value == 64)
+                        target_spec.c_long_bits = amc::lang::CLongBits::Bits64;
+                    else
+                        return fail(amc::ErrorCategory::CONFIG, "build", "[[target]].c_long_bits must be 32 or 64",
+                            config_path.string());
+                }
             }
+            amc::lang::TargetFacts target_facts;
+            std::string target_error;
+            if (!amc::lang::resolve_target_spec(target_spec, target_facts, target_error))
+                return fail(amc::ErrorCategory::CONFIG, "build", target_error, config_path.string());
 
             amc::InstantiationBuildInputs cache_inputs;
             const bool use_cache = !cache_dir.empty();
@@ -828,47 +979,70 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     identity.push_back('\n');
                 }
                 std::string flags_blob;
-                if (import_table)
+                if (import_table) {
                     if (const auto *flags = (*import_table)["flags"].as_array())
                         for (auto &&value : *flags) {
                             flags_blob += value.value_or("");
                             flags_blob.push_back('\n');
                         }
+                    // The compiler target changes mangled symbols and layouts,
+                    // so it must not share a cache entry with another target.
+                    flags_blob += "target:";
+                    flags_blob += target_spec.triple;
+                    flags_blob.push_back('\n');
+                }
+                // The frontend emits only the declarations named by `symbols`,
+                // so the list is part of the frontend artifact identity.
+                for (const auto &symbol : import_symbols) {
+                    flags_blob += "symbol:";
+                    flags_blob += symbol;
+                    flags_blob.push_back('\n');
+                }
+                // `[[ignore]]` decides whether the frontend fails closed on an
+                // unsupported construct, so it is part of the cache key: an
+                // entry produced with an acknowledgement must not be reused
+                // after that acknowledgement is removed.
+                if (const auto *ignores = config["ignore"].as_array())
+                    for (auto &&entry : *ignores) {
+                        flags_blob += "ignore:";
+                        if (const auto *table = entry.as_table()) flags_blob += (*table)["declaration"].value_or("");
+                        flags_blob.push_back('\n');
+                    }
+                uint32_t abix_arch_value = 0, abix_os_value = 0;
+                if (!amc::lang::abix_arch(target_facts.arch, abix_arch_value)
+                    || !amc::lang::abix_os(target_facts.os, abix_os_value))
+                    return fail(amc::ErrorCategory::CONFIG, "build", "target cannot be encoded in an ABIX artifact",
+                        config_path.string());
                 cache_inputs.request.template_name = "amc.build";
                 cache_inputs.request.arguments.push_back(language);
-                cache_inputs.request.arch = key_arch;
-                cache_inputs.request.os = key_os;
-                cache_inputs.request.target_abi = key_abi;
-                cache_inputs.request.pointer_bits = key_pointer_bits;
+                cache_inputs.request.arch = abix_arch_value;
+                cache_inputs.request.os = abix_os_value;
+                cache_inputs.request.target_abi = static_cast<uint32_t>(target_facts.target_abi);
+                cache_inputs.request.pointer_bits = static_cast<uint32_t>(target_facts.pointer_bits);
                 cache_inputs.source_digest = amc::digest_text(identity, amc::digest_domain_source);
                 cache_inputs.toolchain =
                     amc::digest_text(language + "\x1f" + provider.string(), amc::digest_domain_toolchain);
-                cache_inputs.build_options = amc::digest_text(flags_blob
-                                                                  + "\x1f"
-                                                                  + std::to_string(key_arch)
-                                                                  + ":"
-                                                                  + std::to_string(key_os)
-                                                                  + ":"
-                                                                  + std::to_string(key_abi)
-                                                                  + ":"
-                                                                  + std::to_string(key_pointer_bits)
-                                                                  + ":"
-                                                                  + std::to_string(key_endianness),
-                    amc::digest_domain_options);
+                cache_inputs.build_options =
+                    amc::digest_text(flags_blob
+                                         + "\x1f"
+                                         + target_spec.triple
+                                         + ":"
+                                         + std::to_string(static_cast<uint32_t>(target_facts.c_long_bits)),
+                        amc::digest_domain_options);
                 // The payload is read (and digest-checked) once on the way out of
                 // the cache, so the lookup itself skips re-hashing the entry. A
                 // payload that fails that check means the entry is damaged: fall
                 // back to running the frontend again instead of failing the build.
                 const auto cached = cache.lookup(cache_inputs, amc::LookupOptions{false, false});
                 cache.record_lookup(cached.status);
-                if (cached.status == amc::CacheStatus::hit) {
+                if (cached.status == amc::CacheStatus::HIT) {
                     std::string bytes;
                     bool reusable = false;
                     for (const auto &artifact : cached.artifacts)
                         if (artifact.name == "frontend.abix") {
                             if (!cache.read_artifact(cached, artifact.name, bytes, error)) break;
                             if (!write_bytes(temporary, bytes, error))
-                                return fail(amc::ErrorCategory::io, "cache", error, config_path.string());
+                                return fail(amc::ErrorCategory::IO, "cache", error, config_path.string());
                             reusable = true;
                         }
                     if (reusable) {
@@ -877,33 +1051,36 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                             if (artifact.name == "frontend.abix.semantic") {
                                 if (!cache.read_artifact(cached, artifact.name, bytes, error)) break;
                                 if (!write_bytes(semantic_temporary, bytes, error))
-                                    return fail(amc::ErrorCategory::io, "cache", error, config_path.string());
+                                    return fail(amc::ErrorCategory::IO, "cache", error, config_path.string());
                             }
                     }
                     error.clear();
                 }
             }
             if (frontend_ran) {
-                if (!amc::compilation::dispatch_provider(frontend, "frontend", config_path, temporary, error))
-                    return fail(amc::ErrorCategory::provider, "frontend", error, config_path.string());
+                if (!amc::compilation::dispatch_provider(
+                        frontend, amc::support::Capability::FRONTEND, config_path, temporary, error))
+                    return fail(amc::ErrorCategory::PROVIDER, "frontend", error, config_path.string());
             }
 
             amc::ir::Module artifact;
             if (!amc::ir::load_artifact(temporary.string(), artifact, error))
                 return fail(read_error_category(error), "read_artifact", error, temporary.string());
-            amc::AbiModule full = std::move(artifact.abi);
+            amc::ABIModule full = std::move(artifact.abi);
             amc::semantic::SemanticModule semantic = std::move(artifact.semantic);
             full.package_name = config["package"]["name"].value_or("cpp");
             full.package_version = config["package"]["version"].value_or("");
+            if (!amc::resolve_symbols(full, import_symbols, error))
+                return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
             if (!resolve_ownership(config, full, error))
-                return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             if (!resolve_contracts(config, full, error))
-                return fail(amc::ErrorCategory::config, "build", error, config_path.string());
-            if (!resolve_errors(config, full, error))
-                return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
+            if (!resolve_errors(config, full, semantic, error))
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             if (!resolve_interfaces(config, full, error))
-                return fail(amc::ErrorCategory::config, "build", error, config_path.string());
-            amc::compilation::apply_target_and_layout(config, full);
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
+            amc::recompute_layout_hashes(full);
 
             // M4.2: read the frontend semantic sidecar, complete any missing ABI
             // links, run the lowering pass and emit `<artifact>.lowering` per
@@ -915,10 +1092,10 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
             // frontend today) still gets one: the synthesized links are the
             // input of the lowering pass and must be reproducible next to the
             // artifact.
-            if (!fs::exists(semantic_temporary)
+            if (!amc::support::path_exists(semantic_temporary.string())
                 && (!semantic.types.empty() || !semantic.functions.empty() || !semantic.records.empty())) {
                 if (!amc::semantic::write_semantic_json(semantic, semantic_temporary.string(), error))
-                    return fail(amc::ErrorCategory::io, "semantic", error, semantic_temporary.string());
+                    return fail(amc::ErrorCategory::IO, "semantic", error, semantic_temporary.string());
             }
             amc::ir::Module lowering_module;
             lowering_module.abi = full;
@@ -927,7 +1104,7 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
             if (!amc::pass::run_default_pipeline(lowering_module, lowering_diagnostics)) {
                 std::string message = "pass pipeline failed";
                 if (!lowering_diagnostics.empty()) message = lowering_diagnostics.front().message;
-                return fail(amc::ErrorCategory::validation, "pass", message, config_path.string());
+                return fail(amc::ErrorCategory::VALIDATION, "pass", message, config_path.string());
             }
             amc::ir::LoweringResult lowering = std::move(lowering_module.lowering);
 
@@ -957,7 +1134,7 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                         }
                     if (!found) {
                         error = "[[instantiate]] contract references an unknown concrete type: " + as;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     // Instantiation request identity: template + canonical args +
                     // target + frontend. Not the concrete ABI identity.
@@ -982,7 +1159,7 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                         element_id = amc::find_type_id_by_spelling(full, element_name);
                         if (element_id == amc::Hash128{}) {
                             error = "[[instantiate]] element type not found: " + element_name;
-                            return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                            return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                         }
                     }
                     const bool mutable_view = (*table)["mutable"].value_or(false);
@@ -999,9 +1176,9 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                         result = amc::evaluate_callback(full, type_id);
                     else {
                         error = "unsupported ABIX-STD contract: " + selected_contract;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
-                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::direct)) {
+                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::DIRECT)) {
                         bool replaced = false;
                         for (auto &entry2 : canonical)
                             if (entry2.first == result.kind) {
@@ -1013,23 +1190,86 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     results.push_back(result);
                 }
                 for (auto &result : results) {
-                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::unsupported)) {
+                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::UNSUPPORTED)) {
                         error = "an instantiation does not satisfy its ABIX-STD contract";
-                        return fail(amc::ErrorCategory::validation, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::VALIDATION, "build", error, config_path.string());
                     }
-                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::needs_adapter)) {
+                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER)) {
                         amc::Hash128 target{};
                         for (const auto &entry2 : canonical)
                             if (entry2.first == result.kind) target = entry2.second;
                         if (target == amc::Hash128{}) {
                             error = "an ABIX-STD adapter requires a direct canonical instantiation";
-                            return fail(amc::ErrorCategory::validation, "build", error, config_path.string());
+                            return fail(amc::ErrorCategory::VALIDATION, "build", error, config_path.string());
                         }
                         result.contract_type = target;
                     }
                     full.lowerings.push_back(result);
                 }
             }
+            // A declared native↔ABIX-STD parameter adaptation also lowers the
+            // boundary type, so the artifact records the contract the thunk
+            // marshals onto. The language frontend synthesized the boundary
+            // type; here we only validate its layout.
+            if (const auto *adapts = config["adapt"].as_array()) {
+                for (auto &&entry : *adapts) {
+                    const auto *table = entry.as_table();
+                    if (!table) continue;
+                    const std::string native = (*table)["native"].value_or("");
+                    const std::string target = (*table)["target"].value_or("");
+                    const std::string element_name = (*table)["element"].value_or("");
+                    if (target.empty()) continue;
+                    const amc::Hash128 type_id = amc::find_type_id_by_spelling(full, target);
+                    if (type_id == amc::Hash128{}) continue;
+                    amc::Hash128 element_id{};
+                    std::string element_spelling;
+                    if (!element_name.empty()) {
+                        element_id = amc::find_type_id_by_spelling(full, element_name);
+                        // The language frontend already matched the native
+                        // element; only constrain the lowering when the
+                        // spelling is a recorded ABI type.
+                        if (!(element_id == amc::Hash128{})) element_spelling = element_name;
+                    }
+                    amc::LoweringResult result;
+                    bool evaluated = true;
+                    if (amc::support::is_owner_handle_name(target) && native == "Box") {
+                        result = amc::evaluate_owner(full, type_id);
+                    } else if (amc::support::is_owned_string_name(target) && (native == "String" || native == "&str")) {
+                        result = amc::evaluate_owned_string(full, type_id);
+                    } else if (amc::support::is_owned_span_name(target) && (native == "Vec" || native == "&[T]")) {
+                        result = amc::evaluate_owned_span(full, type_id, element_id, element_spelling);
+                    } else if (native == "String"
+                               || native == "&str"
+                               || native == "std::string"
+                               || native == "std::string_view") {
+                        result = amc::evaluate_string_view(full, type_id, element_id, element_spelling, false);
+                    } else if (native == "Vec"
+                               || native == "&[T]"
+                               || native == "std::vector"
+                               || native == "std::span") {
+                        result = amc::evaluate_sequence_view(full, type_id, element_id, element_spelling, false);
+                    } else if (native == "Option") {
+                        result = amc::evaluate_optional(full, type_id, element_id, element_spelling);
+                    } else {
+                        evaluated = false;
+                    }
+                    if (!evaluated) continue;
+                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::UNSUPPORTED)) {
+                        error = "[[adapt]] target does not satisfy its ABIX-STD contract: " + target;
+                        return fail(amc::ErrorCategory::VALIDATION, "build", error, config_path.string());
+                    }
+                    bool replaced = false;
+                    for (auto &existing : full.lowerings) {
+                        if (existing.type_id == result.type_id && existing.kind == result.kind) {
+                            existing = result;
+                            replaced = true;
+                            break;
+                        }
+                    }
+                    if (!replaced) full.lowerings.push_back(result);
+                }
+            }
+
             // Container -> sequence-view adapters (for example a vector-like type
             // exposed through data()/size()). The container layout is not exposed.
             if (const auto *views = config["view"].as_array()) {
@@ -1041,15 +1281,15 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     const amc::Hash128 source = amc::find_type_id_by_spelling(full, type_name);
                     if (source == amc::Hash128{}) {
                         error = "[[view]] references an unknown type: " + type_name;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     amc::Hash128 target{};
                     for (const auto &entry2 : canonical)
-                        if (entry2.first == static_cast<uint32_t>(amc::LoweringKind::sequence_view))
+                        if (entry2.first == static_cast<uint32_t>(amc::LoweringKind::SEQUENCE_VIEW))
                             target = entry2.second;
                     if (target == amc::Hash128{}) {
                         error = "[[view]] needs a direct sequence-view instantiation to target";
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     const std::string data_name = (*table)["data_accessor"].value_or("");
                     const std::string size_name = (*table)["size_accessor"].value_or("");
@@ -1060,15 +1300,15 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     }
                     if (data_signature == amc::Hash128{} || size_signature == amc::Hash128{}) {
                         error = "[[view]] accessors not found: " + data_name + " / " + size_name;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     full.view_adapters.push_back({source, target, data_signature, size_signature});
                     amc::LoweringResult lowering;
                     lowering.type_id = source;
                     lowering.contract_type = target;
-                    lowering.kind = static_cast<uint32_t>(amc::LoweringKind::sequence_view);
-                    lowering.status = static_cast<uint32_t>(amc::LoweringStatus::needs_adapter);
-                    lowering.reason = static_cast<uint32_t>(amc::LoweringReason::layout);
+                    lowering.kind = static_cast<uint32_t>(amc::LoweringKind::SEQUENCE_VIEW);
+                    lowering.status = static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER);
+                    lowering.reason = static_cast<uint32_t>(amc::LoweringReason::LAYOUT);
                     full.lowerings.push_back(lowering);
                 }
             }
@@ -1083,7 +1323,7 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     const amc::Hash128 source = amc::find_type_id_by_spelling(full, type_name);
                     if (source == amc::Hash128{}) {
                         error = "[[contract-type]] references an unknown type: " + type_name;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     amc::LoweringResult result;
                     if (contract == "callback" || contract == "abix-std.callback")
@@ -1092,11 +1332,11 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                         result = amc::evaluate_opaque(full, source);
                     else {
                         error = "unsupported ABIX-STD contract: " + contract;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
-                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::unsupported)) {
+                    if (result.status == static_cast<uint32_t>(amc::LoweringStatus::UNSUPPORTED)) {
                         error = "a contract type does not satisfy its ABIX-STD contract";
-                        return fail(amc::ErrorCategory::validation, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::VALIDATION, "build", error, config_path.string());
                     }
                     full.lowerings.push_back(result);
                 }
@@ -1111,7 +1351,7 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     const amc::Hash128 source = amc::find_type_id_by_spelling(full, type_name);
                     if (source == amc::Hash128{}) {
                         error = "[[range]] references an unknown type: " + type_name;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     const std::string size_name = (*table)["size_accessor"].value_or("");
                     const std::string at_name = (*table)["at_accessor"].value_or("");
@@ -1122,43 +1362,43 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                     }
                     if (size_signature == amc::Hash128{} || at_signature == amc::Hash128{}) {
                         error = "[[range]] accessors not found: " + size_name + " / " + at_name;
-                        return fail(amc::ErrorCategory::config, "build", error, config_path.string());
+                        return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
                     full.range_adapters.push_back({source, size_signature, at_signature});
                     amc::LoweringResult lowering;
                     lowering.type_id = source;
                     lowering.contract_type = source;
-                    lowering.kind = static_cast<uint32_t>(amc::LoweringKind::range);
-                    lowering.status = static_cast<uint32_t>(amc::LoweringStatus::needs_adapter);
-                    lowering.reason = static_cast<uint32_t>(amc::LoweringReason::layout);
+                    lowering.kind = static_cast<uint32_t>(amc::LoweringKind::RANGE);
+                    lowering.status = static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER);
+                    lowering.reason = static_cast<uint32_t>(amc::LoweringReason::LAYOUT);
                     full.lowerings.push_back(lowering);
                 }
             }
             for (const auto &spec : exports) {
                 const fs::path output = spec.output.is_absolute() ? spec.output : base / spec.output;
-                fs::create_directories(output.parent_path(), ec);
-                if (ec)
-                    return fail(amc::ErrorCategory::io, "build", "cannot create export directory", output.string(),
-                        ec.message());
-                amc::AbiModule projected;
+                if (auto err = amc::support::make_directories(output.parent_path().string()))
+                    return fail(amc::ErrorCategory::IO, "build", "cannot create export directory", output.string(),
+                        amc::support::error_message(std::move(err)));
+                amc::ABIModule projected;
                 if (!amc::project_symbols(full, spec.symbols, projected, error))
-                    return fail(amc::ErrorCategory::validation, "project_symbols", error, config_path.string());
+                    return fail(amc::ErrorCategory::VALIDATION, "project_symbols", error, config_path.string());
+                amc::ir::recompute_call_abi(projected);
                 if (!amc::write_abix(projected, output.string(), error))
-                    return fail(amc::ErrorCategory::io, "write_abix", error, output.string());
+                    return fail(amc::ErrorCategory::IO, "write_abix", error, output.string());
                 // AI-PM: emit the `.abix.meta` sidecar for symbol-server/CI indexing.
                 if (!write_abix_meta(projected, output, error))
-                    return fail(amc::ErrorCategory::io, "write_abix_meta", error, output.string() + ".meta");
+                    return fail(amc::ErrorCategory::IO, "write_abix_meta", error, output.string() + ".meta");
                 // The semantic sidecar describes template declarations and
                 // instances. It is not part of the ABI artifact, so it is
                 // copied verbatim next to each exported artifact.
-                if (fs::exists(semantic_temporary)
+                if (amc::support::path_exists(semantic_temporary.string())
                     && !copy_file(semantic_temporary, fs::path(output.string() + ".semantic"), error))
-                    return fail(amc::ErrorCategory::io, "semantic", error, output.string() + ".semantic");
+                    return fail(amc::ErrorCategory::IO, "semantic", error, output.string() + ".semantic");
                 // The lowered contract is sidecar data: backends consume it when
                 // present and fall back to the ABI view when it is absent.
                 const amc::ir::LoweringResult projected_lowering = project_lowering(lowering, projected);
                 if (!amc::ir::write_lowering_json(projected_lowering, output.string() + ".lowering", error))
-                    return fail(amc::ErrorCategory::io, "lowering", error, output.string() + ".lowering");
+                    return fail(amc::ErrorCategory::IO, "lowering", error, output.string() + ".lowering");
             }
             // Populate the cache with the frontend artifact and its full
             // dependency closure, so a later build with unchanged inputs can
@@ -1168,9 +1408,8 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                 std::vector<amc::CacheDependency> dependencies;
                 const auto add_dependency = [&](const fs::path &path) {
                     const fs::path resolved = path.is_absolute() ? path : source_base / path;
-                    std::ifstream input(resolved, std::ios::binary);
-                    if (!input) return;
-                    std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+                    std::string content;
+                    if (!read_binary_string(resolved, content)) return;
                     dependencies.push_back({resolved.string(),
                         amc::digest_bytes(content.data(), content.size(), amc::digest_domain_dependency)});
                 };
@@ -1182,38 +1421,31 @@ int build_command(char **args, int arg_count, const fs::path &provider) {
                         }
                 for (const auto &dep : dep_files)
                     add_dependency(dep);
-                std::ifstream depfile(temporary.string() + ".d", std::ios::binary);
-                if (depfile) {
-                    std::string text((std::istreambuf_iterator<char>(depfile)), std::istreambuf_iterator<char>());
-                    for (const auto &path : parse_makefile_dependencies(text))
+                std::string dep_text;
+                if (read_text_string(fs::path(temporary.string() + ".d"), dep_text)) {
+                    for (const auto &path : parse_makefile_dependencies(dep_text))
                         add_dependency(path);
                 }
-                std::ifstream cached_output(temporary, std::ios::binary);
-                if (cached_output) {
-                    std::string content(
-                        (std::istreambuf_iterator<char>(cached_output)), std::istreambuf_iterator<char>());
+                std::string content;
+                if (read_binary_string(temporary, content)) {
                     std::string store_error;
                     std::vector<std::pair<std::string, std::string>> artifacts{
-                        {"frontend.abix", content}
+                        {"frontend.abix", std::move(content)}
                     };
-                    std::ifstream cached_semantic(semantic_temporary, std::ios::binary);
-                    if (cached_semantic) {
-                        artifacts.push_back(
-                            {"frontend.abix.semantic", std::string((std::istreambuf_iterator<char>(cached_semantic)),
-                                                           std::istreambuf_iterator<char>())});
-                    }
+                    std::string semantic_content;
+                    if (read_text_string(semantic_temporary, semantic_content))
+                        artifacts.push_back({"frontend.abix.semantic", std::move(semantic_content)});
                     if (cache.store(cache_inputs, artifacts, dependencies, store_error)) cache.record_store();
                 }
             }
-            fs::remove(temporary, ec);
-            fs::remove(temporary.string() + ".d", ec);
-            fs::remove(semantic_temporary, ec);
+            llvm::consumeError(amc::support::remove_path(temporary.string()));
+            llvm::consumeError(amc::support::remove_path(temporary.string() + ".d"));
+            llvm::consumeError(amc::support::remove_path(semantic_temporary.string()));
             return 0;
         } catch (const toml::parse_error &error) {
-            return fail(amc::ErrorCategory::config, "build", std::string(error.description()), config_path.string());
+            return fail(amc::ErrorCategory::CONFIG, "build", std::string(error.description()), config_path.string());
         }
     }
-    return usage_error(command + ": unsupported subcommand");
 }
 
-}   // namespace amc::compilation
+}   // namespace skl::amc::compilation

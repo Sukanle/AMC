@@ -30,10 +30,10 @@ void reclaim(void *object) noexcept {
 }   // namespace
 
 int main() {
-    skl::abix::runtime::Registry<64> registry;
-    if (registry.register_module(amc_generated::amc_module) != skl::abix::runtime::RegisterStatus::ok) return 1;
+    skl::abix::runtime::TypeRegistry<64> registry;
+    if (registry.register_module(skl::amc::generated::amc_module) != skl::abix::runtime::RegisterStatus::ok) return 1;
     if (!registry.type_of<skl::abix::model::TypeDesc>()
-        || !registry.type_of<skl::abix::model::TypeInfo>()
+        || !registry.type_of<skl::abix::model::TypeLayout>()
         || !registry.type_of<skl::abix::rcu::Epoch>()
         || !registry.type_of<skl::abix::rcu::RetiredNode>()
         || !registry.type_of<skl::abix::runtime::RegistryEntry>()
@@ -49,8 +49,8 @@ int main() {
     const auto matches_native_layout = [](const auto *registered, size_t size, size_t align) {
         return registered->descriptor->size == size && registered->descriptor->align == align;
     };
-    if (!matches_native_layout(registry.type_of<skl::abix::model::TypeInfo>(), sizeof(skl::abix::model::TypeInfo),
-            alignof(skl::abix::model::TypeInfo))
+    if (!matches_native_layout(registry.type_of<skl::abix::model::TypeLayout>(), sizeof(skl::abix::model::TypeLayout),
+            alignof(skl::abix::model::TypeLayout))
         || !matches_native_layout(
             entry, sizeof(skl::abix::runtime::RegistryEntry), alignof(skl::abix::runtime::RegistryEntry))
         || !matches_native_layout(

@@ -8,9 +8,11 @@ The generic provider-contract steps live in `conformance/provider_harness.py`;
 this file only declares the Rust provider's fixture and expected ABI facts.
 """
 
+import json
 import os
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "conformance")))
@@ -32,7 +34,7 @@ def make_case(source_root: str) -> ProviderCase:
         fixtures = os.path.join(source_root, "AMC", "tests", "fixtures")
     return ProviderCase(
         language="rust",
-        config=os.path.join(fixtures, "rust_demo.abic.toml"),
+        config=os.path.join(fixtures, "rust", "demo", "rust_demo.abic.toml"),
         artifact_name="rust_demo.abix",
         expected_functions=5,
         layout_checks=[
@@ -63,10 +65,62 @@ def make_case(source_root: str) -> ProviderCase:
             ("pointer-sized aliases keep isize", ["pub signed: isize"]),
             ("pointer-sized aliases keep usize", ["pub unsigned: usize"]),
             ("projection embeds the ABIX metadata region", ["AMC_METADATA_REGION"]),
+            ("raw FFI declarations are isolated", ["pub mod raw", "unsafe extern \"C\""]),
+            ("unsafe calls go through one macro", ["macro_rules! amc_ffi", "unsafe { raw::"]),
+            ("value-only functions get safe wrappers", ["pub fn rust_make_rect("]),
+            ("pointer functions stay unsafe", ["pub unsafe fn rust_rect_area("]),
         ],
         compile_tool="rustc",
         compile=rust_compile,
     )
+
+
+def export_name_probe(bin_dir: str, source_root: str) -> int:
+    """A Rust provider exported under a different name must record that symbol."""
+    amc = os.path.join(bin_dir, "amc" + (".exe" if os.name == "nt" else ""))
+    if not os.path.isfile(amc):
+        print("  [FAIL] amc binary is missing", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory(prefix="amc-rust-export.") as work:
+        source = os.path.join(work, "lib.rs")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write(
+                '#[no_mangle]\n'
+                '#[export_name = "real_symbol"]\n'
+                'pub extern "C" fn source_name(x: i32) -> i32 { x + 1 }\n'
+            )
+        config = os.path.join(work, "fixture.abic.toml")
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.write(
+                '[package]\nname = "export_probe"\nversion = "1"\n\n'
+                '[[import]]\nlanguage = "rust"\nfiles = ["lib.rs"]\nsymbols = ["source_name"]\n\n'
+                '[[export]]\noutput = "export_probe.abix"\n'
+            )
+        built = subprocess.run(
+            [amc, "build", "-c", config, "-B", work],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        artifact = os.path.join(work, "export_probe.abix")
+        if built.returncode != 0 or not os.path.isfile(artifact):
+            print("  [FAIL] Rust export_name fixture did not build", file=sys.stderr)
+            print((built.stdout + built.stderr)[-800:], file=sys.stderr)
+            return 1
+        queried = subprocess.run(
+            [amc, "query", artifact, "--function=source_name", "--format=json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        try:
+            document = json.loads(queried.stdout)
+            symbol = document["matches"][0]["symbol"]
+        except (ValueError, KeyError, IndexError):
+            print("  [FAIL] amc query did not expose the recorded symbol", file=sys.stderr)
+            print((queried.stdout + queried.stderr)[-800:], file=sys.stderr)
+            return 1
+        if symbol == "real_symbol":
+            print("  [PASS] Rust #[export_name] is recorded as Function.symbol")
+            return 0
+        print(f"  [FAIL] Rust #[export_name] was recorded as {symbol!r}", file=sys.stderr)
+        return 1
 
 
 def main() -> int:
@@ -79,7 +133,10 @@ def main() -> int:
     bin_dir = argv[0]
     source_root = argv[1] if len(argv) > 1 else os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
-    return ProviderConformance(bin_dir, make_case(source_root)).run_all()
+    status = ProviderConformance(bin_dir, make_case(source_root)).run_all()
+    if status != 0:
+        return status
+    return export_name_probe(bin_dir, source_root)
 
 
 if __name__ == "__main__":

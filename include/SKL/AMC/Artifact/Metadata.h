@@ -17,12 +17,13 @@
 #define AMC_METADATA_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 
 #include <stdint.h>
 #include <string>
 #include <vector>
 
-namespace amc {
+namespace skl::amc {
 
 // AI-PM: ABIX Metadata Region.
 //
@@ -53,9 +54,9 @@ constexpr uint16_t metadata_version_minor = 0;
 constexpr size_t metadata_manifest_size = 128;
 
 enum class MetadataFlag : uint32_t {
-    none = 0,
-    has_names = 1U << 0,
-    has_hash_index = 1U << 1,
+    NONE = 0,
+    HAS_NAMES = 1U << 0,
+    HAS_HASH_INDEX = 1U << 1,
 };
 
 constexpr uint32_t metadata_flag_value(MetadataFlag flag) { return static_cast<uint32_t>(flag); }
@@ -293,7 +294,7 @@ constexpr uint32_t metadata_extension_interface_method = 8;
 constexpr uint32_t metadata_extension_implementation = 9;
 constexpr uint32_t metadata_extension_method_binding = 10;
 constexpr uint32_t metadata_extension_interface_parameter = 11;
-// Canonical Layout Encoding version carried by the region (1 = CLE v1). It
+// Canonical Layout Encoding version carried by the region (2 = CLE v2). It
 // lets a consumer interpret the LayoutHash values without reading the .abix.
 constexpr uint32_t metadata_extension_layout_encoding = 12;
 
@@ -343,19 +344,19 @@ static_assert(sizeof(MetadataExtensionEntry) == 24, "MetadataExtensionEntry wire
 struct MetadataOwnershipContract {
     uint32_t target_kind = 0;   // 0 = parameter, 1 = return value
     uint32_t target_index = 0;
-    OwnershipMode mode = OwnershipMode::unspecified;
+    OwnershipMode mode = OwnershipMode::UNSPECIFIED;
     uint32_t release_function = UINT32_MAX;   // function table index, or UINT32_MAX
 };
 
 // A decoded error-boundary contract.
 struct MetadataErrorContract {
     uint32_t function_index = 0;
-    StatusSource status_source = StatusSource::return_value;
+    StatusSource status_source = StatusSource::RETURN_VALUE;
     uint32_t status_parameter = UINT32_MAX;
     int64_t success_value = 0;
     uint32_t value_parameter = UINT32_MAX;
     uint64_t domain = 0;
-    int32_t condition = static_cast<int32_t>(GenericCondition::unknown);
+    int32_t condition = static_cast<int32_t>(GenericCondition::UNKNOWN);
     Hash128 error_set{};
 };
 
@@ -363,9 +364,9 @@ struct MetadataErrorContract {
 struct MetadataLoweringContract {
     uint32_t type_index = 0;
     uint32_t contract_index = 0;
-    LoweringKind kind = LoweringKind::sequence_view;
-    LoweringStatus status = LoweringStatus::unsupported;
-    LoweringReason reason = LoweringReason::ok;
+    LoweringKind kind = LoweringKind::SEQUENCE_VIEW;
+    LoweringStatus status = LoweringStatus::UNSUPPORTED;
+    LoweringReason reason = LoweringReason::OK;
     uint32_t pointer_field = UINT32_MAX;
     uint32_t length_field = UINT32_MAX;
 };
@@ -420,51 +421,54 @@ struct MetadataMethodBinding {
 // without them yield an empty `out` (every interaction is `unspecified`); an
 // unknown contract version or a malformed record is reported as an error rather
 // than being silently treated as safe.
-bool read_ownership_contracts(
+SKL_AMC_API bool read_ownership_contracts(
     const uint8_t *data, size_t size, std::vector<MetadataOwnershipContract> &out, std::string &error);
-bool read_ownership_contracts(
+SKL_AMC_API bool read_ownership_contracts(
     const std::vector<uint8_t> &region, std::vector<MetadataOwnershipContract> &out, std::string &error);
 
 // Reads the optional error-boundary contracts. Same rules as ownership.
-bool read_error_contracts(
+SKL_AMC_API bool read_error_contracts(
     const uint8_t *data, size_t size, std::vector<MetadataErrorContract> &out, std::string &error);
-bool read_error_contracts(
+SKL_AMC_API bool read_error_contracts(
     const std::vector<uint8_t> &region, std::vector<MetadataErrorContract> &out, std::string &error);
 
 // Reads the optional ABIX-STD lowering results. Same rules as ownership.
-bool read_lowering_contracts(
+SKL_AMC_API bool read_lowering_contracts(
     const uint8_t *data, size_t size, std::vector<MetadataLoweringContract> &out, std::string &error);
-bool read_lowering_contracts(
+SKL_AMC_API bool read_lowering_contracts(
     const std::vector<uint8_t> &region, std::vector<MetadataLoweringContract> &out, std::string &error);
 
 // Reads the optional container accessor adapters (view / range). The `semantics`
 // flag carries borrow/owned/copy; the lifetime and invalidation rules are the
 // caller's contract, expressed here so a reader can report them.
-bool read_view_adapters(const uint8_t *data, size_t size, std::vector<MetadataViewAdapter> &out, std::string &error);
-bool read_view_adapters(const std::vector<uint8_t> &region, std::vector<MetadataViewAdapter> &out, std::string &error);
-bool read_range_adapters(const uint8_t *data, size_t size, std::vector<MetadataRangeAdapter> &out, std::string &error);
-bool read_range_adapters(
+SKL_AMC_API bool read_view_adapters(
+    const uint8_t *data, size_t size, std::vector<MetadataViewAdapter> &out, std::string &error);
+SKL_AMC_API bool read_view_adapters(
+    const std::vector<uint8_t> &region, std::vector<MetadataViewAdapter> &out, std::string &error);
+SKL_AMC_API bool read_range_adapters(
+    const uint8_t *data, size_t size, std::vector<MetadataRangeAdapter> &out, std::string &error);
+SKL_AMC_API bool read_range_adapters(
     const std::vector<uint8_t> &region, std::vector<MetadataRangeAdapter> &out, std::string &error);
 
 // Reads the optional non-intrusive interface contract (identity, methods,
 // implementations, method bindings). Same rules as ownership: an absent
 // extension yields an empty result, an unknown version or malformed record is
 // an error. Method parameters are decoded alongside their method.
-bool read_interface_contracts(
+SKL_AMC_API bool read_interface_contracts(
     const uint8_t *data, size_t size, std::vector<MetadataInterfaceContract> &out, std::string &error);
-bool read_interface_contracts(
+SKL_AMC_API bool read_interface_contracts(
     const std::vector<uint8_t> &region, std::vector<MetadataInterfaceContract> &out, std::string &error);
-bool read_interface_methods(
+SKL_AMC_API bool read_interface_methods(
     const uint8_t *data, size_t size, std::vector<MetadataInterfaceMethod> &out, std::string &error);
-bool read_interface_methods(
+SKL_AMC_API bool read_interface_methods(
     const std::vector<uint8_t> &region, std::vector<MetadataInterfaceMethod> &out, std::string &error);
-bool read_interface_implementations(
+SKL_AMC_API bool read_interface_implementations(
     const uint8_t *data, size_t size, std::vector<MetadataInterfaceImplementation> &out, std::string &error);
-bool read_interface_implementations(
+SKL_AMC_API bool read_interface_implementations(
     const std::vector<uint8_t> &region, std::vector<MetadataInterfaceImplementation> &out, std::string &error);
-bool read_method_bindings(
+SKL_AMC_API bool read_method_bindings(
     const uint8_t *data, size_t size, std::vector<MetadataMethodBinding> &out, std::string &error);
-bool read_method_bindings(
+SKL_AMC_API bool read_method_bindings(
     const std::vector<uint8_t> &region, std::vector<MetadataMethodBinding> &out, std::string &error);
 
 // Target platform description recovered from a region. `present` is false when
@@ -479,13 +483,16 @@ struct TargetDescription {
     uint32_t endianness = 0;
     bool present = false;
 };
-bool read_target_description(const uint8_t *data, size_t size, TargetDescription &out, std::string &error);
-bool read_target_description(const std::vector<uint8_t> &region, TargetDescription &out, std::string &error);
+SKL_AMC_API bool read_target_description(const uint8_t *data, size_t size, TargetDescription &out, std::string &error);
+SKL_AMC_API bool read_target_description(
+    const std::vector<uint8_t> &region, TargetDescription &out, std::string &error);
 // Read the Canonical Layout Encoding version from the region. `present` is
 // false for a region written before the extension existed; a present value
 // other than 1 is rejected as unsupported.
-bool read_layout_encoding(const uint8_t *data, size_t size, uint32_t &version, bool &present, std::string &error);
-bool read_layout_encoding(const std::vector<uint8_t> &region, uint32_t &version, bool &present, std::string &error);
+SKL_AMC_API bool read_layout_encoding(
+    const uint8_t *data, size_t size, uint32_t &version, bool &present, std::string &error);
+SKL_AMC_API bool read_layout_encoding(
+    const std::vector<uint8_t> &region, uint32_t &version, bool &present, std::string &error);
 
 // Target ABI verification. A field of 0 in the expectation means "do not
 // check". The result separates the three outcomes the plan calls for:
@@ -494,9 +501,9 @@ bool read_layout_encoding(const std::vector<uint8_t> &region, uint32_t &version,
 //   unverifiable — evidence is missing (no target description, or the region
 //                  leaves a checked fact unknown); never reported as compatible
 enum class TargetVerificationStatus : uint32_t {
-    compatible = 0,
-    incompatible = 1,
-    unverifiable = 2,
+    COMPATIBLE = 0,
+    INCOMPATIBLE = 1,
+    UNVERIFIABLE = 2,
 };
 struct TargetExpectation {
     uint32_t arch = 0;
@@ -507,12 +514,12 @@ struct TargetExpectation {
     uint32_t calling_convention = 0;   // 0 = do not check
 };
 struct TargetVerification {
-    TargetVerificationStatus status = TargetVerificationStatus::unverifiable;
+    TargetVerificationStatus status = TargetVerificationStatus::UNVERIFIABLE;
     std::vector<std::string> reasons;
 };
-bool verify_target_abi(
+SKL_AMC_API bool verify_target_abi(
     const uint8_t *data, size_t size, const TargetExpectation &expected, TargetVerification &out, std::string &error);
-bool verify_target_abi(
+SKL_AMC_API bool verify_target_abi(
     const std::vector<uint8_t> &region, const TargetExpectation &expected, TargetVerification &out, std::string &error);
 
 // Structured ABI verification: each dimension is reported independently so a
@@ -521,15 +528,15 @@ bool verify_target_abi(
 // (for example real field offsets in a compiled object) are NOT claimed here;
 // they belong to the build stage and are reported as unverifiable.
 struct AbiVerificationReport {
-    TargetVerificationStatus platform = TargetVerificationStatus::unverifiable;
-    TargetVerificationStatus layout = TargetVerificationStatus::unverifiable;
-    TargetVerificationStatus calling_convention = TargetVerificationStatus::unverifiable;
+    TargetVerificationStatus platform = TargetVerificationStatus::UNVERIFIABLE;
+    TargetVerificationStatus layout = TargetVerificationStatus::UNVERIFIABLE;
+    TargetVerificationStatus calling_convention = TargetVerificationStatus::UNVERIFIABLE;
     std::vector<std::string> reasons;
 };
-bool verify_abi(const uint8_t *data, size_t size, const TargetExpectation &expected, AbiVerificationReport &out,
-    std::string &error);
-bool verify_abi(const std::vector<uint8_t> &region, const TargetExpectation &expected, AbiVerificationReport &out,
-    std::string &error);
+SKL_AMC_API bool verify_abi(const uint8_t *data, size_t size, const TargetExpectation &expected,
+    AbiVerificationReport &out, std::string &error);
+SKL_AMC_API bool verify_abi(const std::vector<uint8_t> &region, const TargetExpectation &expected,
+    AbiVerificationReport &out, std::string &error);
 
 struct MetadataOptions {
     BuildID build_id{};
@@ -540,40 +547,40 @@ struct MetadataOptions {
 };
 
 // Serializes `module` into a complete Metadata Region.
-bool build_metadata_region(
-    const AbiModule &module, const MetadataOptions &options, std::vector<uint8_t> &region, std::string &error);
+SKL_AMC_API bool build_metadata_region(
+    const ABIModule &module, const MetadataOptions &options, std::vector<uint8_t> &region, std::string &error);
 
 // Parses and validates the manifest and section bounds.  Does not verify the
 // content hash; call verify_metadata_region for that.
-bool read_metadata_header(const uint8_t *data, size_t size, MetadataHeader &header, std::string &error);
-bool read_metadata_header(const std::vector<uint8_t> &region, MetadataHeader &header, std::string &error);
+SKL_AMC_API bool read_metadata_header(const uint8_t *data, size_t size, MetadataHeader &header, std::string &error);
+SKL_AMC_API bool read_metadata_header(const std::vector<uint8_t> &region, MetadataHeader &header, std::string &error);
 
 // Recomputes MetadataID over desc+hash+names and compares it with the
 // manifest.  Returns false and fills `error` on any structural or identity
 // mismatch.
-bool verify_metadata_region(const uint8_t *data, size_t size, std::string &error);
-bool verify_metadata_region(const std::vector<uint8_t> &region, std::string &error);
+SKL_AMC_API bool verify_metadata_region(const uint8_t *data, size_t size, std::string &error);
+SKL_AMC_API bool verify_metadata_region(const std::vector<uint8_t> &region, std::string &error);
 
 // MetadataID over an arbitrary canonical content buffer (used for tests and
 // for callers that already have the desc+hash+names slice).
-MetadataID metadata_content_id(const uint8_t *data, size_t size);
+SKL_AMC_API MetadataID metadata_content_id(const uint8_t *data, size_t size);
 
-// Decodes a Metadata Region back into the in-memory AbiModule model — the
+// Decodes a Metadata Region back into the in-memory ABIModule model — the
 // offline parser the plan asks for. Names are recovered from the region's
 // names table when present; package/version/target are not part of the
 // manifest and therefore come back empty.
-bool module_from_region(const uint8_t *data, size_t size, AbiModule &module, std::string &error);
-bool module_from_region(const std::vector<uint8_t> &region, AbiModule &module, std::string &error);
+SKL_AMC_API bool module_from_region(const uint8_t *data, size_t size, ABIModule &module, std::string &error);
+SKL_AMC_API bool module_from_region(const std::vector<uint8_t> &region, ABIModule &module, std::string &error);
 
-// Loads an AbiModule from either a standalone `.abix` artifact or an ELF /
+// Loads an ABIModule from either a standalone `.abix` artifact or an ELF /
 // Mach-O binary that embeds a `.abix.metadata` region. This lets every consumer
 // (CLI, MCP server) accept `foo.abix`, `libfoo.so` and `foo.dylib`
 // interchangeably.
-bool load_module_source(const std::string &path, AbiModule &module, std::string &error);
+SKL_AMC_API bool load_module_source(const std::string &path, ABIModule &module, std::string &error);
 
-std::string metadata_header_to_json(const MetadataHeader &header);
-std::string metadata_meta_document(const AbiModule &module, const MetadataHeader &header);
+SKL_AMC_API std::string metadata_header_to_json(const MetadataHeader &header);
+SKL_AMC_API std::string metadata_meta_document(const ABIModule &module, const MetadataHeader &header);
 
-}   // namespace amc
+}   // namespace skl::amc
 
 #endif

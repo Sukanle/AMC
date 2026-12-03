@@ -48,6 +48,8 @@ symbols = ["math::add", "math::Point"]
 output = "build/math_api.abix"
 ```
 
+`symbols` 选择的是源码实体：列出 `math::add` 会导入 `add` 的所有重载。每个 ABI 条目保留源码名并单独记录 Clang mangled linker symbol；Rust 与 Zig 使用唯一生成名加该 symbol。
+
 完整参考见 [`abic_zh.md`](../abic/abic_zh.md)。
 
 ## 命令
@@ -59,6 +61,8 @@ amc build -c package.abic.toml [-B <build_dir>]
 ```
 
 按配置运行前端、投影导出符号，写出 `.abix` 及 `.abix.meta` 索引 sidecar。
+
+C++ 前端默认 fail-closed：声明面里的 union、packed record、匿名 struct/union 成员、flexible array member 或字段名冲突会带 `file:line:column` 和原因终止构建。可用 `.abic.toml` 的 `[[ignore]] declaration = "<record>"` 显式接受；匹配不到的签字会产生警告。见 [`abic_zh.md`](../abic/abic_zh.md)。
 
 ### 实例化缓存
 
@@ -77,6 +81,8 @@ amc inspect  file.abix      # 一行摘要
 amc validate file.abix      # 结构与 hash 校验
 amc inspect  libfoo.so      # 解码内嵌 Metadata Region
 ```
+
+`validate` 还会重算函数签名、interface method 签名和 interface identity。过期或被篡改的签名会被拒绝，而不会作为 provider 自证值直接信任。
 
 ### query
 
@@ -102,8 +108,10 @@ amc context file.abix --format json --no-names
 
 ```bash
 amc diff v1.abix v2.abix [-o report.abix]
-amc compatibility v1.abix v2.abix        # 不兼容退出 1
+amc compatibility v1.abix v2.abix        # ABI 不完全一致时退出 1
 ```
+
+`diff` 与 `compatibility` 使用和 `verify` 相同的变更模型：类型/字段删除或新增、布局变化、函数签名变化和类型级字符串编码变化都会报告。`diff`/`verify` 在契约漂移时退出 1；`compatibility` 只在**二进制**断裂时退出 1。纯 `type_encoding_changed` 标注为 `layout-compatible, semantically breaking`：位布局与 call ABI 未变，所以 `amc compatibility` 通过，而 `amc diff`/`verify` 仍报告契约变化。`diff -o` 仍会写出 map-compatible 报告，但 map 只是 adapter 的输入，不是二进制兼容结论；真正需要映射时请使用 `amc adapter`。
 
 ### verify
 
@@ -112,7 +120,10 @@ amc verify -c package.abic.toml [-B <build_dir>]
 amc verify contract.abix implementation.abix
 amc verify contract.abix implementation.abix --format diagnostics
 amc verify contract.abix implementation.abix --format diagnostics-json
+amc verify --allow-unsupported-call-abi contract.abix implementation.abix
 ```
+
+没有 call-ABI classifier 的目标（AArch64、RISC-V）默认以 `call_abi_unsupported` 失败。`--allow-unsupported-call-abi` 只放行纯 layout 校验，不声称 call 兼容。
 
 `--format diagnostics` 输出 `file:line:column: error: ABI <kind> ...`（使用契约的 Source Origin），供编辑器/CI 使用。
 
@@ -141,7 +152,9 @@ amc verify contract.abix implementation.abix --format diagnostics-json
 
 Pass、verify 与 build 诊断共用同一聚合模型；`--error-format json` 仍保持 `abix.error/1` 单错误信封。
 
-verify 也会报告调用约定、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。
+verify 也会报告调用约定、call ABI、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`call_abi_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。 类型级字符串编码进入 `TypeID`，但不进入 `LayoutHash`/`CALL_ABI`；改变它报告 `type_encoding_changed` 并标记 `binary=compatible`，因此这对 artifact 仍可作为二进制替换，只是文本契约不同。 全局 `validation` 策略变化报告 `validation_changed`；它同样是代码生成策略，不是机器 ABI 事实，所以 `amc compatibility` 仍兼容，而 `diff`/`verify` 报告策略漂移。
+
+call ABI 是独立的兼容维度。它的 digest 存在可选的 `CALL_ABI` section 中，以函数签名为键，包含寄存器/栈形状（sret、`this`、variadic、eightbyte 分类、vector 寄存器、spill slot、栈偏移与所需栈对齐）。数组必须携带显式 element TypeID；缺失时函数按 unsupported 处理，不再从源拼写猜测。它有意不并入 `signature_hash`：两个函数可以有相同的名义签名，但跨边界仍可能不可调用。`verify`、`diff` 和 `compatibility` 在记录缺失时会重新计算 digest，因此缺少 `CALL_ABI` 的 artifact 不会被当成自动兼容。
 
 ### `amc target`
 
@@ -155,6 +168,65 @@ amc target libfoo.so --expect arch=1 --format json
 
 `platform` / `layout` / `calling_convention` **独立报告**；未知事实为 `unverifiable`，绝不降级为 `compatible`。任一被检查维度为 `incompatible` 时退出码为 `1`。
 
+### `amc coverage`
+
+导出面覆盖门禁：把编译产物真实导出的符号与 artifact 声明的面进行比较。`amc diff` 只能比较两个 `.abix`，因此“从未声明过”的符号——`[[import]].files` 漏了整个头文件、`[[import]].symbols` 漏了类型、忘了 `[[expose]]`——对它完全不可见。动态符号表才是“ABI 实际是什么”的基准。
+
+```bash
+amc coverage file.abix --binary libfoo.so
+amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
+amc coverage libfoo.so --binary libfoo.so --dwarf      # 声明与检查同一个二进制
+amc coverage file.abix --binary libfoo.so --dwarf --layouts  # header 与二进制布局核对
+```
+
+| 选项            | 含义                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `--binary`      | 要检查的二进制（可重复）。支持共享库、可执行文件、可重定位对象与 `.a` 归档             |
+| `--format`      | `text`（默认）或 `json`（`abix.surface/1`）                                            |
+| `--dwarf`       | 读取 `.debug_info` 中带 linkage name 的函数；C 函数回退到 `DW_AT_name`（需 `-g`）      |
+| `--layouts`     | 把声明的 record/alias/enum 布局与 `.debug_info` 比较；隐含 `--dwarf`（需 `-g`）        |
+| `--include-std` | 保留 `std::` / `__gnu_cxx::` / `__cxxabiv1::` 符号，而不是当作工具链实例化忽略         |
+| `--ignore`      | 丢弃原始名或 demangle 名包含该子串的符号（可重复）                                     |
+| `--strict`      | 声明的函数在二进制中不存在，或声明的 record 没有 DWARF 定义（`--layouts`）时也返回失败 |
+| `--allow-empty` | 接受完全没有导出函数的二进制（否则门禁返回 `2`）                                       |
+
+证据来自 `.dynsym`（`dlsym` 能看到的集合），并用 `vtable` / `typeinfo` 符号作为类型证据。已声明的类型覆盖其成员，因此声明了 `ns::Foo` 时不会报告 `ns::Foo::bar`。前端记录了 mangled `Function.symbol` 时按它匹配。`--dwarf` 还会读取带 linkage name 的函数；C 函数没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库仍然可检查。
+
+报告区分：
+
+- **undeclared** —— 二进制导出、artifact 未声明。这是门禁要抓的漂移，返回 `1`。
+- **missing** —— artifact 声明、二进制中未观察到。属于信息项：inline 或从未发射的函数会落在这里；`--strict` 时同样失败。
+
+门禁退出码：covered 为 `0`，drift 为 `1`，二进制完全没有导出函数而 artifact 声明了函数时为 `2`（`no-evidence`）。`no-evidence` 是 fail-closed：hidden visibility、路径写错或 stripped 共享库不能被报告为 covered。只有确实预期空导出面时才使用 `--allow-empty`。`--strict` 还会把声明但未观察到的函数或 record 变成 `drift`。
+
+类型证据只来自 `vtable` / `typeinfo`。二进制没有这类证据时，文本显示 `covered=n/a`，而不是暗示所有声明类型都失败；布局比较请使用 `--layouts`。
+
+加 `--layouts` 时，源码声明的每个 record、alias、enum 都会与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及 `.debug_info` 中存在时的 `DW_AT_alignment`。这正是抓“header 与已交付二进制不一致”的检查：
+
+```bash
+amc coverage libz.abix --binary libz.so --dwarf --layouts
+```
+
+```text
+  layouts: declared=2 compared=2 matched=2 mismatched=0 missing-dwarf=0
+    layout: Widget  header=8 dwarf=8  OK
+    layout: Bits    header=8 dwarf=8  OK
+```
+
+不一致时返回 `1`，并指出具体字段：
+
+```text
+    layout: Widget  header=8 dwarf=16  MISMATCH
+      size: artifact=8 dwarf=16
+      field value: width artifact=4 dwarf=8
+```
+
+没有 `.debug_info` 的二进制不算 mismatch：这些 record 会计入 `missing-dwarf`，结果保持 `covered (layouts unverified)`。`--strict` 会把它变成失败，因此 CI 可以要求布局门禁必须使用 `-g` 构建。`--layouts` 隐含 `--dwarf`。布局来源是 DWARF（`.debug_info`）；目前还不读取 PDB/CodeView，因此没有 DWARF 的 Windows 二进制会被报告为 unverified。
+
+变量不在 `.abix` 模型中，因此数据符号除类型证据外都会被忽略。当 artifact 输入是内嵌 Metadata Region 的二进制时，声明面从该 region 读取。
+
+与 `amc verify` 互补：coverage 回答“二进制里的东西是否都声明了”，`verify` 回答“声明的契约是否变了”。
+
 ### generate
 
 ```bash
@@ -163,9 +235,12 @@ amc generate file.abix -l rust -o generated.rs
 amc generate file.abix -l zig  -o generated.zig
 amc generate file.abix -l lua  -o aue_contract.hpp
 amc generate file.abix -l lua  -o conformance.lua
+amc generate file.abix -l lua --lua-ffi -o gen-lua
 ```
 
 Lua projection 生成 Aue 消费的 `aue::Contract`（见 `Aue/README.md`）：函数 entry 与 record field descriptor。L1 在注册时一次性预构建 name → entry 索引，record metatable 通过预构建的 offset 索引访问字段；不支持的字段类型保持不可访问，而不是猜测编码。
+
+`--lua-ffi` 改为写出 `amc_lua_ffi.lua`：供 LuaJIT 消费者直接 `dofile`/`require` 的模块，面向消费者不拥有的 C ABI，是 Rust / Zig 投影在 Lua 侧的对应物。它包含已声明 record 与自由函数的 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验（C++ 生成的 `static_assert` 头在运行时的对应物）、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。FFI 无法精确描述的聚合（位域、vptr、未建模字段）保留为字节块；非 C 调用约定或参数类型无法拼写时，函数被跳过并留下注释，而不是猜测。
 
 C++ provider 在写出 `amc_generated.hpp`（projection）的同时，会在同目录生成 `amc_abi_check.hpp`：把 layout 漂移转化为编译器/clangd 的普通诊断，无需 clangd 插件：
 

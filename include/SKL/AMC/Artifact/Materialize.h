@@ -19,12 +19,13 @@
 #include "SKL/AMC/Core/Core.h"
 
 #include "SKL/ABIX/Metadata/Descriptor.h"
+#include "SKL/AMC/Export.h"
 
 #include <stdint.h>
 #include <string>
 #include <vector>
 
-namespace amc {
+namespace skl::amc {
 
 // AI-PM: runtime projection (materialization).
 //
@@ -33,7 +34,7 @@ namespace amc {
 // so generated code can register a region-loaded module without any
 // compile-time descriptor arrays. The struct owns all backing storage and must
 // not be copied or moved after build(): `descriptor` points into its vectors.
-struct MaterializedModule {
+struct SKL_AMC_API MaterializedModule {
     std::vector<skl::abix::metadata::FieldDescriptor> fields;
     std::vector<skl::abix::metadata::TypeDescriptor> types;
     std::vector<skl::abix::metadata::ParameterDescriptor> parameters;
@@ -49,11 +50,11 @@ struct MaterializedModule {
     MaterializedModule(const MaterializedModule &) = delete;
     MaterializedModule &operator=(const MaterializedModule &) = delete;
 
-    bool build(const AbiModule &module, std::string &error);
+    bool build(const ABIModule &module, std::string &error);
     bool build_from_region(const uint8_t *data, size_t size, std::string &error);
     bool build_from_region(const std::vector<uint8_t> &region, std::string &error);
 };
 
-}   // namespace amc
+}   // namespace skl::amc
 
 #endif

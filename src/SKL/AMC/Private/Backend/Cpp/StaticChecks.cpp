@@ -15,16 +15,19 @@
  */
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
+#include "SKL/AMC/Private/Support/File.h"
+
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Core/Generated.h"
 
 #include <cstdint>
+#include <llvm/Support/raw_ostream.h>
 #include <string>
 
-namespace amc::lang::backend::cpp {
+namespace skl::amc::lang::backend::cpp {
 
-void Emit::static_checks(const char *output) {
+int Emit::static_checks(const char *output) {
     // ABI check header (AI-P2 clangd integration): compile-time ABI assertions
     // that the editor surfaces as ordinary diagnostics while a source file is
     // edited. clangd exposes no stable out-of-tree plugin API, so instead of a
@@ -36,7 +39,9 @@ void Emit::static_checks(const char *output) {
     const auto slash = check_path.find_last_of("/\\");
     check_path = slash == std::string::npos ? std::string("amc_abi_check.hpp")
                                             : check_path.substr(0, slash + 1) + "amc_abi_check.hpp";
-    auto check = fmt::output_file(check_path);
+    std::string check_text;
+    llvm::raw_string_ostream check_stream(check_text);
+    Output check(check_stream);
     // Field width lookup for the per-field `sizeof` assertion below. AMC
     // already recorded the field's type size, so the check is derived from
     // the artifact rather than recomputed here.
@@ -55,31 +60,72 @@ void Emit::static_checks(const char *output) {
         "//\n"
         "// ABI checks cover type size and alignment, field offsets, and field widths.\n"
         "// Bit-fields are skipped because `offsetof` and `sizeof` are not defined for them.\n"
+        "// Non-standard-layout and non-public-member records keep only the size/alignment\n"
+        "// checks: `offsetof` is conditionally-supported there and a private/protected\n"
+        "// member cannot be named in the check expression.\n"
         "// A mismatch indicates that the native layout may have drifted from the ABIX contract.\n"
         "#include \"amc_generated.hpp\"\n"
         "#include <stddef.h>\n\n");
+    const std::string package = package_namespace(_m.package_name);
     for (const auto &type : _m.types) {
         if (!is_cpp_qualified_name(type.name)) continue;
+        // Namespaces are not C++ types and cannot be used in sizeof/alignof.
+        if (type.kind == amc::TypeKind::NAMESPACE) continue;
+        // Primitives are ABI-normalised in the artifact and may be spelled in
+        // the source language (`i32`, `u32`) rather than a valid C++ type.
+        // Their width is already implied by the enclosing record's field
+        // width checks, so do not emit a standalone assertion for them.
+        if (type.kind == amc::TypeKind::PRIMITIVE) continue;
+        // An exposed/forward-declared handle is opaque: the translation unit
+        // that includes this check may only see `struct Foo;`, so `sizeof`
+        // and `alignof` are ill-formed here.
+        if ((type.flags & amc::type_opaque) != 0) continue;
         const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
         check.print(
-            "static_assert(sizeof({0}) == ::amc_generated::{1}::size, "
+            "static_assert(sizeof({0}) == ::skl::amc::generated::{1}::{2}::size, "
             "\"ABIX ABI check: size mismatch for {0}\");\n",
-            type.name, id);
+            type.name, package, id);
         check.print(
-            "static_assert(alignof({0}) == ::amc_generated::{1}::align, "
+            "static_assert(alignof({0}) == ::skl::amc::generated::{1}::{2}::align, "
             "\"ABIX ABI check: align mismatch for {0}\");\n",
-            type.name, id);
-        // An exposed type is opaque and may hold private members, for which
-        // `offsetof` is ill-formed.
-        if ((type.flags & amc::type_opaque) != 0) continue;
+            type.name, package, id);
+        // A typedef alias has no fields of its own. The projection records a
+        // synthetic `underlying` field so the alias can be lowered to its
+        // target, but `offsetof(<alias>, underlying)` is not valid C++: the
+        // alias *is* the target type, which has no such member. Keep the
+        // size/alignment checks (valid for the alias spelling) and stop here.
+        if (type.kind == amc::TypeKind::ALIAS) continue;
+        // `offsetof` on a polymorphic class is conditionally-supported and its
+        // field list does not describe the vptr/virtual-base layout. Keep the
+        // size/alignment checks, but do not claim field offsets for it.
+        if ((type.flags & amc::type_polymorphic) != 0) continue;
+        // A non-standard-layout record is not a valid `offsetof` operand in
+        // portable C++, and a class with a private/protected member cannot name
+        // that member in `sizeof(static_cast<T *>(nullptr)->member)` at all.
+        // A class with any non-public non-static member is also not
+        // standard-layout, so field checks are all-or-nothing for the record.
+        if ((type.flags & amc::type_non_standard_layout) != 0) continue;
+        bool has_non_public_field = false;
+        for (uint32_t i = 0; i < type.field_count && !has_non_public_field; ++i) {
+            const auto &field = _m.fields[type.field_begin + i];
+            const uint32_t visibility = (field.flags & amc::field_visibility_mask) >> amc::field_visibility_shift;
+            if (visibility == static_cast<uint32_t>(amc::Visibility::PRIVATE)
+                || visibility == static_cast<uint32_t>(amc::Visibility::PROTECTED))
+                has_non_public_field = true;
+        }
+        if (has_non_public_field) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = _m.fields[type.field_begin + i];
             if (!is_cpp_identifier(field.name)) continue;
             if ((field.flags & amc::field_bitfield) != 0) continue;
+            const uint32_t visibility = (field.flags & amc::field_visibility_mask) >> amc::field_visibility_shift;
+            if (visibility == static_cast<uint32_t>(amc::Visibility::PRIVATE)
+                || visibility == static_cast<uint32_t>(amc::Visibility::PROTECTED))
+                continue;
             check.print(
-                "static_assert(offsetof({0}, {2}) == ::amc_generated::{1}::{2}_offset, "
-                "\"ABIX ABI check: offset mismatch for {0}::{2}\");\n",
-                type.name, id, field.name);
+                "static_assert(offsetof({0}, {3}) == ::skl::amc::generated::{1}::{2}::{3}_offset, "
+                "\"ABIX ABI check: offset mismatch for {0}::{3}\");\n",
+                type.name, package, id, field.name);
             const uint32_t width = field_type_size(field.type_id);
             if (width == 0) continue;
             check.print(
@@ -88,6 +134,12 @@ void Emit::static_checks(const char *output) {
                 type.name, id, field.name, width);
         }
     }
+    check_stream.flush();
+    if (auto err = amc::support::write_text_file(check_path, check_text)) {
+        fmt::print(stderr, "cannot write {}: {}\n", check_path, amc::support::error_message(std::move(err)));
+        return 1;
+    }
+    return 0;
 }
 
-}   // namespace amc::lang::backend::cpp
+}   // namespace skl::amc::lang::backend::cpp

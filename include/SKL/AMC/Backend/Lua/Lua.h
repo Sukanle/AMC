@@ -17,10 +17,11 @@
 #define AMC_LUA_H
 
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Export.h"
 
 #include <string>
 
-namespace amc {
+namespace skl::amc {
 
 // AI-P3: generates the Aue (Lua) boundary-layer contract from ABIX metadata.
 //
@@ -31,21 +32,37 @@ namespace amc {
 //
 // Symbol naming: the ABIX function name sanitized to a C identifier
 // (`Foo::bar` -> `Foo_bar`). The native module must export that symbol.
-std::string generate_lua_contract(const AbiModule &module, std::string &error);
+SKL_AMC_API std::string generate_lua_contract(const ABIModule &module, std::string &error);
 
 // The C identifier AMC uses for an ABIX function's native entry point.
-std::string lua_function_symbol(std::string_view name);
+SKL_AMC_API std::string lua_function_symbol(std::string_view name);
 
 // The Lua-visible key for a function: `<package>_` is stripped when present,
 // so `counter_add` in package `counter` is exposed as `add`.
-std::string lua_entry_name(std::string_view package, std::string_view name);
+SKL_AMC_API std::string lua_entry_name(std::string_view package, std::string_view name);
 
 // Emits a Lua script that asserts the generated contract exposes every ABIX
 // function and that the runtime contract's abi_hash matches the metadata.
 // Run under both L0 and L1 it turns the generated contract into an executable
 // conformance case (metadata -> generated Lua test -> L0/L1).
-std::string generate_lua_conformance(const AbiModule &module, std::string &error);
+SKL_AMC_API std::string generate_lua_conformance(const ABIModule &module, std::string &error);
 
-}   // namespace amc
+// AI-P3: generates a LuaJIT FFI binding module directly from ABIX metadata.
+//
+// Unlike `generate_lua_contract`, which describes a `lua_State`-based native
+// module for Aue, this projection targets consumers that load an existing C
+// ABI with `ffi.load` — the Lua analogue of the Rust/Zig projections. The
+// emitted script contains the `ffi.cdef` text for the declared records and
+// free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof`
+// against the artifact layout (the runtime counterpart of the generated C++
+// `static_assert` header), borrowed-view helpers for ABIX span types, and
+// `load(path)` which refuses to hand out a library missing a declared symbol.
+//
+// The script returns a module table, so `dofile`/`require` both work. Types
+// and functions the FFI cannot describe exactly are kept as byte blobs or
+// skipped with a comment instead of being guessed.
+SKL_AMC_API std::string generate_lua_ffi(const ABIModule &module, std::string &error);
+
+}   // namespace skl::amc
 
 #endif

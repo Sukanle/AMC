@@ -24,7 +24,7 @@
 
 #include <toml++/toml.h>
 
-namespace amc::compilation {
+namespace skl::amc::compilation {
 
 // One `[[export]]` entry: output artifact and the optional symbol subset.
 struct ExportSpec {
@@ -37,10 +37,6 @@ struct ExportSpec {
 // the CLI umbrella header.
 bool parse_exports(const toml::table &table, std::vector<ExportSpec> &exports, std::string &error);
 
-// Apply the `[target]` table to the module and recompute every LayoutHash with
-// the Canonical Layout Encoding v1. Call once the target facts are final.
-void apply_target_and_layout(const toml::table &config, AbiModule &module);
-
-}   // namespace amc::compilation
+}   // namespace skl::amc::compilation
 
 #endif   // AMC_COMPILATION_CONFIG_H

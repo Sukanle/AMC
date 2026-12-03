@@ -16,11 +16,13 @@
 #ifndef AMC_COMPILATION_PROVIDER_H
 #define AMC_COMPILATION_PROVIDER_H
 
+#include "SKL/AMC/Support/Language.h"
+
 #include <filesystem>
 #include <string>
 #include <vector>
 
-namespace amc::compilation {
+namespace skl::amc::compilation {
 
 // One entry of `AMC/providers.toml`. `roles` contains `frontend` and/or
 // `backend`; `protocol` is `jsonl-v1` for provider processes and `direct` for
@@ -31,6 +33,11 @@ struct ProviderManifestEntry {
     std::vector<std::string> roles;
     std::string protocol;
     std::string contract;
+    // Optional stability marker: "stable" (default when absent) or
+    // "experimental". A backend-only projection that is still missing a
+    // frontend or toolchain integration advertises this so `--describe-language`
+    // does not read as a complete implementation.
+    std::string maturity;
     std::vector<std::string> features;
 };
 
@@ -50,7 +57,7 @@ std::string describe_provider(const ProviderManifestEntry &provider);
 std::filesystem::path provider_executable(const std::filesystem::path &base_provider, const std::string &language);
 
 // Run a provider capability over the JSON-lines IPC protocol.
-bool dispatch_provider(const std::filesystem::path &provider, const char *capability,
+bool dispatch_provider(const std::filesystem::path &provider, support::Capability capability,
     const std::filesystem::path &input, const std::filesystem::path &output, std::string &error);
 
 // Dispatch a provider `backend` capability, defaulting the output to
@@ -58,6 +65,6 @@ bool dispatch_provider(const std::filesystem::path &provider, const char *capabi
 int generate(const std::filesystem::path &provider, const std::filesystem::path &input,
     const std::filesystem::path &destination, const std::string &extension);
 
-}   // namespace amc::compilation
+}   // namespace skl::amc::compilation
 
 #endif   // AMC_COMPILATION_PROVIDER_H

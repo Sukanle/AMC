@@ -198,13 +198,5 @@ interface = "IVectorScale"
 type = "DemoVec2"
 methods = ["demo_scale_handle"]
 
-# Target platform facts, carried into the region for runtime verification.
-[target]
-arch = 1
-os = 1
-abi = 1
-pointer_bits = 64
-endianness = "little"
-
 [[export]]
 output = "interop_demo.abix"

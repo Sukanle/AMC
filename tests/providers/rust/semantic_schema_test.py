@@ -106,7 +106,7 @@ def validate(doc: object) -> list[str]:
                         require(parameter["mode"] in ("borrowed", "owned", "copy", "unspecified"), errors,
                                 f"{parameter_path}.mode", "must be a known ownership mode")
 
-    for optional in ("generics", "traits", "errors"):
+    for optional in ("generics", "traits", "errors", "lifetimes", "trait_objects", "async_functions"):
         if optional in doc:
             require(isinstance(doc[optional], list), errors, optional, "must be an array when present")
 
@@ -125,7 +125,7 @@ def check(name: str, doc: object, should_pass: bool) -> int:
 
 def main() -> int:
     source_root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[3]
-    fixture = source_root / "tests" / "fixtures" / "rust_semantic_v1.json"
+    fixture = source_root / "tests" / "fixtures" / "rust" / "semantics" / "rust_semantic_v1.json"
     try:
         sample = json.loads(fixture.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:

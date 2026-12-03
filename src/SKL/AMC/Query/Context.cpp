@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Query/Context.h"
+#include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Diagnostics/Error.h"
+#include "SKL/AMC/Core/Reflect.h"
 
 #include <llvm/Support/raw_ostream.h>
 
@@ -23,7 +25,7 @@
 
 #include <fmt/format.h>
 
-namespace amc {
+namespace skl::amc {
 namespace {
 
 using TypeKey = std::pair<uint64_t, uint64_t>;
@@ -31,7 +33,7 @@ using TypeIndex = std::map<TypeKey, size_t>;
 
 std::string hash_string(Hash128 value) { return fmt::format("0X{:016x}{:016x}", value.hi, value.lo); }
 
-TypeIndex build_type_index(const AbiModule &module) {
+TypeIndex build_type_index(const ABIModule &module) {
     TypeIndex index;
     for (size_t i = 0; i < module.types.size(); ++i)
         index[{module.types[i].id.lo, module.types[i].id.hi}] = i;
@@ -47,18 +49,11 @@ std::string type_ref(Hash128 id, const TypeIndex &index) {
     return fmt::format("T{}", it->second);
 }
 
-const char *symbol_kind_name(SymbolKind kind) {
-    switch (kind) {
-        case SymbolKind::type:     return "type";
-        case SymbolKind::field:    return "field";
-        case SymbolKind::function: return "function";
-    }
-    return "unknown";
-}
+const char *symbol_kind_name(SymbolKind kind) { return reflect::enum_name(kind, "unknown"); }
 
 }   // namespace
 
-void context_to_llm(const AbiModule &module, bool include_names, llvm::raw_ostream &out) {
+void context_to_llm(const ABIModule &module, bool include_names, llvm::raw_ostream &out) {
     const TypeIndex index = build_type_index(module);
 
     out << "# ABIX ABI context\n";
@@ -105,12 +100,16 @@ void context_to_llm(const AbiModule &module, bool include_names, llvm::raw_ostre
         const auto &function = module.functions[i];
         out << fmt::format("  P{}", i);
         if (include_names && !function.name.empty()) out << fmt::format(" {}", function.name);
-        out << fmt::format(" owner={} signature={} returns={} cc={} flags={} params={}\n",
+        out << fmt::format(" owner={} signature={} identity={} returns={} cc={} flags={} params={}",
             type_ref(function.owner_type, index), hash_string(function.signature),
-            type_ref(function.return_type, index), function.calling_convention, function.flags,
-            function.parameters.size());
-        for (size_t p = 0; p < function.parameters.size(); ++p) {
-            const auto &parameter = function.parameters[p];
+            hash_string(function_identity(function)), type_ref(function.return_type, index),
+            function.calling_convention, function.flags, function.params.size());
+        if (!function.symbol.empty()) out << fmt::format(" symbol={}", function.symbol);
+        if (const auto *record = ir::find_call_abi(module, function_identity(function)))
+            out << fmt::format(" call_abi={}:{}", record->target, hash_string(record->call_abi));
+        out << "\n";
+        for (size_t p = 0; p < function.params.size(); ++p) {
+            const auto &parameter = function.params[p];
             out << fmt::format("    P{}.{}", i, p);
             if (include_names && !parameter.name.empty()) out << fmt::format(" {}", parameter.name);
             out << fmt::format(" type={} flags={}\n", type_ref(parameter.type_id, index), parameter.flags);
@@ -126,7 +125,7 @@ void context_to_llm(const AbiModule &module, bool include_names, llvm::raw_ostre
     }
 }
 
-std::string context_to_llm(const AbiModule &module, bool include_names) {
+std::string context_to_llm(const ABIModule &module, bool include_names) {
     std::string text;
     llvm::raw_string_ostream out(text);
     context_to_llm(module, include_names, out);
@@ -134,7 +133,7 @@ std::string context_to_llm(const AbiModule &module, bool include_names) {
     return text;
 }
 
-void context_to_json(const AbiModule &module, bool include_names, llvm::raw_ostream &out) {
+void context_to_json(const ABIModule &module, bool include_names, llvm::raw_ostream &out) {
     const TypeIndex index = build_type_index(module);
     const auto string = [](const std::string &value) { return fmt::format("\"{}\"", json_escape(value)); };
 
@@ -191,13 +190,19 @@ void context_to_json(const AbiModule &module, bool include_names, llvm::raw_ostr
             out << string(function.name);
         }
         out << fmt::format(
-            ",\"owner\":{},\"signature\":\"{}\",\"return_type\":\"{}\",\"calling_convention\":{},\"flags\":{},"
-            "\"parameters\":[",
+            ",\"owner\":{},\"signature\":\"{}\",\"identity\":\"{}\",\"symbol\":\"{}\","
+            "\"return_type\":\"{}\",\"calling_convention\":{},\"flags\":{}",
             function.owner_type == Hash128{} ? "null" : "\"" + hash_string(function.owner_type) + "\"",
-            hash_string(function.signature), hash_string(function.return_type), function.calling_convention,
-            function.flags);
-        for (size_t p = 0; p < function.parameters.size(); ++p) {
-            const auto &parameter = function.parameters[p];
+            hash_string(function.signature), hash_string(function_identity(function)), json_escape(function.symbol),
+            hash_string(function.return_type), function.calling_convention, function.flags);
+        if (const auto *record = ir::find_call_abi(module, function_identity(function)))
+            out << fmt::format(
+                ",\"call_abi\":{{\"target\":{},\"hash\":\"{}\"}}", record->target, hash_string(record->call_abi));
+        else
+            out << ",\"call_abi\":null";
+        out << ",\"parameters\":[";
+        for (size_t p = 0; p < function.params.size(); ++p) {
+            const auto &parameter = function.params[p];
             if (p) out << ",";
             out << fmt::format("{{\"index\":{}", p);
             if (include_names) {
@@ -227,7 +232,7 @@ void context_to_json(const AbiModule &module, bool include_names, llvm::raw_ostr
     (void)index;
 }
 
-std::string context_to_json(const AbiModule &module, bool include_names) {
+std::string context_to_json(const ABIModule &module, bool include_names) {
     std::string text;
     llvm::raw_string_ostream out(text);
     context_to_json(module, include_names, out);
@@ -235,4 +240,4 @@ std::string context_to_json(const AbiModule &module, bool include_names) {
     return text;
 }
 
-}   // namespace amc
+}   // namespace skl::amc

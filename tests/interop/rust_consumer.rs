@@ -7,15 +7,21 @@
 // defence: if the library and the metadata disagree, this file fails to build.
 
 #[path = "gen/amc_generated.rs"]
-mod abi;
+pub mod abix;
 
-use abi::*;
+mod skl {
+    pub use crate::abix;
+}
+
+use skl::abix::*;
 
 fn main() {
-    unsafe {
-        // Pure value call.
-        assert_eq!(demo_add(2, 3), 5, "demo_add");
+    // Value-only entry points are generated as safe wrappers: no unsafe block
+    // is required here. Pointer and owner operations stay `unsafe` because the
+    // caller still has to uphold their raw contract.
+    assert_eq!(demo_add(2, 3), 5, "demo_add");
 
+    unsafe {
         // Call taking a typed pointer to a value type defined on the Rust side.
         let v = DemoVec2 { x: 4, y: 2.5 };
         let scaled = demo_scale(&v, 2.0);
@@ -77,7 +83,7 @@ fn main() {
 
         // Runtime metadata: parse the ABIX Metadata Region embedded in this
         // projection and check the facts it records against the Rust type.
-        let region = abi::metadata::Region::open(&abi::AMC_METADATA_REGION).expect("metadata region");
+        let region = skl::abix::metadata::Region::open(&skl::abix::AMC_METADATA_REGION).expect("metadata region");
         let demo = region.find_type_by_name("DemoVec2").expect("DemoVec2 in metadata");
         assert_eq!(demo.size, 16, "metadata size");
         assert_eq!(demo.align, 8, "metadata align");
@@ -94,18 +100,24 @@ fn main() {
         // `demo_scale` only borrows its argument; destroy consumes its handle.
         let create_index = region.function_index_by_name("demo_vec2_create").expect("create index");
         let ret = region.find_ownership(1, create_index).expect("create return contract");
-        assert_eq!(ret.mode, abi::metadata::OWNERSHIP_OWNED, "create returns owned");
+        assert_eq!(ret.mode, skl::abix::metadata::OWNERSHIP_OWNED, "create returns owned");
         assert_eq!(
             ret.release_function,
-            region.function_index_by_name("demo_vec2_destroy").expect("destroy index"),
+            region
+                .function_index_by_name("demo_vec2_destroy")
+                .expect("destroy index"),
             "release entry point"
         );
         let scale = region.find_function_by_name("demo_scale").expect("demo_scale");
-        let borrowed = region.find_ownership(0, scale.parameter_begin).expect("scale param contract");
-        assert_eq!(borrowed.mode, abi::metadata::OWNERSHIP_BORROWED, "scale borrows");
+        let borrowed = region
+            .find_ownership(0, scale.parameter_begin)
+            .expect("scale param contract");
+        assert_eq!(borrowed.mode, skl::abix::metadata::OWNERSHIP_BORROWED, "scale borrows");
         let destroy = region.find_function_by_name("demo_vec2_destroy").expect("destroy");
-        let consumed = region.find_ownership(0, destroy.parameter_begin).expect("destroy param contract");
-        assert_eq!(consumed.mode, abi::metadata::OWNERSHIP_OWNED, "destroy consumes");
+        let consumed = region
+            .find_ownership(0, destroy.parameter_begin)
+            .expect("destroy param contract");
+        assert_eq!(consumed.mode, skl::abix::metadata::OWNERSHIP_OWNED, "destroy consumes");
 
         // The error boundary contract is discoverable from the same directory.
         let div_index = region.function_index_by_name("demo_div").expect("div index");
@@ -126,39 +138,88 @@ fn main() {
         assert!(region.interface_count() >= 1, "interface in region");
         let iface = region.interface_at(0).expect("interface record");
         assert_eq!(iface.method_count, 2, "interface method count");
-        assert!(region.interface_method_count() >= iface.method_count, "interface methods in region");
+        assert!(
+            region.interface_method_count() >= iface.method_count,
+            "interface methods in region"
+        );
         let first_method = region.interface_method_at(0).expect("interface method");
-        assert!(first_method.signature.lo != 0 || first_method.signature.hi != 0, "method signature present");
+        assert!(
+            first_method.signature.lo != 0 || first_method.signature.hi != 0,
+            "method signature present"
+        );
         assert!(first_method.parameter_count >= 1, "method parameters recorded");
-        assert!(region.interface_implementation_count() >= 1, "interface implementation in region");
+        assert!(
+            region.interface_implementation_count() >= 1,
+            "interface implementation in region"
+        );
         let implementation = region.interface_implementation_at(0).expect("implementation");
         assert_eq!(implementation.binding_count, 2, "implementation binds every method");
         assert!(region.method_binding_count() >= 2, "method bindings in region");
         let binding = region.method_binding_at(0).expect("method binding");
-        assert!(binding.native_function.lo != 0 || binding.native_function.hi != 0, "native adapter recorded");
+        assert!(
+            binding.native_function.lo != 0 || binding.native_function.hi != 0,
+            "native adapter recorded"
+        );
 
-        // Target platform verification, read from the same region.
+        // Target platform verification, read from the same region. The artifact
+        // records the compiler target now, so derive the host facts instead of
+        // hard-coding the platform this test used to declare.
         let target = region.target().expect("target description");
         assert_eq!(target.pointer_bits, 64, "pointer width");
         assert_eq!(target.endianness, 1, "little-endian");
-        let expected = abi::metadata::TargetExpectation {
-            arch: 1,
-            os: 1,
-            target_abi: 1,
+        let expected = skl::abix::metadata::TargetExpectation {
+            arch: if cfg!(target_arch = "x86_64") {
+                0
+            } else if cfg!(target_arch = "aarch64") {
+                1
+            } else {
+                2
+            },
+            os: if cfg!(target_os = "windows") {
+                1
+            } else if cfg!(target_os = "macos") {
+                2
+            } else {
+                0
+            },
+            target_abi: 0,
             pointer_bits: 64,
             endianness: 1,
-            calling_convention: 1,
+            calling_convention: if cfg!(target_os = "windows") {
+                1
+            } else if cfg!(target_arch = "aarch64") {
+                2
+            } else {
+                0
+            },
         };
-        assert_eq!(region.verify_target(expected), abi::metadata::TARGET_COMPATIBLE, "target compatible");
-        let wrong = abi::metadata::TargetExpectation { arch: 2, ..Default::default() };
-        assert_eq!(region.verify_target(wrong), abi::metadata::TARGET_INCOMPATIBLE, "target incompatible");
+        assert_eq!(
+            region.verify_target(expected),
+            skl::abix::metadata::TARGET_COMPATIBLE,
+            "target compatible"
+        );
+        // `0` is the "unknown" sentinel for arch/os, so compare a field that is
+        // always known and non-zero (the pointer width) to force a mismatch.
+        let wrong = skl::abix::metadata::TargetExpectation {
+            pointer_bits: 32,
+            ..Default::default()
+        };
+        assert_eq!(
+            region.verify_target(wrong),
+            skl::abix::metadata::TARGET_INCOMPATIBLE,
+            "target incompatible"
+        );
 
         // Structured ABI verification: platform, layout and calling convention
         // are reported independently, so a reader can tell what matched.
         let abi = region.verify_abi(expected);
-        assert_eq!(abi.platform, abi::metadata::TARGET_COMPATIBLE, "abi platform");
-        assert_eq!(abi.layout, abi::metadata::TARGET_COMPATIBLE, "abi layout");
-        assert_eq!(abi.calling_convention, abi::metadata::TARGET_COMPATIBLE, "abi calling convention");
+        assert_eq!(abi.platform, skl::abix::metadata::TARGET_COMPATIBLE, "abi platform");
+        assert_eq!(abi.layout, skl::abix::metadata::TARGET_COMPATIBLE, "abi layout");
+        assert_eq!(
+            abi.calling_convention,
+            skl::abix::metadata::TARGET_COMPATIBLE,
+            "abi calling convention"
+        );
 
         // ABIX-STD borrowed span (M3): a non-owning view over library memory.
         // The consumer reads it and never releases it; `demo_sum` takes it by
@@ -198,9 +259,9 @@ fn main() {
 
         // ABIX-STD P1 contracts: optional, result and callback.
         let present = demo_optional(1);
-        assert_eq!(present.has_value, 1, "optional present");
+        assert_eq!(present.discriminant, 1, "optional present");
         assert_eq!(present.value, 42, "optional value");
-        assert_eq!(demo_optional(0).has_value, 0, "optional absent");
+        assert_eq!(demo_optional(0).discriminant, 0, "optional absent");
 
         let ok = demo_result(5);
         assert_eq!(ok.status, 0, "result ok status");
@@ -237,14 +298,25 @@ fn main() {
         // the reader learns an adapter is required but never runs it implicitly.
         let rev_index = region.type_index_by_name("abix_view_rev_i32").expect("rev type index");
         let lowering = region.find_lowering(rev_index).expect("lowering record");
-        assert_eq!(lowering.status, abi::metadata::LOWERING_NEEDS_ADAPTER, "rev needs adapter");
-        assert_eq!(lowering.reason, abi::metadata::LOWERING_REASON_LAYOUT, "rev lowering reason");
+        assert_eq!(
+            lowering.status,
+            skl::abix::metadata::LOWERING_NEEDS_ADAPTER,
+            "rev needs adapter"
+        );
+        assert_eq!(
+            lowering.reason,
+            skl::abix::metadata::LOWERING_REASON_LAYOUT,
+            "rev lowering reason"
+        );
         assert_eq!(
             lowering.contract_index,
             region.type_index_by_name("abix_span_i32").expect("span type index"),
             "lowering contract type"
         );
 
-        println!("interop ok: add=5 scale={scaled} div=5 err=1 types={}", region.header.type_count);
+        println!(
+            "interop ok: add=5 scale={scaled} div=5 err=1 types={}",
+            region.header.type_count
+        );
     }
 }

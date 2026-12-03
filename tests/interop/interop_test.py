@@ -18,6 +18,7 @@ The steps are ordered so that a failure points at one layer:
     5. the consumer runs and its run-time assertions must hold.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -289,17 +290,32 @@ def main() -> int:
                 check(False, "Zig consumer ran the native library", "zig consumer was not built")
 
         # 9-10. Static target-ABI verification (the CI entry): the artifact's
-        #       recorded target is checked against an expected target.
+        #       recorded target is checked against an expected target. The
+        #       artifact now records the compiler target, so read it instead of
+        #       assuming a hard-coded platform.
         if os.path.isfile(artifact):
-            expect = "arch=1,os=1,abi=1,pointer_bits=64,endianness=1,calling_convention=1"
-            result = run([amc, "target", artifact, "--expect", expect])
-            check(result.returncode == 0 and "platform: compatible" in result.stdout,
-                  "amc target verifies the artifact target",
-                  (result.stderr + result.stdout)[:2000])
-            result = run([amc, "target", artifact, "--expect", "arch=2"])
-            check(result.returncode == 1 and "platform: incompatible" in result.stdout,
-                  "amc target rejects a mismatched target",
-                  (result.stderr + result.stdout)[:2000])
+            result = run([amc, "target", artifact, "--format", "json"])
+            target = {}
+            try:
+                target = json.loads(result.stdout)
+            except json.JSONDecodeError:
+                pass
+            if check(result.returncode == 0 and target.get("present"),
+                     "amc target reads the artifact target", result.stdout[-400:]):
+                expect = ",".join(
+                    f"{key}={target.get(key, 0)}"
+                    for key in ("arch", "os", "abi", "pointer_bits", "endianness", "calling_convention")
+                )
+                result = run([amc, "target", artifact, "--expect", expect])
+                check(result.returncode == 0 and "platform: compatible" in result.stdout,
+                      "amc target verifies the artifact target",
+                      (result.stderr + result.stdout)[:2000])
+                # arch=0 is also the "unknown" sentinel, so use the pointer
+                # width to force a deterministic incompatibility on every host.
+                result = run([amc, "target", artifact, "--expect", "pointer_bits=32"])
+                check(result.returncode == 1 and "platform: incompatible" in result.stdout,
+                      "amc target rejects a mismatched target",
+                      (result.stderr + result.stdout)[:2000])
         else:
             check(False, "amc target verifies the artifact target", "no artifact")
 

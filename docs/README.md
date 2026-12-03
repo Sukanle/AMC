@@ -33,21 +33,30 @@ The stable wire formats are `.abix`, `.semantic` and `.lowering`. They contain p
 
 ## Current status
 
-At the v0.3.3 boundary the core architecture is in place:
+v0.4.0 syncs with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural layout identity, the call-ABI digest and the checked interface binding:
 
-| Area                                              | Status                                                                                                                          |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Semantic model and identities                     | complete                                                                                                                        |
-| Template declarations / instances / `.semantic`   | complete                                                                                                                        |
-| ABI lowering and `.lowering`                      | complete                                                                                                                        |
-| C++ / Rust / Zig projections                      | complete                                                                                                                        |
-| Rust FFI surface                                  | target-aware; probe-validated `repr(C)` / array / alias / enum / packed / transparent / union layout                            |
-| Rust adapter                                      | `amc.rust.semantic/1` frozen; explicit `[[rust.expose]]` and ownership/error handoff available; rustc helper deferred to v0.4.0 |
-| Typed `Result`, named error sets, exposed handles | complete                                                                                                                        |
-| Interface contracts and proxy layer               | C++ complete; Rust/Zig typed proxies                                                                                            |
-| Module boundaries and physical split              | A0–A5 complete; A6 core complete                                                                                                |
-| Performance guardrails                            | pass/artifact/cache/query/multifile suites                                                                                      |
-| Multi-file parallelism                            | external `amc` processes, no in-product process pool                                                                            |
+| Area                                              | Status                                                                                                                              |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Semantic model and identities                     | complete                                                                                                                            |
+| Template declarations / instances / `.semantic`   | complete                                                                                                                            |
+| ABI lowering and `.lowering`                      | complete                                                                                                                            |
+| C++ / Rust / Zig projections                      | C++ and Rust complete; Zig experimental backend-only (no Zig frontend or `build.zig` integration yet)                               |
+| Rust FFI surface                                  | target-aware; probe-validated `repr(C)` / array / alias / enum / packed / transparent / union layout                                |
+| Rust adapter                                      | `amc.rust.semantic/1` frozen; explicit `[[rust.expose]]` and ownership/error handoff available; rustc helper available since v0.4.0 |
+| Typed `Result`, named error sets, exposed handles | complete                                                                                                                            |
+| Interface contracts and proxy layer               | C++ complete; Rust/Zig typed proxies                                                                                                |
+| Module boundaries and physical split              | A0–A5 complete; A6 core complete                                                                                                    |
+| Performance guardrails                            | pass/artifact/cache/query/multifile suites                                                                                          |
+| Multi-file parallelism                            | external `amc` processes, no in-product process pool                                                                                |
+
+### v0.4.0 scope
+
+- The optional Rust helper is covered on Linux: source, build and `-DAMC_BUILD_RUST_HELPER=ON` install. Windows/macOS helper validation and prebuilt distribution remain later work; the frontend keeps the parser/probe fallback.
+- The default Rust projection embeds the metadata parser and is standalone. The shared `skl-abix-metadata` crate is opt-in (`--rust-shared-metadata`) until it is published.
+- C++ overloads are supported end to end: the frontend records the mangled symbol, call-shape variants (`variadic` / `this` / calling convention) have a distinct `function_identity`, and Rust/Zig use unique names plus the recorded linker symbol.
+- `repr(C, packed)` / union backend emission is not part of v0.5.0. AMC validates the layout but does not emit packed/union bindings.
+- Zig remains a **backend-only experimental** projection: there is no Zig frontend, no `build.zig`/`build.zig.zon` integration and no `[[owned]]` RAII. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+- 32-bit platforms are unsupported and deferred indefinitely.
 
 See [Benchmarks](bench/README.md) for the current P-core baseline and scaling analysis. Release notes are in [CHANGELOG.md](../CHANGELOG.md).
 
@@ -81,27 +90,36 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 
 ### Getting started
 
-| Document                | 中文                          | Description                          |
-| ----------------------- | ----------------------------- | ------------------------------------ |
-| [amc.md](amc/amc.md)    | [amc_zh.md](amc/amc_zh.md)    | `amc` CLI, commands, diagnostics     |
-| [abic.md](abic/abic.md) | [abic_zh.md](abic/abic_zh.md) | `.abic.toml` configuration reference |
+| Document                                     | 中文                                               | Description                                             |
+| -------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
+| [amc.md](amc/amc.md)                         | [amc_zh.md](amc/amc_zh.md)                         | `amc` CLI, commands, diagnostics                        |
+| [killer-demo.md](amc/killer-demo.md)         | [killer-demo_zh.md](amc/killer-demo_zh.md)         | zlib across C++/Rust/Zig/Lua and the failure demos      |
+| [brownfield-demo.md](amc/brownfield-demo.md) | [brownfield-demo_zh.md](amc/brownfield-demo_zh.md) | a system header/binary contract with no provider source |
+| [abic.md](abic/abic.md)                      | [abic_zh.md](abic/abic_zh.md)                      | `.abic.toml` configuration reference                    |
 
 ### Architecture
 
 | Document                                                  | 中文                                                            | Description                                                        |
 | --------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------ |
 | [module-boundaries.md](architecture/module-boundaries.md) | [module-boundaries_zh.md](architecture/module-boundaries_zh.md) | module responsibilities, dependency rules, private layout          |
+| [platform-support.md](architecture/platform-support.md)   | [platform-support_zh.md](architecture/platform-support_zh.md)   | 64-bit platform policy and the 32-bit deferral                     |
+| [roadmap.md](architecture/roadmap.md)                     | [roadmap_zh.md](architecture/roadmap_zh.md)                     | current phase and deferred work (lite toolchain)                   |
+| [abi-metadata.md](architecture/abi-metadata.md)           | [abi-metadata_zh.md](architecture/abi-metadata_zh.md)           | shared ABI metadata and generated declarations                     |
+| [lease-runtime.md](architecture/lease-runtime.md)         | [lease-runtime_zh.md](architecture/lease-runtime_zh.md)         | public lease runtime and generated `LeaseGuard`                    |
+| [hostile-corpus.md](architecture/hostile-corpus.md)       | [hostile-corpus_zh.md](architecture/hostile-corpus_zh.md)       | real-header support/reject/ignore matrix                           |
+| [cpp-abi-policy.md](architecture/cpp-abi-policy.md)       | [cpp-abi-policy_zh.md](architecture/cpp-abi-policy_zh.md)       | artifact-layer export macro, SONAME and C++ ABI policy             |
 | [Benchmarks](bench/README.md)                             | [基准测试](bench/README_ZH.md)                                  | suites, current results, scaling and regression gates              |
 | [rust-adapter.md](architecture/rust-adapter.md)           | [rust-adapter_zh.md](architecture/rust-adapter_zh.md)           | `amc.rust.semantic/1` adapter contract for the future rustc helper |
 
 ### Languages
 
-| Document                         | 中文                                   | Description                                      |
-| -------------------------------- | -------------------------------------- | ------------------------------------------------ |
-| [lang/README.md](lang/README.md) | [lang/README_ZH.md](lang/README_ZH.md) | the ABIX projection model                        |
-| [cpp.md](lang/cpp.md)            | [cpp_zh.md](lang/cpp_zh.md)            | C++ frontend/backend and compile-time checks     |
-| [rust.md](lang/rust.md)          | [rust_zh.md](lang/rust_zh.md)          | Rust provider, `repr(C)`, ownership and `Result` |
-| [zig.md](lang/zig.md)            | [zig_zh.md](lang/zig_zh.md)            | Zig backend projection and `comptime` checks     |
+| Document                               | 中文                                         | Description                                      |
+| -------------------------------------- | -------------------------------------------- | ------------------------------------------------ |
+| [lang/README.md](lang/README.md)       | [lang/README_ZH.md](lang/README_ZH.md)       | the ABIX projection model                        |
+| [lang/migration.md](lang/migration.md) | [lang/migration_ZH.md](lang/migration_ZH.md) | migration cost: what you write for source or DLL |
+| [C++](lang/cpp/README.md)              | [C++ 中文](lang/cpp/README_ZH.md)            | C++ frontend/backend and compile-time checks     |
+| [Rust](lang/rust/README.md)            | [Rust 中文](lang/rust/README_ZH.md)          | Rust provider, `repr(C)`, ownership and `Result` |
+| [Zig](lang/zig/README.md)              | [Zig 中文](lang/zig/README_ZH.md)            | Zig backend projection and `comptime` checks     |
 
 ### AI and agents
 

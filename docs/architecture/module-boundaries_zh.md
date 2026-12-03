@@ -53,6 +53,7 @@ AMC **不负责**语言实际编译、机器码生成、优化和链接；这些
 - 私有头文件只有在 `-DAMC_INSTALL_PRIVATE_HEADERS=ON` 时才安装。
 - CodeIn 保存稳定骨架；动态循环和条件仍留在 C++。
 - `amc-llvm` 是 LLVM/Clang include、定义和动态/静态链接选择的唯一接口目标。
+- `include/SKL/AMC/Export.h` 是唯一的导出/可见性契约，`include/SKL/AMC/Version.h` 是唯一的版本系统（与 ABIX 共享的打包数值 major.minor.patch）；共享库选项、SONAME 与 C++ ABI 规则见 [cpp-abi-policy_zh.md](cpp-abi-policy_zh.md)。
 - 性能基线与回归门槛见[基准测试](../bench/README_ZH.md)。
 
 ## 依赖规则
@@ -183,7 +184,7 @@ CTest 同时运行 `--contracts-only` 和 `--strict`：`amc-boundary-contracts`�
 
 - EPCD 0.1 成为必需的 Core 依赖；构建支持已安装包或仓库内 checkout，并在可用时链接 `EPCD::Interface` 完成注册
 - `SKL/AMC/Error.h` 定义稳定的 `AMCErr` 静态域、`from_std_errc`、`error_message` 和幂等 `register_errors`
-- `amc::Error` 携带 `skl::epcd::ErrorCode`；`abix.error/1` 增加可选 `domain` / `value`，旧字段保持稳定
+- `amc::Error` 携带 `skl::epcd::Error`；`abix.error/1` 增加可选 `domain` / `value`，旧字段保持稳定
 - `[[error]]` v2 强制 domain、支持 `GenericCondition` 和 `return_field`；`[[error-set]]` / `[[error-set.code]]` 完成校验、序列化与稳定错误码表
 - Rust / C++ / Zig 从命名错误集生成稳定数值、名称和通用条件；typed Result 在存在 error-set 时使用命名类型，未知码按数字保留
 - interop 测试覆盖三语言的命名错误集投影与 typed Result 行为
@@ -192,7 +193,7 @@ CTest 同时运行 `--contracts-only` 和 `--strict`：`amc-boundary-contracts`�
 
 | 项目                                    | 目标                                                   | 状态           |
 | --------------------------------------- | ------------------------------------------------------ | -------------- |
-| `Core/Core.h`（`AbiModule`）            | `IR/` ABI view                                         | 未迁移         |
+| `Core/Core.h`（`ABIModule`）            | `IR/` ABI view                                         | 未迁移         |
 | `Semantic/*`                            | `IR/` semantic view                                    | 未迁移         |
 | `Lang/C++/Frontend.cpp`                 | `Frontend/Cpp/`                                        | 已迁移         |
 | `Lang/C++/Backend.cpp`                  | `Backend/Cpp/`                                         | 已迁移         |

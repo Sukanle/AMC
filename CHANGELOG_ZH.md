@@ -1,5 +1,126 @@
 # 变更记录
 
+## 未发布 — v0.4.0
+
+### 新增
+
+- C++ 重载成为一等 ABI 条目。前端为每个函数记录 Clang mangled linker symbol，`function_identity` 把 call shape（`variadic` / `this` / calling convention）纳入身份，call-ABI record 也按该身份索引。Rust 与 Zig 在源码名重复时使用稳定的 `name_<identity>` 形式，并绑定记录的 symbol（`#[link_name]` / Zig extern），因此 `f(int)`、`f(int, ...)` 与 `f(double)` 可以共存并正确链接。
+- Rust provider 把 `#[export_name = "..."]` 与 `#[link_name = "..."]` 记录为 `Function.symbol`；Rust `extern "C"` 函数即使以不同名称导出，生成的 `#[link_name]` 也会指向真实符号，而不是源码名。
+- `[[owned]]`、`[[contract]]`、`[[error]]` 的 name-based 引用现在与 `[[interface]]` / `[[implements]]` 一样，对重载名报歧义错误。
+- `amc verify` / `diff` 按 identity 匹配重载，并在 added/removed detail 中带上 linker symbol 与 identity；link symbol 变化报告 `FUNCTION_SYMBOL_CHANGED`。
+- `-DAMC_ARTIFACT_SHARED=ON` 将 artifact 层（`abix-format`、`abix-abi`、`abix-metadata`、`abix-tools`、`amc-platform`、`amc-io`）构建为带版本的共享库：`SOVERSION 0.4`、隐藏可见性、`$ORIGIN` RPATH。默认仍是静态归档，provider 模块、生成产物与 interop 夹具继续按路径链接归档。
+- `SKL_AMC_API`（`include/SKL/AMC/Export.h`）标注导出的 C++ 面，在 Windows 上映射为 `__declspec(dllexport/dllimport)`；`skl_amc_abi_version()` 报告 `SKL_AMC_ABI_VERSION`，消费者可在启动时发现头文件与库不匹配。
+- `docs/architecture/cpp-abi-policy.md` 定义 artifact 层 ABI 规则，并由两道门禁执行：`amc-version-test` 与 `amc-abi-export-test`（`tests/abi/exported_symbols.txt` 快照，静态构建输出 SKIP）。
+- `include/SKL/AMC/Version.h` 是唯一版本系统，建立在 ABIX 的 `SKL/ABIX/Util/Version.h` 之上：`SKL_AMC_VERSION_NUMBER(major, minor, patch)` 打包为 `major * 10'000'000 + minor * 100'000 + patch`，`SKL_AMC_VERSION` / `SKL_AMC_VERSION_STRING` 由三元组派生，运行时由 `skl_amc_version_string()` / `skl_amc_version_number()` 报告。`CMakeLists.txt` 从该头文件读取三元组，因此 `project(AMC VERSION)`、安装包版本、provider 上报版本与 `amc --version` 不会漂移。
+- Rust 投影安全 facade：生成代码新增 `pub mod safe`，校验 owner handle，并用 `OwnerOf*` / `OwnedString*` / `OwnedSpan*` 包装代替裸 handle；产生 owner 的调用返回 `Result<_, OwnerError>`。消费者 crate 可以启用 `#![deny(unsafe_code)]`；生成模块自身局部允许 `unsafe_code`，避免消费者 lint 命中实现。
+- `OwnerOf*` / `OwnedString*` / `OwnedSpan*` 新增安全的 `from_handle` / `into_handle`；`from_raw` / `into_raw` 仍保留为 `pub unsafe` 逃生口。
+- `OwnedString*` 新增 `as_bytes` / `as_str`；`OwnedSpan*` 新增 `as_slice` / `len` / `is_empty`，消费者不再需要 `core::slice::from_raw_parts` 或裸指针解引用。
+- 安全 facade 覆盖 ABIX-STD 借用视图：`&str` 参数重建为 `abix_str_utf8`（UTF-8、reserved 为 0），`&[T]` 参数重建为 `abix_span_<T>`，长度来自 Rust 借用。字符串/切片入口不再需要 `unsafe`；返回借用视图或其它裸指针契约仍保持 unsafe。
+- 源码中的 `&T` / `&mut T` record 参数以 Rust 借用进入安全 facade，裸指针仍保持 unsafe 契约。`OwnerOf*` 新增 `as_ref` / `as_mut`，可在不暴露裸 object 指针的情况下借用 owner 载荷。
+- 生成 `LeaseHost`：校验 ABI 版本、struct size 与 `acquire`/`release` 入口，然后通过 `guard(module, create)` 获取 lease，不再直接接收裸指针。`LeaseError` 区分 `InvalidApi`、`InvalidRegistry`、`AcquireFailed` 和 `CreateFailed`。裸指针版 `LeaseGuard::acquire` / `adopt` 继续保留。
+- Rust helper 失败时会保留 helper stderr 的前几行，rustc 诊断（`error[E…]`、位置和消息）会出现在 AMC 的 warning 或致命错误中，而不是只报告退出码。
+- 生成 `Owned*::create` 改用内部 `from_ptr` helper，生成模块允许 `unused_unsafe`，投影不再产生嵌套 unsafe 警告。
+- `examples/rust/ffi-workspace/`：一个真实 Cargo workspace（provider cdylib + consumer bin），端到端运行 `amc build`、Cargo、`amc generate` 和 `#![deny(unsafe_code)]` consumer。`amc-rust-workspace-example-test` 会在临时副本中运行同一流程。
+- `tests/interop/opencv/`：可选的 OpenCV 桥接测试。Rust provider 调用 C++ `cv::Mat` shim，AMC 管理 `Box<OpencvMat>` owner handle，`#![deny(unsafe_code)]` consumer 通过安全 facade 读写数值并调用 `cv::sum`。OpenCV 或 pkg-config 不可用时 CTest 会跳过。
+- `amc coverage <artifact.abix> --binary <path>` 是导出面覆盖门禁：把二进制的导出符号与 artifact 声明的面比较，报告“二进制里有、artifact 里没有”的项——`.dynsym` 中的函数，以及作为类型证据的 vtable/typeinfo 符号。`amc diff` 只比较两个 artifact，因此 `[[import]].files` 漏掉的头文件、`[[import]].symbols` 漏掉的类型此前完全不可见。`--dwarf` 还会读取 `.debug_info` 中带 linkage name 的函数（可发现 hidden visibility 导出），`--format json` 输出 `abix.surface/1`，出现漂移时返回 1。已声明的类型覆盖其成员；变量不在 `.abix` 模型中，因此不参与比较。
+- `amc coverage <artifact.abix> --binary <path> --dwarf --layouts` 把源码声明的 record/alias/enum 布局与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及存在时的 `DW_AT_alignment`。不一致返回 `1`；没有 DWARF 的二进制报告为 `missing-dwarf`，结果保持 `covered (layouts unverified)`，除非使用 `--strict`。`--layouts` 隐含 `--dwarf`，`module.sources` 会把合成的支撑类型排除在比较之外。JSON 报告新增 `layouts` 对象（`abix.surface/1`），包含每类型的 `header`/`dwarf` 记录与 issues。`amc-layout-coverage-test` 覆盖匹配 provider、header/二进制漂移（size、offset、width、bit-field）与 stripped 二进制。
+- C++ 前端默认 fail-closed。union record、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member 都会带 `file:line:column` 与原因报告，`amc build` 返回非零，而不是写出静默遗漏它们的 artifact。`.abic.toml` 的 `[[ignore]] declaration = "<record>"` 是显式逃生口；匹配不到任何诊断的签字会产生警告。`[[ignore]]` 列表进入实例化缓存键，删除签字后不会复用当初接受该构造的 artifact。STL、模板与引用拼写仍按 opaque blob 处理，不进入该门禁。
+- C++ 与 Lua/Aue 投影现在位于 `skl::amc::generated::<package>`，使用 inline namespace：单个 artifact 保留历史的 `skl::amc::generated::Foo` 拼写，两个都定义 `Foo` 的 artifact 可以在同一个翻译单元中包含。`amc_abi_check.hpp` 使用 package 限定拼写。Rust/Zig 依赖各自的 module/import namespace。见 [C++ 投影](docs/lang/cpp/advanced_ZH.md)。
+- `amc generate -l rust --rust-no-metadata` 同时省略内嵌 ABIX Metadata Region 与 reader，只保留类型声明、raw extern 与包装函数。zlib killer demo 默认让 Rust consumer 使用共享 `skl-abix-metadata` crate，并同时保留 embedded / shared / no-metadata 三种投影（4 函数夹具分别为 1,243 / 319 / 114 行）。见 [Rust 投影](docs/lang/rust/advanced_ZH.md)。
+- `amc-killer-demo-test` 是 zlib 端到端演示：一个 C++ provider + C++/Rust/Zig/Lua 四个消费者，字段宽度漂移由生成的 `static_assert` 拒绝，函数签名漂移由 `amc diff` 报告，不匹配的 `.so` 在 `dlopen` 前按内嵌 metadata 身份拒绝。Rust consumer 使用生成的 `safe` facade 和 `&[u8]` span 参数，没有 `unsafe` 块；裸指针包装仍保留给高级调用者。Lua consumer 加载生成的 LuaJIT 绑定模块，不再手写 `ffi.cdef`；陈旧布局条目会在模块加载时失败。工作目录保留在 `<build>/tmp/killer-demo`（或 `KILLER_DEMO_DIR`），可查看生成包装与 artifact。见 [killer demo](docs/amc/killer-demo_zh.md)。
+- `amc-brownfield-demo-test` 是 killer demo 的无源码对照面。阶段 1 从系统 `/usr/include/zlib.h` 构建契约；阶段 2 删除生产侧配置，用 C++/Rust/Zig/Lua 对系统 `libz.so` 消费该 artifact。测试断言消费者 workspace 中不存在 `api.hpp`、`api.cpp` 或 header 副本，并用 `amc coverage` 报告声明面与导出面的差集（常见 Linux zlib 上 5 个声明 vs 88 个导出）。见 [棕地 demo](docs/amc/brownfield-demo_zh.md)。
+- `amc generate -l lua --lua-ffi` 写出 `amc_lua_ffi.lua`：面向消费者不拥有的 C ABI 的 LuaJIT FFI 绑定模块，是 Rust/Zig 投影在 Lua 侧的对应物。它包含 `ffi.cdef` 文本、把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的加载期校验、为每个 `abix_span_*` 记录生成的借用 helper，以及会拒绝缺少已声明符号的库的 `load(path)`；FFI 无法精确描述的聚合保留为字节块。Aue `lua_State` 契约（`-l lua -o *.hpp`）不变。见 [Lua 投影](docs/amc/amc_zh.md)。
+- `amc-hostile-corpus-test` 用真实公开头文件跑 `amc build`，公开 zlib、SQLite、Vulkan、libpng、OpenSSL 与 `linux/if.h` 的 support/reject/ignore 矩阵。矩阵与新增语料规则见 [hostile corpus](docs/architecture/hostile-corpus_zh.md)。
+- `-DAMC_ABIX_RUNTIME_PROFILE=c` 在 AMC 拉取 ABIX 时转发 `ABIX_RUNTIME_PROFILE=c`，并为 AMC 定义 `SKL_ABIX_PROFILE_C=1`。`amc-freestanding-generated-test` 用 `-ffreestanding -fno-exceptions -fno-rtti -nostdlib++` 编译 AMC 生成的 C++ 投影和 lease/module smoke，并链接 C-profile runtime；`tools/run_c_profile.py` 负责构建、运行并输出可执行文件 size。
+- `amc-generation-determinism-test` 是生成物确定性门禁。两个不同绝对路径的干净构建必须产出字节相同的 `.abix`、metadata、semantic 与 lowering 文件，C++/Rust/Zig/Lua 四种投影也必须字节相同。Source Origin 现在相对配置目录保存（目录外头文件只保留 basename），checkout 路径不再泄漏进 artifact。
+- `amc verify` 在没有 call-ABI classifier 的目标（AArch64、RISC-V）上报告 `call_abi_unsupported` 并返回非零；`--allow-unsupported-call-abi` 是显式的纯 layout 校验逃生口。README 与平台支持文档已按架构列出该矩阵。
+- `amc-lease-interleaving-test` 是 lease/module 并发门禁：逐格覆盖状态 × 事件表，并对真实 `ModuleControl` / `ModuleTable` / `LeaseRegistry` 代码重放 3 线程 × 5 事件模块程序的全部 756,756 种交错和 3 线程 × 4 事件 registry 程序的全部 34,650 种交错。`-DAMC_TSAN=ON` 会用 ThreadSanitizer 构建该门禁和真实线程 Host 压力测试；`tools/run_tsan_lease.py` 配置独立 TSan 构建并运行两者，CI Linux job 会调用它。状态表与内存序表见 [lease runtime](docs/architecture/lease-runtime_zh.md)。
+
+### 修复
+
+- 显式 `ms_abi` / `sysv_abi` 属性即使等于宿主默认 ABI 也会被正确记录。Clang 会把属性保留在 `AttributedType` 上，却在 Windows 上把 `ms_abi` 归一化为 `CC_C`；只读 `getCallConv()` 会让 Win64/MSVC 函数产出 Itanium/SysV artifact。
+- `[[import]].symbols` 与 `[[export]].symbols` 改为 fail-closed：清单中匹配不到任何声明的条目会让构建以 `symbol '<name>' was not found in the imported files` 失败。此前该清单被当成过滤器，拼错、改名或条件编译导致声明不存在时会静默产出更小的 artifact，而 `amc build` 仍然是绿的。C++ 与 Rust 前端校验导入清单，build/verify 在加载 artifact 后再次校验，并且符号清单已纳入实例化缓存键，避免换清单后复用旧选择。
+- 当二进制没有任何导出函数时，`amc coverage` 改为 fail-closed：`declared_functions > 0 && binary_functions == 0` 现在报告 `no-evidence` 并返回 `2`，而不是 `covered`，除非传入 `--allow-empty`。文本结果与退出码使用同一套 `strict`/layout/evidence 策略（`--strict` 下缺失声明显示 `drift` 而不是 `covered`），`--dwarf` 在没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库也可检查；没有 vtable/typeinfo 证据时类型行显示 `covered=n/a`。
+- 生成的 C++ ABI 校验不再为 typedef 别名发出 `offsetof(<alias>, underlying)`。投影会用合成 `underlying` 字段建模别名，但别名就是目标类型本身，没有该成员；别名只保留 size/align 检查，底层 record 继续保留字段检查。
+- 生成的 module-query thunk 把 manifest 变量改名为 `amc_module_manifest`，避免与较新 ABIX 的 ModuleABI 头中全局 `abix_module_manifest` typedef 冲突。
+- C++ record 的 field range 不再吸收解析嵌套类型时追加的字段；父类型的 `field_count` 只覆盖自身直接字段与基类。匿名 union/struct 使用稳定的 per-parent 名称，而不是绝对源码位置；被接受的 union/packed record 会投影为精确 size 的 opaque blob，而不是带重叠 offset 的平铺 struct。
+- ABIX `8d0f2e1`：lease 状态机对 `leases` / `pin_status` 使用 release store，与无锁 idle 读者的 acquire load 配对。此前的 relaxed store 在互斥锁下安全，但在弱内存序目标上无法保证跨变量 idle 快照的顺序。
+
+### 破坏性变更
+
+- target 配置收敛为 `cpp` 与 `rust` import 共用的单一 `[[import]].triple`；省略时 C++ 使用工具链默认 target，Rust 使用 rustc host triple，`triple = "host"` 显式表示该默认值。`[target]` 降级为可选的 `pointer_bits` / `c_long_bits` 断言；`arch`、`os`、`abi`、`endianness` 已移除并会带迁移提示被拒绝。具体 target facts 由 triple 推导并记录到 artifact；triple 不能与 `flags` 中的 `-target`/`--target` 同时使用。helper 实际运行但拒绝源码现在是致命错误；只有 helper 不可执行时才回退到 parser。
+- `symbols` 中匹配不到任何声明的条目现在是硬错误。此前静默放过拼错、改名或条件编译符号的配置会失败，直到清单被修正；删除该条目或修正拼写。
+- `amc build` 在声明面包含前端无法建模的构造（union、packed record、匿名 struct/union 成员、字段名冲突、flexible array member）时现在会失败；此前这些声明被跳过且构建成功。用 `[[ignore]] declaration = "<record>"` 显式接受；曾被静默遗漏的 artifact 需要重新生成。
+- 与 ABIX v0.4 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.4.0)` 成为最低版本；默认 `AMC_ABIX_REF` 为已发布的 `v0.4.0` 分支/tag，该分支会被强制重定向到当前修复版本。
+- `.abix` 容器版本改用打包数值方案并从 `0.4.0` 重新开始（`SKL_ABIX_FORMAT_VERSION == 400000`）。Header 的 version 字段由 `u16` 扩为 `u32`，Header 从 20 字节变为 24 字节；先前 `1`–`5` 计数器写出的 artifact 会被直接拒绝，而不是按旧布局解码。`amc-dump` 输出打包后的数值。
+- `amc_abi_check.hpp` 不再为非 standard-layout 记录或含 private/protected 非静态成员的记录生成 `offsetof`/字段宽度断言；这类记录只保留 size/alignment 检查，因为成员名在该上下文中不可用，且 `offsetof` 只是 conditionally-supported。
+- Rust 默认投影恢复 standalone：内嵌 metadata parser。`--rust-shared-metadata` 才依赖本地 `skl-abix-metadata` crate（仍未发布）；`--rust-embedded-metadata` 显式指定默认行为。
+- 生成代码的 `OwnerOf*::destroy` 改为 `unsafe`：调用者需声明 provider 模块 lease 仍然有效；`LeaseGuard<OwnerOf*>` 仍是安全销毁路径。`OwnedString*::as_str` 现在会先拒绝非 UTF-8 的 `encoding` 标记和非零 `reserved` 字段，再校验 payload。
+- 生成的错误类型（`LeaseError`、`BindError`、`OwnerError`、`OwnedStringViewError`、命名错误集与函数级 status 包装）实现 `core::fmt::Display` 与 `core::error::Error`；单元枚举标记 `#[non_exhaustive]`。
+- Zig 在所有入口明确标注为实验性 backend-only 投影（`amc --describe-language zig` 输出 `maturity=experimental`，生成文件头与 Zig 文档均带状态说明）。仍无 Zig 前端、`build.zig` 集成与 `[[owned]]` RAII。
+
+## v0.4.0 — 2026-11-10（已被当前 0.4.0 线覆盖）
+
+### 新增
+
+- Rust Semantic IR 扩展：`.semantic` 新增 `rust` 对象，保存 generics、traits/impls、`Result` errors、lifetimes、trait objects 和 async functions；impl 条目还会记录具体的 associated type 值（如 `type Unit = f64`）。 ABIX 可投影的 types/functions 仍在 ABI 视图中。
+- Rust 显式泛型选择：`--instantiate Template=arg1,arg2` / `[[instantiate]]` 按请求输出具体本地实例，不再枚举所有 monomorphization。
+- `.abic.toml` 的 `[rust] features` 会转发给 helper；没有 Cargo manifest 时仍记录 CLI features。
+- Rust `[[error]]` 契约会自动复用匹配的 helper error enum 作为 error set（名称和非零 variant code），domain、success 和 value slot 仍由显式契约决定。
+- `tools/rustc-helper/`：`amc-rustc-helper` 现在是真正的 `rustc_driver` 语义生产者。它输出 `amc.rust.semantic/1` envelope，并提取嵌套 module 中的 `repr(C)` / `repr(transparent)` / packed / align / union / enum 记录、具体泛型实例、public `extern "C"` 函数（含 `impl` 关联函数）、泛型声明、trait/impl 元数据和 `Result` error enum。构建需要 `rustc-dev`。
+- `[rust] helper` 配置：`amc-rust` 将 helper 的 types/functions 导入 ABIX/Semantic IR，与源码 parser 交叉校验布局，并写出 semantic sidecar。helper 已证明的语法如果 parser 无法建模，parser 错误会降级为 warning；helper 不可用时仍回退到 parser/probe。
+- Cargo metadata 集成：helper 通过 `--manifest-path`（或从 `--source` 向上发现的 manifest）读取 `cargo metadata`，填充 crate name、edition 和声明的 features，并支持 additive `--features`。
+- Rust edition 选择：`[rust] edition`（2015/2018/2021/2024）会转发给 helper；未设置时由 Cargo manifest 提供 package edition，否则使用 2021。helper 报告 rustc 实际编译使用的 edition，并在 `cargo.edition` 保留 Cargo package edition。
+- Cargo workspace 事实：helper 记录 package id、manifest 路径、workspace root、target directory、workspace/default members 和依赖（kind、requirement、optional、path）。`[rust] manifest` 与 `[rust] target` 会转发给 helper，事实保存在 `.semantic` 的 `rust.cargo`。
+- 显式泛型实例现在支持 primitive、非泛型本地类型和 const generic 十进制整数。未知名称、多余参数和非法 const 值会 fail closed，不再生成猜测的实例。
+- Rust 容器契约：`[[adapt]]` 将 `[[rust.expose]]` 暴露的 `String`/`&str`、`Vec<T>`/`&[T]`、`Option<T>` 参数映射到 ABIX-STD StringView、SequenceView、Optional 边界类型。AMC 合成边界 record，生成 `#[repr(C)]` 结构和 marshal 代码，并记录 lowering。ABIX v0.4.0 owner handle 与 owned view 已接入。Rust 投影生成 `OwnerOf*`、`OwnedString*`、`OwnedSpan*` RAII 包装，Drop 通过 owner handle 释放；C++ 投影生成 move-only 的 `OwnerOf*`、`OwnedString*`、`OwnedSpan*`（任意 owned span 元素在投影边界擦除为 `void`，通过 `data<T>()` 取回；Zig backend 暂缓到后续）；owned String/Vec 使用带 header 的分配，使 `owner.object == view.data`：`Box<T>` 可映射到 `abix_owner_<T>`，owned `String`/`Vec` 返回值映射到 `abix_owned_str_utf8` / `abix_owned_span_<T>`（view + owner，通过 `owner.destroy` 释放）。`Option<T>` 返回值映射到 Optional 边界。`[[contract]] params = ["owned-view"]` 让 `String`/`Vec` 参数消费 ABIX owned view：适配器复制 payload，并通过 owner handle 释放调用方的分配。owner handle 参数在运行期拒绝 `borrowed` 模式，不再接管调用方仍持有的对象。 64 位 owner handle 的规范布局在配置期从 ABIX 的 `ABIX_OWNER_HANDLE_JSON` 读取，不再由 AMC 镜像。生成的 RAII 包装在接管 handle 前会拒绝空对象、borrowed 模式和缺失的 destroy。owner handle 现在携带 Host 设置的 provider module instance（`amc_module_set_instance`），不再硬编码为 `0`，为接入 ABIX lease C ABI 做准备。生成的 Rust/C++ RAII 包装提供 `module_instance()`，用于诊断和 lease 关联。`Box<dyn Trait>` 会作为 fat pointer 明确拒绝，不再降级为 thin owned handle。`Vec<T>` / `Option<T>` 适配现在除 primitive 外还支持本地 `#[repr(C)]` record 元素；owned `Vec` marshal 要求 `Clone`。嵌套字段解析不再把父 record 的字段区间与元素类型新增的字段混在一起。
+- 公共 lease 运行时与生成的 guard：`SKL/AMC/Support/LeaseRegistry.h` 实现 ABIX lease C ABI 的 Host（registry、module table、acquire/release、draining/CLOSING）。C++ 与 Rust 投影生成 move-only 的 `LeaseGuard<OwnerOf*>`，在 create 前 acquire、在 release 前 destroy、create 失败时释放 lease，并拒绝不兼容的 API。生成的 owner handle 携带 Host 设置的 module instance。见[lease 运行时](docs/architecture/lease-runtime_zh.md)。
+- Lease API 元数据：ABIX v0.4.0 包含 `ABIX_LEASE_API_JSON`（`share/ABIX/lease_api.json`），`amc-rust` 会读取其中的 `struct_size`、对齐、字段 offset 和状态值，用于生成 Rust lease 声明。v1 布局仍作为旧 ABIX 包的回退。`AMC_ABIX_REF` 现在为 `v0.4.0`。
+- `Box<T>` 走显式 owned-handle 路径：`[[adapt]] native = "Box" target = "*mut T"` 加上 `[[owned]]` create/destroy 和 `[[contract]]` 所有权模式。机械配对可用 `create = "auto"` / `destroy = "auto"` 自动生成（`Box::new` / `Box::from_raw`），`release = "auto"` 复用匹配的 owned destroy。容器返回值在 owned 契约落地前仍明确拒绝。
+- 标准容器事实：`Option<T>`、`Box<T>`、`String`、`Vec<T>` 的出现位置记录在 `.semantic` 的 `rust.containers`。选中进入 ABI 时会要求显式 `[[contract]]`，不会假设 niche 布局或所有权。
+- `AMC_BUILD_RUST_HELPER=ON` 会用 Cargo 把 `tools/rustc-helper` 构建到 build 目录（仅在 helper 进程内设置 `RUSTC_BOOTSTRAP=1`），并安装到 AMC 工具旁边；未开启时测试仍按需构建 helper。
+- `amc-rust-helper-test`：用 Cargo 构建 helper，验证 generics/traits/errors/cargo metadata，用 rustc `size_of`/`align_of`/`offset_of!` probe 交叉校验布局，并检查 AMC 导入路径。
+- `tools/rustc-helper` 改为 Cargo 项目（`Cargo.toml`、`Cargo.lock`、`build.rs`）。命令行交给 `clap`，envelope 交给 `serde_json`，workspace 事实交给 `cargo_metadata`，不再手写参数与 JSON 解析。
+- Rust 投影：原始 FFI 声明移入 `raw` 模块；生成的包装保留源码函数名，纯值类型为安全 `pub fn`，指针/owner 契约为 `pub unsafe fn`，所有原始调用统一走生成的 `amc_ffi!` 宏。`Owned*` 和 typed `Result` 包装使用同一宏。
+- `tools/imhex/`：为 ABIX v4 `.abix` artifact 和 ABIX Metadata Region 提供 ImHex Pattern Language 定义，覆盖 section directory、全部 record table、extension 契约、字符串名称和嵌入到 native binary 的 `.abix.metadata`。
+- `tools/run.py` 默认把 AMC 测试产生的二进制保留到 `build/tmp`（可用 `--artifact-dir` 覆盖），并导出 `AMC_ARTIFACT_DIR`、设置 `TMPDIR`/`TMP`/`TEMP`，使 `.abix`、native library 和测试可执行文件在测试结束后仍可用于检查。
+
+### 破坏性变更
+
+- 采用 ABIX v0.4.0 的显式 ABIX-STD 布局：`abix_optional`、`abix_result`、`abix_str`。`AMC_ABIX_REF` 改为 v0.4.0，并要求 `find_package(ABIX 0.4.0)`。
+- 旧 v0.3.x `.abix` artifact 与生成代码不兼容；必须用本树重新生成。
+
+### 平台
+
+- AMC 与 ABIX 只支持 64 位平台。32 位和 16 位目标不受支持，无限期延后，不在 v0.4.x/v0.5.0 路线图中。支持 32 位需要重新设计 64 位/128 位身份 hash 以及对指针敏感的 ABIX metadata/query 表；owner/lease ABI（`module_instance`、`abix_lease`）也是 64 位。Rust 前端现在会拒绝 `pointer_bits != 64`，不再输出尽力而为的布局。见[平台支持](docs/architecture/platform-support_zh.md)。
+
+### 范围
+
+- 可选的 `amc-rustc-helper` 在 v0.4.0 中覆盖 Linux：源码、构建和 `-DAMC_BUILD_RUST_HELPER=ON` 安装已验证。Windows/macOS 的 helper 验证与预编译分发延后到 v0.4.x；Rust 前端保留 parser/probe fallback。
+- `repr(C, packed)` / union 的 backend emission 仍延后到 v0.4.x/v0.5.0。v0.4.0 只保留布局验证，不生成 packed/union 绑定。
+- v0.4.0 提供 Cargo workspace fixture 及其 workspace/member/path dependency/target 事实；完整的真实项目 fixture、Cargo profile 与 extern dependency 事实延后到 v0.4.x。
+- Zig 高级语义仍属于 v0.4.x/v0.5.0，不是 v0.4.0 验收项。
+
+### 变更
+
+- 文件 I/O：CLI、`.abix` / `.semantic` / `.lowering` artifact、构建缓存拷贝、metadata sidecar 和 symbol store 现在通过新的内部 `amc-io` target 使用 `llvm::MemoryBuffer`、`llvm::raw_fd_ostream` 和 `llvm::sys::fs`。路径保持 UTF-8 `StringRef`/`std::string`，Windows 不再依赖 `std::filesystem::path` 到 `std::string` 的隐式转换。cache entry 使用 `llvm::MemoryBuffer::getFile`/`getFileSlice`；目录遍历、状态、create/remove/rename 和 cache 统计使用 `llvm::sys::fs`。fmt 现在只负责格式化和控制台输出，不再做文件 I/O。`std::filesystem` 仍用于 path 运算。
+
+- `amc` CLI 和 `amc-cpp` / `amc-rust` / `amc-zig` provider 改用 LLVM `CommandLine` 解析参数。每个命令都是注册的 subcommand，使用类型化选项并自动提供 `--help` / `--version`；手写 argv 循环、手工拆分 `--format=` 和手写 usage 文本已移除。命令拼写通过 MICS `SKL_RFS_ENUM` 统一注册，不带命令运行时会输出 LLVM 的 subcommand 总览。`--error-format` 和每个命令的 `--format` 都是真正的 LLVM 选项，通过 callback 选择错误信封。CLI 采用 git 风格的 `amc <command> [options]` 形式：选项写在命令之后，因此不再需要 argv 重排或引导扫描。每个命令在实现旁边注册 handler，分派改为表查找而不是 switch。
+- 语言、provider capability 和 cache action 的分派改用 MICS 注册枚举：`Support/Language.h` 中的 `Language` / `Capability`，以及 `Compilation/Reflect.h` 中的 `CacheAction`。`generate` 的语言链、provider capability 匹配和 `cache stats|prune` 分支改为枚举/表驱动，不再使用字符串比较。
+- 函数签名和 record 字段中的 trait object（`&dyn Trait` / `*const dyn Trait`）会被明确拒绝；它是 fat pointer，没有显式契约时 AMC 不再把它降级为 thin pointer。
+- Rust semantic 重新加载时也会恢复 async functions 以及其他语言扩展。
+- C++ namespace 统一为 `skl::amc`（生成代码为 `skl::amc::generated`），C++ 枚举值使用 `UPPER_SNAKE_CASE`。
+- Core/Semantic/IR/Diagnostics/Compilation/Artifact 的枚举名称与解析改由共享 MICS `SKL_RFS_ENUM` 表驱动，不再维护本地 switch。
+- `evaluate_optional` / `evaluate_result` / `evaluate_string_view` 支持 v0.4.0 的显式 `reserved` 布局，并拒绝非法的 reserved 字段。
+- 合成的 StringView 边界与 C++ thunk 包含显式 reserved 字段；error-boundary 的值字段索引跟随新的 `status, reserved, value` 布局。
+- Rust/Zig/C++ interop fixture 改用显式布局。
+
+### 验证
+
+- Linux CTest：35/35 passed。
+- `amc-rust-helper-test`：131 项检查，覆盖 Cargo workspace、const/本地类型泛型实例、容器事实、trait object 拒绝和 rustc 布局 probe。
+- rustc frontend 工作另行推进；本条只记录 ABIX 锁步。
+
 ## v0.3.3 — 2026-11-09
 
 ### 新增
@@ -31,7 +152,7 @@
 ### 已知限制
 
 - cross-target probe 仍为后续工作；Host layout probe 已稳定。
-- `packed` / `transparent` / `union` 的 backend emission 延后到 v0.4.0，与一级表示模型一起落地；v0.3.x 只保留布局验证。
+- `packed` / `transparent` / `union` 的 backend emission 延后到 v0.4.x/v0.5.0，与一级表示模型一起落地；v0.3.x 与 v0.4.0 只保留布局验证。
 
 ### 验证
 

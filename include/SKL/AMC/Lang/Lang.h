@@ -15,9 +15,14 @@
  */
 #pragma once
 
+#include "SKL/AMC/Lang/Target.h"
+#include "SKL/AMC/Support/Language.h"
+#include "SKL/AMC/Version.h"
+
 #include <atomic>
 #include <stdint.h>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,7 +33,7 @@
 // "backend"). The one-shot command line, the `.abic.toml` import config and the
 // JSONL IPC handshake are identical for all languages, so they live here; the
 // individual capability implementations stay in `AMC/src/Lang/<language>/`.
-namespace amc::lang {
+namespace skl::amc::lang {
 
 // Configuration parsed from the single `[[import]]` section of a `.abic.toml`.
 struct OwnedDecl {
@@ -96,6 +101,10 @@ struct AdaptDecl {
     std::string native;    // canonical native kind: std::string | std::string_view | std::vector | std::span
     std::string target;    // ABIX-STD boundary type, e.g. abix_str_utf8 / abix_span_i32
     std::string element;   // element spelling, required for std::vector / std::span
+    // Optional ABIX-STD encoding. It is desugared into a typed view target
+    // (`abix_text_<enc>`) at configuration time; it is never carried as a
+    // per-parameter annotation.
+    std::string encoding;
 };
 
 // An explicit Rust export. The source function does not have to be
@@ -108,6 +117,29 @@ struct RustExposeDecl {
     std::string as;         // exported C symbol; empty = function
 };
 
+// An explicit acknowledgement of a construct the frontend cannot represent in
+// the ABI model. The default is fail-closed: an unsupported construct in the
+// declared surface stops the build. `declaration` is a qualified record name;
+// it also covers every member reported under it (`S` covers `S::(anonymous)`).
+struct IgnoreDecl {
+    std::string declaration;
+    std::string reason;   // optional, documentation only
+};
+
+// Runtime boundary validation policy. The mode is recorded in the artifact so
+// `amc generate` projects the same policy that `amc build` used.
+//   none     - no generated boundary checks
+//   boundary - every cross-boundary call validates (default)
+//   debug    - checks are compiled only when NDEBUG is not defined
+enum class ValidationMode : uint32_t {
+    NONE = 0,
+    BOUNDARY = 1,
+    DEBUG = 2,
+};
+
+const char *validation_mode_name(ValidationMode mode);
+bool parse_validation_mode(std::string_view value, ValidationMode &mode);
+
 struct Config {
     std::string language;
     std::string db;              // compile_commands.json (optional)
@@ -116,13 +148,13 @@ struct Config {
     std::vector<std::string> flags;
     std::vector<std::string> files;
     std::vector<std::string> symbols;
-    // [target] facts shared by target-aware frontends. 0 means unknown.
-    uint32_t arch = 0;
-    uint32_t os = 0;
-    uint32_t target_abi = 0;
-    uint32_t pointer_bits = 0;
-    uint32_t endianness = 0;                       // 0 unknown, 1 little, 2 big
-    uint32_t c_long_bits = 0;                      // optional; 0 derives from the target ABI
+    // [[import]].triple plus the optional [target] assertions. This is the
+    // single target source; concrete arch/os/pointer/endianness facts are
+    // derived from it by resolve_target_spec().
+    TargetSpec target;
+    // Global runtime boundary validation. Defaults to `boundary`: an untrusted
+    // producer can lie in a wire field, so silent trust is not the default.
+    ValidationMode validation = ValidationMode::BOUNDARY;
     std::vector<OwnedDecl> owned;                  // [[owned]] release-policy declarations
     std::vector<ContractDecl> contracts;           // [[contract]] ownership contracts
     std::vector<ErrorDecl> errors;                 // [[error]] error-boundary contracts
@@ -130,6 +162,11 @@ struct Config {
     std::vector<AdaptDecl> adaptations;            // [[adapt]] native↔ABIX-STD parameter mappings
     std::vector<ExposeDecl> exposed;               // [[expose]] automatic capability generation
     std::vector<RustExposeDecl> rust_exposed;      // [[rust.expose]] explicit Rust export handoff
+    std::vector<IgnoreDecl> ignored;               // [[ignore]] explicit unsupported-construct acknowledgements
+    std::string rust_helper;                       // [rust] helper: amc-rustc-helper path (optional)
+    std::vector<std::string> rust_features;        // [rust] features: additive Cargo features
+    std::string rust_manifest;                     // [rust] manifest: explicit Cargo.toml (optional)
+    std::string rust_edition;                      // [rust] edition: 2015 | 2018 | 2021 | 2024 (optional)
 };
 
 // A capability returns this value when it observed a cooperative cancellation
@@ -153,16 +190,18 @@ private:
 CancellationToken *current_cancellation() noexcept;
 bool cancellation_requested() noexcept;
 
-// A capability the provider exposes (e.g. "frontend", "backend").
+// A capability the provider exposes. The spelling ("frontend"/"backend") is
+// registered in `Support/Language.h`.
 struct Capability {
-    std::string name;
+    support::Capability kind;
     int (*run)(const char *input, const char *output);
 };
 
 // Language-agnostic description of an `amc-<language>` executable.
 struct Provider {
-    Provider(std::string language_, std::vector<Capability> capabilities_, std::string version_ = "0.3.3",
-        std::vector<std::string> features_ = {}, uint32_t ir_min_ = 4, uint32_t ir_max_ = 4)
+    Provider(std::string language_, std::vector<Capability> capabilities_,
+        std::string version_ = SKL_AMC_VERSION_STRING, std::vector<std::string> features_ = {}, uint32_t ir_min_ = 4,
+        uint32_t ir_max_ = 4)
         : language(std::move(language_))
         , capabilities(std::move(capabilities_))
         , version(std::move(version_))
@@ -193,4 +232,4 @@ int run_provider(int argc, char **argv, const Provider &provider);
 // JSONL IPC loop shared by every language provider.
 int ipc(const Provider &provider);
 
-}   // namespace amc::lang
+}   // namespace skl::amc::lang

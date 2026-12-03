@@ -16,11 +16,12 @@
 #ifndef AMC_IR_ARTIFACT_H
 #define AMC_IR_ARTIFACT_H
 
+#include "SKL/AMC/Export.h"
 #include "SKL/AMC/IR/Module.h"
 
 #include <string>
 
-namespace amc::ir {
+namespace skl::amc::ir {
 
 // A2 artifact boundary: the IR is the in-memory model; `.abix`, `.semantic`
 // and `.lowering` are independent persistence contracts next to the artifact.
@@ -30,7 +31,7 @@ struct ArtifactPaths {
     std::string lowering;
 };
 
-ArtifactPaths artifact_paths(const std::string &abi_path);
+SKL_AMC_API ArtifactPaths artifact_paths(const std::string &abi_path);
 
 // Loading policy for the optional sidecars. Backends that only consume the
 // ABI and lowering views can skip `.semantic` entirely, which avoids parsing
@@ -45,8 +46,9 @@ struct LoadOptions {
 // is. `options` selects which sidecars are read. This keeps artifact naming and
 // consistency in one place instead of duplicating `<path>.semantic` /
 // `<path>.lowering` in every backend.
-bool load_artifact(const std::string &abi_path, Module &module, std::string &error, LoadOptions options = {});
+SKL_AMC_API bool load_artifact(
+    const std::string &abi_path, Module &module, std::string &error, LoadOptions options = {});
 
-}   // namespace amc::ir
+}   // namespace skl::amc::ir
 
 #endif   // AMC_IR_ARTIFACT_H

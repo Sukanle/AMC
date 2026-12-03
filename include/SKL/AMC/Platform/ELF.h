@@ -22,7 +22,9 @@
 #include <string_view>
 #include <vector>
 
-namespace amc {
+#include "SKL/AMC/Export.h"
+
+namespace skl::amc {
 
 // Minimal, dependency-free reader for the custom sections that carry an ABIX
 // Metadata Region inside a compiled binary. It supports the three container
@@ -50,52 +52,56 @@ struct BinarySection {
 using ElfSection = BinarySection;
 
 enum class BinaryFormat {
-    unknown,
-    elf,
-    macho,
-    pe,
+    UNKNOWN,
+    ELF,
+    MACHO,
+    PE,
 };
 
-BinaryFormat detect_binary_format(const uint8_t *data, size_t size) noexcept;
+SKL_AMC_API BinaryFormat detect_binary_format(const uint8_t *data, size_t size) noexcept;
 
-bool is_elf(const uint8_t *data, size_t size) noexcept;
-bool is_macho(const uint8_t *data, size_t size) noexcept;
-bool is_pe(const uint8_t *data, size_t size) noexcept;
+SKL_AMC_API bool is_elf(const uint8_t *data, size_t size) noexcept;
+SKL_AMC_API bool is_macho(const uint8_t *data, size_t size) noexcept;
+SKL_AMC_API bool is_pe(const uint8_t *data, size_t size) noexcept;
 
 // True for any container format this reader understands (ELF, Mach-O or PE).
-bool is_binary(const uint8_t *data, size_t size) noexcept;
+SKL_AMC_API bool is_binary(const uint8_t *data, size_t size) noexcept;
 
 // Native section listing for the detected format. Dispatches to
 // `read_elf_sections` / `read_macho_sections`.
-bool read_binary_sections(const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
+SKL_AMC_API bool read_binary_sections(
+    const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
 
-bool read_elf_sections(const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
-bool read_macho_sections(const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
-bool read_pe_sections(const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
+SKL_AMC_API bool read_elf_sections(
+    const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
+SKL_AMC_API bool read_macho_sections(
+    const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
+SKL_AMC_API bool read_pe_sections(
+    const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error);
 
 // Translates a canonical ABIX section name in the ELF spelling (".abix.metadata")
 // to the native spelling of `format`. Mach-O section names are limited to 16
 // bytes and use "__abix_metadata" in the "__DATA" segment; PE section names are
 // 8 bytes and use ".abix" / ".abix.n". Unknown names are returned unchanged.
-std::string native_section_name(BinaryFormat format, std::string_view canonical);
+SKL_AMC_API std::string native_section_name(BinaryFormat format, std::string_view canonical);
 
 // Copies the bytes of the named section into `content`. `name` is given in the
 // canonical ELF spelling and translated for the detected container. Returns
 // false with a descriptive `error` for an unsupported/malformed image or a
 // missing section.
-bool find_binary_section(
+SKL_AMC_API bool find_binary_section(
     const uint8_t *data, size_t size, std::string_view name, std::vector<uint8_t> &content, std::string &error);
 
 // Container-specific lookups. `name` is the native section name (".abix.metadata"
 // for ELF, "__abix_metadata" for Mach-O); use `native_section_name` to
 // translate a canonical name first.
-bool find_elf_section(
+SKL_AMC_API bool find_elf_section(
     const uint8_t *data, size_t size, std::string_view name, std::vector<uint8_t> &content, std::string &error);
-bool find_macho_section(
+SKL_AMC_API bool find_macho_section(
     const uint8_t *data, size_t size, std::string_view name, std::vector<uint8_t> &content, std::string &error);
-bool find_pe_section(
+SKL_AMC_API bool find_pe_section(
     const uint8_t *data, size_t size, std::string_view name, std::vector<uint8_t> &content, std::string &error);
 
-}   // namespace amc
+}   // namespace skl::amc
 
 #endif

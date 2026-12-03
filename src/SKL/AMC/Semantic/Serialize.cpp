@@ -15,22 +15,26 @@
  */
 #include "SKL/AMC/Semantic/Serialize.h"
 
+#include "SKL/AMC/Private/Support/File.h"
 #include "SKL/AMC/Support/Json.h"
 #include "SKL/AMC/Semantic/Identity.h"
 
 #include <cerrno>
 #include <cstdlib>
-#include <exception>
-#include <fstream>
-#include <iterator>
 #include <string_view>
+#include <utility>
 
 #include <fmt/format.h>
 
-namespace amc::semantic {
+#include "SKL/AMC/Semantic/Reflect.h"
+
+namespace skl::amc::semantic {
 namespace {
 
 constexpr std::string_view semantic_schema = "amc.semantic/2";
+
+using skl::amc::reflect::enum_name;
+using skl::amc::reflect::enum_value;
 
 std::string id_hex(Hash128 value) { return fmt::format("{:016x}{:016x}", value.hi, value.lo); }
 
@@ -60,106 +64,6 @@ Hash128 hash_from_hex(const std::string &text) {
     return value;
 }
 
-const char *type_kind_name(SemanticTypeKind kind) {
-    switch (kind) {
-        case SemanticTypeKind::builtin:            return "builtin";
-        case SemanticTypeKind::pointer:            return "pointer";
-        case SemanticTypeKind::lvalue_reference:   return "lvalue_reference";
-        case SemanticTypeKind::rvalue_reference:   return "rvalue_reference";
-        case SemanticTypeKind::array:              return "array";
-        case SemanticTypeKind::record:             return "record";
-        case SemanticTypeKind::enumeration:        return "enumeration";
-        case SemanticTypeKind::function:           return "function";
-        case SemanticTypeKind::member_pointer:     return "member_pointer";
-        case SemanticTypeKind::template_parameter: return "template_parameter";
-        case SemanticTypeKind::template_instance:  return "template_instance";
-        case SemanticTypeKind::dependent:          return "dependent";
-        case SemanticTypeKind::unknown:            return "unknown";
-    }
-    return "unknown";
-}
-
-const char *template_kind_name(TemplateKind kind) {
-    switch (kind) {
-        case TemplateKind::function: return "function";
-        case TemplateKind::class_:   return "class";
-        case TemplateKind::alias:    return "alias";
-        case TemplateKind::variable: return "variable";
-    }
-    return "function";
-}
-
-const char *parameter_kind_name(TemplateParameterKind kind) {
-    switch (kind) {
-        case TemplateParameterKind::type:              return "type";
-        case TemplateParameterKind::non_type:          return "non_type";
-        case TemplateParameterKind::template_template: return "template_template";
-    }
-    return "type";
-}
-
-const char *argument_kind_name(TemplateArgumentKind kind) {
-    switch (kind) {
-        case TemplateArgumentKind::type:      return "type";
-        case TemplateArgumentKind::integral:  return "integral";
-        case TemplateArgumentKind::template_: return "template";
-        case TemplateArgumentKind::pack:      return "pack";
-        case TemplateArgumentKind::other:     return "other";
-    }
-    return "other";
-}
-
-const char *origin_name(InstantiationOrigin origin) {
-    switch (origin) {
-        case InstantiationOrigin::implicit_compiler: return "implicit_compiler";
-        case InstantiationOrigin::explicit_source:   return "explicit_source";
-        case InstantiationOrigin::amc_requested:     return "amc_requested";
-        case InstantiationOrigin::config_requested:  return "config_requested";
-    }
-    return "implicit_compiler";
-}
-
-const char *function_kind_name(SemanticFunctionKind kind) {
-    switch (kind) {
-        case SemanticFunctionKind::free_function:   return "free_function";
-        case SemanticFunctionKind::member_function: return "member_function";
-        case SemanticFunctionKind::constructor:     return "constructor";
-        case SemanticFunctionKind::destructor:      return "destructor";
-        case SemanticFunctionKind::operator_:       return "operator";
-        case SemanticFunctionKind::conversion:      return "conversion";
-    }
-    return "free_function";
-}
-
-const char *ownership_kind_name(OwnershipKind kind) {
-    switch (kind) {
-        case OwnershipKind::unspecified: return "unspecified";
-        case OwnershipKind::borrowed:    return "borrowed";
-        case OwnershipKind::owned:       return "owned";
-        case OwnershipKind::shared:      return "shared";
-        case OwnershipKind::opaque:      return "opaque";
-        case OwnershipKind::transferred: return "transferred";
-    }
-    return "unspecified";
-}
-
-const char *lifetime_kind_name(LifetimeKind kind) {
-    switch (kind) {
-        case LifetimeKind::unknown: return "unknown";
-        case LifetimeKind::static_: return "static";
-        case LifetimeKind::caller:  return "caller";
-        case LifetimeKind::owner:   return "owner";
-        case LifetimeKind::scope:   return "scope";
-    }
-    return "unknown";
-}
-
-const char *mutability_name(Mutability value) { return value == Mutability::mutable_ ? "mutable" : "immutable"; }
-
-const char *interaction_name(InteractionKind kind) {
-    return kind == InteractionKind::return_value ? "return_value" : "parameter";
-}
-
 Json source_json(const SourceLocation &source) {
     Json value = Json::object();
     value.set("file", source.file);
@@ -168,9 +72,9 @@ Json source_json(const SourceLocation &source) {
     return value;
 }
 
-Json parameter_json(const TemplateParameter &parameter) {
+Json parameter_json(const TemplateParam &parameter) {
     Json value = Json::object();
-    value.set("kind", parameter_kind_name(parameter.kind));
+    value.set("kind", enum_name(parameter.kind, "type"));
     value.set("index", static_cast<long long>(parameter.index));
     value.set("name", parameter.name);
     if (parameter.default_argument.lo != 0 || parameter.default_argument.hi != 0)
@@ -181,84 +85,44 @@ Json parameter_json(const TemplateParameter &parameter) {
     return value;
 }
 
-Json argument_json(const TemplateArgument &argument) {
+Json argument_json(const TemplateArg &argument) {
     Json value = Json::object();
-    value.set("kind", argument_kind_name(argument.kind));
+    value.set("kind", enum_name(argument.kind, "other"));
     if (argument.type.valid()) value.set("type", id_hex(argument.type.value));
-    if (argument.kind == TemplateArgumentKind::integral) value.set("value", static_cast<long long>(argument.value));
+    if (argument.kind == decltype(argument.kind)::INTEGRAL) value.set("value", static_cast<long long>(argument.value));
     if (argument.template_decl.valid()) value.set("template_decl", id_hex(argument.template_decl.value));
     if (argument.canonical.lo != 0 || argument.canonical.hi != 0) value.set("canonical", id_hex(argument.canonical));
     return value;
 }
 
 SemanticTypeKind parse_type_kind(const std::string &name) {
-    if (name == "builtin") return SemanticTypeKind::builtin;
-    if (name == "pointer") return SemanticTypeKind::pointer;
-    if (name == "lvalue_reference") return SemanticTypeKind::lvalue_reference;
-    if (name == "rvalue_reference") return SemanticTypeKind::rvalue_reference;
-    if (name == "array") return SemanticTypeKind::array;
-    if (name == "record") return SemanticTypeKind::record;
-    if (name == "enumeration") return SemanticTypeKind::enumeration;
-    if (name == "function") return SemanticTypeKind::function;
-    if (name == "member_pointer") return SemanticTypeKind::member_pointer;
-    if (name == "template_parameter") return SemanticTypeKind::template_parameter;
-    if (name == "template_instance") return SemanticTypeKind::template_instance;
-    if (name == "dependent") return SemanticTypeKind::dependent;
-    return SemanticTypeKind::unknown;
+    return enum_value<SemanticTypeKind>(name, SemanticTypeKind::UNKNOWN);
 }
 
-TemplateKind parse_template_kind(const std::string &name) {
-    if (name == "class") return TemplateKind::class_;
-    if (name == "alias") return TemplateKind::alias;
-    if (name == "variable") return TemplateKind::variable;
-    return TemplateKind::function;
+TemplateTypeKind parse_template_kind(const std::string &name) {
+    return enum_value<TemplateTypeKind>(name, TemplateTypeKind::FUNC);
 }
 
-TemplateParameterKind parse_parameter_kind(const std::string &name) {
-    if (name == "non_type") return TemplateParameterKind::non_type;
-    if (name == "template_template") return TemplateParameterKind::template_template;
-    return TemplateParameterKind::type;
+TemplateParamKind parse_parameter_kind(const std::string &name) {
+    return enum_value<TemplateParamKind>(name, TemplateParamKind::TYPE);
 }
 
-TemplateArgumentKind parse_argument_kind(const std::string &name) {
-    if (name == "integral") return TemplateArgumentKind::integral;
-    if (name == "template") return TemplateArgumentKind::template_;
-    if (name == "pack") return TemplateArgumentKind::pack;
-    if (name == "other") return TemplateArgumentKind::other;
-    return TemplateArgumentKind::type;
+TemplateArgKind parse_argument_kind(const std::string &name) {
+    return enum_value<TemplateArgKind>(name, TemplateArgKind::TYPE);
 }
 
-InstantiationOrigin parse_origin(const std::string &name) {
-    if (name == "explicit_source") return InstantiationOrigin::explicit_source;
-    if (name == "amc_requested") return InstantiationOrigin::amc_requested;
-    if (name == "config_requested") return InstantiationOrigin::config_requested;
-    return InstantiationOrigin::implicit_compiler;
-}
+InstOrigin parse_origin(const std::string &name) { return enum_value<InstOrigin>(name, InstOrigin::IMPLICIT_COMPILER); }
 
-SemanticFunctionKind parse_function_kind(const std::string &name) {
-    if (name == "member_function") return SemanticFunctionKind::member_function;
-    if (name == "constructor") return SemanticFunctionKind::constructor;
-    if (name == "destructor") return SemanticFunctionKind::destructor;
-    if (name == "operator") return SemanticFunctionKind::operator_;
-    if (name == "conversion") return SemanticFunctionKind::conversion;
-    return SemanticFunctionKind::free_function;
+SemanticFuncKind parse_function_kind(const std::string &name) {
+    return enum_value<SemanticFuncKind>(name, SemanticFuncKind::FREE);
 }
 
 OwnershipKind parse_ownership_kind(const std::string &name) {
-    if (name == "borrowed") return OwnershipKind::borrowed;
-    if (name == "owned") return OwnershipKind::owned;
-    if (name == "shared") return OwnershipKind::shared;
-    if (name == "opaque") return OwnershipKind::opaque;
-    if (name == "transferred") return OwnershipKind::transferred;
-    return OwnershipKind::unspecified;
+    return enum_value<OwnershipKind>(name, OwnershipKind::UNSPECIFIED);
 }
 
 LifetimeKind parse_lifetime_kind(const std::string &name) {
-    if (name == "static") return LifetimeKind::static_;
-    if (name == "caller") return LifetimeKind::caller;
-    if (name == "owner") return LifetimeKind::owner;
-    if (name == "scope") return LifetimeKind::scope;
-    return LifetimeKind::unknown;
+    return enum_value<LifetimeKind>(name, LifetimeKind::UNKNOWN);
 }
 
 SourceLocation parse_source(const Json *node) {
@@ -293,6 +157,390 @@ Hash128 hash_field(const Json &object, const char *name) {
     return node != nullptr ? hash_from_hex(node->as_string()) : Hash128{};
 }
 
+Json string_array_json(const std::vector<std::string> &values) {
+    Json array = Json::array();
+    for (const auto &value : values)
+        array.push_back(value);
+    return array;
+}
+
+Json rust_generic_parameters_json(const std::vector<RustGenericParam> &parameters) {
+    Json array = Json::array();
+    for (const auto &parameter : parameters) {
+        Json value = Json::object();
+        value.set("index", static_cast<long long>(parameter.index));
+        value.set("name", parameter.name);
+        value.set("kind", parameter.kind);
+        if (!parameter.default_value.empty()) value.set("default", parameter.default_value);
+        array.push_back(std::move(value));
+    }
+    return array;
+}
+
+Json rust_trait_method_json(const RustTraitMethod &method) {
+    Json value = Json::object();
+    value.set("name", method.name);
+    value.set("path", method.path);
+    value.set("abi", method.abi);
+    value.set("return_type", method.return_type);
+    value.set("has_receiver", method.has_receiver);
+    value.set("required", method.required);
+    Json parameters = Json::array();
+    for (const auto &parameter : method.params) {
+        Json item = Json::object();
+        item.set("name", parameter.name);
+        item.set("type", parameter.type);
+        parameters.push_back(std::move(item));
+    }
+    value.set("parameters", std::move(parameters));
+    return value;
+}
+
+void append_rust_json(Json &root, const RustSemantic &rust) {
+    Json out = Json::object();
+
+    Json cargo = Json::object();
+    cargo.set("package_id", rust.cargo.package_id);
+    cargo.set("manifest_path", rust.cargo.manifest_path);
+    cargo.set("workspace_root", rust.cargo.workspace_root);
+    cargo.set("target_directory", rust.cargo.target_directory);
+    cargo.set("workspace_members", string_array_json(rust.cargo.workspace_members));
+    cargo.set("default_members", string_array_json(rust.cargo.default_members));
+    Json dependencies = Json::array();
+    for (const auto &dependency : rust.cargo.dependencies) {
+        Json value = Json::object();
+        value.set("name", dependency.name);
+        value.set("requirement", dependency.requirement);
+        value.set("kind", dependency.kind);
+        value.set("optional", dependency.optional);
+        if (!dependency.path.empty()) value.set("path", dependency.path);
+        dependencies.push_back(std::move(value));
+    }
+    cargo.set("dependencies", std::move(dependencies));
+    out.set("cargo", std::move(cargo));
+
+    Json generics = Json::array();
+    for (const auto &generic : rust.generics) {
+        Json value = Json::object();
+        value.set("id", generic.id);
+        value.set("name", generic.name);
+        value.set("path", generic.path);
+        value.set("kind", generic.kind);
+        value.set("parameters", rust_generic_parameters_json(generic.params));
+        value.set("where_clause", string_array_json(generic.where_clause));
+        value.set("instances", string_array_json(generic.instances));
+        generics.push_back(std::move(value));
+    }
+    out.set("generics", std::move(generics));
+
+    Json traits = Json::array();
+    for (const auto &trait : rust.traits) {
+        Json value = Json::object();
+        value.set("id", trait.id);
+        value.set("name", trait.name);
+        value.set("path", trait.path);
+        value.set("kind", trait.kind);
+        if (!trait.self_type.empty()) value.set("self_type", trait.self_type);
+        if (!trait.trait_ref.empty()) value.set("trait", trait.trait_ref);
+        value.set("negative", trait.negative);
+        value.set("parameters", rust_generic_parameters_json(trait.params));
+        value.set("where_clause", string_array_json(trait.where_clause));
+        value.set("supertraits", string_array_json(trait.supertraits));
+        Json associated = Json::array();
+        for (const auto &item : trait.associated_types) {
+            Json entry = Json::object();
+            entry.set("name", item.name);
+            entry.set("kind", item.kind);
+            if (!item.value.empty()) entry.set("value", item.value);
+            entry.set("bounds", string_array_json(item.bounds));
+            associated.push_back(std::move(entry));
+        }
+        value.set("associated_types", std::move(associated));
+        Json methods = Json::array();
+        for (const auto &method : trait.methods)
+            methods.push_back(rust_trait_method_json(method));
+        value.set("methods", std::move(methods));
+        traits.push_back(std::move(value));
+    }
+    out.set("traits", std::move(traits));
+
+    Json errors = Json::array();
+    for (const auto &error : rust.errors) {
+        Json value = Json::object();
+        value.set("id", error.id);
+        value.set("name", error.name);
+        value.set("path", error.path);
+        value.set("kind", error.kind);
+        Json variants = Json::array();
+        for (const auto &variant : error.variants) {
+            Json item = Json::object();
+            item.set("name", variant.name);
+            item.set("discriminant", variant.discriminant);
+            if (!variant.payload.empty()) item.set("payload", variant.payload);
+            variants.push_back(std::move(item));
+        }
+        value.set("variants", std::move(variants));
+        value.set("functions", string_array_json(error.functions));
+        errors.push_back(std::move(value));
+    }
+    out.set("errors", std::move(errors));
+
+    Json lifetimes = Json::array();
+    for (const auto &lifetime : rust.lifetimes) {
+        Json value = Json::object();
+        value.set("owner", lifetime.owner);
+        value.set("name", lifetime.name);
+        value.set("kind", lifetime.kind);
+        value.set("bounds", string_array_json(lifetime.bounds));
+        lifetimes.push_back(std::move(value));
+    }
+    out.set("lifetimes", std::move(lifetimes));
+
+    Json trait_objects = Json::array();
+    for (const auto &object : rust.trait_objects) {
+        Json value = Json::object();
+        value.set("owner", object.owner);
+        value.set("context", object.context);
+        value.set("type", object.type);
+        value.set("traits", string_array_json(object.traits));
+        trait_objects.push_back(std::move(value));
+    }
+    out.set("trait_objects", std::move(trait_objects));
+
+    Json async_functions = Json::array();
+    for (const auto &function : rust.async_functions) {
+        Json value = Json::object();
+        value.set("id", function.id);
+        value.set("path", function.path);
+        value.set("name", function.name);
+        value.set("return_type", function.return_type);
+        async_functions.push_back(std::move(value));
+    }
+    out.set("async_functions", std::move(async_functions));
+
+    Json containers = Json::array();
+    for (const auto &container : rust.containers) {
+        Json value = Json::object();
+        value.set("owner", container.owner);
+        value.set("context", container.context);
+        value.set("type", container.type);
+        value.set("container", container.container);
+        if (!container.element.empty()) value.set("element", container.element);
+        containers.push_back(std::move(value));
+    }
+    out.set("containers", std::move(containers));
+
+    root.set("rust", std::move(out));
+}
+
+std::vector<std::string> read_string_array(const Json &value, const char *key) {
+    std::vector<std::string> out;
+    if (const Json *array = field(value, key); array != nullptr && array->is_array())
+        for (const auto &item : array->items())
+            out.push_back(item.as_string());
+    return out;
+}
+
+std::vector<RustGenericParam> read_rust_generic_parameters(const Json &value) {
+    std::vector<RustGenericParam> out;
+    if (const Json *array = field(value, "parameters"); array != nullptr && array->is_array()) {
+        for (const auto &item : array->items()) {
+            RustGenericParam parameter;
+            parameter.index = static_cast<uint32_t>(number_field(item, "index"));
+            parameter.name = string_field(item, "name");
+            parameter.kind = string_field(item, "kind");
+            parameter.default_value = string_field(item, "default");
+            out.push_back(std::move(parameter));
+        }
+    }
+    return out;
+}
+
+void rust_generic(const Json &section, RustSemantic &rust) {
+    if (const Json *generics = field(section, "generics"); generics != nullptr && generics->is_array()) {
+        for (const auto &value : generics->items()) {
+            RustGeneric generic;
+            generic.id = string_field(value, "id");
+            generic.name = string_field(value, "name");
+            generic.path = string_field(value, "path");
+            generic.kind = string_field(value, "kind");
+            generic.params = read_rust_generic_parameters(value);
+            generic.where_clause = read_string_array(value, "where_clause");
+            generic.instances = read_string_array(value, "instances");
+            rust.generics.push_back(std::move(generic));
+        }
+    }
+}
+
+void rust_traits(const Json &section, RustSemantic &rust) {
+    if (const Json *traits = field(section, "traits"); traits != nullptr && traits->is_array()) {
+        for (const auto &value : traits->items()) {
+            RustTrait trait;
+            trait.id = string_field(value, "id");
+            trait.name = string_field(value, "name");
+            trait.path = string_field(value, "path");
+            trait.kind = string_field(value, "kind");
+            trait.self_type = string_field(value, "self_type");
+            trait.trait_ref = string_field(value, "trait");
+            trait.negative = bool_field(value, "negative");
+            trait.params = read_rust_generic_parameters(value);
+            trait.where_clause = read_string_array(value, "where_clause");
+            trait.supertraits = read_string_array(value, "supertraits");
+            if (const Json *associated = field(value, "associated_types");
+                associated != nullptr && associated->is_array()) {
+                for (const auto &item : associated->items()) {
+                    RustAssociatedType entry;
+                    entry.name = string_field(item, "name");
+                    entry.kind = string_field(item, "kind");
+                    entry.value = string_field(item, "value");
+                    entry.bounds = read_string_array(item, "bounds");
+                    trait.associated_types.push_back(std::move(entry));
+                }
+            }
+            if (const Json *methods = field(value, "methods"); methods != nullptr && methods->is_array()) {
+                for (const auto &item : methods->items()) {
+                    RustTraitMethod method;
+                    method.name = string_field(item, "name");
+                    method.path = string_field(item, "path");
+                    method.abi = string_field(item, "abi");
+                    method.return_type = string_field(item, "return_type");
+                    method.has_receiver = bool_field(item, "has_receiver");
+                    method.required = bool_field(item, "required");
+                    if (const Json *parameters = field(item, "parameters");
+                        parameters != nullptr && parameters->is_array()) {
+                        for (const auto &parameter : parameters->items()) {
+                            RustTraitParameter entry;
+                            entry.name = string_field(parameter, "name");
+                            entry.type = string_field(parameter, "type");
+                            method.params.push_back(std::move(entry));
+                        }
+                    }
+                    trait.methods.push_back(std::move(method));
+                }
+            }
+            rust.traits.push_back(std::move(trait));
+        }
+    }
+}
+
+void rust_errors(const Json &section, RustSemantic &rust) {
+
+    if (const Json *errors = field(section, "errors"); errors != nullptr && errors->is_array()) {
+        for (const auto &value : errors->items()) {
+            RustError error;
+            error.id = string_field(value, "id");
+            error.name = string_field(value, "name");
+            error.path = string_field(value, "path");
+            error.kind = string_field(value, "kind");
+            if (const Json *variants = field(value, "variants"); variants != nullptr && variants->is_array()) {
+                for (const auto &item : variants->items()) {
+                    RustErrorVar variant;
+                    variant.name = string_field(item, "name");
+                    variant.discriminant = string_field(item, "discriminant");
+                    variant.payload = string_field(item, "payload");
+                    error.variants.push_back(std::move(variant));
+                }
+            }
+            error.functions = read_string_array(value, "functions");
+            rust.errors.push_back(std::move(error));
+        }
+    }
+}
+
+void rust_lifetime(const Json &section, RustSemantic &rust) {
+
+    if (const Json *lifetimes = field(section, "lifetimes"); lifetimes != nullptr && lifetimes->is_array()) {
+        for (const auto &value : lifetimes->items()) {
+            RustLifetime lifetime;
+            lifetime.owner = string_field(value, "owner");
+            lifetime.name = string_field(value, "name");
+            lifetime.kind = string_field(value, "kind");
+            lifetime.bounds = read_string_array(value, "bounds");
+            rust.lifetimes.push_back(std::move(lifetime));
+        }
+    }
+}
+
+void rust_traits_obj(const Json &section, RustSemantic &rust) {
+
+    if (const Json *objects = field(section, "trait_objects"); objects != nullptr && objects->is_array()) {
+        for (const auto &value : objects->items()) {
+            RustTraitObj object;
+            object.owner = string_field(value, "owner");
+            object.context = string_field(value, "context");
+            object.type = string_field(value, "type");
+            object.traits = read_string_array(value, "traits");
+            rust.trait_objects.push_back(std::move(object));
+        }
+    }
+}
+
+void rust_async(const Json &section, RustSemantic &rust) {
+
+    if (const Json *functions = field(section, "async_functions"); functions != nullptr && functions->is_array()) {
+        for (const auto &value : functions->items()) {
+            RustAsyncFunc function;
+            function.id = string_field(value, "id");
+            function.path = string_field(value, "path");
+            function.name = string_field(value, "name");
+            function.return_type = string_field(value, "return_type");
+            rust.async_functions.push_back(std::move(function));
+        }
+    }
+}
+
+void rust_cargo(const Json &section, RustSemantic &rust) {
+    const Json *cargo = field(section, "cargo");
+    if (cargo == nullptr || !cargo->is_object()) return;
+
+    rust.cargo.package_id = string_field(*cargo, "package_id");
+    rust.cargo.manifest_path = string_field(*cargo, "manifest_path");
+    rust.cargo.workspace_root = string_field(*cargo, "workspace_root");
+    rust.cargo.target_directory = string_field(*cargo, "target_directory");
+    rust.cargo.workspace_members = read_string_array(*cargo, "workspace_members");
+    rust.cargo.default_members = read_string_array(*cargo, "default_members");
+    if (const Json *dependencies = field(*cargo, "dependencies"); dependencies != nullptr && dependencies->is_array()) {
+        for (const auto &value : dependencies->items()) {
+            RustCargoDependency dependency;
+            dependency.name = string_field(value, "name");
+            dependency.requirement = string_field(value, "requirement");
+            dependency.kind = string_field(value, "kind");
+            dependency.optional = bool_field(value, "optional");
+            dependency.path = string_field(value, "path");
+            rust.cargo.dependencies.push_back(std::move(dependency));
+        }
+    }
+}
+
+void rust_containers(const Json &section, RustSemantic &rust) {
+
+    if (const Json *containers = field(section, "containers"); containers != nullptr && containers->is_array()) {
+        for (const auto &value : containers->items()) {
+            RustContainer container;
+            container.owner = string_field(value, "owner");
+            container.context = string_field(value, "context");
+            container.type = string_field(value, "type");
+            container.container = string_field(value, "container");
+            container.element = string_field(value, "element");
+            rust.containers.push_back(std::move(container));
+        }
+    }
+}
+
+void read_rust_json(const Json &root, RustSemantic &rust) {
+    const Json *section = field(root, "rust");
+    if (section == nullptr || !section->is_object()) return;
+
+    rust_cargo(*section, rust);
+    rust_generic(*section, rust);
+    rust_traits(*section, rust);
+    rust_errors(*section, rust);
+    rust_lifetime(*section, rust);
+    rust_traits_obj(*section, rust);
+    rust_async(*section, rust);
+    rust_containers(*section, rust);
+}
+
 }   // namespace
 
 bool write_semantic_json(const SemanticModule &module, const std::string &path, std::string &error) {
@@ -306,13 +554,13 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
     for (const auto &type : module.types) {
         Json value = Json::object();
         value.set("id", id_hex(type.id.value));
-        value.set("kind", type_kind_name(type.kind));
-        value.set("name", type.qualified_name);
+        value.set("kind", enum_name(type.kind, "unknown"));
+        value.set("name", type.qualified);
         value.set("const", type.qualifiers.is_const);
         value.set("volatile", type.qualifiers.is_volatile);
         if (type.canonical.valid()) value.set("canonical", id_hex(type.canonical.value));
         if (type.element.valid()) value.set("element", id_hex(type.element.value));
-        if (type.template_instance.valid()) value.set("template_instance", id_hex(type.template_instance.value));
+        if (type.template_inst.valid()) value.set("template_instance", id_hex(type.template_inst.value));
         if (type.abi_type.lo != 0 || type.abi_type.hi != 0) value.set("abi_type", id_hex(type.abi_type));
         types.push_back(std::move(value));
     }
@@ -357,9 +605,9 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
     for (const auto &function : module.functions) {
         Json value = Json::object();
         value.set("id", id_hex(function.id.value));
-        value.set("kind", function_kind_name(function.kind));
-        value.set("name", function.qualified_name);
-        value.set("unqualified_name", function.unqualified_name);
+        value.set("kind", enum_name(function.kind, "free_function"));
+        value.set("name", function.qualified);
+        value.set("unqualified_name", function.unqualified);
         if (function.owner.valid()) value.set("owner", id_hex(function.owner.value));
         if (function.return_type.valid()) value.set("return_type", id_hex(function.return_type.value));
         value.set("variadic", function.is_variadic);
@@ -373,7 +621,7 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
         if (function.abi_signature.lo != 0 || function.abi_signature.hi != 0)
             value.set("abi_signature", id_hex(function.abi_signature));
         Json parameters = Json::array();
-        for (const auto &parameter : function.parameters) {
+        for (const auto &parameter : function.params) {
             Json item = Json::object();
             item.set("name", parameter.name);
             item.set("type", id_hex(parameter.type.value));
@@ -392,11 +640,11 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
     for (const auto &contract : module.ownership) {
         Json value = Json::object();
         value.set("function", id_hex(contract.function.value));
-        value.set("interaction", interaction_name(contract.interaction));
+        value.set("interaction", enum_name(contract.interaction, "parameter"));
         value.set("index", static_cast<long long>(contract.index));
-        value.set("ownership", ownership_kind_name(contract.ownership));
-        value.set("lifetime", lifetime_kind_name(contract.lifetime));
-        value.set("mutability", mutability_name(contract.mutability));
+        value.set("ownership", enum_name(contract.ownership, "unspecified"));
+        value.set("lifetime", enum_name(contract.lifetime, "unknown"));
+        value.set("mutability", enum_name(contract.mutability, "immutable"));
         if (contract.release.valid()) value.set("release", id_hex(contract.release.value));
         if (!contract.invalidation.empty()) value.set("invalidation", contract.invalidation);
         ownership.push_back(std::move(value));
@@ -407,7 +655,7 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
     for (const auto &declaration : module.templates) {
         Json value = Json::object();
         value.set("id", id_hex(declaration.id.value));
-        value.set("kind", template_kind_name(declaration.kind));
+        value.set("kind", enum_name(declaration.kind, "function"));
         value.set("name", declaration.qualified_name);
         if (!declaration.requires_source.empty()) value.set("requires", declaration.requires_source);
         if (declaration.requires_hash.lo != 0 || declaration.requires_hash.hi != 0)
@@ -424,7 +672,7 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
         Json value = Json::object();
         if (record.type.valid()) value.set("type", id_hex(record.type.value));
         if (record.abi_type.lo != 0 || record.abi_type.hi != 0) value.set("abi_type", id_hex(record.abi_type));
-        value.set("name", record.qualified_name);
+        value.set("name", record.qualified);
         value.set("symbol", record.symbol);
         value.set("constructor", record.has_constructor);
         value.set("opaque", record.opaque);
@@ -450,11 +698,11 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
         Json value = Json::object();
         value.set("id", id_hex(instance.id.value));
         value.set("declaration", id_hex(instance.declaration.value));
-        value.set("origin", origin_name(instance.origin));
+        value.set("origin", enum_name(instance.origin, "implicit_compiler"));
         value.set("explicit_specialization", instance.is_explicit_specialization);
         if (instance.result.lo != 0 || instance.result.hi != 0) value.set("result", id_hex(instance.result));
         Json arguments = Json::array();
-        for (const auto &argument : instance.arguments)
+        for (const auto &argument : instance.args)
             arguments.push_back(argument_json(argument));
         value.set("arguments", std::move(arguments));
         Json constraint = Json::object();
@@ -466,32 +714,23 @@ bool write_semantic_json(const SemanticModule &module, const std::string &path, 
         instances.push_back(std::move(value));
     }
     root.set("instances", std::move(instances));
+    append_rust_json(root, module.rust);
 
-    try {
-        std::ofstream output(path, std::ios::binary | std::ios::trunc);
-        if (!output) {
-            error = "cannot write semantic sidecar: " + path;
-            return false;
-        }
-        output << root.dump_pretty(2) << '\n';
-        if (!output.good()) {
-            error = "cannot write semantic sidecar: " + path;
-            return false;
-        }
-    } catch (const std::exception &e) {
-        error = "cannot write semantic sidecar: " + path + ": " + e.what();
+    const std::string text = root.dump_pretty(2) + '\n';
+    if (auto err = amc::support::write_text_file(path, text)) {
+        error = "cannot write semantic sidecar: " + path + ": " + amc::support::error_message(std::move(err));
         return false;
     }
     return true;
 }
 
 bool read_semantic_json(const std::string &path, SemanticModule &module, std::string &error) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        error = "cannot read semantic sidecar: " + path;
+    auto text_or = amc::support::read_text_file(path);
+    if (!text_or) {
+        error = "cannot read semantic sidecar: " + path + ": " + text_or.getError().message();
         return false;
     }
-    const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const std::string text = std::move(*text_or);
 
     Json root;
     if (!parse_json(text, root, error)) {
@@ -519,12 +758,12 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
             SemanticType type;
             type.id = SemanticTypeId{hash_field(value, "id")};
             type.kind = parse_type_kind(string_field(value, "kind"));
-            type.qualified_name = string_field(value, "name");
+            type.qualified = string_field(value, "name");
             type.qualifiers.is_const = bool_field(value, "const");
             type.qualifiers.is_volatile = bool_field(value, "volatile");
             type.canonical = SemanticTypeId{hash_field(value, "canonical")};
             type.element = SemanticTypeId{hash_field(value, "element")};
-            type.template_instance = TemplateInstanceId{hash_field(value, "template_instance")};
+            type.template_inst = TemplateInstId{hash_field(value, "template_instance")};
             type.abi_type = hash_field(value, "abi_type");
             module.types.push_back(std::move(type));
         }
@@ -567,11 +806,11 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
 
     if (const Json *functions = field(root, "functions"); functions != nullptr && functions->is_array()) {
         for (const auto &value : functions->items()) {
-            SemanticFunction function;
-            function.id = SemanticFunctionId{hash_field(value, "id")};
+            SemanticFunc function;
+            function.id = SemanticFuncId{hash_field(value, "id")};
             function.kind = parse_function_kind(string_field(value, "kind"));
-            function.qualified_name = string_field(value, "name");
-            function.unqualified_name = string_field(value, "unqualified_name");
+            function.qualified = string_field(value, "name");
+            function.unqualified = string_field(value, "unqualified_name");
             function.owner = SemanticTypeId{hash_field(value, "owner")};
             function.return_type = SemanticTypeId{hash_field(value, "return_type")};
             function.is_variadic = bool_field(value, "variadic");
@@ -580,17 +819,17 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
             function.is_virtual = bool_field(value, "virtual");
             function.is_constexpr = bool_field(value, "constexpr");
             function.is_template_primary = bool_field(value, "template_primary");
-            function.template_instance = TemplateInstanceId{hash_field(value, "template_instance")};
+            function.template_instance = TemplateInstId{hash_field(value, "template_instance")};
             function.abi_signature = hash_field(value, "abi_signature");
             if (const Json *parameters = field(value, "parameters"); parameters != nullptr && parameters->is_array()) {
                 for (const auto &item : parameters->items()) {
-                    SemanticParameter parameter;
+                    SemanticParam parameter;
                     parameter.name = string_field(item, "name");
                     parameter.type = SemanticTypeId{hash_field(item, "type")};
                     parameter.category = static_cast<ValueCategory>(number_field(item, "category"));
                     parameter.is_variadic = bool_field(item, "variadic");
                     parameter.default_value = string_field(item, "default");
-                    function.parameters.push_back(std::move(parameter));
+                    function.params.push_back(std::move(parameter));
                 }
             }
             function.source = parse_source(field(value, "source"));
@@ -600,16 +839,16 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
 
     if (const Json *ownership = field(root, "ownership"); ownership != nullptr && ownership->is_array()) {
         for (const auto &value : ownership->items()) {
-            SemanticOwnership contract;
-            contract.function = SemanticFunctionId{hash_field(value, "function")};
-            contract.interaction = string_field(value, "interaction") == "return_value" ? InteractionKind::return_value
-                                                                                        : InteractionKind::parameter;
+            SemanticOwner contract;
+            contract.function = SemanticFuncId{hash_field(value, "function")};
+            contract.interaction =
+                string_field(value, "interaction") == "return_value" ? InteractionKind::RETURN : InteractionKind::PARAM;
             contract.index = static_cast<uint32_t>(number_field(value, "index"));
             contract.ownership = parse_ownership_kind(string_field(value, "ownership"));
             contract.lifetime = parse_lifetime_kind(string_field(value, "lifetime"));
             contract.mutability =
-                string_field(value, "mutability") == "mutable" ? Mutability::mutable_ : Mutability::immutable;
-            contract.release = SemanticFunctionId{hash_field(value, "release")};
+                string_field(value, "mutability") == "mutable" ? Mutability::MUTABLE : Mutability::IMMUTABLE;
+            contract.release = SemanticFuncId{hash_field(value, "release")};
             contract.invalidation = string_field(value, "invalidation");
             module.ownership.push_back(std::move(contract));
         }
@@ -620,7 +859,7 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
             ExposedType record;
             record.type = SemanticTypeId{hash_field(value, "type")};
             record.abi_type = hash_field(value, "abi_type");
-            record.qualified_name = string_field(value, "name");
+            record.qualified = string_field(value, "name");
             record.symbol = string_field(value, "symbol");
             record.has_constructor = bool_field(value, "constructor");
             record.opaque = bool_field(value, "opaque");
@@ -649,7 +888,7 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
             declaration.requires_hash = hash_field(value, "requires_hash");
             if (const Json *parameters = field(value, "parameters"); parameters != nullptr && parameters->is_array()) {
                 for (const auto &item : parameters->items()) {
-                    TemplateParameter parameter;
+                    TemplateParam parameter;
                     parameter.kind = parse_parameter_kind(string_field(item, "kind"));
                     parameter.index = static_cast<uint32_t>(number_field(item, "index"));
                     parameter.name = string_field(item, "name");
@@ -666,21 +905,21 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
 
     if (const Json *instances = field(root, "instances"); instances != nullptr && instances->is_array()) {
         for (const auto &value : instances->items()) {
-            TemplateInstance instance;
-            instance.id = TemplateInstanceId{hash_field(value, "id")};
+            TemplateInst instance;
+            instance.id = TemplateInstId{hash_field(value, "id")};
             instance.declaration = TemplateDeclId{hash_field(value, "declaration")};
             instance.origin = parse_origin(string_field(value, "origin"));
             instance.is_explicit_specialization = bool_field(value, "explicit_specialization");
             instance.result = hash_field(value, "result");
             if (const Json *arguments = field(value, "arguments"); arguments != nullptr && arguments->is_array()) {
                 for (const auto &item : arguments->items()) {
-                    TemplateArgument argument;
+                    TemplateArg argument;
                     argument.kind = parse_argument_kind(string_field(item, "kind"));
                     argument.type = SemanticTypeId{hash_field(item, "type")};
                     argument.value = number_field(item, "value");
                     argument.template_decl = TemplateDeclId{hash_field(item, "template_decl")};
                     argument.canonical = hash_field(item, "canonical");
-                    instance.arguments.push_back(std::move(argument));
+                    instance.args.push_back(std::move(argument));
                 }
             }
             if (const Json *constraint = field(value, "constraint"); constraint != nullptr) {
@@ -693,7 +932,8 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
         }
     }
 
+    read_rust_json(root, module.rust);
     return true;
 }
 
-}   // namespace amc::semantic
+}   // namespace skl::amc::semantic

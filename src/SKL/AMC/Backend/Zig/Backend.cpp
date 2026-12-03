@@ -31,12 +31,11 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <fmt/os.h>
 
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
-namespace amc::lang::zig {
+namespace skl::amc::lang::zig {
 namespace {
 
 // Thin wrapper over `fmt::memory_buffer` so the emit helpers read like a file
@@ -127,7 +126,7 @@ bool spelling_has_qualifier(const std::string &spelling, const std::string &qual
 
 class Projector {
 public:
-    explicit Projector(const amc::AbiModule &module, const amc::ir::LoweringResult *lowering)
+    explicit Projector(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering)
         : m(module)
         , lowering(lowering) {
         names.reserve(m.types.size());
@@ -139,7 +138,7 @@ public:
             names.push_back(std::move(candidate));
         }
         for (size_t i = 0; i < m.types.size(); ++i)
-            if (m.types[i].kind != amc::TypeKind::pointer)
+            if (m.types[i].kind != amc::TypeKind::POINTER)
                 by_spelling.emplace(normalise_type_spelling(m.types[i].name), static_cast<int>(i));
     }
 
@@ -164,8 +163,8 @@ public:
         const int index = index_of(id);
         if (index < 0) return "anyopaque";
         const auto &type = m.types[static_cast<size_t>(index)];
-        if (type.kind == amc::TypeKind::primitive) return primitive_zig_type(type.primitive_abi);
-        if (type.kind == amc::TypeKind::pointer) return pointer_zig_type(type);
+        if (type.kind == amc::TypeKind::PRIMITIVE) return primitive_zig_type(type.primitive_abi);
+        if (type.kind == amc::TypeKind::POINTER) return pointer_zig_type(type);
         return decl_name(id);
     }
 
@@ -189,6 +188,10 @@ public:
         }
         if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
             return is_const ? "?*const anyopaque" : "?*anyopaque";
+        const auto spelled = by_spelling.find(normalise_type_spelling(pointee));
+        if (spelled != by_spelling.end()
+            && (m.types[static_cast<size_t>(spelled->second)].flags & amc::type_opaque) != 0)
+            return is_const ? "?*const anyopaque" : "?*anyopaque";
         const std::string base = resolve_spelling(pointee);
         // Zig 0.16 rejects `[*c]anyopaque`; opaque pointees use a nullable pointer.
         if (base.empty() || base == "void" || base == "anyopaque")
@@ -199,7 +202,7 @@ public:
     const amc::ir::LoweredExposedType *exposed_for(amc::Hash128 type_id) const {
         if (lowering == nullptr) return nullptr;
         for (const auto &record : lowering->exposed)
-            if (record.abi == type_id && record.status == amc::ir::LoweringStatus::lowered) return &record;
+            if (record.abi == type_id && record.status == amc::ir::LoweringStatus::LOWERED) return &record;
         return nullptr;
     }
 
@@ -219,7 +222,17 @@ public:
         return nullptr;
     }
 
-    const amc::AbiModule &m;
+    std::string function_projection(const amc::Function &function) const {
+        const std::string base = zig_ident(function.name);
+        size_t count = 0;
+        for (const auto &candidate : m.functions)
+            if (candidate.owner_type == function.owner_type && zig_ident(candidate.name) == base) ++count;
+        if (count <= 1) return base;
+        const amc::Hash128 identity = amc::function_identity(function);
+        return base + fmt::format("_{:08x}", identity.lo);
+    }
+
+    const amc::ABIModule &m;
 
 private:
     std::string resolve_spelling(const std::string &spelling) const {
@@ -245,12 +258,14 @@ std::string enum_underlying(uint32_t size) {
     }
 }
 
-void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
+void emit_constants(Output &o, const Projector &p, const amc::Type &type, bool include_layout = true) {
     const std::string name = p.decl_name(type.id);
     o.print("pub const {}_ABIX_TYPE_ID_LO: u64 = 0x{:x};\n", p.raw_name(type.id), type.id.lo);
     o.print("pub const {}_ABIX_TYPE_ID_HI: u64 = 0x{:x};\n", p.raw_name(type.id), type.id.hi);
-    o.print("pub const {}_ABIX_SIZE: usize = {};\n", p.raw_name(type.id), type.size);
-    o.print("pub const {}_ABIX_ALIGN: usize = {};\n", p.raw_name(type.id), type.align);
+    if (include_layout) {
+        o.print("pub const {}_ABIX_SIZE: usize = {};\n", p.raw_name(type.id), type.size);
+        o.print("pub const {}_ABIX_ALIGN: usize = {};\n", p.raw_name(type.id), type.align);
+    }
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const auto &field = p.m.fields[type.field_begin + i];
         if (field.name.empty()) continue;
@@ -258,8 +273,92 @@ void emit_constants(Output &o, const Projector &p, const amc::Type &type) {
     }
 }
 
+static bool needs_opaque_blob(const amc::ABIModule &module, const amc::Type &type) {
+    // A polymorphic record stores a native vptr/vtable and possibly virtual
+    // base offsets that are not in the field list. Bit-fields likewise have no
+    // portable Zig representation. In both cases an exact byte blob is safer
+    // than a struct whose size/offsets would be wrong.
+    if ((type.flags & amc::type_polymorphic) != 0) return true;
+    for (uint32_t i = 0; i < type.field_count; ++i)
+        if ((module.fields[type.field_begin + i].flags & amc::field_bitfield) != 0) return true;
+    return false;
+}
+
+bool is_string_view_name(const std::string &name) {
+    return name.rfind("abix_text_", 0) == 0 || name.rfind("abix_str", 0) == 0;
+}
+
+uint32_t string_unit_width(const amc::Type &type) {
+    if (type.string_encoding != amc::string_encoding_absent) {
+        if (type.string_encoding == 1 || type.string_encoding == 2) return 2;
+        if (type.string_encoding == 3 || type.string_encoding == 4) return 4;
+        return 1;
+    }
+    if (type.name.find("16") != std::string::npos) return 2;
+    if (type.name.find("32") != std::string::npos) return 4;
+    return 1;
+}
+
+void emit_string_slice(Output &o, const Projector &p, const amc::Type &type) {
+    if (!is_string_view_name(type.name) || (type.flags & amc::type_opaque) != 0) return;
+    const amc::Field *data = nullptr;
+    const amc::Field *len = nullptr;
+    const amc::Field *encoding = nullptr;
+    const amc::Field *flags = nullptr;
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const auto &field = p.m.fields[type.field_begin + i];
+        if ((field.flags & amc::field_base) != 0) continue;
+        if (field.name == "data")
+            data = &field;
+        else if (field.name == "len")
+            len = &field;
+        else if (field.name == "encoding")
+            encoding = &field;
+        else if (field.name == "flags" || field.name == "reserved")
+            flags = &field;
+    }
+    if (data == nullptr || len == nullptr) return;
+    const uint32_t width = string_unit_width(type);
+    const char *unit = width == 2 ? "u16" : (width == 4 ? "u32" : "u8");
+    const std::string name = p.decl_name(type.id);
+    o.print("\n// Borrowed slice over the string view's code units. The encoding is\n");
+    o.print("// carried by the ABI view; this helper does not transcode.\n");
+    o.print("pub fn {}_slice(value: {}) []const {} {{\n", p.raw_name(type.id), name, unit);
+    const uint32_t validation = p.m.validation;
+    if (validation != 0 && encoding != nullptr && flags != nullptr) {
+        const std::string expected =
+            type.string_encoding != amc::string_encoding_absent ? std::to_string(type.string_encoding) : "0xffffffff";
+        if (validation == 2) o.print("    if (@import(\"builtin\").mode == .Debug) {{\n");
+        o.print("        if (value.{} > 12) @panic(\"unknown string encoding\");\n", zig_ident(encoding->name));
+        o.print("        if (value.{} != {}) @panic(\"string encoding tag does not match the type\");\n",
+            zig_ident(encoding->name), expected);
+        o.print("        if ((value.{} & ~@as(c_uint, 1)) != 0) @panic(\"unknown string flags\");\n",
+            zig_ident(flags->name));
+        o.print("        if (value.{} == 0) {{\n", zig_ident(len->name));
+        o.print("            if (value.{} != null or value.{} != 0) @panic(\"non-canonical empty string\");\n",
+            zig_ident(data->name), zig_ident(flags->name));
+        o.print("        }} else if (value.{} == null) @panic(\"null data with non-zero length\");\n",
+            zig_ident(data->name));
+        if (validation == 2) o.print("    }}\n");
+    }
+    o.print("    if (value.{} == 0) return &[_]{} {{}};\n", zig_ident(len->name), unit);
+    o.print("    return value.{}[0..@intCast(value.{})];\n", zig_ident(data->name), zig_ident(len->name));
+    o.print("}}\n");
+}
+
 void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     if (type.field_count == 0) {
+        o.print("pub const {} = extern struct {{\n", p.decl_name(type.id));
+        o.print("    bytes: [{}]u8 align({}),\n", type.size == 0 ? 1 : type.size, type.align == 0 ? 1 : type.align);
+        o.print("}};\n");
+        emit_constants(o, p, type);
+        return;
+    }
+    // Bit-fields have no portable Zig representation, and a polymorphic record
+    // hides a native vptr/vtable. Keep the record as an exact byte blob instead
+    // of emitting fields that do not describe the native object.
+    if (needs_opaque_blob(p.m, type)) {
+        o.print("// Opaque layout is preserved as a byte blob; field access is not projected.\n");
         o.print("pub const {} = extern struct {{\n", p.decl_name(type.id));
         o.print("    bytes: [{}]u8 align({}),\n", type.size == 0 ? 1 : type.size, type.align == 0 ? 1 : type.align);
         o.print("}};\n");
@@ -287,6 +386,12 @@ void emit_record(Output &o, const Projector &p, const amc::Type &type) {
     else
         o.print("}};\n");
     emit_constants(o, p, type);
+    if (type.string_encoding != amc::string_encoding_absent) {
+        const char *encoding = amc::string_encoding_name(type.string_encoding);
+        o.print("// {}: string encoding {} ({})\n", type.name, type.string_encoding,
+            encoding != nullptr ? encoding : "unknown");
+    }
+    emit_string_slice(o, p, type);
 }
 
 void emit_enumeration(Output &o, const Projector &p, const amc::Type &type) {
@@ -312,23 +417,31 @@ void emit_opaque(Output &o, const Projector &p, const amc::Type &type) {
     emit_constants(o, p, type);
 }
 
+void emit_opaque_handle(Output &o, const Projector &p, const amc::Type &type) {
+    // A forward declaration / exposed handle has no known size or alignment.
+    // `opaque {}` keeps pointers usable while making construction and size
+    // queries impossible.
+    o.print("pub const {} = opaque {{}};\n", p.decl_name(type.id));
+    emit_constants(o, p, type, false);
+}
+
 void emit_type(Output &o, const Projector &p, const amc::Type &type) {
     switch (type.kind) {
-        case amc::TypeKind::record:
+        case amc::TypeKind::RECORD:
             if ((type.flags & amc::type_opaque) != 0)
-                emit_opaque(o, p, type);
+                emit_opaque_handle(o, p, type);
             else
                 emit_record(o, p, type);
             break;
-        case amc::TypeKind::enumeration: emit_enumeration(o, p, type); break;
-        case amc::TypeKind::alias:       emit_alias(o, p, type); break;
-        case amc::TypeKind::pointer:
+        case amc::TypeKind::ENUM:  emit_enumeration(o, p, type); break;
+        case amc::TypeKind::ALIAS: emit_alias(o, p, type); break;
+        case amc::TypeKind::POINTER:
             o.print("pub const {} = {};\n", p.decl_name(type.id), p.pointer_zig_type(type));
             break;
-        case amc::TypeKind::array:          emit_opaque(o, p, type); break;
-        case amc::TypeKind::namespace_type: break;
-        case amc::TypeKind::primitive:      break;
-        case amc::TypeKind::function:       break;
+        case amc::TypeKind::ARRAY:     emit_opaque(o, p, type); break;
+        case amc::TypeKind::NAMESPACE: break;
+        case amc::TypeKind::PRIMITIVE: break;
+        case amc::TypeKind::FUNC:      break;
     }
 }
 
@@ -340,22 +453,28 @@ void emit_functions(Output &o, const Projector &p) {
     o.print("\n// Free functions declared with the C calling convention.\n");
     for (const auto *function : free_functions) {
         std::string params;
-        for (size_t i = 0; i < function->parameters.size(); ++i) {
+        for (size_t i = 0; i < function->params.size(); ++i) {
             if (i != 0) params += ", ";
-            const auto &parameter = function->parameters[i];
+            const auto &parameter = function->params[i];
             std::string parameter_name = parameter.name.empty() ? fmt::format("arg{}", i) : zig_ident(parameter.name);
             params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
         }
         const int return_index = p.index_of(function->return_type);
         const bool returns_void = return_index >= 0
-                               && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                               && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                      == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                      == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+        const std::string projection = p.function_projection(*function);
+        const std::string link_symbol = function->symbol.empty() ? function->name : function->symbol;
+        const std::string extern_name = zig_ident(link_symbol);
+        const bool separate_symbol = !link_symbol.empty() && extern_name != projection;
+        const std::string declaration = separate_symbol ? extern_name : projection;
         if (returns_void)
-            o.print("pub extern fn {}({}) void;\n", zig_ident(function->name), params);
+            o.print("{}extern fn {}({}) void;\n", separate_symbol ? "" : "pub ", declaration, params);
         else
-            o.print(
-                "pub extern fn {}({}) {};\n", zig_ident(function->name), params, p.field_type(function->return_type));
+            o.print("{}extern fn {}({}) {};\n", separate_symbol ? "" : "pub ", declaration, params,
+                p.field_type(function->return_type));
+        if (separate_symbol) o.print("pub const {} = {};\n", projection, declaration);
     }
 }
 
@@ -364,20 +483,20 @@ void emit_exposed_handles(Output &o, const Projector &p) {
     if (records.empty()) return;
     o.print("\n// Exposed-handle wrappers: create/destroy and typed method thunks.\n");
     for (const auto &record : records) {
-        if (record.status != amc::ir::LoweringStatus::lowered) continue;
+        if (record.status != amc::ir::LoweringStatus::LOWERED) continue;
         const amc::Function *create = p.function_by_signature(record.create);
         const amc::Function *destroy = p.function_by_signature(record.destroy);
         const std::string handle = p.decl_name(record.abi) + "Handle";
         std::string self_type = "?*anyopaque";
         if (create != nullptr)
             self_type = p.field_type(create->return_type);
-        else if (destroy != nullptr && !destroy->parameters.empty())
-            self_type = p.field_type(destroy->parameters[0].type_id);
+        else if (destroy != nullptr && !destroy->params.empty())
+            self_type = p.field_type(destroy->params[0].type_id);
         else
             for (const auto &method : record.methods) {
                 const amc::Function *function = p.function_by_signature(method.abi);
-                if (function != nullptr && !function->parameters.empty()) {
-                    self_type = p.field_type(function->parameters[0].type_id);
+                if (function != nullptr && !function->params.empty()) {
+                    self_type = p.field_type(function->params[0].type_id);
                     break;
                 }
             }
@@ -386,14 +505,14 @@ void emit_exposed_handles(Output &o, const Projector &p) {
 
         if (create != nullptr) {
             std::string params, args;
-            for (size_t i = 0; i < create->parameters.size(); ++i) {
-                const auto &parameter = create->parameters[i];
+            for (size_t i = 0; i < create->params.size(); ++i) {
+                const auto &parameter = create->params[i];
                 const std::string name = parameter.name.empty() ? fmt::format("arg{}", i) : zig_ident(parameter.name);
                 params += fmt::format("{}{}: {}", i == 0 ? "" : ", ", name, p.field_type(parameter.type_id));
                 args += fmt::format("{}{}", i == 0 ? "" : ", ", name);
             }
             o.print("    pub fn create({}) ?{} {{\n", params, handle);
-            o.print("        const raw = {}({});\n", zig_ident(create->name), args);
+            o.print("        const raw = {}({});\n", p.function_projection(*create), args);
             o.print("        if (raw == null) return null;\n");
             o.print("        return .{{ .ptr = raw }};\n");
             o.print("    }}\n");
@@ -401,19 +520,26 @@ void emit_exposed_handles(Output &o, const Projector &p) {
         if (destroy != nullptr) {
             o.print("    pub fn deinit(self: *{}) void {{\n", handle);
             o.print("        if (self.ptr != null) {{\n");
-            o.print("            {}(self.ptr);\n", zig_ident(destroy->name));
+            o.print("            {}(self.ptr);\n", p.function_projection(*destroy));
             o.print("            self.ptr = null;\n");
             o.print("        }}\n");
             o.print("    }}\n");
         }
         for (const auto &method : record.methods) {
             const amc::Function *function = p.function_by_signature(method.abi);
-            if (function == nullptr || function->parameters.empty()) continue;
-            const std::string name = zig_ident(method.name);
+            if (function == nullptr || function->params.empty()) continue;
+            std::string name = zig_ident(method.name);
             if (name == "create" || name == "deinit") continue;
+            size_t same_name = 0;
+            for (const auto &candidate : record.methods)
+                if (candidate.name == method.name) ++same_name;
+            if (same_name > 1) {
+                const amc::Hash128 identity = amc::function_identity(*function);
+                name += fmt::format("_{:08x}", identity.lo);
+            }
             std::string params, args;
-            for (size_t i = 1; i < function->parameters.size(); ++i) {
-                const auto &parameter = function->parameters[i];
+            for (size_t i = 1; i < function->params.size(); ++i) {
+                const auto &parameter = function->params[i];
                 const std::string parameter_name =
                     parameter.name.empty() ? fmt::format("arg{}", i - 1) : zig_ident(parameter.name);
                 params += fmt::format(", {}: {}", parameter_name, p.field_type(parameter.type_id));
@@ -421,15 +547,15 @@ void emit_exposed_handles(Output &o, const Projector &p) {
             }
             const int return_index = p.index_of(function->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             if (returns_void)
                 o.print("    pub fn {}(self: *{}{}) void {{ {}(self.ptr{}); }}\n", name, handle, params,
-                    zig_ident(function->name), args);
+                    p.function_projection(*function), args);
             else
                 o.print("    pub fn {}(self: *{}{}) {} {{ return {}(self.ptr{}); }}\n", name, handle, params,
-                    p.field_type(function->return_type), zig_ident(function->name), args);
+                    p.field_type(function->return_type), p.function_projection(*function), args);
         }
         o.print("}};\n");
     }
@@ -479,7 +605,7 @@ void emit_interface_proxies(Output &o, const Projector &p) {
         "    entry: usize,\n    slot: u32,\n    flags: u32,\n}};\n");
     o.print(
         "pub const InterfaceBindError = error{{\n    InterfaceNotFound,\n    VersionMismatch,\n    MethodMissing,\n"
-        "    SignatureMismatch,\n}};\n");
+        "    SignatureMismatch,\n    NullObject,\n}};\n");
     o.print("/// Opaque module/loader lease held by an interface proxy.\n");
     o.print(
         "pub const InterfaceLease = struct {{\n    raw: ?*anyopaque,\n"
@@ -506,9 +632,9 @@ void emit_interface_proxies(Output &o, const Projector &p) {
                 params += ", " + p.field_type(method->parameters[i].type_id);
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             o.print("    {}: *const fn ({}) callconv(.c) {},\n", zig_ident("fn_" + method->name), params,
                 returns_void ? "void" : p.field_type(method->return_type));
         }
@@ -524,11 +650,22 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             o.print("    pub const {}_signature_hi: u64 = 0x{:x};\n", zig_ident(name), method->signature.hi);
         }
         o.print(
-            "    pub fn bind(interface_id_lo: u64, interface_id_hi: u64, version: u32, object: *anyopaque,\n"
+            "    pub fn bind(interface_id_lo: u64, interface_id_hi: u64, version: u32, object: ?*anyopaque,\n"
             "        methods: []const InterfaceMethodEntry, lease: ?InterfaceLease) InterfaceBindError!{} {{\n",
             type);
-        o.print("        if (interface_id_lo != ID_LO or interface_id_hi != ID_HI) return error.InterfaceNotFound;\n");
-        o.print("        if (version != VERSION) return error.VersionMismatch;\n");
+        o.print("        var __lease = lease;\n");
+        o.print("        const object_ptr = object orelse {{\n");
+        o.print("            if (__lease) |*__held| __held.deinit();\n");
+        o.print("            return error.NullObject;\n");
+        o.print("        }};\n");
+        o.print("        if (interface_id_lo != ID_LO or interface_id_hi != ID_HI) {{\n");
+        o.print("            if (__lease) |*__held| __held.deinit();\n");
+        o.print("            return error.InterfaceNotFound;\n");
+        o.print("        }}\n");
+        o.print("        if (version != VERSION) {{\n");
+        o.print("            if (__lease) |*__held| __held.deinit();\n");
+        o.print("            return error.VersionMismatch;\n");
+        o.print("        }}\n");
         o.print("        var entries: [SLOT_CAPACITY]usize = undefined;\n");
         o.print("        var signatures_lo: [SLOT_CAPACITY]u64 = undefined;\n");
         o.print("        var signatures_hi: [SLOT_CAPACITY]u64 = undefined;\n");
@@ -546,11 +683,16 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             const std::string slot = zig_ident(name + "_slot");
             const std::string sig_lo = zig_ident(name + "_signature_lo");
             const std::string sig_hi = zig_ident(name + "_signature_hi");
-            o.print("        if (entries[{}] == 0) return error.MethodMissing;\n", slot);
-            o.print("        if (signatures_lo[{}] != {} or signatures_hi[{}] != {}) return error.SignatureMismatch;\n",
-                slot, sig_lo, slot, sig_hi);
+            o.print("        if (entries[{}] == 0) {{\n", slot);
+            o.print("            if (__lease) |*__held| __held.deinit();\n");
+            o.print("            return error.MethodMissing;\n");
+            o.print("        }}\n");
+            o.print("        if (signatures_lo[{}] != {} or signatures_hi[{}] != {}) {{\n", slot, sig_lo, slot, sig_hi);
+            o.print("            if (__lease) |*__held| __held.deinit();\n");
+            o.print("            return error.SignatureMismatch;\n");
+            o.print("        }}\n");
         }
-        o.print("        return .{{\n            .object = object,\n            .lease = lease,\n");
+        o.print("        return .{{\n            .object = object_ptr,\n            .lease = __lease,\n");
         for (const auto *method : by_slot) {
             if (method == nullptr) continue;
             const std::string field = zig_ident("fn_" + method->name);
@@ -559,9 +701,9 @@ void emit_interface_proxies(Output &o, const Projector &p) {
                 params += ", " + p.field_type(method->parameters[i].type_id);
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             o.print(
                 "            .{} = @as(*const fn ({}) callconv(.c) {}, @ptrCast(@alignCast(@as(*anyopaque, "
                 "@ptrFromInt(entries[{}]))))),\n",
@@ -586,9 +728,9 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             }
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
-                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::primitive
+                                   && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
                                    && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
-                                          == static_cast<uint32_t>(amc::PrimitiveAbiKind::void_);
+                                          == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             if (returns_void)
                 o.print("    pub fn {}(self: *const {}{}) void {{ self.{} (self.object{}); }}\n", name, type,
                     params.empty() ? "" : ", " + params, zig_ident("fn_" + method->name),
@@ -662,7 +804,7 @@ void emit_error_wrappers(Output &o, const Projector &p) {
         std::string value_type, status_type;
         std::string status_access, value_access;
         std::string params, call_args;
-        if (record.status_source == amc::StatusSource::return_field) {
+        if (record.status_source == amc::StatusSource::RETURN_FIELD) {
             const amc::Type *result = find_type(function.return_type);
             if (result == nullptr
                 || record.status_parameter >= result->field_count
@@ -674,22 +816,22 @@ void emit_error_wrappers(Output &o, const Projector &p) {
             status_type = p.field_type(status_field.type_id);
             status_access = zig_ident(status_field.name);
             value_access = zig_ident(value_field.name);
-            for (size_t i = 0; i < function.parameters.size(); ++i) {
+            for (size_t i = 0; i < function.params.size(); ++i) {
                 if (i != 0) {
                     params += ", ";
                     call_args += ", ";
                 }
-                const std::string name = parameter_name(function.parameters[i], i);
-                params += fmt::format("{}: {}", name, p.field_type(function.parameters[i].type_id));
+                const std::string name = parameter_name(function.params[i], i);
+                params += fmt::format("{}: {}", name, p.field_type(function.params[i].type_id));
                 call_args += name;
             }
-        } else if (record.status_source == amc::StatusSource::return_value) {
-            if (record.value_parameter == UINT32_MAX || record.value_parameter >= function.parameters.size()) continue;
-            const amc::Hash128 value_id = pointee_of(function.parameters[record.value_parameter].type_id);
+        } else if (record.status_source == amc::StatusSource::RETURN_VALUE) {
+            if (record.value_parameter == UINT32_MAX || record.value_parameter >= function.params.size()) continue;
+            const amc::Hash128 value_id = pointee_of(function.params[record.value_parameter].type_id);
             if (value_id.lo == 0 && value_id.hi == 0) continue;
             value_type = p.field_type(value_id);
             status_type = p.field_type(function.return_type);
-            for (size_t i = 0; i < function.parameters.size(); ++i) {
+            for (size_t i = 0; i < function.params.size(); ++i) {
                 if (i == record.value_parameter) {
                     call_args += (call_args.empty() ? "" : ", ") + std::string("&value");
                     continue;
@@ -698,28 +840,28 @@ void emit_error_wrappers(Output &o, const Projector &p) {
                     params += ", ";
                     call_args += ", ";
                 }
-                const std::string name = parameter_name(function.parameters[i], i);
-                params += fmt::format("{}: {}", name, p.field_type(function.parameters[i].type_id));
+                const std::string name = parameter_name(function.params[i], i);
+                params += fmt::format("{}: {}", name, p.field_type(function.params[i].type_id));
                 call_args += name;
             }
         } else {
             continue;
         }
 
-        o.print(
-            "pub fn {}_result({}) AmcResult({}, {}) {{\n", zig_ident(function.name), params, value_type, status_type);
-        if (record.status_source == amc::StatusSource::return_value)
+        o.print("pub fn {}_result({}) AmcResult({}, {}) {{\n", p.function_projection(function), params, value_type,
+            status_type);
+        if (record.status_source == amc::StatusSource::RETURN_VALUE)
             o.print("    var value: {} = undefined;\n", value_type);
-        if (record.status_source == amc::StatusSource::return_field)
-            o.print("    const raw = {}({});\n", zig_ident(function.name), call_args);
+        if (record.status_source == amc::StatusSource::RETURN_FIELD)
+            o.print("    const raw = {}({});\n", p.function_projection(function), call_args);
         else
-            o.print("    const status = {}({});\n", zig_ident(function.name), call_args);
-        if (record.status_source == amc::StatusSource::return_field)
+            o.print("    const status = {}({});\n", p.function_projection(function), call_args);
+        if (record.status_source == amc::StatusSource::RETURN_FIELD)
             o.print("    if (raw.{} == @as({}, {})) return .{{ .ok = raw.{} }};\n", status_access, status_type,
                 record.success_value, value_access);
         else
             o.print("    if (status == @as({}, {})) return .{{ .ok = value }};\n", status_type, record.success_value);
-        if (record.status_source == amc::StatusSource::return_field)
+        if (record.status_source == amc::StatusSource::RETURN_FIELD)
             o.print("    return .{{ .err = raw.{} }};\n", status_access);
         else
             o.print("    return .{{ .err = status }};\n");
@@ -730,7 +872,9 @@ void emit_error_wrappers(Output &o, const Projector &p) {
 void emit_layout_checks(Output &o, const Projector &p) {
     bool any = false;
     for (const auto &type : p.m.types) {
-        if (type.kind != amc::TypeKind::record || type.name.empty()) continue;
+        if (type.kind != amc::TypeKind::RECORD || type.name.empty()) continue;
+        // `opaque {}` has no size or alignment; skip the whole type.
+        if ((type.flags & amc::type_opaque) != 0) continue;
         if (!any) {
             o.print("\n// Compile-time ABI assertions: a layout drift is a compile error.\n");
             o.print("comptime {{\n");
@@ -740,7 +884,7 @@ void emit_layout_checks(Output &o, const Projector &p) {
         o.print("    if (@sizeOf({}) != {}) @compileError(\"{} size mismatch\");\n", name, type.size, type.name);
         o.print("    if (@alignOf({}) != {}) @compileError(\"{} align mismatch\");\n", name,
             type.align == 0 ? 1 : type.align, type.name);
-        if ((type.flags & amc::type_opaque) != 0) continue;
+        if (needs_opaque_blob(p.m, type)) continue;
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = p.m.fields[type.field_begin + i];
             if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;
@@ -752,7 +896,7 @@ void emit_layout_checks(Output &o, const Projector &p) {
     if (any) o.print("}}\n");
 }
 
-bool emit_metadata_region(Output &o, const amc::AbiModule &m, std::string &error) {
+bool emit_metadata_region(Output &o, const amc::ABIModule &m, std::string &error) {
     amc::MetadataOptions options;
     std::vector<uint8_t> region;
     if (!amc::build_metadata_region(m, options, region, error)) return false;
@@ -773,19 +917,19 @@ bool emit_metadata_region(Output &o, const amc::AbiModule &m, std::string &error
 std::string primitive_zig_type(uint32_t primitive_abi) {
     const uint32_t kind = primitive_abi & 0xffu;
     const uint32_t width = (primitive_abi & amc::primitive_width_mask) >> amc::primitive_width_shift;
-    switch (static_cast<amc::PrimitiveAbiKind>(kind)) {
-        case amc::PrimitiveAbiKind::void_:          return "void";
-        case amc::PrimitiveAbiKind::bool_:          return "bool";
-        case amc::PrimitiveAbiKind::char_signed:
-        case amc::PrimitiveAbiKind::char_unsigned:  return "c_char";
-        case amc::PrimitiveAbiKind::schar:          return "i8";
-        case amc::PrimitiveAbiKind::uchar:          return "u8";
-        case amc::PrimitiveAbiKind::char8:          return "u8";
-        case amc::PrimitiveAbiKind::char16:         return "u16";
-        case amc::PrimitiveAbiKind::char32:         return "u32";
-        case amc::PrimitiveAbiKind::wchar_signed:   return width == 2 ? "i16" : "i32";
-        case amc::PrimitiveAbiKind::wchar_unsigned: return width == 2 ? "u16" : "u32";
-        case amc::PrimitiveAbiKind::sint:
+    switch (static_cast<amc::PrimitiveABIKind>(kind)) {
+        case amc::PrimitiveABIKind::AMC_VOID:           return "void";
+        case amc::PrimitiveABIKind::AMC_BOOL:           return "bool";
+        case amc::PrimitiveABIKind::AMC_CHAR_SIGNED:
+        case amc::PrimitiveABIKind::AMC_CHAR_UNSIGNED:  return "c_char";
+        case amc::PrimitiveABIKind::AMC_SCHAR:          return "i8";
+        case amc::PrimitiveABIKind::AMC_UCHAR:          return "u8";
+        case amc::PrimitiveABIKind::AMC_CHAR8:          return "u8";
+        case amc::PrimitiveABIKind::AMC_CHAR16:         return "u16";
+        case amc::PrimitiveABIKind::AMC_CHAR32:         return "u32";
+        case amc::PrimitiveABIKind::AMC_WCHAR_SIGNED:   return width == 2 ? "i16" : "i32";
+        case amc::PrimitiveABIKind::AMC_WCHAR_UNSIGNED: return width == 2 ? "u16" : "u32";
+        case amc::PrimitiveABIKind::AMC_SINT:
             switch (width) {
                 case 1:  return "i8";
                 case 2:  return "i16";
@@ -794,7 +938,7 @@ std::string primitive_zig_type(uint32_t primitive_abi) {
                 case 4:
                 default: return "c_int";
             }
-        case amc::PrimitiveAbiKind::uint:
+        case amc::PrimitiveABIKind::AMC_UINT:
             switch (width) {
                 case 1:  return "u8";
                 case 2:  return "u16";
@@ -803,30 +947,33 @@ std::string primitive_zig_type(uint32_t primitive_abi) {
                 case 4:
                 default: return "c_uint";
             }
-        case amc::PrimitiveAbiKind::floating: {
+        case amc::PrimitiveABIKind::AMC_FLOAT: {
             switch (static_cast<amc::FloatFormat>(
                 (primitive_abi & amc::primitive_format_mask) >> amc::primitive_format_shift)) {
-                case amc::FloatFormat::ieee32:            return "f32";
-                case amc::FloatFormat::ieee64:            return "f64";
-                case amc::FloatFormat::ieee16:            return "u16";
-                case amc::FloatFormat::bf16:              return "u16";
-                case amc::FloatFormat::ieee128:           return "u128";
-                case amc::FloatFormat::x87_80:            return "u128";
-                case amc::FloatFormat::ppc_double_double: return "u128";
-                case amc::FloatFormat::none:
+                case amc::FloatFormat::IEEE32:            return "f32";
+                case amc::FloatFormat::IEEE64:            return "f64";
+                case amc::FloatFormat::IEEE16:            return "u16";
+                case amc::FloatFormat::BF16:              return "u16";
+                case amc::FloatFormat::IEEE128:           return "u128";
+                case amc::FloatFormat::X87_80:            return "u128";
+                case amc::FloatFormat::PPC_DOUBLE_DOUBLE: return "u128";
+                case amc::FloatFormat::NONE:
                 default:                                  return "f64";
             }
         }
-        case amc::PrimitiveAbiKind::none:
-        default:                          return "anyopaque";
+        case amc::PrimitiveABIKind::AMC_NONE:
+        default:                              return "anyopaque";
     }
 }
 
-std::string generate_projection(const amc::AbiModule &module, const amc::ir::LoweringResult *lowering) {
+std::string generate_projection(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering) {
     Projector projector(module, lowering);
     fmt::memory_buffer buffer;
     Output o{buffer};
     o.print(AMC_GENERATED_FILE_WARNING("//"));
+    o.print("// EXPERIMENTAL: this is a backend-only Zig projection. There is no Zig\n");
+    o.print("// frontend, build.zig integration or owner RAII yet; full Zig AST/toolchain\n");
+    o.print("// support is deferred beyond v0.5.0. Treat the names and shape as unstable.\n");
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
         module.os, module.target_abi);
     o.print("pub const ABIX_PACKAGE_NAME = {};\n", zig_string(module.package_name));
@@ -862,7 +1009,7 @@ int run_backend(const char *input, const char *output) {
         fmt::print(stderr, "{}\n", error);
         return 1;
     }
-    amc::AbiModule module = std::move(artifact.abi);
+    amc::ABIModule module = std::move(artifact.abi);
     amc::ir::LoweringResult lowering = std::move(artifact.lowering);
     std::string lowering_error;
     if (!amc::ir::apply_lowering_contracts(lowering, module, lowering_error)) {
@@ -892,4 +1039,4 @@ int run_backend(const char *input, const char *output) {
     return 0;
 }
 
-}   // namespace amc::lang::zig
+}   // namespace skl::amc::lang::zig
