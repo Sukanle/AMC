@@ -47,8 +47,8 @@ bool registration_available(::skl::epcd::iface::CategoryStatus status) noexcept 
 
 }   // namespace
 
-std::string error_message(const ::skl::epcd::ErrorCode &code) {
-    if (code.ok()) return "success";
+std::string error_message(const ::skl::epcd::Error &code) {
+    if (!code.is_valid()) return "uninitialized error";
 
     if (code.domain == AMCErr_domain.descriptor.domain) {
         if (const char *text = ::skl::epcd::message(AMCErr_domain, code.value); text != nullptr) return text;

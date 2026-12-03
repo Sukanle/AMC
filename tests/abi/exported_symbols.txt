@@ -68,7 +68,7 @@ libabix-format	skl::amc::diagnostics::summarize(std::vector<skl::amc::diagnostic
 libabix-format	skl::amc::error_category_name(skl::amc::ErrorCategory)
 libabix-format	skl::amc::error_code[abi:cxx11](skl::amc::ErrorCategory)
 libabix-format	skl::amc::error_format_name(skl::amc::ErrorFormat)
-libabix-format	skl::amc::error_message[abi:cxx11](skl::epcd::ErrorCode const&)
+libabix-format	skl::amc::error_message[abi:cxx11](skl::epcd::Error const&)
 libabix-format	skl::amc::error_set_identity(std::basic_string_view<char, std::char_traits<char> >)
 libabix-format	skl::amc::error_to_json[abi:cxx11](skl::amc::Error const&)
 libabix-format	skl::amc::error_to_text[abi:cxx11](skl::amc::Error const&)

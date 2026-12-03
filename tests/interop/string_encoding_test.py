@@ -282,7 +282,7 @@ output = "val_{mode}.abix"
         check(len(typed) == 1, "encoding = gbk desugars to abix_text_gbk")
         if typed:
             check(typed[0].get("string_encoding") == 7, "artifact records string_encoding = 7")
-        check(artifact["artifact"]["format_version"] == 500000, "artifact format is 0.5.0")
+        check(artifact["artifact"]["format_version"] == 400000, "artifact format is 0.4.0")
 
         for lang in ("rust", "cpp", "zig"):
             out = work / f"gen_{lang}"

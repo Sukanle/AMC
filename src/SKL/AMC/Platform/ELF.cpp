@@ -22,6 +22,29 @@ namespace {
 
 namespace binary = skl::abix::binary;
 
+mics::util::string_view to_mics(std::string_view view) noexcept {
+    return mics::util::string_view(view.data(), view.size());
+}
+
+std::string from_text(const binary::Text &text) {
+    if (text.empty()) return {};
+    return std::string(text.data(), text.size());
+}
+
+void assign_text(std::string &dst, const binary::Text &text) {
+    dst.clear();
+    if (text.size() != 0) dst.assign(text.data(), text.size());
+}
+
+bool parse_image(const uint8_t *data, size_t size, binary::BinaryImage &image, std::string &error) {
+    binary::Text message;
+    if (!binary::parse_binary_image(data, size, image, message)) {
+        assign_text(error, message);
+        return false;
+    }
+    return true;
+}
+
 BinaryFormat map_format(binary::Format format) {
     switch (format) {
         case binary::Format::elf:     return BinaryFormat::ELF;
@@ -43,8 +66,8 @@ binary::Format to_binary_format(BinaryFormat format) {
 }
 
 void to_binary_section(const binary::Section &src, BinarySection &dst) {
-    dst.name = src.name;
-    dst.segment = src.segment;
+    dst.name = from_text(src.name);
+    dst.segment = from_text(src.segment);
     dst.type = src.type;
     dst.flags = src.flags;
     dst.address = src.address;
@@ -62,10 +85,11 @@ void collect_sections(const binary::BinaryImage &image, std::vector<BinarySectio
     }
 }
 
-bool find_in_sections(const std::vector<binary::Section> &sections, std::string_view name, const uint8_t *data,
+bool find_in_sections(const mics::util::vector<binary::Section> &sections, std::string_view name, const uint8_t *data,
     size_t size, std::vector<uint8_t> &content, std::string &error) {
+    const mics::util::string_view native_name = to_mics(name);
     for (const auto &section : sections) {
-        if (section.name != name) continue;
+        if (!section.name.equals(native_name)) continue;
         // Zerofill sections (e.g. __bss) have no file content.
         if (section.file_size == 0 && section.size > 0) {
             error = "section '" + std::string(name) + "' has no file content";
@@ -97,7 +121,7 @@ bool is_binary(const uint8_t *data, size_t size) noexcept {
 }
 
 std::string native_section_name(BinaryFormat format, std::string_view canonical) {
-    return binary::native_section_name(to_binary_format(format), canonical);
+    return from_text(binary::native_section_name(to_binary_format(format), to_mics(canonical)));
 }
 
 bool read_elf_sections(const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error) {
@@ -107,7 +131,7 @@ bool read_elf_sections(const uint8_t *data, size_t size, std::vector<BinarySecti
         return false;
     }
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
+    if (!parse_image(data, size, image, error)) return false;
     if (image.format() != binary::Format::elf) {
         error = "not an ELF file";
         return false;
@@ -123,7 +147,7 @@ bool read_macho_sections(const uint8_t *data, size_t size, std::vector<BinarySec
         return false;
     }
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
+    if (!parse_image(data, size, image, error)) return false;
     if (image.format() != binary::Format::macho) {
         error = "not a Mach-O file";
         return false;
@@ -139,7 +163,7 @@ bool read_pe_sections(const uint8_t *data, size_t size, std::vector<BinarySectio
         return false;
     }
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
+    if (!parse_image(data, size, image, error)) return false;
     if (image.format() != binary::Format::pe) {
         error = "not a PE image";
         return false;
@@ -150,7 +174,7 @@ bool read_pe_sections(const uint8_t *data, size_t size, std::vector<BinarySectio
 
 bool read_binary_sections(const uint8_t *data, size_t size, std::vector<BinarySection> &sections, std::string &error) {
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) {
+    if (!parse_image(data, size, image, error)) {
         sections.clear();
         return false;
     }
@@ -166,7 +190,7 @@ bool find_elf_section(
         return false;
     }
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
+    if (!parse_image(data, size, image, error)) return false;
     if (image.format() != binary::Format::elf) {
         error = "not an ELF file";
         return false;
@@ -182,7 +206,7 @@ bool find_macho_section(
         return false;
     }
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
+    if (!parse_image(data, size, image, error)) return false;
     if (image.format() != binary::Format::macho) {
         error = "not a Mach-O file";
         return false;
@@ -198,7 +222,7 @@ bool find_pe_section(
         return false;
     }
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
+    if (!parse_image(data, size, image, error)) return false;
     if (image.format() != binary::Format::pe) {
         error = "not a PE image";
         return false;
@@ -211,8 +235,17 @@ bool find_binary_section(
     error.clear();
     content.clear();
     binary::BinaryImage image;
-    if (!binary::parse_binary_image(data, size, image, error)) return false;
-    return image.read_region(name, content, error);
+    if (!parse_image(data, size, image, error)) return false;
+
+    binary::Text message;
+    mics::util::vector<uint8_t> region{mics::util::vector_empty};
+    if (!image.read_region(to_mics(name), region, message)) {
+        assign_text(error, message);
+        return false;
+    }
+    content.clear();
+    if (region.size() != 0) content.assign(region.data(), region.data() + region.size());
+    return true;
 }
 
 }   // namespace skl::amc

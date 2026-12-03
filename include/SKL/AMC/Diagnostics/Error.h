@@ -68,7 +68,7 @@ SKL_AMC_API std::string error_code(ErrorCategory category);
 struct Error {
     // Stable EPCD identity. `category` below is the coarse compatibility and
     // presentation classification, not a second identity.
-    skl::epcd::ErrorCode code{};
+    skl::epcd::Error code{};
     ErrorCategory category = ErrorCategory::INTERNAL;
     std::string stage;
     std::string message;
