@@ -51,8 +51,14 @@ llvm::cl::opt<std::string> coverage_format("format", llvm::cl::desc("Output form
 llvm::cl::opt<bool> coverage_dwarf("dwarf",
     llvm::cl::desc("Also read linkage-named functions from .debug_info (needs a -g build)"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
+llvm::cl::opt<bool> coverage_pdb("pdb",
+    llvm::cl::desc("Also read function symbols from the Windows PDB the image references"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
+llvm::cl::opt<std::string> coverage_pdb_path("pdb-path",
+    llvm::cl::desc("Read the PDB at this path instead of the one the image references (implies --pdb)"),
+    llvm::cl::value_desc("path"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 llvm::cl::opt<bool> coverage_layouts("layouts",
-    llvm::cl::desc("Compare declared type layouts with .debug_info (implies --dwarf)"),
+    llvm::cl::desc("Compare declared type layouts with debug info; implies --dwarf and --pdb"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 llvm::cl::opt<bool> coverage_include_std("include-std",
     llvm::cl::desc("Keep std:: / __gnu_cxx:: / __cxxabiv1:: symbols"), llvm::cl::cat(support::cli_category()),
@@ -60,7 +66,7 @@ llvm::cl::opt<bool> coverage_include_std("include-std",
 llvm::cl::list<std::string> coverage_ignore("ignore", llvm::cl::desc("Ignore symbols containing this substring"),
     llvm::cl::value_desc("text"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 llvm::cl::opt<bool> coverage_strict("strict",
-    llvm::cl::desc("Also fail on declared-but-unobserved functions and, with --layouts, records without DWARF"),
+    llvm::cl::desc("Also fail on declared-but-unobserved functions and, with --layouts, records without debug info"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(coverage_subcommand));
 llvm::cl::opt<bool> coverage_allow_empty("allow-empty",
     llvm::cl::desc("Accept a binary that exposes no functions at all (otherwise exit 2)"),
@@ -85,6 +91,8 @@ int cmd_coverage() {
 
         amc::query::SurfaceCoverageOptions options;
         options.use_dwarf = coverage_dwarf || coverage_layouts;
+        options.use_pdb = coverage_pdb || coverage_layouts || !coverage_pdb_path.empty();
+        options.pdb_path = coverage_pdb_path;
         options.verify_layouts = coverage_layouts;
         options.include_std = coverage_include_std;
         options.ignore.assign(coverage_ignore.begin(), coverage_ignore.end());
@@ -99,6 +107,7 @@ int cmd_coverage() {
         report.artifact_path = artifact_path;
         report.binaries = binaries;
         report.dwarf_used = options.use_dwarf;
+        report.pdb_used = options.use_pdb;
         report.strict = coverage_strict;
         report.allow_empty = coverage_allow_empty;
         if (!amc::query::compare_surface(module, surface, report, error))
@@ -107,7 +116,7 @@ int cmd_coverage() {
         if (options.verify_layouts) {
             std::vector<amc::query::LayoutType> layouts;
             for (const std::string &binary : binaries) {
-                if (!amc::query::collect_binary_layouts(binary, layouts, error))
+                if (!amc::query::collect_binary_layouts(binary, options, layouts, error))
                     return fail(amc::ErrorCategory::IO, "coverage", error, binary);
             }
             if (!amc::query::compare_layouts(module, layouts, report, error))

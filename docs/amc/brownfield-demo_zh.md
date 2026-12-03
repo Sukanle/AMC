@@ -96,11 +96,11 @@ amc coverage out/zlib.abix --binary /usr/lib/libz.so --dwarf --layouts
 ```
 
 ```text
-layouts: declared=2 compared=0 matched=0 mismatched=0 missing-dwarf=2
+layouts: declared=2 compared=0 matched=0 mismatched=0 missing-debug=2
   (no DWARF type definitions observed; use a -g build)
 ```
 
-完整报告里的 `drift` 来自函数导出面（83 个导出未声明）；布局部分是 `missing-dwarf=2`，而不是 `compatible`。厂商如果提供 `-g` 构建（或 PDB），才拿得到真正的检查；`amc-layout-coverage-test` 覆盖匹配 provider 与 header/二进制漂移。
+完整报告里的 `drift` 来自函数导出面（83 个导出未声明）；布局部分是 `missing-debug=2`，而不是 `compatible`。厂商如果提供 `-g` 构建（或 PDB），才拿得到真正的检查；`amc-layout-coverage-test` 覆盖匹配 provider 与 header/二进制漂移。
 
 ## 它不证明什么
 

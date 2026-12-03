@@ -18,10 +18,32 @@
 #include "SKL/AMC/Util/Json.h"
 
 #include <llvm/BinaryFormat/Dwarf.h>
+#include <llvm/DebugInfo/CodeView/CVTypeVisitor.h>
+#include <llvm/DebugInfo/CodeView/LazyRandomTypeCollection.h>
+#include <llvm/DebugInfo/CodeView/SymbolDeserializer.h>
+#include <llvm/DebugInfo/CodeView/SymbolRecord.h>
+#include <llvm/DebugInfo/CodeView/TypeDeserializer.h>
+#include <llvm/DebugInfo/CodeView/TypeIndex.h>
+#include <llvm/DebugInfo/CodeView/TypeRecord.h>
 #include <llvm/DebugInfo/DWARF/DWARFContext.h>
+#include <llvm/DebugInfo/PDB/IPDBSession.h>
+#include <llvm/DebugInfo/PDB/Native/GlobalsStream.h>
+#include <llvm/DebugInfo/PDB/Native/NativeSession.h>
+#include <llvm/DebugInfo/PDB/Native/PDBFile.h>
+#include <llvm/DebugInfo/PDB/Native/PublicsStream.h>
+#include <llvm/DebugInfo/PDB/Native/SymbolStream.h>
+#include <llvm/DebugInfo/PDB/Native/TpiStream.h>
+#include <llvm/DebugInfo/PDB/PDB.h>
+#include <llvm/DebugInfo/PDB/PDBSymbolExe.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/Binary.h>
+#include <llvm/Object/COFF.h>
+// LLVM <= 22 keeps COFFObjectFile in its own header; LLVM 23 folded it into
+// COFF.h.
+#if __has_include(<llvm/Object/COFFObjectFile.h>)
+#  include <llvm/Object/COFFObjectFile.h>
+#endif
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Error.h>
@@ -157,6 +179,13 @@ bool is_layout_field_name(std::string_view name) {
     return true;
 }
 
+// The `:dwarf` / `:pdb` suffix on a layout origin names the debug source that
+// produced the definition. It is what the report labels the observed size with.
+std::string_view origin_source(const std::string &origin) {
+    const std::size_t separator = origin.rfind(':');
+    return separator == std::string::npos ? std::string_view("debug") : std::string_view(origin).substr(separator + 1);
+}
+
 std::string dwarf_full_name(const llvm::DWARFDie &die) {
     std::string name;
     llvm::raw_string_ostream stream(name);
@@ -277,84 +306,447 @@ void collect_dwarf_layouts(
     }
 }
 
-void compare_one_layout(const Type &type, const LayoutType &dwarf, const ABIModule &module,
+// ---------------------------------------------------------------------------
+// PDB (CodeView) reader
+//
+// LLVM's native PDB reader is the Windows counterpart of DWARFContext: the
+// public symbol stream is the linker-visible function surface, and the TPI
+// stream is where CodeView stores record/union/enum layouts. The IPDB symbol
+// abstraction does not expose UDT members, so the layout walk reads the type
+// records directly.
+// ---------------------------------------------------------------------------
+
+bool is_coff_object(const ObjectFile &object) { return llvm::isa<llvm::object::COFFObjectFile>(&object); }
+
+bool load_pdb_session(const std::string &binary_path, const SurfaceCoverageOptions &options, const ObjectFile &object,
+    std::unique_ptr<llvm::pdb::IPDBSession> &session, std::string &error) {
+    error.clear();
+    if (!is_coff_object(object)) {
+        if (!options.pdb_path.empty()) {
+            error = binary_path + ": --pdb-path applies to PE/COFF binaries";
+            return false;
+        }
+        return true;
+    }
+    if (!options.pdb_path.empty()) {
+        if (auto failure = llvm::pdb::loadDataForPDB(llvm::pdb::PDB_ReaderType::Native, options.pdb_path, session)) {
+            error = options.pdb_path + ": " + llvm::toString(std::move(failure));
+            return false;
+        }
+        return true;
+    }
+    // Locate the PDB recorded in the image's CodeView debug directory. A
+    // missing PDB is missing debug info, not an I/O error: the layout report
+    // distinguishes "unverified" from "compatible", and an explicit
+    // `--pdb-path` above is the only case where a load failure is fatal.
+    if (auto failure = llvm::pdb::loadDataForEXE(llvm::pdb::PDB_ReaderType::Native, binary_path, session)) {
+        llvm::consumeError(std::move(failure));
+        session.reset();
+    }
+    return true;
+}
+
+// Size of a CodeView type. Members are compared through their field width, so
+// an unknown size simply leaves the width check out instead of inventing one.
+std::optional<uint64_t> pdb_type_size(llvm::codeview::LazyRandomTypeCollection &types, llvm::codeview::TypeIndex index,
+    uint64_t pointer_size, unsigned depth) {
+    using llvm::codeview::SimpleTypeKind;
+    using llvm::codeview::SimpleTypeMode;
+    if (index.isNoneType()) return std::nullopt;
+    if (index.isSimple()) {
+        // Any non-direct simple type is a pointer (near/far/huge).
+        if (index.getSimpleMode() != SimpleTypeMode::Direct) return pointer_size;
+        switch (index.getSimpleKind()) {
+            case SimpleTypeKind::None:
+            case SimpleTypeKind::Void:
+            case SimpleTypeKind::NotTranslated:             return std::nullopt;
+            case SimpleTypeKind::HResult:
+            case SimpleTypeKind::Int32:
+            case SimpleTypeKind::UInt32:
+            case SimpleTypeKind::Int32Long:
+            case SimpleTypeKind::UInt32Long:
+            case SimpleTypeKind::Float32:
+            case SimpleTypeKind::Float32PartialPrecision:
+            case SimpleTypeKind::Complex32:
+            case SimpleTypeKind::Complex32PartialPrecision:
+            case SimpleTypeKind::Boolean32:
+            case SimpleTypeKind::Character32:               return 4;
+            case SimpleTypeKind::SignedCharacter:
+            case SimpleTypeKind::UnsignedCharacter:
+            case SimpleTypeKind::NarrowCharacter:
+            case SimpleTypeKind::Character8:
+            case SimpleTypeKind::SByte:
+            case SimpleTypeKind::Byte:
+            case SimpleTypeKind::Boolean8:                  return 1;
+            case SimpleTypeKind::WideCharacter:
+            case SimpleTypeKind::Character16:
+            case SimpleTypeKind::Int16Short:
+            case SimpleTypeKind::UInt16Short:
+            case SimpleTypeKind::Int16:
+            case SimpleTypeKind::UInt16:
+            case SimpleTypeKind::Float16:
+            case SimpleTypeKind::Complex16:
+            case SimpleTypeKind::Boolean16:                 return 2;
+            case SimpleTypeKind::Float48:
+            case SimpleTypeKind::Complex48:                 return 6;
+            case SimpleTypeKind::Int64Quad:
+            case SimpleTypeKind::UInt64Quad:
+            case SimpleTypeKind::Int64:
+            case SimpleTypeKind::UInt64:
+            case SimpleTypeKind::Float64:
+            case SimpleTypeKind::Complex64:
+            case SimpleTypeKind::Boolean64:                 return 8;
+            case SimpleTypeKind::Float80:
+            case SimpleTypeKind::Complex80:                 return 10;
+            case SimpleTypeKind::Int128Oct:
+            case SimpleTypeKind::UInt128Oct:
+            case SimpleTypeKind::Int128:
+            case SimpleTypeKind::UInt128:
+            case SimpleTypeKind::Float128:
+            case SimpleTypeKind::Complex128:
+            case SimpleTypeKind::Boolean128:                return 16;
+        }
+        return std::nullopt;
+    }
+    if (depth >= 16) return std::nullopt;   // malformed/cyclic debug info
+    auto record = types.tryGetType(index);
+    if (!record) return std::nullopt;
+    switch (record->kind()) {
+        case llvm::codeview::TypeLeafKind::LF_POINTER: {
+            llvm::codeview::PointerRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return pointer_size;
+            }
+            return value.getSize() != 0 ? std::optional<uint64_t>(value.getSize())
+                                        : std::optional<uint64_t>(pointer_size);
+        }
+        case llvm::codeview::TypeLeafKind::LF_MODIFIER: {
+            llvm::codeview::ModifierRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return std::nullopt;
+            }
+            return pdb_type_size(types, value.getModifiedType(), pointer_size, depth + 1);
+        }
+        case llvm::codeview::TypeLeafKind::LF_ARRAY: {
+            llvm::codeview::ArrayRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return std::nullopt;
+            }
+            return value.getSize();
+        }
+        case llvm::codeview::TypeLeafKind::LF_CLASS:
+        case llvm::codeview::TypeLeafKind::LF_STRUCTURE:
+        case llvm::codeview::TypeLeafKind::LF_INTERFACE: {
+            llvm::codeview::ClassRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return std::nullopt;
+            }
+            if (value.isForwardRef() || value.getSize() == 0) return std::nullopt;
+            return value.getSize();
+        }
+        case llvm::codeview::TypeLeafKind::LF_UNION: {
+            llvm::codeview::UnionRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return std::nullopt;
+            }
+            if (value.isForwardRef() || value.getSize() == 0) return std::nullopt;
+            return value.getSize();
+        }
+        case llvm::codeview::TypeLeafKind::LF_ENUM: {
+            llvm::codeview::EnumRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return std::nullopt;
+            }
+            return pdb_type_size(types, value.getUnderlyingType(), pointer_size, depth + 1);
+        }
+        case llvm::codeview::TypeLeafKind::LF_BITFIELD: {
+            llvm::codeview::BitFieldRecord value;
+            if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                llvm::consumeError(std::move(failure));
+                return std::nullopt;
+            }
+            return pdb_type_size(types, value.getType(), pointer_size, depth + 1);
+        }
+        default: return std::nullopt;
+    }
+}
+
+class PdbFieldCollector final : public llvm::codeview::TypeVisitorCallbacks {
+public:
+    PdbFieldCollector(
+        llvm::codeview::LazyRandomTypeCollection &types, uint64_t pointer_size, std::vector<LayoutField> &fields)
+        : _types(types)
+        , _pointer_size(pointer_size)
+        , _fields(fields) {}
+
+    llvm::Error visitKnownMember(llvm::codeview::CVMemberRecord &, llvm::codeview::DataMemberRecord &member) override {
+        const std::string name = member.getName().str();
+        if (name.empty()) return llvm::Error::success();
+        LayoutField field;
+        field.name = name;
+        const uint64_t byte_offset = member.getFieldOffset();
+        field.byte_offset = byte_offset;
+        field.has_byte_offset = true;
+        llvm::codeview::TypeIndex type = member.getType();
+        if (!type.isSimple()) {
+            if (auto record = _types.tryGetType(type)) {
+                if (record->kind() == llvm::codeview::TypeLeafKind::LF_BITFIELD) {
+                    llvm::codeview::BitFieldRecord bits;
+                    if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, bits)) return failure;
+                    field.bit_size = bits.getBitSize();
+                    // CodeView records the bit position relative to the
+                    // storage unit the member offset points at; the artifact
+                    // model stores the absolute bit offset.
+                    field.bit_offset = byte_offset * 8 + bits.getBitOffset();
+                    field.has_bit_offset = true;
+                    type = bits.getType();
+                }
+            }
+        }
+        if (const auto size = pdb_type_size(_types, type, _pointer_size, 0)) field.byte_size = *size;
+        _fields.push_back(std::move(field));
+        return llvm::Error::success();
+    }
+
+private:
+    llvm::codeview::LazyRandomTypeCollection &_types;
+    uint64_t _pointer_size;
+    std::vector<LayoutField> &_fields;
+};
+
+void collect_pdb_fields(llvm::codeview::LazyRandomTypeCollection &types, llvm::codeview::TypeIndex field_list,
+    uint64_t pointer_size, std::vector<LayoutField> &fields) {
+    if (field_list.isNoneType() || field_list.isSimple()) return;
+    auto record = types.tryGetType(field_list);
+    if (!record || record->kind() != llvm::codeview::TypeLeafKind::LF_FIELDLIST) return;
+    PdbFieldCollector collector(types, pointer_size, fields);
+    if (auto failure = llvm::codeview::visitMemberRecordStream(record->content(), collector))
+        llvm::consumeError(std::move(failure));
+}
+
+void collect_pdb_layouts(llvm::pdb::IPDBSession &session, const std::string &path, std::vector<LayoutType> &layouts) {
+    auto &native = static_cast<llvm::pdb::NativeSession &>(session);
+    llvm::pdb::PDBFile &file = native.getPDBFile();
+    auto tpi_or = file.getPDBTpiStream();
+    if (!tpi_or) {
+        llvm::consumeError(tpi_or.takeError());
+        return;
+    }
+    llvm::codeview::LazyRandomTypeCollection &types = tpi_or->typeCollection();
+    const auto global = native.getGlobalScope();
+    const uint64_t pointer_size = global ? global->getPointerByteSize() : 8;
+    const std::string origin = path + ":pdb";
+
+    std::unordered_map<std::string, std::size_t> index;
+    const auto keep = [&layouts, &index](LayoutType layout) {
+        // Several type records can describe the same definition (forward
+        // declarations, module-local copies). Keep one entry per name and
+        // prefer the copy that carries the field list and size.
+        const auto found = index.find(layout.name);
+        if (found == index.end()) {
+            index.emplace(layout.name, layouts.size());
+            layouts.push_back(std::move(layout));
+            return;
+        }
+        LayoutType &existing = layouts[found->second];
+        if (!existing.has_size && layout.has_size) {
+            existing.size = layout.size;
+            existing.has_size = true;
+        }
+        if (existing.fields.empty() && !layout.fields.empty()) existing.fields = std::move(layout.fields);
+    };
+
+    for (auto current = types.getFirst(); current; current = types.getNext(*current)) {
+        auto record = types.tryGetType(*current);
+        if (!record) continue;
+        switch (record->kind()) {
+            case llvm::codeview::TypeLeafKind::LF_CLASS:
+            case llvm::codeview::TypeLeafKind::LF_STRUCTURE:
+            case llvm::codeview::TypeLeafKind::LF_INTERFACE: {
+                llvm::codeview::ClassRecord value;
+                if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                    llvm::consumeError(std::move(failure));
+                    continue;
+                }
+                if (value.isForwardRef()) continue;
+                LayoutType layout;
+                layout.name = value.getName().str();
+                if (layout.name.empty()) continue;
+                layout.origin = origin;
+                if (value.getSize() != 0) {
+                    layout.size = value.getSize();
+                    layout.has_size = true;
+                }
+                collect_pdb_fields(types, value.getFieldList(), pointer_size, layout.fields);
+                keep(std::move(layout));
+                break;
+            }
+            case llvm::codeview::TypeLeafKind::LF_UNION: {
+                llvm::codeview::UnionRecord value;
+                if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                    llvm::consumeError(std::move(failure));
+                    continue;
+                }
+                if (value.isForwardRef()) continue;
+                LayoutType layout;
+                layout.name = value.getName().str();
+                if (layout.name.empty()) continue;
+                layout.origin = origin;
+                if (value.getSize() != 0) {
+                    layout.size = value.getSize();
+                    layout.has_size = true;
+                }
+                collect_pdb_fields(types, value.getFieldList(), pointer_size, layout.fields);
+                keep(std::move(layout));
+                break;
+            }
+            case llvm::codeview::TypeLeafKind::LF_ENUM: {
+                llvm::codeview::EnumRecord value;
+                if (auto failure = llvm::codeview::TypeDeserializer::deserializeAs(*record, value)) {
+                    llvm::consumeError(std::move(failure));
+                    continue;
+                }
+                if (value.isForwardRef()) continue;
+                LayoutType layout;
+                layout.name = value.getName().str();
+                if (layout.name.empty()) continue;
+                layout.origin = origin;
+                if (const auto size = pdb_type_size(types, value.getUnderlyingType(), pointer_size, 0)) {
+                    layout.size = *size;
+                    layout.has_size = true;
+                }
+                keep(std::move(layout));
+                break;
+            }
+            default: break;
+        }
+    }
+
+    // `typedef` is an S_UDT record in the globals stream, not a TPI type. Read
+    // the underlying type index so the same size resolver covers simple types.
+    auto globals_or = file.getPDBGlobalsStream();
+    if (!globals_or) {
+        llvm::consumeError(globals_or.takeError());
+        return;
+    }
+    auto symbols_or = file.getPDBSymbolStream();
+    if (!symbols_or) {
+        llvm::consumeError(symbols_or.takeError());
+        return;
+    }
+    for (const uint32_t offset : globals_or->getGlobalsTable()) {
+        const llvm::codeview::CVSymbol record = symbols_or->readRecord(offset);
+        if (record.kind() != llvm::codeview::SymbolKind::S_UDT) continue;
+        auto symbol = llvm::codeview::SymbolDeserializer::deserializeAs<llvm::codeview::UDTSym>(record);
+        if (!symbol) {
+            llvm::consumeError(symbol.takeError());
+            continue;
+        }
+        LayoutType layout;
+        layout.name = symbol->Name.str();
+        if (layout.name.empty()) continue;
+        layout.origin = origin;
+        if (const auto size = pdb_type_size(types, symbol->Type, pointer_size, 0)) {
+            layout.size = *size;
+            layout.has_size = true;
+        }
+        keep(std::move(layout));
+    }
+}
+
+void compare_one_layout(const Type &type, const LayoutType &observed, const ABIModule &module,
     const std::unordered_map<Hash128, uint32_t, Hash128Hash> &size_by_id, LayoutComparison &comparison) {
-    if (dwarf.has_size && type.size != 0 && type.size != dwarf.size) {
+    const std::string label(origin_source(observed.origin));
+    if (observed.has_size && type.size != 0 && type.size != observed.size) {
         comparison.size_matches = false;
         comparison.issues.push_back(
-            "size: artifact=" + std::to_string(type.size) + " dwarf=" + std::to_string(dwarf.size));
+            "size: artifact=" + std::to_string(type.size) + " " + label + "=" + std::to_string(observed.size));
     }
-    if (dwarf.has_align && type.align != 0 && type.align != dwarf.align) {
+    if (observed.has_align && type.align != 0 && type.align != observed.align) {
         comparison.align_matches = false;
         comparison.issues.push_back(
-            "align: artifact=" + std::to_string(type.align) + " dwarf=" + std::to_string(dwarf.align));
+            "align: artifact=" + std::to_string(type.align) + " " + label + "=" + std::to_string(observed.align));
     }
     // Aliases and enums carry no field list; opaque records intentionally hide
     // theirs. Size/alignment is the whole check for them.
     if (type.kind != TypeKind::RECORD) return;
-    if ((type.flags & type_opaque) != 0 || type.field_count == 0 || dwarf.fields.empty()) return;
+    if ((type.flags & type_opaque) != 0 || type.field_count == 0 || observed.fields.empty()) return;
 
-    std::map<std::string, const LayoutField *> dwarf_fields;
-    for (const LayoutField &field : dwarf.fields)
-        dwarf_fields.emplace(field.name, &field);
+    std::map<std::string, const LayoutField *> observed_fields;
+    for (const LayoutField &field : observed.fields)
+        observed_fields.emplace(field.name, &field);
 
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const Field &field = module.fields[type.field_begin + i];
-        if ((field.flags & field_base) != 0) continue;   // C++ base: DWARF uses DW_TAG_inheritance
+        if ((field.flags & field_base) != 0) continue;   // C++ base: debug info records it separately
         if (!is_layout_field_name(field.name)) continue;
-        const auto found = dwarf_fields.find(field.name);
-        if (found == dwarf_fields.end()) {
-            comparison.issues.push_back("field " + field.name + ": not in DWARF");
+        const auto found = observed_fields.find(field.name);
+        if (found == observed_fields.end()) {
+            comparison.issues.push_back("field " + field.name + ": not in " + label);
             continue;
         }
-        const LayoutField &observed = *found->second;
-        dwarf_fields.erase(found);
+        const LayoutField &match = *found->second;
+        observed_fields.erase(found);
         const uint32_t artifact_bit_size =
             (field.flags & field_bitfield) != 0 ? ((field.flags >> field_bit_width_shift) & 0xFF) : 0;
-        if ((artifact_bit_size != 0) != (observed.bit_size != 0)) {
+        if ((artifact_bit_size != 0) != (match.bit_size != 0)) {
             comparison.issues.push_back("field " + field.name + ": bit-field shape differs");
             continue;
         }
         if (artifact_bit_size != 0) {
-            if (artifact_bit_size != observed.bit_size) {
+            if (artifact_bit_size != match.bit_size) {
                 comparison.issues.push_back("field "
                                             + field.name
                                             + ": bit width artifact="
                                             + std::to_string(artifact_bit_size)
-                                            + " dwarf="
-                                            + std::to_string(observed.bit_size));
+                                            + " "
+                                            + label
+                                            + "="
+                                            + std::to_string(match.bit_size));
             }
             const uint64_t artifact_bit_offset =
                 static_cast<uint64_t>(field.offset) * 8 + ((field.flags >> field_bit_offset_shift) & 0xFF);
-            if (observed.has_bit_offset && artifact_bit_offset != observed.bit_offset) {
+            if (match.has_bit_offset && artifact_bit_offset != match.bit_offset) {
                 comparison.issues.push_back("field "
                                             + field.name
                                             + ": bit offset artifact="
                                             + std::to_string(artifact_bit_offset)
-                                            + " dwarf="
-                                            + std::to_string(observed.bit_offset));
+                                            + " "
+                                            + label
+                                            + "="
+                                            + std::to_string(match.bit_offset));
             }
             continue;
         }
-        if (observed.has_byte_offset && field.offset != observed.byte_offset) {
+        if (match.has_byte_offset && field.offset != match.byte_offset) {
             comparison.issues.push_back("field "
                                         + field.name
                                         + ": offset artifact="
                                         + std::to_string(field.offset)
-                                        + " dwarf="
-                                        + std::to_string(observed.byte_offset));
+                                        + " "
+                                        + label
+                                        + "="
+                                        + std::to_string(match.byte_offset));
         }
         const auto size = size_by_id.find(field.type_id);
-        if (size != size_by_id.end() && observed.byte_size != 0 && size->second != observed.byte_size) {
+        if (size != size_by_id.end() && match.byte_size != 0 && size->second != match.byte_size) {
             comparison.issues.push_back("field "
                                         + field.name
                                         + ": width artifact="
                                         + std::to_string(size->second)
-                                        + " dwarf="
-                                        + std::to_string(observed.byte_size));
+                                        + " "
+                                        + label
+                                        + "="
+                                        + std::to_string(match.byte_size));
         }
     }
-    for (const auto &entry : dwarf_fields)
+    for (const auto &entry : observed_fields)
         comparison.issues.push_back("field " + entry.first + ": not in artifact");
 }
 
@@ -417,7 +809,7 @@ public:
         , _options(options)
         , _items(items) {}
 
-    void collect(const ObjectFile &object) {
+    void collect(const ObjectFile &object, llvm::pdb::IPDBSession *pdb) {
         if (const auto *elf = llvm::dyn_cast<ELFObjectFileBase>(&object)) {
             // `.dynsym` is exactly the set `dlsym` can observe. A relocatable
             // object has no dynamic table, so fall back to `.symtab` there.
@@ -436,6 +828,7 @@ public:
                 add(symbol, /*dynamic=*/false);
         }
         if (_options.use_dwarf) collect_dwarf(object);
+        if (pdb != nullptr) collect_pdb(*pdb);
     }
 
 private:
@@ -465,9 +858,13 @@ private:
             llvm::consumeError(name_or.takeError());
             return;
         }
-        const std::string raw = name_or->str();
-        if (raw.empty() || starts_with_any(raw, boilerplate_raw)) return;
+        add_name(name_or->str(), _path, type);
+    }
 
+    // Shared tail of every evidence source: demangle, drop toolchain
+    // plumbing, apply the include/ignore filters and record the item.
+    void add_name(std::string raw, const std::string &origin, SymbolRef::Type type) {
+        if (raw.empty() || starts_with_any(raw, boilerplate_raw)) return;
         const std::string demangled = llvm::demangle(raw);
         if (starts_with_any(demangled, boilerplate_raw)) return;
         if (is_operator_new_or_delete(demangled)) return;
@@ -476,7 +873,7 @@ private:
         if (classified.skip) return;
         if (!_options.include_std && is_std_name(classified.name)) return;
         if (ignored(_options, raw, demangled)) return;
-        push(classified.kind, raw, std::move(classified.name), _path);
+        push(classified.kind, std::move(raw), std::move(classified.name), origin);
     }
 
     // `.debug_info` keeps linkage names for functions the dynamic symbol table
@@ -515,15 +912,40 @@ private:
                 }
                 if (linkage == nullptr || *linkage == '\0') linkage = die.getShortName();
                 if (linkage == nullptr || *linkage == '\0') continue;
-                const std::string raw = linkage;
-                const std::string demangled = llvm::demangle(raw);
-                if (is_operator_new_or_delete(demangled)) continue;
-                Classified classified = classify(demangled, SymbolRef::ST_Function);
-                if (classified.skip) continue;
-                if (!_options.include_std && is_std_name(classified.name)) continue;
-                if (ignored(_options, raw, demangled)) continue;
-                push(classified.kind, raw, std::move(classified.name), origin);
+                add_name(linkage, origin, SymbolRef::ST_Function);
             }
+        }
+    }
+
+    // The PDB public symbol stream lists the linker-visible symbols. It is the
+    // CodeView counterpart of `.dynsym` + linkage-named DIEs: functions that
+    // are not exported from a DLL still appear here, so the command keeps the
+    // same "what can the linker see" contract as `--dwarf`.
+    void collect_pdb(llvm::pdb::IPDBSession &session) {
+        auto &native = static_cast<llvm::pdb::NativeSession &>(session);
+        llvm::pdb::PDBFile &file = native.getPDBFile();
+        auto publics_or = file.getPDBPublicsStream();
+        if (!publics_or) {
+            llvm::consumeError(publics_or.takeError());
+            return;
+        }
+        auto symbols_or = file.getPDBSymbolStream();
+        if (!symbols_or) {
+            llvm::consumeError(symbols_or.takeError());
+            return;
+        }
+        const std::string origin = _path + ":pdb";
+        for (const uint32_t offset : publics_or->getPublicsTable()) {
+            const llvm::codeview::CVSymbol record = symbols_or->readRecord(offset);
+            if (record.kind() != llvm::codeview::SymbolKind::S_PUB32) continue;
+            auto symbol = llvm::codeview::SymbolDeserializer::deserializeAs<llvm::codeview::PublicSym32>(record);
+            if (!symbol) {
+                llvm::consumeError(symbol.takeError());
+                continue;
+            }
+            if ((symbol->Flags & llvm::codeview::PublicSymFlags::Function) == llvm::codeview::PublicSymFlags::None)
+                continue;
+            add_name(symbol->Name.str(), origin, SymbolRef::ST_Function);
         }
     }
 
@@ -557,7 +979,7 @@ bool collect_archive(Archive &archive, const SurfaceCoverageOptions &options, st
         }
         if (const auto *object = llvm::dyn_cast<ObjectFile>(binary_or->get())) {
             SurfaceCollector collector(path, options, items);
-            collector.collect(*object);
+            collector.collect(*object, /*pdb=*/nullptr);
         }
     }
     if (children_error) {
@@ -642,10 +1064,14 @@ void write_layouts(std::string &output, const SurfaceCoverage &report, unsigned 
                 + ", \"align\": "
                 + std::to_string(layout.artifact_align)
                 + "}";
-        output += ", \"dwarf\": {\"size\": ";
-        output += layout.has_dwarf_size ? std::to_string(layout.dwarf_size) : "null";
+        // The key names the debug source that produced the definition, so a
+        // DWARF report keeps its `dwarf` object and a PDB report gets `pdb`.
+        output += ", \"";
+        output += origin_source(layout.origin);
+        output += "\": {\"size\": ";
+        output += layout.has_observed_size ? std::to_string(layout.observed_size) : "null";
         output += ", \"align\": ";
-        output += layout.has_dwarf_align ? std::to_string(layout.dwarf_align) : "null";
+        output += layout.has_observed_align ? std::to_string(layout.observed_align) : "null";
         output += "}, \"status\": ";
         output += layout.ok() ? "\"ok\"" : "\"mismatch\"";
         output += ", \"issues\": [";
@@ -682,8 +1108,10 @@ bool collect_binary_surface(const std::string &path, const SurfaceCoverageOption
     }
     Binary *binary = binary_or->getBinary();
     if (auto *object = llvm::dyn_cast<ObjectFile>(binary)) {
+        std::unique_ptr<llvm::pdb::IPDBSession> pdb;
+        if (options.use_pdb && !load_pdb_session(path, options, *object, pdb, error)) return false;
         SurfaceCollector collector(path, options, items);
-        collector.collect(*object);
+        collector.collect(*object, pdb.get());
         return true;
     }
     if (auto *archive = llvm::dyn_cast<Archive>(binary)) return collect_archive(*archive, options, items, path, error);
@@ -691,7 +1119,8 @@ bool collect_binary_surface(const std::string &path, const SurfaceCoverageOption
     return false;
 }
 
-bool collect_binary_layouts(const std::string &path, std::vector<LayoutType> &layouts, std::string &error) {
+bool collect_binary_layouts(const std::string &path, const SurfaceCoverageOptions &options,
+    std::vector<LayoutType> &layouts, std::string &error) {
     error.clear();
     auto binary_or = llvm::object::createBinary(path);
     if (!binary_or) {
@@ -700,7 +1129,12 @@ bool collect_binary_layouts(const std::string &path, std::vector<LayoutType> &la
     }
     Binary *binary = binary_or->getBinary();
     if (auto *object = llvm::dyn_cast<ObjectFile>(binary)) {
-        collect_dwarf_layouts(*object, path, layouts);
+        if (options.use_dwarf) collect_dwarf_layouts(*object, path, layouts);
+        if (options.use_pdb) {
+            std::unique_ptr<llvm::pdb::IPDBSession> pdb;
+            if (!load_pdb_session(path, options, *object, pdb, error)) return false;
+            if (pdb) collect_pdb_layouts(*pdb, path, layouts);
+        }
         return true;
     }
     if (auto *archive = llvm::dyn_cast<Archive>(binary)) {
@@ -711,8 +1145,9 @@ bool collect_binary_layouts(const std::string &path, std::vector<LayoutType> &la
                 llvm::consumeError(child_binary.takeError());
                 continue;
             }
-            if (const auto *object = llvm::dyn_cast<ObjectFile>(child_binary->get()))
-                collect_dwarf_layouts(*object, path, layouts);
+            if (const auto *object = llvm::dyn_cast<ObjectFile>(child_binary->get())) {
+                if (options.use_dwarf) collect_dwarf_layouts(*object, path, layouts);
+            }
         }
         if (children_error) {
             error = "cannot read archive: " + llvm::toString(std::move(children_error));
@@ -837,7 +1272,7 @@ bool compare_surface(
 }
 
 bool compare_layouts(
-    const ABIModule &module, const std::vector<LayoutType> &dwarf, SurfaceCoverage &report, std::string &error) {
+    const ABIModule &module, const std::vector<LayoutType> &observed, SurfaceCoverage &report, std::string &error) {
     error.clear();
     report.layouts_used = true;
 
@@ -848,7 +1283,7 @@ bool compare_layouts(
 
     std::unordered_map<std::string, std::vector<const LayoutType *>> by_name;
     std::unordered_map<std::string, std::vector<const LayoutType *>> by_short_name;
-    for (const LayoutType &layout : dwarf) {
+    for (const LayoutType &layout : observed) {
         by_name[layout.name].push_back(&layout);
         by_short_name[short_name(layout.name)].push_back(&layout);
     }
@@ -890,10 +1325,10 @@ bool compare_layouts(
             comparison.observed = true;
             comparison.artifact_size = type.size;
             comparison.artifact_align = type.align;
-            comparison.dwarf_size = match->size;
-            comparison.dwarf_align = match->align;
-            comparison.has_dwarf_size = match->has_size;
-            comparison.has_dwarf_align = match->has_align;
+            comparison.observed_size = match->size;
+            comparison.observed_align = match->align;
+            comparison.has_observed_size = match->has_size;
+            comparison.has_observed_align = match->has_align;
             compare_one_layout(type, *match, module, size_by_id, comparison);
             if (!comparison.ok()) all_ok = false;
             report.layouts.push_back(std::move(comparison));
@@ -977,19 +1412,21 @@ void surface_coverage_to_text(const SurfaceCoverage &report, std::string &output
                 + std::to_string(report.matched_layouts)
                 + " mismatched="
                 + std::to_string(report.mismatched_layouts)
-                + " missing-dwarf="
+                + " missing-debug="
                 + std::to_string(report.missing_layouts)
                 + "\n";
         bool any = false;
         for (const LayoutComparison &layout : report.layouts) {
             if (!layout.observed) continue;
             any = true;
+            const std::string label(origin_source(layout.origin));
             output += "    layout: " + layout.type;
             output += "  header=" + std::to_string(layout.artifact_size);
-            output += " dwarf=";
-            output += layout.has_dwarf_size ? std::to_string(layout.dwarf_size) : "?";
-            if (layout.has_dwarf_align) {
-                output += " align=" + std::to_string(layout.artifact_align) + "/" + std::to_string(layout.dwarf_align);
+            output += " " + label + "=";
+            output += layout.has_observed_size ? std::to_string(layout.observed_size) : "?";
+            if (layout.has_observed_align) {
+                output +=
+                    " align=" + std::to_string(layout.artifact_align) + "/" + std::to_string(layout.observed_align);
             }
             output += layout.ok() ? "  OK\n" : "  MISMATCH\n";
             for (const std::string &issue : layout.issues) {
@@ -998,7 +1435,7 @@ void surface_coverage_to_text(const SurfaceCoverage &report, std::string &output
                 output += "\n";
             }
         }
-        if (!any) output += "    (no DWARF type definitions observed; use a -g build)\n";
+        if (!any) output += "    (no debug type definitions observed; use a -g build or ship a PDB)\n";
     }
     switch (report.result()) {
         case CoverageStatus::COVERED:
@@ -1046,6 +1483,10 @@ void surface_coverage_to_json(const SurfaceCoverage &report, std::string &output
     indent(output, 1);
     output += "\"dwarf\": ";
     output += report.dwarf_used ? "true" : "false";
+    output += ",\n";
+    indent(output, 1);
+    output += "\"pdb\": ";
+    output += report.pdb_used ? "true" : "false";
     output += ",\n";
 
     indent(output, 1);

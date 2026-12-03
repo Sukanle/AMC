@@ -35,7 +35,7 @@ Recorded from the 2026-12-01 investigation:
 - a non-LLVM file-I/O layer (`amc-io-lite`) so `libabix-format` can stop depending on `llvm::MemoryBuffer` / `llvm::raw_fd_ostream` / `llvm::sys::fs`;
 - replacing `llvm::cl` in the CLI and language providers with a smaller parser;
 - replacing `llvm::raw_fd_ostream` in the Rust/Zig backends and `CodeIn`;
-- splitting command executables or adding a dedicated `amc-verify` / `amc-dump` lite binary, because the current monolithic `amc` also contains `coverage` (LLVM Object/DWARF);
+- splitting command executables or adding a dedicated `amc-verify` / `amc-dump` lite binary, because the current monolithic `amc` also contains `coverage` (LLVM Object/DWARF/PDB);
 - making `find_package(LLVM)` optional, with install-export, provider discovery and CI-matrix changes;
 - removing `llvm::raw_ostream` from public `Query` / `Context` headers, which is a public C++ ABI/API change.
 

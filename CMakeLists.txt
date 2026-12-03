@@ -538,10 +538,10 @@ else()
 endif()
 
 find_package(LLVM CONFIG REQUIRED)
-# Component libraries for the static fallback. `object`, `debuginfodwarf` and
-# `demangle` are what the surface-coverage reader (amc coverage) needs; the
-# shared `LLVM` library already carries them.
-llvm_map_components_to_libnames(AMC_LLVM_COMPONENT_LIBS support object debuginfodwarf demangle)
+# Component libraries for the static fallback. `object`, `debuginfodwarf`,
+# `debuginfopdb` and `demangle` are what the surface-coverage reader
+# (amc coverage) needs; the shared `LLVM` library already carries them.
+llvm_map_components_to_libnames(AMC_LLVM_COMPONENT_LIBS support object debuginfodwarf debuginfopdb demangle)
 # LLVM's cxxflags include -D_GNU_SOURCE, but GCC/Clang on Linux already define
 # it for C++, which produces a redefinition warning on every provider TU.
 separate_arguments(AMC_LLVM_DEFINITIONS NATIVE_COMMAND "${LLVM_DEFINITIONS}")
@@ -1233,6 +1233,11 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/layout_coverage_test.py ${CMAKE_BINARY_DIR}/bin
                 ${AMC_SOURCE_DIR})
     set_tests_properties(amc-layout-coverage-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
+    # Windows counterpart: declared records against a PE/COFF PDB.
+    add_test(
+        NAME amc-pdb-coverage-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/pdb_coverage_test.py
+                                           ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-pdb-coverage-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
     # Fail-closed frontend: unsupported constructs stop the build unless an
     # explicit [[ignore]] acknowledges them.
     add_test(

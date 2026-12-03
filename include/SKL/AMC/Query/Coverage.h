@@ -39,7 +39,9 @@ namespace skl::amc::query {
 //   * the dynamic symbol table (`.dynsym` / Mach-O exports / PE exports) for
 //     functions, plus `vtable` / `typeinfo` symbols as type evidence;
 //   * optionally `.debug_info`: linkage-named functions and variables, which
-//     also covers binaries built with hidden visibility.
+//     also covers binaries built with hidden visibility;
+//   * optionally a Windows PDB: the public symbols plus the TPI type records,
+//     which is the CodeView counterpart of `--dwarf` for PE/COFF images.
 //
 // Variables are not modelled by `.abix`, so data symbols are ignored except for
 // the type evidence above.
@@ -90,11 +92,12 @@ struct LayoutField {
     bool has_bit_offset = false;
 };
 
-// A type definition observed in `.debug_info`. The artifact's own records are
-// normalized into the same shape by `compare_layouts`.
+// A type definition observed in debug info (DWARF `.debug_info` or a PDB TPI
+// stream). The artifact's own records are normalized into the same shape by
+// `compare_layouts`.
 struct LayoutType {
     std::string name;
-    std::string origin;   // binary path with a ":dwarf" suffix
+    std::string origin;   // binary path with a ":dwarf" or ":pdb" suffix
     uint64_t size = 0;
     uint64_t align = 0;
     bool has_size = false;
@@ -102,15 +105,15 @@ struct LayoutType {
     std::vector<LayoutField> fields;
 };
 
-// One declared type compared with the binary's DWARF definition.
+// One declared type compared with the definition observed in debug info.
 struct LayoutComparison {
     std::string type;
     std::string origin;
     bool observed = false;
     uint64_t artifact_size = 0, artifact_align = 0;
-    uint64_t dwarf_size = 0, dwarf_align = 0;
-    bool has_dwarf_size = false;
-    bool has_dwarf_align = false;
+    uint64_t observed_size = 0, observed_align = 0;
+    bool has_observed_size = false;
+    bool has_observed_align = false;
     bool size_matches = true;
     bool align_matches = true;
     std::vector<std::string> issues;
@@ -123,8 +126,16 @@ struct SurfaceCoverageOptions {
     // exports that the dynamic symbol table misses (hidden visibility, static
     // archives), at the cost of requiring a -g build.
     bool use_dwarf = false;
-    // Additionally read type layouts from `.debug_info` and compare them with
-    // the artifact. Implies `use_dwarf`.
+    // Additionally read public symbols and type layouts from a Windows PDB.
+    // PDB/CodeView is only present for PE/COFF images; a binary without one is
+    // reported as missing debug info, exactly like an ELF binary without
+    // `.debug_info`.
+    bool use_pdb = false;
+    // Explicit PDB path. When empty, the PDB referenced by the image's CodeView
+    // debug directory is located next to the binary.
+    std::string pdb_path;
+    // Additionally read type layouts from debug info and compare them with the
+    // artifact. Implies `use_dwarf` and `use_pdb`.
     bool verify_layouts = false;
     // Keep `std::` / `__gnu_cxx::` / `__cxxabiv1::` symbols. Off by default:
     // they are toolchain instantiations, not the provider's declared surface.
@@ -137,6 +148,7 @@ struct SurfaceCoverage {
     std::string artifact_path;
     std::vector<std::string> binaries;
     bool dwarf_used = false;
+    bool pdb_used = false;
 
     std::size_t declared_functions = 0;
     std::size_t declared_types = 0;
@@ -163,7 +175,7 @@ struct SurfaceCoverage {
     // Layout comparison (only when `verify_layouts` was requested).
     bool layouts_used = false;
     std::size_t declared_layouts = 0;   // source-declared records/aliases/enums
-    std::size_t compared_layouts = 0;   // observed in DWARF
+    std::size_t compared_layouts = 0;   // observed in debug info (DWARF or PDB)
     std::size_t matched_layouts = 0;
     std::size_t mismatched_layouts = 0;
     std::size_t missing_layouts = 0;   // declared, no DWARF definition
@@ -198,15 +210,17 @@ SKL_AMC_API bool collect_binary_surface(const std::string &path, const SurfaceCo
 SKL_AMC_API bool compare_surface(
     const ABIModule &module, const std::vector<SurfaceItem> &binary, SurfaceCoverage &report, std::string &error);
 
-// Reads type layouts from a binary's `.debug_info`. A binary without DWARF is
-// not an error: `layouts` stays empty and the caller reports the types as
-// unverified instead of claiming compatibility.
-SKL_AMC_API bool collect_binary_layouts(const std::string &path, std::vector<LayoutType> &layouts, std::string &error);
+// Reads type layouts from a binary's debug info: DWARF `.debug_info` and, for
+// PE/COFF images, the PDB selected by `options`. A binary without usable debug
+// info is not an error: `layouts` stays empty and the caller reports the types
+// as unverified instead of claiming compatibility.
+SKL_AMC_API bool collect_binary_layouts(const std::string &path, const SurfaceCoverageOptions &options,
+    std::vector<LayoutType> &layouts, std::string &error);
 
-// Compares the artifact's record/alias/enum layouts with the collected DWARF
+// Compares the artifact's record/alias/enum layouts with the collected debug
 // definitions and fills the layout section of `report`.
 SKL_AMC_API bool compare_layouts(
-    const ABIModule &module, const std::vector<LayoutType> &dwarf, SurfaceCoverage &report, std::string &error);
+    const ABIModule &module, const std::vector<LayoutType> &observed, SurfaceCoverage &report, std::string &error);
 
 SKL_AMC_API void surface_coverage_to_text(const SurfaceCoverage &report, std::string &output);
 SKL_AMC_API void surface_coverage_to_json(const SurfaceCoverage &report, std::string &output);
