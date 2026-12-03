@@ -276,7 +276,7 @@ fn run() -> Result<(), String> {
         "async_functions": ctx.async_functions,
         "containers": ctx.containers,
         "provenance": {
-            "source": source.display().to_string(),
+            "source": display_source_path(&source),
             "rustc": rustc.release,
         },
     });
@@ -289,6 +289,23 @@ fn run() -> Result<(), String> {
         println!("{text}");
     }
     Ok(())
+}
+
+fn display_source_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    // `canonicalize` yields a verbatim `\\?\` path on Windows. The prefix is a
+    // loader detail, not part of the provenance contract, so drop it (and
+    // restore the UNC spelling for network shares).
+    #[cfg(windows)]
+    {
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return rest.to_string();
+        }
+    }
+    text
 }
 
 fn rustc_facts() -> Result<RustcFacts, String> {

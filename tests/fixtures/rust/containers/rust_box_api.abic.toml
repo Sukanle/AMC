@@ -33,12 +33,6 @@ as = "box_widget_make"
 function = "box_widget_value"
 as = "box_widget_value"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "box_thunks.rs"

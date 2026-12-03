@@ -254,7 +254,7 @@ def main() -> int:
     )
     if not check(r.returncode == 0, "rustc compiled the consumer", r.stderr[-400:]):
         return 1
-    env = runtime_env(work)
+    env = runtime_env(work, [bin_dir])
     r = run([consumer], env=env)
     check(
         r.returncode == 0 and "expose counter" in r.stdout,

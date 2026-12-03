@@ -14,7 +14,7 @@ AMC and ABIX target **64-bit platforms only**.
 | 32-bit        | Not supported; deferred indefinitely |
 | 16-bit        | Not supported                        |
 
-32-bit support is not part of the current roadmap. It is not planned for v0.4.x or v0.5.0, and AMC does not treat a 32-bit target as a best-effort configuration. The Rust frontend rejects `[target] pointer_bits != 64` with an explicit diagnostic before it projects any ABI.
+32-bit support is not part of the current roadmap. It is not planned for v0.4.x or v0.5.0, and AMC does not treat a 32-bit target as a best-effort configuration. The Rust frontend rejects a 32-bit target triple or `[target] pointer_bits != 64` with an explicit diagnostic before it projects any ABI.
 
 ### Layout support vs call-ABI support
 

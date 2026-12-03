@@ -222,7 +222,7 @@ int cmd_frontend(const fs::path &provider) {
         amc::ABIModule module;
         if (!amc::read_abix(output_path.string(), module, error))
             return fail(read_error_category(error), "read_abix", error, output_path.string());
-        amc::compilation::apply_target_and_layout(config, module);
+        amc::recompute_layout_hashes(module);
         amc::ir::recompute_call_abi(module);
         if (!amc::write_abix(module, output_path.string(), error))
             return fail(amc::ErrorCategory::IO, "write_abix", error, output_path.string());

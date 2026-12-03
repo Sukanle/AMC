@@ -161,25 +161,47 @@ fn main() {
             "native adapter recorded"
         );
 
-        // Target platform verification, read from the same region.
+        // Target platform verification, read from the same region. The artifact
+        // records the compiler target now, so derive the host facts instead of
+        // hard-coding the platform this test used to declare.
         let target = region.target().expect("target description");
         assert_eq!(target.pointer_bits, 64, "pointer width");
         assert_eq!(target.endianness, 1, "little-endian");
         let expected = skl::abix::metadata::TargetExpectation {
-            arch: 1,
-            os: 1,
-            target_abi: 1,
+            arch: if cfg!(target_arch = "x86_64") {
+                0
+            } else if cfg!(target_arch = "aarch64") {
+                1
+            } else {
+                2
+            },
+            os: if cfg!(target_os = "windows") {
+                1
+            } else if cfg!(target_os = "macos") {
+                2
+            } else {
+                0
+            },
+            target_abi: 0,
             pointer_bits: 64,
             endianness: 1,
-            calling_convention: 1,
+            calling_convention: if cfg!(target_os = "windows") {
+                1
+            } else if cfg!(target_arch = "aarch64") {
+                2
+            } else {
+                0
+            },
         };
         assert_eq!(
             region.verify_target(expected),
             skl::abix::metadata::TARGET_COMPATIBLE,
             "target compatible"
         );
+        // `0` is the "unknown" sentinel for arch/os, so compare a field that is
+        // always known and non-zero (the pointer width) to force a mismatch.
         let wrong = skl::abix::metadata::TargetExpectation {
-            arch: 2,
+            pointer_bits: 32,
             ..Default::default()
         };
         assert_eq!(

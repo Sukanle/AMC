@@ -54,10 +54,39 @@ def build_dir_for(value: str) -> Path:
     return path if path.is_absolute() else PROJECT_ROOT / path
 
 
-def ctest_env(keep: bool) -> dict[str, str] | None:
-    if not keep:
+def preferred_rust_toolchain() -> str | None:
+    """Pick a GNU Rust toolchain on Windows when rustup has one.
+
+    The Windows test fixtures build native libraries with the MinGW C++
+    toolchain, so a rustup default of ``stable-x86_64-pc-windows-msvc`` cannot
+    link their ``.dll.a`` import libraries. Prefer an installed GNU toolchain;
+    an explicit ``RUSTUP_TOOLCHAIN`` always wins.
+    """
+    if sys.platform != "win32" or os.environ.get("RUSTUP_TOOLCHAIN"):
         return None
-    return {**os.environ, "KEEP_ARTIFACTS": "1"}
+    try:
+        result = subprocess.run(
+            ["rustup", "toolchain", "list"], capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if fields and "-windows-gnu" in fields[0]:
+            return fields[0]
+    return None
+
+
+def ctest_env(keep: bool) -> dict[str, str]:
+    env = {**os.environ}
+    if keep:
+        env["KEEP_ARTIFACTS"] = "1"
+    toolchain = preferred_rust_toolchain()
+    if toolchain:
+        env["RUSTUP_TOOLCHAIN"] = toolchain
+    return env
 
 
 def run_registered_tests(

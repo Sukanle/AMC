@@ -41,6 +41,8 @@
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 
 #include <fmt/format.h>
 
@@ -58,20 +60,81 @@ namespace {
 
 namespace frontend = frontend::cpp;
 
+// The C++ frontend parses with Clang, so the compiler target (not just the
+// artifact's `[target]` facts) decides the mangled symbols. Record what Clang
+// actually used and fail when it disagrees with an explicit request or with the
+// declared target.
+struct TargetProbe {
+    std::string triple;
+    bool observed = false;
+    std::string error;
+};
+
+bool record_target_facts(clang::ASTContext &ctx, amc::ABIModule &module, std::string &error) {
+    const llvm::Triple triple(ctx.getTargetInfo().getTriple());
+    amc::lang::TargetFacts facts;
+    if (!amc::lang::target_facts_from_triple(triple.str(), facts, error)) return false;
+    const unsigned pointer_bits = ctx.getTargetInfo().getPointerWidth(clang::LangAS::Default);
+    if (pointer_bits != static_cast<uint32_t>(facts.pointer_bits)) {
+        error = fmt::format(
+            "AMC supports 64-bit targets only; the compiler targets {}-bit `{}`", pointer_bits, triple.str());
+        return false;
+    }
+    const uint32_t endianness = ctx.getTargetInfo().isLittleEndian() ? 1u : 2u;
+    if (endianness != static_cast<uint32_t>(facts.endianness)) {
+        error = fmt::format("target `{}` is not little-endian; AMC does not model big-endian layouts", triple.str());
+        return false;
+    }
+    uint32_t arch = 0, os = 0;
+    if (!amc::lang::abix_arch(facts.arch, arch) || !amc::lang::abix_os(facts.os, os)) {
+        error = fmt::format("target `{}` cannot be encoded in an ABIX artifact", triple.str());
+        return false;
+    }
+    module.arch = arch;
+    module.os = os;
+    module.pointer_bits = static_cast<uint32_t>(facts.pointer_bits);
+    module.endianness = static_cast<uint32_t>(facts.endianness);
+    module.target_abi = static_cast<uint32_t>(facts.target_abi);
+    module.compiler = 1;   // clang
+    module.calling_convention = module.os == 1 ? 1u : (module.arch == 1 ? 2u : 0u);
+    return true;
+}
+
+bool same_cxx_abi(const llvm::Triple &requested, const llvm::Triple &actual) {
+    if (requested.getArch() != actual.getArch() || requested.getOS() != actual.getOS()) return false;
+    // Windows has two C++ ABIs with different mangling. Comparing only the OS
+    // would accept an MSVC request satisfied by a MinGW command line.
+    if (requested.isOSWindows()
+        && actual.isOSWindows()
+        && requested.isWindowsMSVCEnvironment() != actual.isWindowsMSVCEnvironment())
+        return false;
+    return true;
+}
+
 class Consumer : public clang::ASTConsumer {
 public:
     Consumer(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
         , semantic(s)
         , unsupported(u)
-        , source_base(std::move(base)) {}
+        , source_base(std::move(base))
+        , probe(p) {}
     void HandleTranslationUnit(clang::ASTContext &c) override {
         if (amc::lang::cancellation_requested()) return;
+        const std::string observed = c.getTargetInfo().getTriple().str();
+        if (!probe.observed) {
+            probe.triple = observed;
+            probe.observed = true;
+        } else if (probe.triple != observed && probe.error.empty()) {
+            probe.error =
+                fmt::format("translation units disagree on the compiler target: `{}` vs `{}`", probe.triple, observed);
+        }
+        if (probe.error.empty() && !record_target_facts(c, module, probe.error)) return;
         frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base);
         x.TraverseDecl(c.getTranslationUnitDecl());
     }
@@ -84,21 +147,24 @@ private:
     amc::semantic::SemanticModule &semantic;
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
+    TargetProbe &probe;
 };
 class Action : public clang::ASTFrontendAction {
 public:
     Action(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
         , semantic(s)
         , unsupported(u)
-        , source_base(std::move(base)) {}
+        , source_base(std::move(base))
+        , probe(p) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, clang::StringRef) override {
-        return std::make_unique<Consumer>(wanted, module, adapts, adaptations, semantic, unsupported, source_base);
+        return std::make_unique<Consumer>(
+            wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe);
     }
 
 private:
@@ -109,21 +175,23 @@ private:
     amc::semantic::SemanticModule &semantic;
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
+    TargetProbe &probe;
 };
 class Factory : public clang::tooling::FrontendActionFactory {
 public:
     Factory(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p)
         : wanted(w)
         , module(m)
         , adapts(a)
         , adaptations(out)
         , semantic(s)
         , unsupported(u)
-        , source_base(std::move(base)) {}
+        , source_base(std::move(base))
+        , probe(p) {}
     std::unique_ptr<clang::FrontendAction> create() override {
-        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported, source_base);
+        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe);
     }
 
 private:
@@ -134,6 +202,7 @@ private:
     amc::semantic::SemanticModule &semantic;
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
+    TargetProbe &probe;
 };
 
 }   // namespace
@@ -157,6 +226,36 @@ int run_frontend(const char *config_path, const char *output_path) {
         llvm::SmallString<256> db_path(base);
         llvm::sys::path::append(db_path, c.db);
         c.db = db_path.str().str();
+    }
+    // `[[import]].triple` is the single compiler-target source. When it is
+    // absent, a compile database may carry the target; otherwise the toolchain
+    // default is used. `[target]` only holds optional data-model assertions.
+    const bool explicit_triple = !c.target.triple.empty();
+    std::string requested_triple;
+    if (explicit_triple || c.db.empty()) {
+        amc::lang::TargetFacts expected;
+        std::string target_error;
+        if (!amc::lang::resolve_target_spec(c.target, expected, target_error)) {
+            fmt::print(stderr, "{}\n", target_error);
+            return EXIT_FAILURE;
+        }
+        requested_triple = c.target.triple;
+    }
+    if (!requested_triple.empty()) {
+        const auto is_target_flag = [](const std::string &flag) {
+            return flag == "-target"
+                || flag == "--target"
+                || flag.rfind("-target=", 0) == 0
+                || flag.rfind("--target=", 0) == 0;
+        };
+        for (const auto &flag : c.flags) {
+            if (is_target_flag(flag)) {
+                fmt::print(stderr,
+                    "[[import]].triple conflicts with a compiler target in [[import]].flags; "
+                    "declare the target once\n");
+                return EXIT_FAILURE;
+            }
+        }
     }
     // Clang needs absolute paths, but `c.files` is left exactly as declared:
     // `expose_thunks` emits it verbatim into the generated `#include`, so a
@@ -243,7 +342,8 @@ int run_frontend(const char *config_path, const char *output_path) {
 
     std::vector<frontend::NativeAdapt> adaptations;
     std::vector<frontend::UnsupportedDecl> unsupported;
-    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str());
+    TargetProbe probe;
+    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str(), probe);
     clang::tooling::ClangTool tool(*db, tool_files);
     if (!anchor_path.empty()) tool.mapVirtualFile(anchor_path, anchor);
     // Report the include closure so AMC's instantiation cache can invalidate on
@@ -252,7 +352,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     const std::string depfile = std::string(output_path) + ".d";
     const std::string resource_dir = ABIX_CLANG_RESOURCE_DIR;
     tool.appendArgumentsAdjuster(
-        [depfile, resource_dir](const clang::tooling::CommandLineArguments &cmd, llvm::StringRef) {
+        [depfile, resource_dir, requested_triple](const clang::tooling::CommandLineArguments &cmd, llvm::StringRef) {
             clang::tooling::CommandLineArguments out;
             // Always parse as C++. Without this a bare `.h` is treated as a C header
             // and rejects `-std=c++17`. `cmd[0]` is the compiler word, so the `-x`
@@ -264,6 +364,12 @@ int run_frontend(const char *config_path, const char *output_path) {
                 out.insert(out.end(), cmd.begin() + 1, cmd.end());
             } else {
                 out = cmd;
+            }
+            // Append the requested target last so it wins over a target that a
+            // compile database may carry. The AST target is checked below.
+            if (!requested_triple.empty()) {
+                out.push_back("-target");
+                out.push_back(requested_triple);
             }
             // Point the driver at its builtin headers (<stddef.h>, ...). ClangTool
             // does not locate the resource directory on its own, so a header that
@@ -280,6 +386,39 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (tool.run(&factory) != 0) {
         fmt::print(stderr, "clang analysis failed\n");
         return EXIT_FAILURE;
+    }
+    if (!probe.error.empty()) {
+        fmt::print(stderr, "{}\n", probe.error);
+        return EXIT_FAILURE;
+    }
+    // A compile database can carry its own target; make sure the one Clang
+    // actually used is the one this import declared. This is also the guard
+    // against silently recording Itanium symbols for an MSVC DLL.
+    if (!probe.observed) {
+        fmt::print(stderr, "the C++ frontend produced no translation unit target facts\n");
+        return EXIT_FAILURE;
+    }
+    if (!requested_triple.empty()
+        && !same_cxx_abi(llvm::Triple(llvm::Triple::normalize(requested_triple)), llvm::Triple(probe.triple))) {
+        fmt::print(stderr,
+            "the compiler used target `{}`, not the requested [[import]].triple `{}`; "
+            "remove the conflicting target from the compile database or flags\n",
+            probe.triple, requested_triple);
+        return EXIT_FAILURE;
+    }
+    {
+        // Validate the optional [target] assertions against the facts Clang
+        // actually used, including the compile-database path where no explicit
+        // triple was supplied.
+        amc::lang::TargetSpec actual_spec = c.target;
+        actual_spec.triple = probe.triple;
+        amc::lang::TargetFacts actual_facts;
+        std::string target_error;
+        if (!amc::lang::resolve_target_spec(actual_spec, actual_facts, target_error)) {
+            fmt::print(stderr, "{}\n", target_error);
+            return EXIT_FAILURE;
+        }
+        (void)actual_facts;
     }
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
     // The import symbol list is a contract. A listed declaration that the

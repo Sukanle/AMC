@@ -16,21 +16,15 @@ version = "0.1"
 
 [[import]]
 language = "rust"
+triple = "host"                        # or an explicit rustc target triple
 files = ["demo.rs"]
 symbols = ["DemoVec2", "demo_add"]
-
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [[export]]
 output = "demo.abix"
 ```
 
-`pointer_bits` must be `64`; 32-bit and 16-bit targets are rejected. `[target]` is required because Rust layout is target-specific.
+The target triple is the single target source; omit it to use the rustc host triple. Pointer width, endianness and `c_long` width are derived. Only 64-bit targets are supported; 32-bit and 16-bit targets are rejected.
 
 ## 2. Build the artifact
 

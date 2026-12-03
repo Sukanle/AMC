@@ -83,7 +83,7 @@ def main() -> int:
         header, config, result = build(union, "union", "union Value { int i; float f; };\nint value_touch(Value *);\n",
                                        ["Value", "value_touch"])
         check(result.returncode != 0, "a union in the declared surface fails the build", result.stderr)
-        check(f"{header}:1:" in result.stderr, "the union diagnostic carries file:line")
+        check(f"{header.as_posix()}:1:" in result.stderr, "the union diagnostic carries file:line")
         check("union layout is not modelled" in result.stderr, "the union diagnostic carries a reason")
         check(not (union / "out" / "out.abix").is_file(), "no artifact is written for a fatal union")
 
@@ -147,7 +147,7 @@ def main() -> int:
         cached = root / "cached"
         cached.mkdir()
         cache_dir = cached / "cache"
-        cache_extra = f'\n[cache]\ndir = "{cache_dir}"\n\n[[ignore]]\ndeclaration = "Value"\nreason = "first pass"\n'
+        cache_extra = f'\n[cache]\ndir = "{cache_dir.as_posix()}"\n\n[[ignore]]\ndeclaration = "Value"\nreason = "first pass"\n'
         header, config, result = build(
             cached,
             "cached",
@@ -215,7 +215,7 @@ def main() -> int:
             "cached_symbols",
             "int visible_fn(int);\nint hidden_fn(int);\n",
             ["visible_fn"],
-            extra=f'\n[cache]\ndir = "{symbols_cache}"\n',
+            extra=f'\n[cache]\ndir = "{symbols_cache.as_posix()}"\n',
         )
         check(result.returncode == 0, "the symbol cache fixture builds", result.stderr)
         config.write_text(

@@ -13,25 +13,15 @@
 ```toml
 [[import]]
 language = "rust"
+triple = "host"                        # 或显式 rustc target triple
 files = ["src/lib.rs"]
 symbols = ["DemoVec2", "demo_add"]
-
-# 必需：Rust 布局与 target 绑定。`pointer_bits` 必须为 64；
-# 32 位和 16 位目标不受支持。`c_long_bits` 可选：
-# os=1（Windows）默认 32 位，其他 64 位 target 跟随 pointer 宽度；
-# 显式值始终优先。
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [[export]]
 output = "demo.abix"
 ```
 
-缺少 `[target] pointer_bits` 时，Rust 前端会明确失败，而不是默认使用 64 位 Host 布局。 `pointer_bits` 必须为 `64`：32 位和 16 位目标会以显式诊断被拒绝（见[平台支持](../../architecture/platform-support_zh.md)）。
+target triple 是唯一 target 来源；省略时使用 rustc host triple。`pointer_bits`、`endianness`、`c_long_bits` 都由它推导；只支持 64 位目标，32 位/16 位会以显式诊断被拒绝（见[平台支持](../../architecture/platform-support_zh.md)）。可选的 `[target]` 块可断言 `pointer_bits` 或覆盖 `c_long_bits`。
 
 前端刻意是一个初步提取器：它理解跨越 FFI 边界的那部分 Rust —— `#[repr(C)]` struct/enum 与 `extern "C"` 函数 —— 并计算与 C++ 前端从 Clang 得到的相同布局。泛型、trait、生命周期与位域不在范围内；不支持的构造会被忽略，而不是猜测。
 
@@ -84,7 +74,7 @@ as = "WrapperU64"
 
 `[rust] manifest` 会作为 `--manifest-path` 转发，使 helper 能通过 `cargo metadata` 解析 workspace 成员、默认成员、依赖和 target directory。`[rust] target` 会作为 `--target` 转发，用于选择布局和 target facts 的 rustc target。`[rust] edition` 选择 rustc edition（默认 `2021`；存在 manifest 且未设置该键时使用 Cargo package edition）；不支持的值会在 helper 启动前失败。`[rust] features` 会作为 `--features` 转发给 helper。每个 `[[instantiate]]` 条目会作为 `--instantiate` 转发，强制输出一个本地具体泛型实例；类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；helper 仍不会枚举所有 monomorphization。
 
-配置后，`amc-rust` 会运行 helper 并使用其 target facts。如果 helper 失败且 `[target]` 已提供 `pointer_bits`、endianness 和 `c_long_bits`，AMC 会给出警告并回退到 parser/probe 路径。警告会包含 helper stderr 的前几行，因此 rustc 的 `error[E…]`、源码位置和消息都会被保留，而不是只报告退出码。缺少 target facts 时，同样的文本会作为致命诊断输出。
+配置后，`amc-rust` 会运行 helper 并使用其 target facts。helper 可执行文件无法运行时，AMC 会用 `[[import]].triple` 推导出的 facts 回退到 parser/probe 路径并给出警告；helper 实际运行但拒绝源码是致命错误，并保留 rustc 诊断。警告会包含 helper stderr 的前几行，因此 rustc 的 `error[E…]`、源码位置和消息都会被保留，而不是只报告退出码。
 
 `Option<T>`、`Box<T>`、`String`、`Vec<T>` 会作为语义事实记录，而不会被当作隐式 ABI 布局。选择包含这些类型的函数或字段时必须提供显式 `[[contract]]`；否则构建会以点名容器的诊断失败，而不是静默猜测所有权或缓冲区表示。trait object 也会被同样拒绝，因为 `&dyn Trait` 是 fat pointer，没有显式契约时不能当作普通指针降级。
 

@@ -15,6 +15,7 @@
  */
 #pragma once
 
+#include "SKL/AMC/Lang/Target.h"
 #include "SKL/AMC/Support/Language.h"
 #include "SKL/AMC/Version.h"
 
@@ -147,13 +148,13 @@ struct Config {
     std::vector<std::string> flags;
     std::vector<std::string> files;
     std::vector<std::string> symbols;
-    // [target] facts shared by target-aware frontends. 0 means unknown.
-    uint32_t arch = 0;
-    uint32_t os = 0;
-    uint32_t target_abi = 0;
-    uint32_t pointer_bits = 0;
-    uint32_t endianness = 0;                       // 0 unknown, 1 little, 2 big
-    uint32_t c_long_bits = 0;                      // optional; 0 derives from the target ABI
+    // [[import]].triple plus the optional [target] assertions. This is the
+    // single target source; concrete arch/os/pointer/endianness facts are
+    // derived from it by resolve_target_spec().
+    TargetSpec target;
+    // Global runtime boundary validation. Defaults to `boundary`: an untrusted
+    // producer can lie in a wire field, so silent trust is not the default.
+    ValidationMode validation = ValidationMode::BOUNDARY;
     std::vector<OwnedDecl> owned;                  // [[owned]] release-policy declarations
     std::vector<ContractDecl> contracts;           // [[contract]] ownership contracts
     std::vector<ErrorDecl> errors;                 // [[error]] error-boundary contracts
@@ -165,11 +166,7 @@ struct Config {
     std::string rust_helper;                       // [rust] helper: amc-rustc-helper path (optional)
     std::vector<std::string> rust_features;        // [rust] features: additive Cargo features
     std::string rust_manifest;                     // [rust] manifest: explicit Cargo.toml (optional)
-    std::string rust_target;                       // [rust] target: rustc target triple (optional)
     std::string rust_edition;                      // [rust] edition: 2015 | 2018 | 2021 | 2024 (optional)
-    // Global runtime boundary validation. Defaults to `boundary`: an untrusted
-    // producer can lie in a wire field, so silent trust is not the default.
-    ValidationMode validation = ValidationMode::BOUNDARY;
 };
 
 // A capability returns this value when it observed a cooperative cancellation

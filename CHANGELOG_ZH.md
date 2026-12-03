@@ -38,6 +38,7 @@
 
 ### 修复
 
+- 显式 `ms_abi` / `sysv_abi` 属性即使等于宿主默认 ABI 也会被正确记录。Clang 会把属性保留在 `AttributedType` 上，却在 Windows 上把 `ms_abi` 归一化为 `CC_C`；只读 `getCallConv()` 会让 Win64/MSVC 函数产出 Itanium/SysV artifact。
 - `[[import]].symbols` 与 `[[export]].symbols` 改为 fail-closed：清单中匹配不到任何声明的条目会让构建以 `symbol '<name>' was not found in the imported files` 失败。此前该清单被当成过滤器，拼错、改名或条件编译导致声明不存在时会静默产出更小的 artifact，而 `amc build` 仍然是绿的。C++ 与 Rust 前端校验导入清单，build/verify 在加载 artifact 后再次校验，并且符号清单已纳入实例化缓存键，避免换清单后复用旧选择。
 - 当二进制没有任何导出函数时，`amc coverage` 改为 fail-closed：`declared_functions > 0 && binary_functions == 0` 现在报告 `no-evidence` 并返回 `2`，而不是 `covered`，除非传入 `--allow-empty`。文本结果与退出码使用同一套 `strict`/layout/evidence 策略（`--strict` 下缺失声明显示 `drift` 而不是 `covered`），`--dwarf` 在没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库也可检查；没有 vtable/typeinfo 证据时类型行显示 `covered=n/a`。
 - 生成的 C++ ABI 校验不再为 typedef 别名发出 `offsetof(<alias>, underlying)`。投影会用合成 `underlying` 字段建模别名，但别名就是目标类型本身，没有该成员；别名只保留 size/align 检查，底层 record 继续保留字段检查。
@@ -47,6 +48,7 @@
 
 ### 破坏性变更
 
+- target 配置收敛为 `cpp` 与 `rust` import 共用的单一 `[[import]].triple`；省略时 C++ 使用工具链默认 target，Rust 使用 rustc host triple，`triple = "host"` 显式表示该默认值。`[target]` 降级为可选的 `pointer_bits` / `c_long_bits` 断言；`arch`、`os`、`abi`、`endianness` 已移除并会带迁移提示被拒绝。具体 target facts 由 triple 推导并记录到 artifact；triple 不能与 `flags` 中的 `-target`/`--target` 同时使用。helper 实际运行但拒绝源码现在是致命错误；只有 helper 不可执行时才回退到 parser。
 - `symbols` 中匹配不到任何声明的条目现在是硬错误。此前静默放过拼错、改名或条件编译符号的配置会失败，直到清单被修正；删除该条目或修正拼写。
 - `amc build` 在声明面包含前端无法建模的构造（union、packed record、匿名 struct/union 成员、字段名冲突、flexible array member）时现在会失败；此前这些声明被跳过且构建成功。用 `[[ignore]] declaration = "<record>"` 显式接受；曾被静默遗漏的 artifact 需要重新生成。
 - 与 ABIX v0.4 同步：要求进程级运行时 C ABI、CLE v2 结构化布局身份、call-ABI digest 以及 checked/raw 两种接口绑定。`find_package(ABIX 0.4.0)` 成为最低版本；默认 `AMC_ABIX_REF` 为已发布的 `v0.4.0` 分支/tag，该分支会被强制重定向到当前修复版本。

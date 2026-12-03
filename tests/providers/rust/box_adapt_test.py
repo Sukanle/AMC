@@ -88,6 +88,18 @@ def main():
                 runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
             break
     runtime_link += runtime_search_flags(runtime_archive)
+
+    def runtime_env(*directories):
+        """Environment that makes the module and ABIX runtime DLLs loadable."""
+        env = dict(os.environ)
+        dirs = [str(directory) for directory in (*directories, runtime_lib_dir, bin_dir)]
+        if sys.platform == "win32":
+            env["PATH"] = os.pathsep.join(dirs + [env.get("PATH", "")])
+        else:
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(dirs + [env.get("LD_LIBRARY_PATH", "")])
+            env["DYLD_LIBRARY_PATH"] = os.pathsep.join(dirs + [env.get("DYLD_LIBRARY_PATH", "")])
+        return env
+
     rustc = shutil.which("rustc")
     if not rustc:
         print("  [SKIP] rustc is required for the Box adaptation test")
@@ -192,12 +204,7 @@ fn main() {
             link += ["-C", "link-arg=-Wl,-rpath," + work]
         result = run([rustc, "--edition", "2021", consumer, "-o", consumer_bin] + link)
         if check(result.returncode == 0, "Box consumer compiled", output(result)[-500:]):
-            env = dict(os.environ)
-            if sys.platform == "win32":
-                env["PATH"] = work + os.pathsep + env.get("PATH", "")
-            else:
-                env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+            env = runtime_env(work)
             result = run([consumer_bin], env=env)
             check(result.returncode == 0 and "rust box: OK" in output(result),
                   "consumer drives create, transfer and destroy", output(result)[-500:])
@@ -230,12 +237,6 @@ as = "box_widget_make"
 function = "box_widget_value"
 as = "box_widget_value"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "box_owner_thunks.rs"
@@ -329,12 +330,7 @@ ctypes.CFUNCTYPE(None, ctypes.c_void_p)(handle2.destroy)(handle2.object)
 assert lib.box_widget_live() == 0
 print('owner box: OK')
 """)
-                env = dict(os.environ)
-                if sys.platform == "win32":
-                    env["PATH"] = owner_dir + os.pathsep + env.get("PATH", "")
-                else:
-                    env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                    env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                env = runtime_env(owner_dir)
                 result = run([sys.executable, owner_consumer], env=env)
                 check(result.returncode == 0 and "owner box: OK" in output(result),
                       "owner handle create/consume/destroy runs", output(result)[-500:])
@@ -468,12 +464,7 @@ fn main() {
                 link += ["-C", "link-arg=-Wl,-rpath," + owner_dir]
             result = run([rustc, "--edition", "2021", safe_consumer, "-o", safe_bin] + link)
             if check(result.returncode == 0, "safe owner consumer compiled", output(result)[-600:]):
-                env = dict(os.environ)
-                if sys.platform == "win32":
-                    env["PATH"] = owner_dir + os.pathsep + env.get("PATH", "")
-                else:
-                    env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                    env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                env = runtime_env(owner_dir)
                 result = run([safe_bin], env=env)
                 check(result.returncode == 0 and "safe owner: OK" in output(result),
                       "safe owner facade runs without unsafe", output(result)[-600:])
@@ -529,9 +520,7 @@ int main() {
                         link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir]
                         result = run([cxx, "-std=c++17"] + include_flags + [cpp_consumer, "-o", cpp_consumer_bin] + link)
                         if check(result.returncode == 0, "C++ owner handle consumer linked", output(result)[-500:]):
-                            env = dict(os.environ)
-                            env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                            env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                            env = runtime_env(owner_dir)
                             result = run([cpp_consumer_bin], env=env)
                             check(result.returncode == 0,
                                   "C++ owner handle RAII releases through destroy", output(result)[-500:])
@@ -647,9 +636,7 @@ int main() {
                                 "-pthread", runtime_archive] + runtime_link
                         result = run([cxx, "-std=c++17"] + include_flags + [cpp_lease, "-o", cpp_lease_bin] + link)
                         if check(result.returncode == 0, "C++ lease guard consumer linked", output(result)[-600:]):
-                            env = dict(os.environ)
-                            env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                            env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                            env = runtime_env(owner_dir)
                             result = run([cpp_lease_bin], env=env)
                             check(result.returncode == 0, "C++ lease guard destroys then releases",
                                   output(result)[-600:])
@@ -839,9 +826,7 @@ fn main() {
                             result = run([rustc, "--edition", "2021", lease_rs, "-o", lease_bin] + link)
                             if check(result.returncode == 0, "Rust lease guard consumer compiled",
                                      output(result)[-700:]):
-                                env = dict(os.environ)
-                                env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                                env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                                env = runtime_env(owner_dir)
                                 result = run([lease_bin], env=env)
                                 check(result.returncode == 0 and "lease guard rust: OK" in output(result),
                                       "Rust lease guard destroys then releases", output(result)[-700:])
@@ -882,12 +867,7 @@ fn main() {
                 link += ["-C", "link-arg=-Wl,-rpath," + owner_dir]
             result = run([rustc, "--edition", "2021", owner_rs, "-o", owner_rs_bin] + link)
             if check(result.returncode == 0, "owner Box Rust consumer compiled", output(result)[-500:]):
-                env = dict(os.environ)
-                if sys.platform == "win32":
-                    env["PATH"] = owner_dir + os.pathsep + env.get("PATH", "")
-                else:
-                    env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                    env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                env = runtime_env(owner_dir)
                 result = run([owner_rs_bin], env=env)
                 check(result.returncode == 0 and "owner box raii: OK" in output(result),
                       "owner handle RAII wrapper releases through destroy", output(result)[-500:])
@@ -924,9 +904,7 @@ fn main() {
             borrowed_bin = os.path.join(owner_dir, exe("borrowed_consumer"))
             result = run([rustc, "--edition", "2021", borrowed_rs, "-o", borrowed_bin] + link)
             if check(result.returncode == 0, "borrowed owner consumer compiled", output(result)[-500:]):
-                env = dict(os.environ)
-                env["LD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                env["DYLD_LIBRARY_PATH"] = owner_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                env = runtime_env(owner_dir)
                 result = run([borrowed_bin], env=env)
                 check(result.returncode == 0 and "borrowed owner was rejected without abort" in output(result),
                       "owner handle parameter rejects borrowed mode without abort", output(result)[-500:])
@@ -974,12 +952,6 @@ as = "box_widget_make"
 function = "box_widget_value"
 as = "box_widget_value"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "box_auto_thunks.rs"
@@ -1037,12 +1009,7 @@ fn main() {
                         link += ["-C", "link-arg=-Wl,-rpath," + auto_dir]
                     result = run([rustc, "--edition", "2021", auto_consumer, "-o", auto_bin] + link)
                     if check(result.returncode == 0, "auto Box consumer compiled", output(result)[-500:]):
-                        env = dict(os.environ)
-                        if sys.platform == "win32":
-                            env["PATH"] = auto_dir + os.pathsep + env.get("PATH", "")
-                        else:
-                            env["LD_LIBRARY_PATH"] = auto_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                            env["DYLD_LIBRARY_PATH"] = auto_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                        env = runtime_env(auto_dir)
                         result = run([auto_bin], env=env)
                         check(result.returncode == 0 and "rust box auto: OK" in output(result),
                               "auto create/destroy pair runs", output(result)[-500:])
@@ -1067,12 +1034,6 @@ type = "PanicWidget"
 create = "auto"
 destroy = "auto"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "box_panic_thunks.rs"
@@ -1119,12 +1080,7 @@ fn main() {
                     link += ["-C", "link-arg=-Wl,-rpath," + work]
                 result = run([rustc, "--edition", "2021", panic_consumer, "-o", panic_bin] + link)
                 if check(result.returncode == 0, "destroy-panic consumer compiled", output(result)[-500:]):
-                    env = dict(os.environ)
-                    if sys.platform == "win32":
-                        env["PATH"] = work + os.pathsep + env.get("PATH", "")
-                    else:
-                        env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                        env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                    env = runtime_env(work)
                     result = run([panic_bin], env=env)
                     check(result.returncode == 0 and "destroy panic was contained" in output(result),
                           "destroy panic does not unwind across the FFI boundary", output(result)[-700:])
@@ -1149,12 +1105,6 @@ target = "*mut BoxWidget"
 function = "box_dyn_make"
 as = "box_dyn_make"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "box_dyn_thunks.rs"

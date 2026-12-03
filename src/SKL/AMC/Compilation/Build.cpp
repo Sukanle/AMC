@@ -26,6 +26,7 @@
 #include "SKL/AMC/IR/Artifact.h"
 #include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/IR/LoweringJson.h"
+#include "SKL/AMC/Lang/Target.h"
 #include "SKL/AMC/Pass/Lowering.h"
 #include "SKL/AMC/Pass/Pipeline.h"
 #include "SKL/AMC/Semantic/Serialize.h"
@@ -916,20 +917,36 @@ int build_command(const fs::path &provider) {
                         if (!dep.empty()) dep_files.push_back(dep);
                     }
 
-            uint32_t key_arch = 0, key_os = 0, key_abi = 0, key_pointer_bits = 0, key_endianness = 0;
+            amc::lang::TargetSpec target_spec;
+            if (import_table) target_spec.triple = (*import_table)["triple"].value_or("");
+            if (target_spec.triple.empty() && language == "rust") target_spec.triple = amc::lang::default_rust_triple();
             if (const auto *target = config["target"].as_table()) {
-                if (auto value = (*target)["arch"].value<int64_t>()) key_arch = static_cast<uint32_t>(*value);
-                if (auto value = (*target)["os"].value<int64_t>()) key_os = static_cast<uint32_t>(*value);
-                if (auto value = (*target)["abi"].value<int64_t>()) key_abi = static_cast<uint32_t>(*value);
-                if (auto value = (*target)["pointer_bits"].value<int64_t>())
-                    key_pointer_bits = static_cast<uint32_t>(*value);
-                const std::string endianness = (*target)["endianness"].value_or(std::string{});
-                if (!endianness.empty()) key_endianness = endianness == "little" ? 1u : (endianness == "big" ? 2u : 0u);
+                if (auto value = (*target)["pointer_bits"].value<int64_t>()) {
+                    if (*value == 0)
+                        target_spec.pointer_bits = amc::lang::PointerBits::Unspecified;
+                    else if (*value == 64)
+                        target_spec.pointer_bits = amc::lang::PointerBits::Bits64;
+                    else
+                        return fail(amc::ErrorCategory::CONFIG, "build",
+                            "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported",
+                            config_path.string());
+                }
+                if (auto value = (*target)["c_long_bits"].value<int64_t>()) {
+                    if (*value == 0)
+                        target_spec.c_long_bits = amc::lang::CLongBits::Unspecified;
+                    else if (*value == 32)
+                        target_spec.c_long_bits = amc::lang::CLongBits::Bits32;
+                    else if (*value == 64)
+                        target_spec.c_long_bits = amc::lang::CLongBits::Bits64;
+                    else
+                        return fail(amc::ErrorCategory::CONFIG, "build", "[[target]].c_long_bits must be 32 or 64",
+                            config_path.string());
+                }
             }
-            if (key_pointer_bits != 0 && key_pointer_bits != 64)
-                return fail(amc::ErrorCategory::CONFIG, "build",
-                    "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported",
-                    config_path.string());
+            amc::lang::TargetFacts target_facts;
+            std::string target_error;
+            if (!amc::lang::resolve_target_spec(target_spec, target_facts, target_error))
+                return fail(amc::ErrorCategory::CONFIG, "build", target_error, config_path.string());
 
             amc::InstantiationBuildInputs cache_inputs;
             const bool use_cache = !cache_dir.empty();
@@ -962,12 +979,18 @@ int build_command(const fs::path &provider) {
                     identity.push_back('\n');
                 }
                 std::string flags_blob;
-                if (import_table)
+                if (import_table) {
                     if (const auto *flags = (*import_table)["flags"].as_array())
                         for (auto &&value : *flags) {
                             flags_blob += value.value_or("");
                             flags_blob.push_back('\n');
                         }
+                    // The compiler target changes mangled symbols and layouts,
+                    // so it must not share a cache entry with another target.
+                    flags_blob += "target:";
+                    flags_blob += target_spec.triple;
+                    flags_blob.push_back('\n');
+                }
                 // The frontend emits only the declarations named by `symbols`,
                 // so the list is part of the frontend artifact identity.
                 for (const auto &symbol : import_symbols) {
@@ -985,27 +1008,27 @@ int build_command(const fs::path &provider) {
                         if (const auto *table = entry.as_table()) flags_blob += (*table)["declaration"].value_or("");
                         flags_blob.push_back('\n');
                     }
+                uint32_t abix_arch_value = 0, abix_os_value = 0;
+                if (!amc::lang::abix_arch(target_facts.arch, abix_arch_value)
+                    || !amc::lang::abix_os(target_facts.os, abix_os_value))
+                    return fail(amc::ErrorCategory::CONFIG, "build", "target cannot be encoded in an ABIX artifact",
+                        config_path.string());
                 cache_inputs.request.template_name = "amc.build";
                 cache_inputs.request.arguments.push_back(language);
-                cache_inputs.request.arch = key_arch;
-                cache_inputs.request.os = key_os;
-                cache_inputs.request.target_abi = key_abi;
-                cache_inputs.request.pointer_bits = key_pointer_bits;
+                cache_inputs.request.arch = abix_arch_value;
+                cache_inputs.request.os = abix_os_value;
+                cache_inputs.request.target_abi = static_cast<uint32_t>(target_facts.target_abi);
+                cache_inputs.request.pointer_bits = static_cast<uint32_t>(target_facts.pointer_bits);
                 cache_inputs.source_digest = amc::digest_text(identity, amc::digest_domain_source);
                 cache_inputs.toolchain =
                     amc::digest_text(language + "\x1f" + provider.string(), amc::digest_domain_toolchain);
-                cache_inputs.build_options = amc::digest_text(flags_blob
-                                                                  + "\x1f"
-                                                                  + std::to_string(key_arch)
-                                                                  + ":"
-                                                                  + std::to_string(key_os)
-                                                                  + ":"
-                                                                  + std::to_string(key_abi)
-                                                                  + ":"
-                                                                  + std::to_string(key_pointer_bits)
-                                                                  + ":"
-                                                                  + std::to_string(key_endianness),
-                    amc::digest_domain_options);
+                cache_inputs.build_options =
+                    amc::digest_text(flags_blob
+                                         + "\x1f"
+                                         + target_spec.triple
+                                         + ":"
+                                         + std::to_string(static_cast<uint32_t>(target_facts.c_long_bits)),
+                        amc::digest_domain_options);
                 // The payload is read (and digest-checked) once on the way out of
                 // the cache, so the lookup itself skips re-hashing the entry. A
                 // payload that fails that check means the entry is damaged: fall
@@ -1057,7 +1080,7 @@ int build_command(const fs::path &provider) {
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             if (!resolve_interfaces(config, full, error))
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
-            amc::compilation::apply_target_and_layout(config, full);
+            amc::recompute_layout_hashes(full);
 
             // M4.2: read the frontend semantic sidecar, complete any missing ABI
             // links, run the lowering pass and emit `<artifact>.lowering` per

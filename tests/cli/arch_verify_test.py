@@ -29,20 +29,20 @@ version = "1.0"
 
 [[import]]
 language = "cpp"
+triple = "{triple}"
 flags = ["-std=c++17"]
 files = ["api.hpp"]
 symbols = ["Point", "point_area"]
 
 [[export]]
 output = "arch.abix"
-
-[target]
-arch = {arch}
-os = 1
-abi = 1
-pointer_bits = 64
-endianness = "little"
 """
+
+ARCH_TRIPLES = {
+    0: "x86_64-unknown-linux-gnu",
+    1: "aarch64-unknown-linux-gnu",
+    2: "riscv64-unknown-linux-gnu",
+}
 
 
 def exe(name):
@@ -82,7 +82,7 @@ def main() -> int:
             root.mkdir()
             (root / "api.hpp").write_text(HEADER, encoding="utf-8")
             config = root / "api.abic.toml"
-            config.write_text(CONFIG.format(arch=arch), encoding="utf-8")
+            config.write_text(CONFIG.format(triple=ARCH_TRIPLES[arch]), encoding="utf-8")
             result = run([str(amc), "build", "-c", str(config), "-B", str(root / "out")])
             if not check(result.returncode == 0, f"arch={arch} artifact builds", result.stderr[-400:]):
                 return root / "out" / "arch.abix"
@@ -116,6 +116,54 @@ def main() -> int:
                 document, changes = {}, []
             check(r.returncode != 0 and "call_abi_unsupported" in changes,
                   f"arch={arch} JSON verify carries call_abi_unsupported", r.stdout[-400:])
+
+        # A declared [target] no longer selects the compiler ABI by itself: the
+        # import must name the Clang triple, and the two declarations must agree.
+        policy = work / "target-policy"
+        policy.mkdir()
+        (policy / "api.hpp").write_text(HEADER, encoding="utf-8")
+        base = CONFIG.format(triple=ARCH_TRIPLES[0])
+
+        removed = base + "\n[target]\narch = 0\n"
+        removed_config = policy / "removed-key.abic.toml"
+        removed_config.write_text(removed, encoding="utf-8")
+        r = run([str(amc), "build", "-c", str(removed_config), "-B", str(policy / "removed_out")])
+        check(r.returncode != 0 and "[target].arch was removed" in r.stderr,
+              "removed [target] keys fail with a migration message", r.stderr[-400:])
+
+        narrow = base + "\n[target]\npointer_bits = 32\n"
+        narrow_config = policy / "narrow.abic.toml"
+        narrow_config.write_text(narrow, encoding="utf-8")
+        r = run([str(amc), "build", "-c", str(narrow_config), "-B", str(policy / "narrow_out")])
+        check(r.returncode != 0 and "64-bit targets only" in r.stderr,
+              "a pointer-width assertion cannot select a 32-bit target", r.stderr[-400:])
+
+        conflict = base.replace('flags = ["-std=c++17"]',
+                                'flags = ["-std=c++17", "-target", "x86_64-unknown-linux-gnu"]')
+        conflict_config = policy / "conflict.abic.toml"
+        conflict_config.write_text(conflict, encoding="utf-8")
+        r = run([str(amc), "build", "-c", str(conflict_config), "-B", str(policy / "conflict_out")])
+        check(r.returncode != 0 and "conflicts with a compiler target" in r.stderr,
+              "[[import]].triple rejects a second target source", r.stderr[-400:])
+
+        # MSVC mangling follows the explicit triple.
+        msvc_dir = work / "msvc"
+        msvc_dir.mkdir()
+        (msvc_dir / "api.hpp").write_text(HEADER, encoding="utf-8")
+        msvc_config = msvc_dir / "api.abic.toml"
+        msvc_config.write_text(CONFIG.format(triple="x86_64-pc-windows-msvc"), encoding="utf-8")
+        msvc_out = msvc_dir / "out"
+        r = run([str(amc), "build", "-c", str(msvc_config), "-B", str(msvc_out)])
+        if check(r.returncode == 0, "msvc target artifact builds", r.stderr[-400:]):
+            artifact = msvc_out / "arch.abix"
+            r = run([str(amc), "query", str(artifact), "--function", "point_area", "--format", "json"])
+            symbol = ""
+            try:
+                symbol = json.loads(r.stdout).get("matches", [{}])[0].get("symbol", "")
+            except json.JSONDecodeError:
+                pass
+            check(r.returncode == 0 and symbol.startswith("?point_area@@"),
+                  "the msvc triple produces an msvc-mangled symbol", symbol)
 
     print(f"  {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

@@ -87,13 +87,14 @@ def rust_link(work, base):
     return args
 
 
-def env_for(work):
+def env_for(work, *extra):
     env = dict(os.environ)
+    dirs = [str(work), *(str(directory) for directory in extra)]
     if sys.platform == "win32":
-        env["PATH"] = work + os.pathsep + env.get("PATH", "")
+        env["PATH"] = os.pathsep.join(dirs + [env.get("PATH", "")])
     else:
-        env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-        env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(dirs + [env.get("LD_LIBRARY_PATH", "")])
+        env["DYLD_LIBRARY_PATH"] = os.pathsep.join(dirs + [env.get("DYLD_LIBRARY_PATH", "")])
     return env
 
 
@@ -104,6 +105,7 @@ def main():
         print("usage: lease_test.py <amc_bin_dir> <source_root>", file=sys.stderr)
         return 2
     source_root = Path(argv[1]).resolve()
+    bin_dir = Path(argv[0]).resolve()
     cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
     rustc = shutil.which("rustc")
     zig = shutil.which("zig")
@@ -199,7 +201,7 @@ def main():
                  os.path.join(work, "host_lease_test.cpp"),
                  "-I", work, *includes, "-o", host_test, runtime_archive] + runtime_link)
         if check(r.returncode == 0, "Host lease contract test compiled", failure_detail(r)):
-            r = run([host_test])
+            r = run([host_test], env=env_for(work, bin_dir))
             check(r.returncode == 0 and "lease host: OK" in output(r),
                   "Host lease contract test passed", output(r)[-400:])
 
@@ -207,7 +209,7 @@ def main():
         r = run([rustc, "--edition", "2021", os.path.join(work, "rust_consumer.rs"),
                  "-o", rust_bin] + rust_link(work, "lease_bridge"))
         if check(r.returncode == 0, "Rust lease consumer compiled", failure_detail(r)):
-            r = run([rust_bin, provider, provider_b], env=env_for(work))
+            r = run([rust_bin, provider, provider_b], env=env_for(work, bin_dir))
             check(r.returncode == 0 and "lease rust: OK" in output(r),
                   "Rust lease consumer ran", output(r)[-400:])
 
@@ -217,7 +219,7 @@ def main():
             # that carries an `ld-linux` NEEDED entry (the ABIX loader uses a
             # thread-local diagnostic, which pulls TLS into the bridge).
             if sys.platform == "win32":
-                zig_link = ["-L", work, "-llelease_bridge"]
+                zig_link = ["-L", work, "-llease_bridge"]
                 if takeover_built:
                     zig_link += [takeover]
             else:
@@ -227,7 +229,7 @@ def main():
             r = run([zig, "build-exe", zig_src, "-lc",
                      *zig_link, "-rpath", work, "-femit-bin=" + zig_bin], cwd=work)
             if check(r.returncode == 0, "Zig lease consumer compiled", failure_detail(r)):
-                r = run([zig_bin, provider], env=env_for(work))
+                r = run([zig_bin, provider], env=env_for(work, bin_dir))
                 check(r.returncode == 0 and "lease zig: OK" in output(r),
                       "Zig lease consumer ran", output(r)[-400:])
         else:

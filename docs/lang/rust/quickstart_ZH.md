@@ -16,21 +16,15 @@ version = "0.1"
 
 [[import]]
 language = "rust"
+triple = "host"                        # 或显式 rustc target triple
 files = ["demo.rs"]
 symbols = ["DemoVec2", "demo_add"]
-
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [[export]]
 output = "demo.abix"
 ```
 
-`pointer_bits` 必须为 `64`；32 位与 16 位目标会被拒绝。`[target]` 是必需的，因为 Rust 布局与 target 绑定。
+target triple 是唯一 target 来源；省略时使用 rustc host triple。指针宽度、端序与 `c_long` 宽度由它推导。只支持 64 位目标；32 位与 16 位会被拒绝。
 
 ## 2. 构建 artifact
 

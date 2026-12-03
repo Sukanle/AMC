@@ -66,13 +66,14 @@ def rust_link(work, base):
     return args
 
 
-def env_for(work):
+def env_for(work, *extra):
     env = dict(os.environ)
+    dirs = [str(work), *(str(directory) for directory in extra)]
     if sys.platform == "win32":
-        env["PATH"] = work + os.pathsep + env.get("PATH", "")
+        env["PATH"] = os.pathsep.join(dirs + [env.get("PATH", "")])
     else:
-        env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-        env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(dirs + [env.get("LD_LIBRARY_PATH", "")])
+        env["DYLD_LIBRARY_PATH"] = os.pathsep.join(dirs + [env.get("DYLD_LIBRARY_PATH", "")])
     return env
 
 
@@ -175,11 +176,30 @@ def main():
             check(r.returncode != 0 and "interface_changed" in text,
                   "M7 cross-artifact interface version drift is rejected", text[-400:])
         r = run([amc, "verify", artifact, artifact])
-        check(r.returncode != 0 and "call_abi_unsupported" in output(r),
-              "M7 default verify rejects an unmodeled call ABI", output(r)[-400:])
-        r = run([amc, "verify", "--allow-unsupported-call-abi", artifact, artifact])
         check(r.returncode == 0 and "consistent" in output(r),
-              "M7 same-artifact layout verification is consistent with the explicit opt-out", output(r)[-400:])
+              "M7 same-artifact verification is consistent", output(r)[-400:])
+
+        # A target without a call-ABI classifier must be reported instead of
+        # assumed compatible. Build a separate artifact for that target; the
+        # main artifact above describes the host library used by the consumers
+        # below and must therefore use the host target.
+        unsupported_config = os.path.join(work, "unsupported.abic.toml")
+        unsupported_text = open(config, encoding="utf-8").read().replace(
+            'output = "m7.abix"', 'output = "m7_unsupported.abix"', 1)
+        unsupported_text = unsupported_text.replace(
+            'language = "cpp"', 'language = "cpp"\ntriple = "aarch64-unknown-linux-gnu"', 1)
+        open(unsupported_config, "w", encoding="utf-8").write(unsupported_text)
+        unsupported_out = os.path.join(work, "abix_unsupported")
+        r = run([amc, "build", "-c", unsupported_config, "-B", unsupported_out])
+        unsupported_artifact = os.path.join(unsupported_out, "m7_unsupported.abix")
+        if check(r.returncode == 0 and os.path.isfile(unsupported_artifact),
+                 "M7 unsupported-call-ABI artifact built", output(r)[-400:]):
+            r = run([amc, "verify", unsupported_artifact, unsupported_artifact])
+            check(r.returncode != 0 and "call_abi_unsupported" in output(r),
+                  "M7 default verify rejects an unmodeled call ABI", output(r)[-400:])
+            r = run([amc, "verify", "--allow-unsupported-call-abi", unsupported_artifact, unsupported_artifact])
+            check(r.returncode == 0 and "consistent" in output(r),
+                  "M7 layout verification works with the explicit opt-out", output(r)[-400:])
 
         gen_rust = os.path.join(work, "gen")
         r = run([amc, "generate", artifact, "-l", "rust", "-o", gen_rust])
@@ -189,7 +209,7 @@ def main():
         r = run([rustc, "--edition", "2021", rust_src, "-o", rust_bin]
                 + rust_link(work, "m7") + ["-L", "native=" + work, "-l", "dylib=m7bridge"])
         if check(r.returncode == 0, "M7 Rust consumer compiled", failure_detail(r)):
-            r = run([rust_bin, lib], env=env_for(work))
+            r = run([rust_bin, lib], env=env_for(work, bin_dir))
             check(r.returncode == 0 and "m7 rust: OK" in output(r),
                   "M7 Rust consumer ran", output(r)[-400:])
 
@@ -216,7 +236,7 @@ def main():
         r = run([cxx, "-std=c++17", "-O2", os.path.join(work, "cpp_consumer.cpp"),
                  "-I", work, "-I", gen_cpp, *include_flags(str(source_root)), *link, "-o", cpp_bin])
         if check(r.returncode == 0, "M7 C++ consumer compiled", failure_detail(r)):
-            r = run([cpp_bin], env=env_for(work))
+            r = run([cpp_bin], env=env_for(work, bin_dir))
             check(r.returncode == 0 and "m7 cpp: OK" in output(r),
                   "M7 C++ consumer ran", output(r)[-400:])
 
@@ -228,15 +248,29 @@ def main():
             r = run([zig, "build-exe", "zig_consumer.zig", "-lc", "-L", work, "-lm7", "-lm7bridge",
                      "-rpath", work, "-femit-bin=" + zig_bin], cwd=work)
             if check(r.returncode == 0, "M7 Zig consumer compiled", failure_detail(r)):
-                r = run([zig_bin, lib], env=env_for(work))
+                r = run([zig_bin, lib], env=env_for(work, bin_dir))
                 check(r.returncode == 0 and "m7 zig: OK" in output(r),
                       "M7 Zig consumer ran", output(r)[-400:])
         else:
             print("  [SKIP] Zig consumer (zig not available)")
 
         # Negative: target mismatch must be rejected by the artifact check.
-        r = run([amc, "target", artifact, "--expect", "arch=2"])
-        check(r.returncode != 0, "M7 target mismatch is rejected", output(r)[-400:])
+        r = run([amc, "target", artifact, "--format", "json"])
+        target = {}
+        try:
+            target = json.loads(r.stdout)
+        except json.JSONDecodeError:
+            pass
+        expect = ",".join(
+            f"{key}={target.get(key, 0)}"
+            for key in ("arch", "os", "abi", "pointer_bits", "endianness", "calling_convention")
+        )
+        # arch=0 is also the "unknown" sentinel, so use the pointer width to
+        # force a deterministic incompatibility on every host.
+        expect = expect.replace("pointer_bits=64", "pointer_bits=32", 1)
+        r = run([amc, "target", artifact, "--expect", expect])
+        check(r.returncode != 0 and "platform: incompatible" in output(r),
+              "M7 target mismatch is rejected", output(r)[-400:])
 
         # Negative: a lowering sidecar from another build must not be projected.
         stale_abix = os.path.join(work, "stale.abix")

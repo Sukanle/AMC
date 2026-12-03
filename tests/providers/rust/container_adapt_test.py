@@ -510,12 +510,6 @@ symbols = ["ContainerApi"]
 function = "container_string_len"
 as = "container_string_len"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "no_adapt_thunks.rs"
@@ -570,12 +564,6 @@ params = ["owned-view"]
 function = "container_take_string"
 as = "container_take_string"
 
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [thunks]
 output = "owned_view_bad_thunks.rs"

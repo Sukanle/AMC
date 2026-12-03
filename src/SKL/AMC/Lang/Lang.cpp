@@ -114,6 +114,7 @@ bool config_load(const std::string &path, const std::string &expected_language, 
             }
         }
         c.db = (*tab)["compile_commands"].value_or("");
+        c.target.triple = (*tab)["triple"].value_or("");
         auto *files = (*tab)["files"].as_array();
         auto *symbols = (*tab)["symbols"].as_array();
         auto *flags = (*tab)["flags"].as_array();
@@ -129,19 +130,35 @@ bool config_load(const std::string &path, const std::string &expected_language, 
         if (auto *ex = t["export"].as_array(); ex && !ex->empty())
             if (auto *et = (*ex)[0].as_table()) c.output = (*et)["output"].value_or("");
         if (auto *target = t["target"].as_table()) {
-            if (auto value = (*target)["arch"].value<int64_t>()) c.arch = static_cast<uint32_t>(*value);
-            if (auto value = (*target)["os"].value<int64_t>()) c.os = static_cast<uint32_t>(*value);
-            if (auto value = (*target)["abi"].value<int64_t>()) c.target_abi = static_cast<uint32_t>(*value);
-            if (auto value = (*target)["pointer_bits"].value<int64_t>()) c.pointer_bits = static_cast<uint32_t>(*value);
-            if (auto value = (*target)["c_long_bits"].value<int64_t>()) c.c_long_bits = static_cast<uint32_t>(*value);
-            const std::string endianness = (*target)["endianness"].value_or(std::string{});
-            if (!endianness.empty()) c.endianness = endianness == "little" ? 1u : (endianness == "big" ? 2u : 0u);
-            // AMC/ABIX only support 64-bit platforms; see
-            // docs/architecture/platform-support.md. Reject a 32-bit/16-bit
-            // target before any provider projects an ABI for it.
-            if (c.pointer_bits != 0 && c.pointer_bits != 64) {
-                e = "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported";
-                return false;
+            // `[target]` is no longer a second source of target facts. Keep only
+            // the two data-model assertions and reject the removed keys with a
+            // migration message instead of silently ignoring them.
+            for (const char *removed : {"arch", "os", "abi", "endianness", "triple"}) {
+                if ((*target).get(removed) != nullptr) {
+                    e = std::string("[target].")
+                      + removed
+                      + " was removed; declare the LLVM triple in [[import]].triple and let AMC derive the rest";
+                    return false;
+                }
+            }
+            if (auto value = (*target)["pointer_bits"].value<int64_t>()) {
+                if (*value != 0 && *value != 64) {
+                    e = "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported";
+                    return false;
+                }
+                c.target.pointer_bits = *value == 0 ? PointerBits::Unspecified : PointerBits::Bits64;
+            }
+            if (auto value = (*target)["c_long_bits"].value<int64_t>()) {
+                if (*value == 0)
+                    c.target.c_long_bits = CLongBits::Unspecified;
+                else if (*value == 32)
+                    c.target.c_long_bits = CLongBits::Bits32;
+                else if (*value == 64)
+                    c.target.c_long_bits = CLongBits::Bits64;
+                else {
+                    e = "[[target]].c_long_bits must be 32 or 64";
+                    return false;
+                }
             }
         }
         if (auto *owned = t["owned"].as_array()) {
@@ -222,9 +239,12 @@ bool config_load(const std::string &path, const std::string &expected_language, 
             }
         }
         if (auto *rust = t["rust"].as_table()) {
+            if ((*rust).get("target") != nullptr) {
+                e = "[rust].target was removed; declare the target in [[import]].triple";
+                return false;
+            }
             c.rust_helper = (*rust)["helper"].value_or("");
             c.rust_manifest = (*rust)["manifest"].value_or("");
-            c.rust_target = (*rust)["target"].value_or("");
             c.rust_edition = (*rust)["edition"].value_or("");
             if (auto *features = (*rust)["features"].as_array())
                 for (auto &&value : *features) {

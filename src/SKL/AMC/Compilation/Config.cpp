@@ -39,17 +39,4 @@ bool parse_exports(const toml::table &table, std::vector<ExportSpec> &exports, s
     return true;
 }
 
-void apply_target_and_layout(const toml::table &config, ABIModule &module) {
-    if (const auto *target = config["target"].as_table()) {
-        if (auto value = (*target)["arch"].value<int64_t>()) module.arch = static_cast<uint32_t>(*value);
-        if (auto value = (*target)["os"].value<int64_t>()) module.os = static_cast<uint32_t>(*value);
-        if (auto value = (*target)["abi"].value<int64_t>()) module.target_abi = static_cast<uint32_t>(*value);
-        if (auto value = (*target)["pointer_bits"].value<int64_t>())
-            module.pointer_bits = static_cast<uint32_t>(*value);
-        const std::string endianness = (*target)["endianness"].value_or(std::string{});
-        if (!endianness.empty()) module.endianness = endianness == "little" ? 1u : (endianness == "big" ? 2u : 0u);
-    }
-    recompute_layout_hashes(module);
-}
-
 }   // namespace skl::amc::compilation

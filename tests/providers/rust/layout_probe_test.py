@@ -178,19 +178,6 @@ def main() -> int:
     release = next((line.split(":", 1)[1].strip() for line in version.stdout.splitlines()
                     if line.startswith("release:")), "<unknown>")
     info(f"rustc {release} host={host}")
-    cfg = run([rustc, "--print", "cfg"])
-    pointer_width = next((m.group(1) for m in re.finditer(r'target_pointer_width="(\d+)"', cfg.stdout)), "")
-    target_endian = next((m.group(1) for m in re.finditer(r'target_endian="(\w+)"', cfg.stdout)), "")
-    config_text = config.read_text(encoding="utf-8")
-    configured_pointer = next((m.group(1) for m in re.finditer(r"pointer_bits\s*=\s*(\d+)", config_text)), "")
-    configured_endian = next((m.group(1) for m in re.finditer(r'endianness\s*=\s*"([^"]+)"', config_text)), "")
-    if configured_pointer != pointer_width:
-        fail(f"configured pointer_bits={configured_pointer} but rustc Host pointer_width={pointer_width}")
-        return 1
-    if configured_endian != target_endian:
-        fail(f"configured endianness={configured_endian} but rustc Host endian={target_endian}")
-        return 1
-    pass_(f"configured target matches rustc Host facts ({pointer_width}-bit, {target_endian})")
 
     with preserved_directory("amc-rust-layout-") as temporary:
         work = Path(temporary)
@@ -241,7 +228,8 @@ def main() -> int:
 
         # 64-bit only: a 32-bit target is rejected, not projected best-effort.
         config_text = config.read_text(encoding="utf-8")
-        config_text = config_text.replace("pointer_bits = 64", "pointer_bits = 32")
+        config_text = config_text.replace(
+            "[[export]]", "[target]\npointer_bits = 32\n\n[[export]]", 1)
         config32 = work / "rust_demo32.abic.toml"
         config32.write_text(config_text, encoding="utf-8")
         shutil.copyfile(source, work / "rust_demo.rs")

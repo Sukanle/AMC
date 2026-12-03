@@ -55,6 +55,7 @@ version = "2.0"
 
 [[import]]
 language = "cpp"                       # cpp | rust（前端）；lua/zig 仅用于 generate
+triple = "x86_64-pc-windows-msvc"       # 编译器 target；"host" = 工具链默认
 flags = ["-std=c++17"]
 # compile_commands = "compile_commands.json"   # 可选，存在时替代 flags
 files = ["src/foo.hpp", "src/bar.hpp"]
@@ -90,13 +91,10 @@ template = "abix_std::abix_span"
 args = ["int32_t"]
 as = "abix_span_i32"
 
-# 目标平台事实（整数；`endianness` 为关键字）
+# 可选的目标断言；target 本身来自 [[import]].triple。
 [target]
-arch = 1
-os = 1
-abi = 1
 pointer_bits = 64
-endianness = "little"                  # little | big
+c_long_bits = 32
 
 [[export]]
 output = "build/mylib.abix"
@@ -138,8 +136,11 @@ validation = "boundary"   # none | boundary | debug
 | `symbols`          | string[] | 构成导出 ABI 表面的类型与函数                                         |
 | `flags`            | string[] | 传给前端的编译 flag（可选）                                           |
 | `compile_commands` | string   | `compile_commands.json` 路径；存在时替代 `flags`（可选）              |
+| `triple`           | string   | LLVM target triple；`host` 表示工具链默认；省略时使用 host            |
 
 `files` 与 `symbols` 为必填。AMC 只扫描列出的文件，而非整个项目。
+
+对 `cpp` 与 `rust` import，`triple` 决定编译器 target，从而决定 mangling ABI （Itanium 或 MSVC）、布局与调用约定。省略时，C++ 使用工具链默认 target，Rust 使用 rustc host triple。`[target]` 只保存可选的数据模型断言，不选择编译器；已移除的 `arch` / `os` / `abi` / `endianness` 会带迁移提示被拒绝。可用 `triple = "host"` 显式选择工具链默认 target。`triple` 不能与 `flags` 中的 `-target`/`--target` 同时使用。
 
 `symbols` 是契约，不是过滤器：每一项都必须匹配到导入文件中的声明。拼错、改名或条件编译导致声明不存在时，构建会以 `symbol '<name>' was not found in the imported files` 失败，而不是产出一个悄悄变小的 artifact。`[[export]].symbols` 遵循同一规则。
 
@@ -329,15 +330,16 @@ C++ 前端默认 **fail-closed**：无法在 ABI 模型中忠实表达的声明�
 
 ### `[target]`
 
-| 字段           | 类型   | 说明                        |
-| -------------- | ------ | --------------------------- |
-| `arch`         | uint   | 目标架构码                  |
-| `os`           | uint   | 目标 OS 码                  |
-| `abi`          | uint   | 目标 ABI 码                 |
-| `pointer_bits` | uint   | 指针宽度（bit，`0` = 未知） |
-| `endianness`   | string | `little` / `big`            |
+| 字段           | 类型 | 说明                                   |
+| -------------- | ---- | -------------------------------------- |
+| `pointer_bits` | uint | 可选断言；存在时必须为 `64`            |
+| `c_long_bits`  | uint | 可选断言；`32` 或 `64`，否则由 OS 推导 |
 
-`[target]` 描述**目标平台**；未知事实在运行期验证中报告为 `unverifiable`，而不是假定兼容。见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10。
+`[target]` 是可选**断言块**，不是第二份 target facts。具体 arch、OS、ABI、指针宽度和端序都由 `[[import]].triple` 推导并记录到 artifact；断言与推导结果冲突是配置错误。
+
+`arch`、`os`、`abi`、`endianness` 已移除，并会带迁移提示被拒绝。运行期验证仍读取 artifact 中记录的 facts；未知事实报告为 `unverifiable`，而不是假定兼容。见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10。
+
+> **平台支持：** AMC 与 ABIX 只支持 64 位平台；32 位和 16 位目标会被拒绝。见[平台支持](../architecture/platform-support_zh.md)。
 
 > **平台支持：** `pointer_bits` 必须为 `64`。AMC 与 ABIX 只支持 64 位平台；32 位和 16 位目标会被拒绝。见[平台支持](../architecture/platform-support_zh.md)。
 
@@ -415,7 +417,7 @@ symbols = ["Foo"]
 output = "build/minimal.abix"
 ```
 
-AMC 会为可选字段补全默认值（无契约、无目标事实）。
+AMC 会记录编译器实际使用的 target 事实，并为可选契约补全默认值。
 
 ## 设计原则
 

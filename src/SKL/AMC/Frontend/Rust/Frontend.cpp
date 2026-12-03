@@ -354,26 +354,19 @@ amc::semantic::RustSemantic helper_rust_semantic(const HelperDocument &document)
     return rust;
 }
 
-bool target_facts_from(const amc::lang::Config &config, TargetFacts &target, std::string &error) {
-    if (config.pointer_bits == 0) {
-        error = "Rust frontend requires [target] pointer_bits";
+bool target_facts_from(const amc::lang::TargetFacts &facts, TargetFacts &target, std::string &error) {
+    uint32_t arch = 0, os = 0;
+    if (!amc::lang::abix_arch(facts.arch, arch) || !amc::lang::abix_os(facts.os, os)) {
+        error = "target facts cannot be encoded in an ABIX artifact";
         return false;
     }
-    if (config.pointer_bits != 64) {
-        error = "AMC supports 64-bit targets only; 32-bit and 16-bit platforms are not supported";
-        return false;
-    }
-    target.arch = config.arch;
-    target.os = config.os;
-    target.target_abi = config.target_abi;
-    target.pointer_bits = config.pointer_bits;
-    target.endianness = config.endianness;
-    target.pointer_size = config.pointer_bits / 8;
-    // ABIX target facts use os=1 for Windows. Windows x64 is LLP64, so c_long
-    // is 32-bit even when pointers are 64-bit; other supported targets follow
-    // the pointer width. An explicit c_long_bits always wins.
-    const uint32_t default_c_long_bits = config.os == 1 ? 32 : config.pointer_bits;
-    target.c_long_size = (config.c_long_bits != 0 ? config.c_long_bits : default_c_long_bits) / 8;
+    target.arch = arch;
+    target.os = os;
+    target.target_abi = static_cast<uint32_t>(facts.target_abi);
+    target.pointer_bits = static_cast<uint32_t>(facts.pointer_bits);
+    target.endianness = static_cast<uint32_t>(facts.endianness);
+    target.pointer_size = target.pointer_bits / 8;
+    target.c_long_size = static_cast<uint32_t>(facts.c_long_bits) / 8;
     if (target.c_long_size != 4 && target.c_long_size != 8) {
         error = "Rust frontend only supports 32/64-bit c_long";
         return false;
@@ -405,8 +398,8 @@ std::string summarize_tool_output(llvm::StringRef path) {
 
 // Run the optional v0.4.0 rustc helper and use its target facts. The helper is
 // an independent process: AMC never links rustc or reads its internal types.
-bool query_rust_helper(
-    amc::lang::Config &config, llvm::StringRef base, HelperDocument &document, std::string &error, bool &fatal) {
+bool query_rust_helper(amc::lang::Config &config, const amc::lang::TargetFacts &expected, llvm::StringRef base,
+    HelperDocument &document, std::string &error, bool &fatal) {
     fatal = false;
     if (config.rust_helper.empty()) return true;
     if (config.files.empty()) {
@@ -436,6 +429,7 @@ bool query_rust_helper(
     const std::string edition = config.rust_edition.empty() ? "2021" : config.rust_edition;
     if (edition != "2015" && edition != "2018" && edition != "2021" && edition != "2024") {
         error = "[rust] edition must be 2015, 2018, 2021 or 2024";
+        fatal = true;
         return false;
     }
     llvm::SmallVector<llvm::StringRef, 10> args;
@@ -477,9 +471,9 @@ bool query_rust_helper(
         helper_args.push_back("--manifest-path");
         helper_args.push_back(manifest_path.str());
     }
-    if (!config.rust_target.empty()) {
+    if (!config.target.triple.empty()) {
         helper_args.push_back("--target");
-        helper_args.push_back(config.rust_target);
+        helper_args.push_back(config.target.triple);
     }
     if (!feature_list.empty()) {
         helper_args.push_back("--features");
@@ -505,10 +499,14 @@ bool query_rust_helper(
         llvm::sys::fs::remove(diagnostics);
         llvm::sys::fs::remove(temporary);
         error = "rust helper failed";
-        if (!exec_error.empty())
+        if (!exec_error.empty()) {
             error += ": " + exec_error;
-        else
-            error += " with status " + std::to_string(status);
+            return false;
+        }
+        // The helper ran but rejected the source: this is a real build error, not
+        // an optional-helper fallback situation.
+        fatal = true;
+        error += " with status " + std::to_string(status);
         if (!details.empty()) error += "\n" + details;
         return false;
     }
@@ -518,12 +516,14 @@ bool query_rust_helper(
     llvm::sys::fs::remove(temporary);
     if (!buffer) {
         error = "cannot read rust helper output";
+        fatal = true;
         return false;
     }
     amc::Json root;
     std::string parse_error;
     if (!amc::parse_json((*buffer)->getBuffer(), root, parse_error)) {
         error = "invalid rust helper JSON: " + parse_error;
+        fatal = true;
         return false;
     }
     const amc::Json *schema = root.find("schema");
@@ -565,29 +565,26 @@ bool query_rust_helper(
     }
 
     // A conflicting target is not a fallback situation: continuing would mix
-    // the helper's facts with a different [target] and produce a layout that
-    // matches neither. Treat every target mismatch as fatal.
-    if (config.pointer_bits != 0 && config.pointer_bits != static_cast<uint32_t>(pointer_bits)) {
-        error = fmt::format(
-            "rust helper pointer_bits={} does not match [target] pointer_bits={}", pointer_bits, config.pointer_bits);
+    // the helper's facts with a different target and produce a layout that
+    // matches neither. The helper must agree with the facts derived from the
+    // import triple.
+    if (static_cast<uint32_t>(pointer_bits) != static_cast<uint32_t>(expected.pointer_bits)) {
+        error = fmt::format("rust helper pointer_bits={} does not match target triple `{}` ({} bits)", pointer_bits,
+            config.target.triple, static_cast<uint32_t>(expected.pointer_bits));
         fatal = true;
         return false;
     }
-    if (config.endianness != 0 && config.endianness != endianness_value) {
-        error = "rust helper endianness does not match [target] endianness";
+    if (endianness_value != static_cast<uint32_t>(expected.endianness)) {
+        error = "rust helper endianness does not match the target triple";
         fatal = true;
         return false;
     }
-    if (config.c_long_bits != 0 && config.c_long_bits != static_cast<uint32_t>(c_long_bits)) {
-        error = fmt::format(
-            "rust helper c_long_bits={} does not match [target] c_long_bits={}", c_long_bits, config.c_long_bits);
+    if (static_cast<uint32_t>(c_long_bits) != static_cast<uint32_t>(expected.c_long_bits)) {
+        error = fmt::format("rust helper c_long_bits={} does not match target triple `{}` ({} bits)", c_long_bits,
+            config.target.triple, static_cast<uint32_t>(expected.c_long_bits));
         fatal = true;
         return false;
     }
-
-    if (config.pointer_bits == 0) config.pointer_bits = static_cast<uint32_t>(pointer_bits);
-    if (config.endianness == 0) config.endianness = endianness_value;
-    if (config.c_long_bits == 0) config.c_long_bits = static_cast<uint32_t>(c_long_bits);
     return true;
 }
 
@@ -2334,12 +2331,21 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
     const llvm::StringRef base = llvm::sys::path::parent_path(config_path_abs);
 
+    // Resolve the single target source before running the helper: the helper
+    // must be asked for the same concrete rustc target.
+    if (config.target.triple.empty()) config.target.triple = amc::lang::default_rust_triple();
+    amc::lang::TargetFacts resolved;
+    if (!amc::lang::resolve_target_spec(config.target, resolved, error)) {
+        fmt::print(stderr, "{}\n", error);
+        return EXIT_FAILURE;
+    }
+
     HelperDocument helper;
     if (!config.rust_helper.empty()) {
         std::string helper_error;
         bool helper_fatal = false;
-        if (!query_rust_helper(config, base, helper, helper_error, helper_fatal)) {
-            if (helper_fatal || config.pointer_bits == 0) {
+        if (!query_rust_helper(config, resolved, base, helper, helper_error, helper_fatal)) {
+            if (helper_fatal) {
                 fmt::print(stderr, "{}\n", helper_error);
                 return EXIT_FAILURE;
             }
@@ -2348,7 +2354,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
 
     TargetFacts target;
-    if (!target_facts_from(config, target, error)) {
+    if (!target_facts_from(resolved, target, error)) {
         fmt::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
     }

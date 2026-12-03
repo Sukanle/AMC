@@ -439,15 +439,14 @@ def main():
             check(set(feature_crate.get("features", [])) == {"default", "fast"},
                   "CLI features survive a missing Cargo manifest")
 
-        # AMC integration: the Rust frontend fills missing target facts from the
-        # helper. Remove [target] so a successful build proves the helper path.
+        # AMC integration: the import triple supplies the target facts and the
+        # helper supplies the authoritative layouts.
         if amc.is_file():
             config = os.path.join(work, "helper_demo.abic.toml")
             text = fixture_config.read_text(encoding="utf-8")
-            start = text.index("[target]")
             end = text.index("[[export]]")
             helper_toml = helper.replace("\\", "/")
-            text = text[:start] + '[rust]\nhelper = "' + helper_toml + '"\n\n' + text[end:]
+            text = text[:end] + '[rust]\nhelper = "' + helper_toml + '"\n\n' + text[end:]
             with open(config, "w", encoding="utf-8") as handle:
                 handle.write(text)
             shutil.copyfile(fixture, os.path.join(work, "rust_demo.rs"))
@@ -458,10 +457,12 @@ def main():
 
             bad_config = os.path.join(work, "missing_helper.abic.toml")
             with open(bad_config, "w", encoding="utf-8") as handle:
-                handle.write(text.replace(helper_toml, os.path.join(work, "missing-helper")))
+                handle.write(text.replace(helper_toml, Path(work, "missing-helper").as_posix()))
             result = run([str(amc), "build", "-c", bad_config, "-B", os.path.join(work, "bad_out")])
-            check(result.returncode != 0 and "rust helper" in output(result),
-                  "missing helper fails closed when target facts are absent", output(result)[-400:])
+            check(result.returncode == 0
+                  and os.path.isfile(os.path.join(work, "bad_out", "rust_demo.abix"))
+                  and "rust helper" in output(result),
+                  "a missing helper falls back to the import triple", output(result)[-400:])
 
             # A failing helper must surface the rustc diagnostics instead of
             # reporting only an exit status.
@@ -485,10 +486,10 @@ def main():
                   "helper failure preserves rustc diagnostics", output(result)[-400:])
 
             mismatch_config = os.path.join(work, "mismatch.abic.toml")
-            mismatch_text = fixture_config.read_text(encoding="utf-8").replace(
-                'endianness = "little"', 'endianness = "big"', 1)
-            mismatch_text = mismatch_text.replace(
-                "[target]", '[rust]\nhelper = "' + helper_toml + '"\n\n[target]', 1)
+            host_c_long = int(document.get("target", {}).get("c_long_bits", 0))
+            opposite_c_long = 64 if host_c_long == 32 else 32
+            mismatch_text = text.replace(
+                "[[export]]", f"[target]\nc_long_bits = {opposite_c_long}\n\n[[export]]", 1)
             with open(mismatch_config, "w", encoding="utf-8") as handle:
                 handle.write(mismatch_text)
             result = run([str(amc), "build", "-c", mismatch_config, "-B", os.path.join(work, "mismatch_out")])
@@ -582,11 +583,11 @@ def main():
             workspace_config = workspace_dir / "workspace.abic.toml"
             workspace_config.write_text(
                 "[package]\nname = \"rust_workspace_app\"\nversion = \"0.2.0\"\n\n"
-                "[[import]]\nlanguage = \"rust\"\nfiles = [\"lib.rs\"]\n"
+                "[[import]]\nlanguage = \"rust\"\ntriple = \"" + host_triple + "\"\nfiles = [\"lib.rs\"]\n"
                 "symbols = [\"WorkspaceApp\", \"workspace_app_value\"]\n\n"
                 "[rust]\nhelper = \"" + helper_toml + "\"\n"
                 "manifest = \"" + str(workspace_manifest).replace("\\", "/") + "\"\n"
-                "target = \"" + host_triple + "\"\nfeatures = [\"extra\"]\n\n"
+                "features = [\"extra\"]\n\n"
                 "[[export]]\noutput = \"workspace.abix\"\n",
                 encoding="utf-8")
             workspace_out = workspace_dir / "out"

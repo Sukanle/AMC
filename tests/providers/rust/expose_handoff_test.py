@@ -163,7 +163,7 @@ def main():
         text_symbol_only = text_symbol_only.replace(
             'symbols = ["RustExposePoint"]', 'symbols = ["rust_expose_plain"]', 1)
         text_symbol_only = (text_symbol_only.split("[[rust.expose]]", 1)[0].rstrip()
-                            + "\n\n" + text_symbol_only[text_symbol_only.index("[target]"):])
+                            + "\n\n" + text_symbol_only[text_symbol_only.index("[[export]]"):])
         with open(symbol_only, "w", encoding="utf-8") as handle:
             handle.write(text_symbol_only)
         r = run([str(amc), "build", "-c", symbol_only, "-B", os.path.join(work, "symbol_only_out")])

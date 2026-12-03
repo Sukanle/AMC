@@ -13,25 +13,15 @@ Frontend contracts, generated wrappers, the safe facade and current limits.
 ```toml
 [[import]]
 language = "rust"
+triple = "host"                        # or an explicit rustc target triple
 files = ["src/lib.rs"]
 symbols = ["DemoVec2", "demo_add"]
-
-# Required: Rust layout is target-specific. `pointer_bits` must be 64;
-# 32-bit and 16-bit targets are unsupported. `c_long_bits` is optional:
-# os=1 (Windows) defaults to 32 bits, other 64-bit targets follow the
-# pointer width. An explicit value always wins.
-[target]
-arch = 0
-os = 0
-abi = 1
-pointer_bits = 64
-endianness = "little"
 
 [[export]]
 output = "demo.abix"
 ```
 
-Without `[target] pointer_bits`, the Rust frontend fails explicitly instead of assuming a 64-bit Host layout. `pointer_bits` must be `64`: 32-bit and 16-bit targets are rejected with an explicit diagnostic (see [platform support](../../architecture/platform-support.md)).
+The target triple is the single target source. Omit it to use the rustc host triple. `pointer_bits`, `endianness` and `c_long_bits` are derived; only 64-bit targets are supported, and 32-bit/16-bit targets are rejected with an explicit diagnostic (see [platform support](../../architecture/platform-support.md)). An optional `[target]` block can assert `pointer_bits` or override `c_long_bits`.
 
 The frontend is intentionally a preliminary extractor: it understands the subset that crosses an FFI boundary — `#[repr(C)]` structs/enums and `extern "C"` functions — and computes the same layout the C++ frontend gets from Clang. Generics, traits, lifetimes and bit-fields are out of scope; unsupported constructs are ignored rather than guessed.
 
@@ -84,7 +74,7 @@ as = "WrapperU64"
 
 `[rust] manifest` is forwarded as `--manifest-path`, so the helper can resolve workspace members, default members, dependencies and the target directory through `cargo metadata`. `[rust] target` is forwarded as `--target` and selects the rustc target used for both layout and target facts. `[rust] edition` selects the rustc edition (default `2021`, or the Cargo package edition when a manifest is present and the key is omitted); unsupported values fail before the helper runs. `[rust] features` is forwarded to the helper as `--features`. Each `[[instantiate]]` entry is forwarded as `--instantiate` and forces one concrete local generic instance. Type arguments may be primitives or non-generic local types; const-generic arguments are decimal integer literals. The helper still does not enumerate every monomorphization.
 
-When configured, `amc-rust` runs the helper and uses its target facts. If the helper fails and `[target]` already provides `pointer_bits`, endianness and `c_long_bits`, AMC falls back to the parser/probe path with a warning. The warning includes the first lines of the helper's stderr, so rustc errors keep their `error[E…]`, source location and message instead of collapsing to an exit status. When target facts are missing the same text is the fatal diagnostic.
+When configured, `amc-rust` runs the helper and uses its target facts. If the helper executable cannot be run, AMC falls back to the parser/probe path using the facts derived from `[[import]].triple` and emits a warning; a helper that runs and rejects the source is fatal and preserves the rustc diagnostics. The warning includes the first lines of the helper's stderr, so rustc errors keep their `error[E…]`, source location and message instead of collapsing to an exit status.
 
 `Option<T>`, `Box<T>`, `String` and `Vec<T>` are recorded as semantic facts, not as implicit ABI layouts. Selecting a function or field that uses one of them requires an explicit `[[contract]]`; otherwise the build fails with a diagnostic naming the container instead of silently guessing an owner or buffer representation. Trait objects are rejected the same way because `&dyn Trait` is a fat pointer and cannot be lowered as a plain pointer without an explicit contract.
 

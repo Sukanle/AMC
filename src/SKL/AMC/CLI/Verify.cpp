@@ -163,7 +163,7 @@ int cmd_verify(const fs::path &provider) {
             full.package_version = config["package"]["version"].value_or("");
             if (!amc::resolve_symbols(full, import_symbols, error))
                 return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
-            amc::compilation::apply_target_and_layout(config, full);
+            amc::recompute_layout_hashes(full);
 
             std::vector<amc::VerifyResult> results;
             std::string diagnostics_buffer;

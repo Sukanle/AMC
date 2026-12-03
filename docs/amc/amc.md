@@ -42,6 +42,7 @@ version = "1.0"
 
 [[import]]
 language = "cpp"
+triple = "aarch64-pc-windows-msvc"
 flags = ["-std=c++17"]
 files = ["math_api.hpp"]
 symbols = ["math::add", "math::Point"]
@@ -77,14 +78,13 @@ function = "div"
 success = 0
 value = 2
 
-# Target platform facts, for runtime verification.
+# Optional target assertions; the target comes from [[import]].triple.
 [target]
-arch = 1
-os = 1
-abi = 1
 pointer_bits = 64
-endianness = "little"
+c_long_bits = 32
 ```
+
+`[[import]].triple` selects the C++ compiler target (and therefore the mangling ABI); `[target]` only holds optional data-model assertions. Omitting `triple` uses the toolchain default.
 
 See [`abic.md`](../abic/abic.md) for the complete reference.
 

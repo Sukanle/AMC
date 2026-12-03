@@ -40,7 +40,7 @@
 | Declare output         | `[[export]]`                | Where the `.abix` artifact is written                                      |
 | Declare ownership      | `[[owned]]`, `[[contract]]` | Release policies and per-interaction ownership modes                       |
 | Declare error boundary | `[[error]]`                 | Where a function reports status and carries its result                     |
-| Declare target         | `[target]`                  | Target platform facts used for verification                                |
+| Declare target         | `[[import]].triple`         | Compiler target; `[target]` only holds optional assertions                 |
 
 ## Format: TOML
 
@@ -55,6 +55,7 @@ version = "2.0"
 
 [[import]]
 language = "cpp"                       # cpp | rust (frontends); lua/zig are generate-only
+triple = "x86_64-pc-windows-msvc"       # compiler target; "host" = toolchain default
 flags = ["-std=c++17"]
 # compile_commands = "compile_commands.json"   # optional, replaces flags
 files = ["src/foo.hpp", "src/bar.hpp"]
@@ -91,13 +92,10 @@ template = "abix_std::abix_span"
 args = ["int32_t"]
 as = "abix_span_i32"
 
-# Target platform facts (integers; `endianness` is a keyword).
+# Optional target assertions. The target itself comes from [[import]].triple.
 [target]
-arch = 1
-os = 1
-abi = 1
 pointer_bits = 64
-endianness = "little"                  # little | big
+c_long_bits = 32
 
 [[export]]
 output = "build/mylib.abix"
@@ -139,8 +137,11 @@ Exactly one import per file. It selects the language frontend and the source.
 | `symbols`          | string[] | Types and functions that form the exported ABI surface                                      |
 | `flags`            | string[] | Compiler flags for the frontend (optional)                                                  |
 | `compile_commands` | string   | `compile_commands.json` path; when present it replaces `flags` (optional)                   |
+| `triple`           | string   | LLVM target triple; `host` selects the toolchain default; omitted = host                    |
 
 `files` and `symbols` are required. AMC scans only the listed files, not the whole project.
+
+For `cpp` and `rust` imports, `triple` selects the compiler target and therefore the mangling ABI (Itanium vs MSVC), layouts and calling convention. When it is omitted, AMC uses the toolchain default for C++ and the rustc host triple for Rust. `[target]` only holds optional data-model assertions and never selects the compiler. The removed `arch` / `os` / `abi` / `endianness` keys are rejected with a migration message. Use `triple = "host"` to select the toolchain default explicitly. A `triple` cannot be combined with a `-target`/`--target` flag in `flags`.
 
 `symbols` is a contract, not a filter: every entry must match a declaration in the imported files. A typo, a rename or a declaration removed by conditional compilation fails the build with `symbol '<name>' was not found in the imported files` instead of producing a smaller artifact. The same rule applies to `[[export]].symbols`.
 
@@ -330,17 +331,16 @@ The binding maps `(interface_id, slot)` to an adapter function signature; the ad
 
 ### `[target]`
 
-| Field          | Type   | Description                           |
-| -------------- | ------ | ------------------------------------- |
-| `arch`         | uint   | Target architecture code              |
-| `os`           | uint   | Target OS code                        |
-| `abi`          | uint   | Target ABI code                       |
-| `pointer_bits` | uint   | Pointer width in bits (`0` = unknown) |
-| `endianness`   | string | `little` / `big`                      |
+| Field          | Type | Description                                                 |
+| -------------- | ---- | ----------------------------------------------------------- |
+| `pointer_bits` | uint | Optional assertion; must be `64` when present               |
+| `c_long_bits`  | uint | Optional assertion; `32` or `64`, otherwise derived from OS |
 
-`[target]` describes the **target platform**; unknown facts are reported as `unverifiable` by runtime verification rather than assumed compatible. See [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10.
+`[target]` is an optional **assertion block**, not a second source of target facts. The concrete architecture, OS, ABI, pointer width and endianness are derived from `[[import]].triple` and recorded in the artifact. An assertion that disagrees with the derived facts is a configuration error.
 
-> **Platform support:** `pointer_bits` must be `64`. AMC and ABIX support 64-bit platforms only; 32-bit and 16-bit targets are rejected. See [platform support](../architecture/platform-support.md).
+The former `arch`, `os`, `abi` and `endianness` keys were removed and are rejected with a migration message. Runtime verification still reads the recorded facts, so unknown facts are reported as `unverifiable` rather than assumed compatible. See [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §10.
+
+> **Platform support:** AMC and ABIX support 64-bit platforms only; 32-bit and 16-bit targets are rejected. See [platform support](../architecture/platform-support.md).
 
 ## Runtime Modes
 
@@ -416,7 +416,7 @@ symbols = ["Foo"]
 output = "build/minimal.abix"
 ```
 
-AMC fills in defaults for the optional fields (no contracts, no target facts).
+AMC records the compiler target facts and fills in defaults for the optional contracts.
 
 ## Design Principles
 
