@@ -72,7 +72,7 @@ args = ["u64"]
 as = "WrapperU64"
 ```
 
-`[rust] manifest` 会作为 `--manifest-path` 转发，使 helper 能通过 `cargo metadata` 解析 workspace 成员、默认成员、依赖和 target directory。`[rust] target` 会作为 `--target` 转发，用于选择布局和 target facts 的 rustc target。`[rust] edition` 选择 rustc edition（默认 `2021`；存在 manifest 且未设置该键时使用 Cargo package edition）；不支持的值会在 helper 启动前失败。`[rust] features` 会作为 `--features` 转发给 helper。每个 `[[instantiate]]` 条目会作为 `--instantiate` 转发，强制输出一个本地具体泛型实例；类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；helper 仍不会枚举所有 monomorphization。
+`[rust] manifest` 会作为 `--manifest-path` 转发，使 helper 能通过 `cargo metadata` 解析 workspace 成员、默认成员、依赖和 target directory。`[rust] target` 会作为 `--target` 转发，用于选择布局和 target facts 的 rustc target。Linux 的 vendor 段可以是 `unknown` 或 `pc`：`x86_64-unknown-linux-gnu`（rustc）与 `x86_64-pc-linux-gnu`（LLVM）都会被接受。`[rust] edition` 选择 rustc edition（默认 `2021`；存在 manifest 且未设置该键时使用 Cargo package edition）；不支持的值会在 helper 启动前失败。`[rust] features` 会作为 `--features` 转发给 helper。每个 `[[instantiate]]` 条目会作为 `--instantiate` 转发，强制输出一个本地具体泛型实例；类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；helper 仍不会枚举所有 monomorphization。
 
 配置后，`amc-rust` 会运行 helper 并使用其 target facts。helper 可执行文件无法运行时，AMC 会用 `[[import]].triple` 推导出的 facts 回退到 parser/probe 路径并给出警告；helper 实际运行但拒绝源码是致命错误，并保留 rustc 诊断。警告会包含 helper stderr 的前几行，因此 rustc 的 `error[E…]`、源码位置和消息都会被保留，而不是只报告退出码。
 

@@ -123,6 +123,24 @@ def main():
         check(target.get("endianness") in ("little", "big"), "target endianness")
         expected_clong = 32 if target.get("os") == "windows" else target.get("pointer_bits")
         check(target.get("c_long_bits") == expected_clong, "target c_long default")
+
+        # LLVM and rustc disagree on the generic Linux vendor spelling
+        # (`-pc-linux-` vs `-unknown-linux-`). The helper must accept either.
+        host_triple = target.get("triple", "")
+        if "-linux-" in host_triple:
+            alias = (host_triple.replace("-unknown-", "-pc-", 1)
+                     if "-unknown-" in host_triple
+                     else host_triple.replace("-pc-", "-unknown-", 1))
+            alias_diagram = os.path.join(work, "semantic_alias.json")
+            result = run([helper, "--crate-name", "rust_demo", "--edition", "2021",
+                          "--source", str(fixture), "--target", alias,
+                          "--output", alias_diagram])
+            if check(result.returncode == 0,
+                     "helper accepts the pc/unknown Linux triple alias", output(result)[-400:]):
+                alias_document = json.load(open(alias_diagram, encoding="utf-8"))
+                alias_target = alias_document.get("target", {})
+                check(alias_target.get("triple") in (alias, host_triple),
+                      "helper records an accepted Linux triple")
         crate = document.get("crate", {})
         check(crate.get("name") == "rust_demo", "crate name")
         check(crate.get("edition") == "2021", "crate edition")

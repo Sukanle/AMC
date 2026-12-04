@@ -79,7 +79,16 @@ std::string llvm_host_as_rust_triple() {
         const char *environment = triple.isWindowsMSVCEnvironment() ? "msvc" : "gnu";
         return fmt::format("{}-pc-windows-{}", triple.getArchName(), environment);
     }
-    return triple.str();
+    std::string spelling = triple.str();
+    // LLVM's generic Linux host triple uses vendor `pc`
+    // (`x86_64-pc-linux-gnu`), while rustc ships the same target as
+    // `x86_64-unknown-linux-gnu`. Normalize the fallback spelling so a missing
+    // rustc cannot make AMC forward a target rustc rejects.
+    const std::string pc_linux = "-pc-linux-";
+    const std::string unknown_linux = "-unknown-linux-";
+    if (const auto position = spelling.find(pc_linux); position != std::string::npos)
+        spelling.replace(position, pc_linux.size(), unknown_linux);
+    return spelling;
 }
 
 std::string query_rustc_host() {
