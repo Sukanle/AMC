@@ -7,6 +7,7 @@ C++, Rust and Zig consumers. Also checks target and stale-lowering rejection.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -244,6 +245,18 @@ def main():
             gen_zig = os.path.join(work, "gen_zig")
             r = run([amc, "generate", artifact, "-l", "zig", "-o", gen_zig])
             check(r.returncode == 0, "M7 Zig projection generated", output(r)[-400:])
+            zig_text = open(os.path.join(gen_zig, "amc_generated.zig"), encoding="utf-8").read()
+            check(not re.search(r'@"[^"\n]*[*()][^"\n]*"', zig_text),
+                  "M7 Zig projection has no quoted C pointer spellings")
+            check("pub const OwnerOfL3Session" in zig_text,
+                  "M7 Zig projection emits the [[owned]] RAII wrapper")
+            check("callconv(.c)" in zig_text,
+                  "M7 Zig extern functions declare the C calling convention")
+            signature_check = os.path.join(gen_zig, "amc_signature_check.zig")
+            check(os.path.exists(signature_check),
+                  "M7 Zig projection emits the optional signature-check module")
+            r = run([zig, "build-obj", "gen_zig/amc_signature_check.zig", "-fno-emit-bin"], cwd=work)
+            check(r.returncode == 0, "M7 Zig signature checks compile", failure_detail(r))
             zig_bin = os.path.join(work, exe("zig_consumer"))
             r = run([zig, "build-exe", "zig_consumer.zig", "-lc", "-L", work, "-lm7", "-lm7bridge",
                      "-rpath", work, "-femit-bin=" + zig_bin], cwd=work)

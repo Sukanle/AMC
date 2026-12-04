@@ -29,8 +29,8 @@ fn release_lease(context: ?*anyopaque) callconv(.c) void {
 pub fn main() !void {
     const module_path = "M7_MODULE_PATH";
 
-    const session = abi.l3_session_create(@ptrCast("demo"));
-    if (session == null) return error.CreateFailed;
+    var session_owner = abi.OwnerOfL3Session.create(@ptrCast("demo")) orelse return error.CreateFailed;
+    const session = session_owner.as_ptr();
     var total: i32 = 0;
     if (abi.l3_session_subscribe(session, @ptrCast(@constCast(&on_value)), &total) != 0) return error.SubscribeFailed;
     if (abi.l3_session_emit(session, 7) != 0) return error.EmitFailed;
@@ -110,6 +110,6 @@ pub fn main() !void {
     }
     if (m7_lease_destroy(loaded) != 0) return error.LeaseDestroyFailed;
 
-    _ = abi.l3_session_destroy(session);
+    session_owner.deinit();
     std.debug.print("m7 zig: OK\n", .{});
 }
