@@ -30,7 +30,7 @@ project(AMC VERSION ${AMC_VERSION_MAJOR}.${AMC_VERSION_MINOR}.${AMC_VERSION_PATC
 #     -DABIX_DIR=<prefix>/lib/cmake/ABIX \
 #     -DCMAKE_PREFIX_PATH=<prefix>;/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus
 #
-# Only ABIX is fetched automatically: when no ABIX 0.4.0 package is found, the
+# Only ABIX is fetched automatically: when no ABIX 0.4.2 package is found, the
 # build clones ABIX with its submodules into ./dependencies and configures it
 # as a runtime-only subproject. LLVM/Clang, fmt and toml++ are expected to be
 # installed by the user; AMC uses the versions already present on the system.
@@ -91,11 +91,11 @@ else()
     set(AMC_ARTIFACT_SOVERSION "")
 endif()
 # ABIX v0.4 breaking API: OwnerLeaseABI, catalogs, Status, call()/try_call(),
-# runtime ABI v2 and the opaque module-control lifecycle. The default is the
-# released `v0.4.0` branch/tag: that branch is force-redirected to the current
-# fix release, so the name resolves to the supported release line rather than a
-# frozen commit. Pass a commit hash when a byte-identical dependency is needed.
-set(AMC_ABIX_REF "v0.4.0"
+# runtime ABI v2 and the opaque module-control lifecycle. v0.4.2 is the last
+# compatible v0.4 release; v0.5.0 contains breaking loader/ABI changes and is
+# not consumed here. Pass a commit hash when a byte-identical dependency is
+# needed.
+set(AMC_ABIX_REF "v0.4.2"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 # Forward the ABIX runtime synchronization profile when AMC fetches ABIX.
 # `c` removes std::mutex / std::condition_variable / std::unordered_map from the
@@ -137,7 +137,7 @@ endif()
 
 # Prefer an installed ABIX package. If it is missing, fetch ABIX with its
 # submodules into a repository-local checkout that is intentionally untracked.
-find_package(ABIX 0.4.0 CONFIG QUIET COMPONENTS runtime)
+find_package(ABIX 0.4.2 CONFIG QUIET COMPONENTS runtime)
 set(AMC_ABIX_FETCHED OFF)
 if(ABIX_FOUND AND NOT AMC_ABIX_RUNTIME_PROFILE STREQUAL "")
     message(
@@ -172,12 +172,12 @@ if(NOT ABIX_FOUND)
     if(EXISTS "${AMC_DEPENDENCIES_DIR}/ABIX/CMakeLists.txt")
         message(
             STATUS
-                "ABIX 0.4.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
+                "ABIX 0.4.2 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
         )
         set(abix_SOURCE_DIR "${AMC_DEPENDENCIES_DIR}/ABIX")
         set(abix_BINARY_DIR "${CMAKE_BINARY_DIR}/abix")
     else()
-        message(STATUS "ABIX 0.4.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
+        message(STATUS "ABIX 0.4.2 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
 
         # Populate ABIX without its submodules and without adding it yet: its
         # .gitmodules uses SSH URLs, which fail on machines without GitHub SSH
