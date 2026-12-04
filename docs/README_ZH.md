@@ -55,7 +55,7 @@ v0.4.0 与 ABIX v0.4 同步：进程级运行时 C ABI、CLE v2 结构化布局�
 - Rust 默认投影内嵌 metadata parser，可独立编译；共享 `skl-abix-metadata` crate 在发布前是显式选项（`--rust-shared-metadata`）。
 - C++ 重载已端到端支持：前端记录 mangled symbol，call-shape 变体（`variadic` / `this` / calling convention）拥有独立的 `function_identity`，Rust/Zig 使用唯一名字并绑定记录的 linker symbol。
 - `repr(C, packed)` / union 的 backend emission 不属于 v0.5.0。AMC 只验证布局，不生成 packed/union 绑定。
-- Zig 仍是**实验性 backend-only** 投影：没有 Zig 前端、没有 `build.zig`/`build.zig.zon` 集成，也没有 `[[owned]]` RAII。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
+- Zig 仍是**实验性 backend-only** 投影：没有 Zig 前端与完整 `build.zig`/`build.zig.zon` 集成。`[[owned]]` handle 会生成 `OwnerOf<Type>` RAII，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 检查函数签名。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
 - 32 位平台不支持，无限期延后。
 
 当前 P-core 基线与扩展性分析见[基准测试](bench/README_ZH.md)。发布说明见[变更记录](../CHANGELOG_ZH.md)。

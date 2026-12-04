@@ -55,7 +55,7 @@ v0.4.0 syncs with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural 
 - The default Rust projection embeds the metadata parser and is standalone. The shared `skl-abix-metadata` crate is opt-in (`--rust-shared-metadata`) until it is published.
 - C++ overloads are supported end to end: the frontend records the mangled symbol, call-shape variants (`variadic` / `this` / calling convention) have a distinct `function_identity`, and Rust/Zig use unique names plus the recorded linker symbol.
 - `repr(C, packed)` / union backend emission is not part of v0.5.0. AMC validates the layout but does not emit packed/union bindings.
-- Zig remains a **backend-only experimental** projection: there is no Zig frontend, no `build.zig`/`build.zig.zon` integration and no `[[owned]]` RAII. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+- Zig remains a **backend-only experimental** projection: there is no Zig frontend and no full `build.zig`/`build.zig.zon` integration. `[[owned]]` handles emit `OwnerOf<Type>` RAII, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` checks signatures. Full Zig AST/toolchain support is deferred beyond v0.5.0.
 - 32-bit platforms are unsupported and deferred indefinitely.
 
 See [Benchmarks](bench/README.md) for the current P-core baseline and scaling analysis. Release notes are in [CHANGELOG.md](../CHANGELOG.md).

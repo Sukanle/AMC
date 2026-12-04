@@ -107,7 +107,7 @@ graph TD
 | -------- | -------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------ | ---------------------- |
 | C++      | Clang AST                                    | C++17                            | `amc_generated.hpp` + `amc_abi_check.hpp`; `Traits`, proxy when applicable     | [C++](cpp/README.md)   |
 | Rust     | `#[repr(C)]` / `extern "C"` source extractor | Rust                             | `amc_generated.rs`; `repr(C)`, `extern "C"`, `core::ffi::c_*`, `const assert!` | [Rust](rust/README.md) |
-| Zig      | not yet (deferred beyond v0.5.0)             | Zig (experimental, backend-only) | `amc_generated.zig`; `extern struct`, `extern fn`, `[*c]`, `comptime`          | [Zig](zig/README.md)   |
+| Zig      | not yet (deferred beyond v0.5.0)             | Zig (experimental, backend-only) | `amc_generated.zig`; `extern struct`, `extern fn`, `[*c]`, `OwnerOf*`, `comptime` | [Zig](zig/README.md)   |
 
 ## Guide layout
 

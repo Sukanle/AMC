@@ -6,7 +6,7 @@
 
 Zig 消费由其他语言构建的 artifact。先构建 C++ 或 Rust provider，再生成 Zig 投影。
 
-> **状态：实验性（backend-only）。** 目前没有 Zig 前端、`build.zig` 集成或 `[[owned]]` RAII。见[高级特性](advanced_ZH.md#限制与说明)。
+> **状态：实验性（backend-only）。** 目前没有 Zig 前端与完整 `build.zig` 集成；`[[owned]]` handle 会生成 `OwnerOf<Type>` RAII，并可选用函数签名检查模块。见[高级特性](advanced_ZH.md#限制与说明)。
 
 ## 前置条件
 
