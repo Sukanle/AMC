@@ -328,15 +328,16 @@ int main(int argc, char **argv) {
 
     Cleanup cleanup;
     llvm::SmallString<256> probe_path;
-    int probe_fd = -1;
     {
         llvm::SmallString<256> model(source_dir);
         llvm::sys::path::append(model, ".amc-zig-probe-%%%%%%.zig");
-        if (const std::error_code ec = llvm::sys::fs::createUniqueFile(model, probe_fd, probe_path)) {
+        // Use the path-only overload: `createUniqueFile` returns a CRT fd while
+        // `closeFile` expects a platform `file_t` (HANDLE on Windows). The
+        // path-only form leaves the file open for `raw_fd_ostream` to truncate.
+        if (const std::error_code ec = llvm::sys::fs::createUniqueFile(model, probe_path)) {
             fmt::print(stderr, "amc-zig-helper: cannot create probe: {}\n", ec.message());
             return 1;
         }
-        llvm::sys::fs::closeFile(probe_fd);
     }
     cleanup.add(probe_path.str().str());
 
