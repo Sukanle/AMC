@@ -184,11 +184,37 @@ def main():
         # assumed compatible. Build a separate artifact for that target; the
         # main artifact above describes the host library used by the consumers
         # below and must therefore use the host target.
+        # A cross-target artifact does not need a target sysroot for this
+        # fixture: api.hpp only needs the fixed-width integer typedefs. Give
+        # Clang a tiny stdint.h so the unsupported-call-ABI artifact can be
+        # built without an AArch64 libc installation.
+        cross_include = os.path.join(work, "cross_include")
+        os.makedirs(cross_include, exist_ok=True)
+        with open(os.path.join(cross_include, "stdint.h"), "w", encoding="utf-8") as handle:
+            handle.write(
+                "#pragma once\n"
+                "typedef signed char int8_t;\n"
+                "typedef unsigned char uint8_t;\n"
+                "typedef signed short int16_t;\n"
+                "typedef unsigned short uint16_t;\n"
+                "typedef signed int int32_t;\n"
+                "typedef unsigned int uint32_t;\n"
+                "typedef signed long long int64_t;\n"
+                "typedef unsigned long long uint64_t;\n"
+                "typedef signed long long intmax_t;\n"
+                "typedef unsigned long long uintmax_t;\n"
+                "typedef signed long intptr_t;\n"
+                "typedef unsigned long uintptr_t;\n"
+                "typedef unsigned long size_t;\n")
+
         unsupported_config = os.path.join(work, "unsupported.abic.toml")
         unsupported_text = open(config, encoding="utf-8").read().replace(
             'output = "m7.abix"', 'output = "m7_unsupported.abix"', 1)
         unsupported_text = unsupported_text.replace(
             'language = "cpp"', 'language = "cpp"\ntriple = "aarch64-unknown-linux-gnu"', 1)
+        unsupported_text = unsupported_text.replace(
+            'flags = ["-std=c++17"]',
+            'flags = ["-std=c++17", "-I' + cross_include.replace("\\", "/") + '"]', 1)
         open(unsupported_config, "w", encoding="utf-8").write(unsupported_text)
         unsupported_out = os.path.join(work, "abix_unsupported")
         r = run([amc, "build", "-c", unsupported_config, "-B", unsupported_out])
