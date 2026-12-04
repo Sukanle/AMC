@@ -49,8 +49,10 @@ std::vector<std::string> split_csv(const std::string &text) {
         const size_t comma = text.find(',', begin);
         const size_t end = comma == std::string::npos ? text.size() : comma;
         std::string item = text.substr(begin, end - begin);
-        while (!item.empty() && std::isspace(static_cast<unsigned char>(item.front()))) item.erase(item.begin());
-        while (!item.empty() && std::isspace(static_cast<unsigned char>(item.back()))) item.pop_back();
+        while (!item.empty() && std::isspace(static_cast<unsigned char>(item.front())))
+            item.erase(item.begin());
+        while (!item.empty() && std::isspace(static_cast<unsigned char>(item.back())))
+            item.pop_back();
         if (!item.empty()) out.push_back(std::move(item));
         if (comma == std::string::npos) break;
         begin = comma + 1;
@@ -120,14 +122,14 @@ int execute(const std::string &program, const std::vector<std::string> &argument
     std::string &error) {
     std::vector<llvm::StringRef> refs;
     refs.reserve(arguments.size());
-    for (const auto &argument : arguments) refs.push_back(argument);
+    for (const auto &argument : arguments)
+        refs.push_back(argument);
 
     std::optional<llvm::StringRef> redirects[3];
     redirects[1] = llvm::StringRef();
     redirects[2] = llvm::StringRef(stderr_path);
     std::string execute_error;
-    const int status =
-        llvm::sys::ExecuteAndWait(program, refs, std::nullopt, redirects, 120, false, &execute_error);
+    const int status = llvm::sys::ExecuteAndWait(program, refs, std::nullopt, redirects, 120, false, &execute_error);
     if (status != 0) {
         const std::string diagnostics = read_text(stderr_path, error);
         if (!error.empty()) return status;
@@ -200,8 +202,8 @@ pub fn main() void {
 
     for (size_t i = 0; i < types.size(); ++i) {
         const bool opaque = opaque_types.count(types[i]) != 0;
-        code += fmt::format("    emitType(\"{}\", target.{}, {}, {});\n", types[i], types[i],
-            opaque ? "false" : "true", i == 0 ? "true" : "false");
+        code += fmt::format("    emitType(\"{}\", target.{}, {}, {});\n", types[i], types[i], opaque ? "false" : "true",
+            i == 0 ? "true" : "false");
     }
     code += "    std.debug.print(\"],\\\"functions\\\":[\", .{});\n";
     for (size_t i = 0; i < functions.size(); ++i) {
@@ -369,8 +371,10 @@ int main(int argc, char **argv) {
     build_args.push_back("-femit-bin=" + executable_path.str().str());
     build_args.push_back("-O");
     build_args.push_back("ReleaseSafe");
-    for (const auto &path : library_paths) build_args.push_back("-L" + path);
-    for (const auto &library : libraries) build_args.push_back("-l" + library);
+    for (const auto &path : library_paths)
+        build_args.push_back("-L" + path);
+    for (const auto &library : libraries)
+        build_args.push_back("-l" + library);
     if (execute(zig_path, build_args, build_stderr.str().str(), error) != 0) {
         fmt::print(stderr, "amc-zig-helper: zig build-exe failed:\n{}\n", error);
         return 1;

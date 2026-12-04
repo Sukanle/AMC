@@ -60,15 +60,30 @@ def main():
             "pub const Color = enum(c_int) { red = 1, green = 2 };\n"
             "pub const Opaque = opaque {};\n"
             "pub export fn add(a: i32, b: i32) i32 { return a + b; }\n",
-            encoding="utf-8")
+            encoding="utf-8",
+        )
         output = Path(work) / "api.json"
-        result = run([
-            str(helper), "--source", str(source), "--output", str(output),
-            "--types", "Point,Color,Opaque", "--opaque-types", "Opaque",
-            "--functions", "add", "--zig", zig,
-        ], cwd=work)
-        if not check(result.returncode == 0, "helper emits a semantic document",
-                     (result.stdout + result.stderr)[-800:]):
+        result = run(
+            [
+                str(helper),
+                "--source",
+                str(source),
+                "--output",
+                str(output),
+                "--types",
+                "Point,Color,Opaque",
+                "--opaque-types",
+                "Opaque",
+                "--functions",
+                "add",
+                "--zig",
+                zig,
+            ],
+            cwd=work,
+        )
+        if not check(
+            result.returncode == 0, "helper emits a semantic document", (result.stdout + result.stderr)[-800:]
+        ):
             return 1
 
         document = json.loads(output.read_text(encoding="utf-8"))
@@ -78,28 +93,52 @@ def main():
         point = types.get("Point", {})
         check(point.get("size") == 8 and point.get("align") == 4, "extern struct layout")
         fields = {field.get("name"): field for field in point.get("fields", [])}
-        check(fields.get("x", {}).get("offset") == 0 and fields.get("y", {}).get("offset") == 4,
-              "extern struct field offsets")
+        check(
+            fields.get("x", {}).get("offset") == 0 and fields.get("y", {}).get("offset") == 4,
+            "extern struct field offsets",
+        )
         color = types.get("Color", {})
         check(color.get("kind") == "enum", "enum kind")
-        check(any(field.get("name") == "red" and field.get("value") == 1
-                  for field in color.get("fields", [])), "enum tags")
+        check(
+            any(field.get("name") == "red" and field.get("value") == 1 for field in color.get("fields", [])),
+            "enum tags",
+        )
         opaque = types.get("Opaque", {})
         check(opaque.get("kind") == "opaque" and opaque.get("size") == 0, "opaque type")
         functions = {item.get("name"): item for item in document.get("functions", [])}
         add = functions.get("add", {})
         check(add.get("param_count") == 2 and add.get("return_type") == "i32", "function signature")
 
-        bad = run([
-            str(helper), "--source", str(source), "--output", str(Path(work) / "bad.json"),
-            "--types", "Missing", "--zig", zig,
-        ], cwd=work)
+        bad = run(
+            [
+                str(helper),
+                "--source",
+                str(source),
+                "--output",
+                str(Path(work) / "bad.json"),
+                "--types",
+                "Missing",
+                "--zig",
+                zig,
+            ],
+            cwd=work,
+        )
         check(bad.returncode != 0, "unknown type fails closed")
 
-        invalid = run([
-            str(helper), "--source", str(source), "--output", str(Path(work) / "invalid.json"),
-            "--types", "not-a-name", "--zig", zig,
-        ], cwd=work)
+        invalid = run(
+            [
+                str(helper),
+                "--source",
+                str(source),
+                "--output",
+                str(Path(work) / "invalid.json"),
+                "--types",
+                "not-a-name",
+                "--zig",
+                zig,
+            ],
+            cwd=work,
+        )
         check(invalid.returncode != 0, "invalid Zig identifier is rejected")
     finally:
         shutil.rmtree(work, ignore_errors=True)
