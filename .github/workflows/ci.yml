@@ -141,27 +141,23 @@ jobs:
         with:
           components: rustc-dev
 
-      - name: Cache Zig toolchain
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/zig
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}
-
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
           # setup-zig v2 saves its own cache as `<prefix><run-id>-<attempt>`, so
           # every run writes a new entry that no later run can restore. Disable
-          # it and manage the build cache below with a stable key instead.
+          # it and manage the build cache below with a stable key instead. The
+          # tool cache is also disabled: restoring it costs more than extracting
+          # the tarball that setup-zig already caches across runs.
           use-cache: false
-          use-tool-cache: true
+          use-tool-cache: false
 
       - name: Cache Zig build cache
         uses: actions/cache@v4
         with:
           path: .zig-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
@@ -225,11 +221,15 @@ jobs:
           ctest --test-dir build --output-on-failure --timeout 180
 
       - name: ThreadSanitizer lease gate
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
           python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs 2
 
       - name: ABIX C-profile generated smoke
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
           python3 tools/run_c_profile.py --build-dir build-cprofile --jobs 2
@@ -414,27 +414,23 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$PREFIX"
           cmake --build tomlplusplus-build --target install --parallel 2
 
-      - name: Cache Zig toolchain
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/zig
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}
-
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
           # setup-zig v2 saves its own cache as `<prefix><run-id>-<attempt>`, so
           # every run writes a new entry that no later run can restore. Disable
-          # it and manage the build cache below with a stable key instead.
+          # it and manage the build cache below with a stable key instead. The
+          # tool cache is also disabled: restoring it costs more than extracting
+          # the tarball that setup-zig already caches across runs.
           use-cache: false
-          use-tool-cache: true
+          use-tool-cache: false
 
       - name: Cache Zig build cache
         uses: actions/cache@v4
         with:
           path: .zig-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
