@@ -4,9 +4,9 @@
   <a href="README_ZH.md">中文</a> · English
 </p>
 
-Zig is a **backend-only** ABIX target: ABIX consumes an existing `.abix` artifact and projects it to Zig. There is no Zig frontend and no Zig-specific model in AMC.
+Zig is both an ABIX target and an experimental source language: AMC can project an existing `.abix` artifact to Zig, and the `zig` frontend can parse a small FFI subset of Zig source into ABIX IR.
 
-> **Status: experimental (backend-only).** There is no Zig frontend; the generated `build.zig`/`build.zig.zon` expose the module but do not link the provider. `[[owned]]` handles and ABIX owner/owned-view types emit RAII wrappers, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` asserts function signatures. Full Zig AST/toolchain support is deferred beyond v0.5.0. The generated names and shapes may change.
+> **Status: experimental.** The Zig source frontend covers `extern struct`, `opaque`, `enum`, aliases, `extern fn` and `export fn`; `comptime`, generics and `anytype` are rejected. `packed struct`/`union` layout is deferred to Z4. The generated `build.zig`/`build.zig.zon` expose the module but do not link the provider. `[[owned]]` handles and ABIX owner/owned-view types emit RAII wrappers, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` asserts function signatures. The generated names and shapes may change.
 
 ## What you get
 
@@ -20,9 +20,24 @@ Zig is a **backend-only** ABIX target: ABIX consumes an existing `.abix` artifac
 
 ## Role
 
-- `amc --describe-language zig` reports `backend protocol=jsonl-v1`.
+- `amc --describe-language zig` reports `frontend backend protocol=jsonl-v1`.
 - `amc-zig` is a standalone provider process; it consumes the same ABIX IR as the Rust and C++ backends.
-- Zig is used as a projection target, not as an import language. Build the artifact from a C++ or Rust source first, then run `amc generate -l zig`.
+- A Zig source import uses `[[import]] language = "zig"`; the same artifact can then drive `amc generate -l cpp|rust|zig`.
+
+## Zig source import
+
+```toml
+[[import]]
+language = "zig"
+files = ["api.zig"]
+symbols = ["Point", "add"]
+```
+
+```bash
+amc build -c api.abic.toml -B build/
+```
+
+The parser discovers `extern struct`, `opaque`, `enum`, aliases, `extern fn` and `export fn`; the layout engine computes C ABI size/align/offset for primitives, pointers, arrays and extern structs. `comptime`, generics, `anytype`, slices, optional values and `packed struct`/`union` fail closed for now.
 
 ## Generated projection
 

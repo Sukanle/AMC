@@ -12,7 +12,7 @@
 
 ### 新增
 
-- Zig source frontend Z0 lexer 与 Z1 declaration parser。parser 能发现 `extern struct`、`packed struct`、`extern union`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`，记录字段、参数、`callconv` 与 source location；不支持的顶层构造 fail closed。`amc-zig` 的 `FRONTEND` capability 要等 layout 与函数签名能产出完整 artifact 后再接线。
+- Zig source frontend Z0–Z3。lexer/parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn` 并记录 source location；target-aware layout 计算 primitive/pointer/array/extern struct 的 size/align/offset；builder 生成 ABI 类型、pointee、C ABI 函数与签名 hash。`amc build` 现在通过 `amc-zig` 的 `FRONTEND` capability 接受 `[[import]] language = "zig"`。plain/packed struct、union、`comptime`、泛型、slice 与 optional value fail closed；`packed struct`/`union` 布局仍留到 Z4。
 
 ## v0.4.3 — 2026-12-05
 

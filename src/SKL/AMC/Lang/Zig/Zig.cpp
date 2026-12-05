@@ -14,16 +14,18 @@
  * limitations under the License.
  */
 #include "SKL/AMC/Backend/Zig/Zig.h"
+#include "SKL/AMC/Frontend/Zig/Zig.h"
 #include "SKL/AMC/Lang/Lang.h"
 
 int main(int argc, char **argv) {
     static const skl::amc::lang::Provider provider{
         "zig",
         {
+          {skl::amc::support::Capability::FRONTEND, skl::amc::lang::zig::run_frontend},
           {skl::amc::support::Capability::BACKEND, skl::amc::lang::zig::run_backend},
           },
         SKL_AMC_VERSION_STRING,
-        {"target"},
+        {                                                                    "target" },
     };
     return skl::amc::lang::run_provider(argc, argv, provider);
 }

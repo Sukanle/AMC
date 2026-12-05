@@ -6,7 +6,7 @@
 
 Layout verification, cross-language interop and current limits.
 
-> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: there is no Zig frontend and no full `build.zig`/`build.zig.zon` helper. `[[owned]]` handles plus ABIX owner/owned-view types emit RAII wrappers, and an optional signature-check module is generated. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: the Zig source frontend covers only the FFI subset and `packed struct`/`union` layout is not modelled yet. `[[owned]]` handles plus ABIX owner/owned-view types emit RAII wrappers, and an optional signature-check module is generated. Full Zig AST/toolchain support is deferred beyond v0.5.0.
 
 ## Layout checks
 

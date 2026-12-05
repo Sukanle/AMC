@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include "SKL/AMC/Frontend/Zig/Builder.h"
 #include "SKL/AMC/Frontend/Zig/Zig.h"
 
 #include <fmt/format.h>
@@ -20,6 +21,8 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+
+namespace amc = skl::amc;
 
 namespace {
 
@@ -386,6 +389,96 @@ int main() {
         check(rejected("const Bad = packed struct { a: u3 };\n"), "packed structs fail closed until Z4");
         check(rejected("const Bad = union { i: i32 };\n"), "unions fail closed until Z4");
         check(rejected("const Bad = extern struct { x: Missing };\n"), "unknown types are rejected");
+    }
+
+    {
+        const skl::amc::lang::zig::SourceModule source = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Point = extern struct { x: i32, y: f64 };\n"
+                            "const Handle = opaque {};\n"
+                            "const Node = extern struct { next: *Node, value: i32 };\n"
+                            "const Color = enum(u8) { red, green };\n"
+                            "const Alias = Point;\n"
+                            "pub extern fn add(a: i32, b: i32) callconv(.c) i32;\n"
+                            "pub export fn take(p: *const Point, h: ?*Handle) void { }\n"));
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto layout = skl::amc::lang::zig::compute_layout(source, target);
+        const auto built = skl::amc::lang::zig::build_module(source, layout, target, "zigtest", "1.0");
+        const auto find = [&](const char *name) -> const amc::Type * {
+            for (const auto &type : built.module.types)
+                if (type.name == name) return &type;
+            return nullptr;
+        };
+        bool ok = source.ok() && layout.ok() && built.ok();
+        if (ok) {
+            const amc::Type *point = find("Point");
+            ok = point != nullptr
+              && point->kind == amc::TypeKind::RECORD
+              && point->size == 16
+              && point->align == 8
+              && point->field_count == 2
+              && built.module.fields[point->field_begin].offset == 0
+              && built.module.fields[point->field_begin + 1].offset == 8;
+        }
+        if (ok) {
+            const amc::Type *handle = find("Handle");
+            ok = handle != nullptr && (handle->flags & amc::type_opaque) != 0;
+        }
+        if (ok) {
+            const amc::Type *node = find("Node");
+            ok = node != nullptr && node->field_count == 2;
+            if (ok) {
+                const amc::Field &next = built.module.fields[node->field_begin];
+                const amc::Type *pointer = nullptr;
+                for (const auto &type : built.module.types)
+                    if (type.id == next.type_id) pointer = &type;
+                ok = pointer != nullptr && pointer->kind == amc::TypeKind::POINTER && !built.module.pointees.empty();
+            }
+        }
+        if (ok) {
+            const amc::Type *color = find("Color");
+            const amc::Type *alias = find("Alias");
+            ok = color != nullptr
+              && color->kind == amc::TypeKind::ENUM
+              && color->size == 1
+              && alias != nullptr
+              && alias->kind == amc::TypeKind::ALIAS
+              && alias->size == 16
+              && alias->field_count == 1;
+        }
+        if (ok) {
+            ok = built.module.functions.size() == 2 && built.module.package_name == "zigtest";
+            for (const auto &function : built.module.functions) {
+                if (function.name == "add")
+                    ok = ok
+                      && function.calling_convention == amc::function_cc_c
+                      && function.params.size() == 2
+                      && function.signature.lo != 0;
+                if (function.name == "take") {
+                    const amc::Type *result = nullptr;
+                    for (const auto &type : built.module.types)
+                        if (type.id == function.return_type) result = &type;
+                    ok = ok
+                      && result != nullptr
+                      && result->kind == amc::TypeKind::PRIMITIVE
+                      && (result->primitive_abi & 0xffu) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+                }
+            }
+        }
+        check(ok, "builder produces ABI types, pointees and C ABI functions");
+    }
+
+    {
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto rejected = [&](const char *source) {
+            const auto parsed = skl::amc::lang::zig::parse_source(llvm::StringRef(source));
+            const auto layout = skl::amc::lang::zig::compute_layout(parsed, target);
+            const auto built = skl::amc::lang::zig::build_module(parsed, layout, target, "zigtest", "1.0");
+            return !built.ok();
+        };
+        check(
+            rejected("pub extern fn bad(x: i32) callconv(.stdcall) void;\n"), "non-C calling conventions are rejected");
+        check(rejected("const Bad = packed struct { a: u3 };\n"), "packed structs are rejected by the builder");
+        check(rejected("const Bad = union { i: i32 };\n"), "unions are rejected by the builder");
     }
 
     if (failures != 0) {

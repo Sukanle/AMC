@@ -4,9 +4,9 @@
   <a href="README.md">English</a> · 中文
 </p>
 
-Zig 是 **backend-only** 的 ABIX 目标：ABIX 消费已有的 `.abix` artifact，再把它投影成 Zig。没有 Zig 前端，AMC 中也没有 Zig 专属模型。
+Zig 既是 ABIX 目标语言，也是实验性源码语言：AMC 可以把已有 `.abix` 投影成 Zig，也可以通过 `zig` 前端把一个小型 FFI 子集解析成 ABIX IR。
 
-> **状态：实验性（backend-only）。** 目前没有 Zig 前端；生成的 `build.zig`/`build.zig.zon` 只暴露 module，不负责链接 provider。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 断言函数签名。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。生成的命名与结构可能变化。
+> **状态：实验性。** Zig 源码前端目前覆盖 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；`comptime`、泛型和 `anytype` 会被拒绝。`packed struct`/`union` 布局推迟到 Z4。生成的 `build.zig`/`build.zig.zon` 只暴露 module，不负责链接 provider。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 断言函数签名。生成的命名与结构可能变化。
 
 ## 你会得到什么
 
@@ -20,9 +20,24 @@ Zig 是 **backend-only** 的 ABIX 目标：ABIX 消费已有的 `.abix` artifact
 
 ## 角色
 
-- `amc --describe-language zig` 报告 `backend protocol=jsonl-v1`。
+- `amc --describe-language zig` 报告 `frontend backend protocol=jsonl-v1`。
 - `amc-zig` 是独立的 provider 进程；它消费与 Rust、C++ 后端相同的 ABIX IR。
-- Zig 是投影目标，而不是 import 语言。先从 C++ 或 Rust 源码构建 artifact，再运行 `amc generate -l zig`。
+- Zig 源码 import 使用 `[[import]] language = "zig"`；同一个 artifact 之后可以驱动 `amc generate -l cpp|rust|zig`。
+
+## Zig 源码 import
+
+```toml
+[[import]]
+language = "zig"
+files = ["api.zig"]
+symbols = ["Point", "add"]
+```
+
+```bash
+amc build -c api.abic.toml -B build/
+```
+
+parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array 与 extern struct 的 C ABI size/align/offset。`comptime`、泛型、`anytype`、slice、optional value 与 `packed struct`/`union` 目前 fail closed。
 
 ## 生成的投影
 

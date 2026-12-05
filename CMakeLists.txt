@@ -861,9 +861,14 @@ target_compile_definitions(amc-rust PRIVATE ${AMC_ABIX_OWNER_LAYOUT_DEFS} ${AMC_
 target_link_libraries(amc-rust PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
 
 add_executable(
-    amc-zig ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Zig/Zig.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Zig/Backend.cpp
-    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp
-    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Layout.cpp)
+    amc-zig
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Zig/Zig.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Zig/Backend.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Layout.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Builder.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Frontend.cpp)
 target_include_directories(amc-zig PRIVATE ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-zig PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
 
@@ -1057,9 +1062,9 @@ if(AMC_BUILD_TESTS)
     add_executable(
         amc-zig-frontend-test ${AMC_SOURCE_DIR}/tests/unit/zig_frontend_test.cpp
         ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Layout.cpp)
+        ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Layout.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Builder.cpp)
     target_include_directories(amc-zig-frontend-test PRIVATE ${AMC_INCLUDE_DIR})
-    target_link_libraries(amc-zig-frontend-test PRIVATE amc-llvm fmt::fmt)
+    target_link_libraries(amc-zig-frontend-test PRIVATE amc-core amc-llvm fmt::fmt)
     set_target_properties(amc-zig-frontend-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-zig-frontend-test COMMAND amc-zig-frontend-test)
 
@@ -1398,6 +1403,10 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-zig-layout-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/layout_test.py
                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     set_tests_properties(amc-zig-layout-test PROPERTIES TIMEOUT 180)
+    add_test(
+        NAME amc-zig-source-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/frontend_test.py
+                                         ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-zig-source-test PROPERTIES TIMEOUT 180)
     if(_amc_rust_test_env)
         set_tests_properties(
             amc-rust-test

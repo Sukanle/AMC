@@ -6,7 +6,7 @@
 
 布局校验、跨语言互操作与当前限制。
 
-> **状态：实验性（backend-only）。** Zig 投影还不是完整的工具链集成：没有 Zig 前端，也没有完整的 `build.zig`/`build.zig.zon` 辅助。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，并可选生成函数签名检查模块。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
+> **状态：实验性（backend-only）。** Zig 投影还不是完整的工具链集成：Zig 源码前端只覆盖 FFI 子集，`packed struct`/`union` 布局尚未建模。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，并可选生成函数签名检查模块。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
 
 ## 布局检查
 

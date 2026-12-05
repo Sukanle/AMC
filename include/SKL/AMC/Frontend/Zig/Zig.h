@@ -163,6 +163,9 @@ SourceModule parse_source(llvm::StringRef source, llvm::StringRef file = {});
 // their layout is modelled; no layout is guessed from the host.
 
 struct ZigTargetFacts {
+    uint32_t arch = 0;
+    uint32_t os = 0;
+    uint32_t target_abi = 0;
     uint32_t pointer_bits = 64;   // AMC supports 64-bit targets only
     uint32_t c_long_bits = 64;    // LP64 by default; 32 on LLP64
     bool little_endian = true;
@@ -190,5 +193,10 @@ struct ZigLayoutResult {
 };
 
 ZigLayoutResult compute_layout(const SourceModule &module, const ZigTargetFacts &target = {});
+
+// Zig source + `.abic.toml` -> ABIX artifact. This is the provider entry point;
+// layout and the ABI builder are separate so tests and the oracle can exercise
+// them without writing an artifact.
+int run_frontend(const char *config_path, const char *output_path);
 
 }   // namespace skl::amc::lang::zig
