@@ -150,8 +150,20 @@ struct ParseError {
 };
 
 struct SourceModule {
+    struct NonAbiDecl {
+        std::string reason;
+        SourceLocation location;
+    };
+
     std::vector<Declaration> declarations;
     std::vector<ParseError> errors;
+    // Non-ABI declarations that were deliberately skipped (for example a plain
+    // `struct`, whose layout Zig defines). They are not part of the artifact;
+    // selecting one from `symbols` or referencing it from an ABI declaration is
+    // still an error, and the diagnostic uses this reason instead of
+    // "unknown type".
+    std::map<std::string, NonAbiDecl> non_abi_types;
+    std::map<std::string, NonAbiDecl> non_abi_symbols;
 
     bool ok() const { return errors.empty(); }
 };
@@ -159,9 +171,9 @@ struct SourceModule {
 SourceModule parse_source(llvm::StringRef source, llvm::StringRef file = {});
 
 // Z2 layout: resolve the parsed type spellings against the recorded target and
-// compute C ABI size/align/offset for primitives, pointers, arrays and extern
-// structs. Plain structs, packed structs and unions are rejected here until
-// their layout is modelled; no layout is guessed from the host.
+// compute C ABI size/align/offset for primitives, pointers, arrays, extern
+// structs, packed structs/unions and extern unions. Zig-defined plain structs
+// are not ABI types and are rejected when referenced.
 
 struct ZigTargetFacts {
     uint32_t arch = 0;
@@ -199,6 +211,16 @@ struct ZigLayoutResult {
 };
 
 ZigLayoutResult compute_layout(const SourceModule &module, const ZigTargetFacts &target = {});
+
+// An explicit ABI function from `[[zig.expose]]`. The Zig frontend parses only
+// the provable FFI subset; this states the concrete C signature of a symbol
+// that the listed files cannot declare (for example a `comptime` `@export`).
+struct ZigExposedFunction {
+    std::string name;
+    std::string symbol;        // empty = name
+    std::string return_type;   // empty = void
+    std::vector<std::string> parameter_types;
+};
 
 // Zig source + `.abic.toml` -> ABIX artifact. This is the provider entry point;
 // layout and the ABI builder are separate so tests and the oracle can exercise

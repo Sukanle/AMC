@@ -68,6 +68,22 @@ pub export fn zig_add(a: i32, b: i32) callconv(.c) i32 {
 pub export fn zig_scale(p: *const Point, factor: f64) callconv(.c) f64 {
     return @as(f64, @floatFromInt(p.x)) * factor;
 }
+
+pub const abix_result_i32 = extern struct {
+    status: i32,
+    reserved: u32,
+    value: i32,
+};
+
+pub export fn zig_div(a: i32, b: i32) callconv(.c) abix_result_i32 {
+    var result = abix_result_i32{ .status = 0, .reserved = 0, .value = 0 };
+    if (b == 0) {
+        result.status = 1;
+    } else {
+        result.value = @divTrunc(a, b);
+    }
+    return result;
+}
 """
 
 CONFIG = """[package]
@@ -79,10 +95,14 @@ type = "Widget"
 create = "widget_make"
 destroy = "widget_destroy"
 
+[[error]]
+function = "zig_div"
+domain = "0x1003000000000001"
+
 [[import]]
 language = "zig"
 files = ["api.zig"]
-symbols = ["Point", "Bits", "Widget", "widget_make", "widget_destroy", "widget_get", "zig_add", "zig_scale"]
+symbols = ["Point", "Bits", "Widget", "widget_make", "widget_destroy", "widget_get", "zig_add", "zig_scale", "abix_result_i32", "zig_div"]
 
 [[export]]
 output = "zig_interop.abix"
@@ -109,6 +129,8 @@ fn main() {
     let widget = abi::OwnedWidget::create(7).expect("widget");
     assert_eq!(widget.as_ref().value, 7);
     drop(widget);
+    assert_eq!(abi::zig_div_result(10, 2).unwrap(), 5);
+    assert!(abi::zig_div_result(10, 0).is_err());
     println!("rust source consumer: OK");
 }
 """
@@ -116,20 +138,30 @@ fn main() {
 CPP_CONSUMER = """#include <cstdint>
 #include <cstdio>
 
-#include "gen_cpp/amc_generated.hpp"
-
+// The generated projection references the C ABI declarations, so the public
+// header (hand-written here) comes first.
 struct Point {
     std::int32_t x;
     double y;
 };
 
+struct abix_result_i32 {
+    std::int32_t status;
+    std::uint32_t reserved;
+    std::int32_t value;
+};
+
 extern "C" std::int32_t zig_add(std::int32_t a, std::int32_t b);
 extern "C" double zig_scale(const Point *point, double factor);
+extern "C" abix_result_i32 zig_div(std::int32_t a, std::int32_t b);
+
+#include "gen_cpp/amc_generated.hpp"
 
 int main() {
     if (zig_add(2, 3) != 5) return 1;
     Point point{3, 2.5};
     if (zig_scale(&point, 2.0) != 6.0) return 2;
+    if (zig_div(10, 2).value != 5 || zig_div(10, 0).status != 1) return 3;
     std::printf("cpp source consumer: OK\\n");
     return 0;
 }

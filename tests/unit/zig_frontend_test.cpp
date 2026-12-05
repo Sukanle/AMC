@@ -260,9 +260,23 @@ int main() {
         const skl::amc::lang::zig::SourceModule module =
             skl::amc::lang::zig::parse_source(llvm::StringRef("const Plain = struct { x: i32 };\n"
                                                               "fn hidden() void {}\n"
-                                                              "comptime { const x = 1; }\n"));
-        check(!module.ok() && module.declarations.empty() && module.errors.size() >= 3,
-            "unsupported top-level constructs fail closed");
+                                                              "comptime { const x = 1; }\n"
+                                                              "test \"hidden\" {}\n"
+                                                              "var global: i32 = 0;\n"));
+        check(module.ok() && module.declarations.empty() && module.non_abi_types.count("Plain") == 1,
+            "non-ABI top-level declarations are skipped without entering the surface");
+    }
+
+    {
+        const skl::amc::lang::zig::SourceModule module =
+            skl::amc::lang::zig::parse_source(llvm::StringRef("const Plain = struct { x: i32 };\n"
+                                                              "const Use = extern struct { p: Plain };\n"));
+        const auto layout = skl::amc::lang::zig::compute_layout(module, skl::amc::lang::zig::ZigTargetFacts{});
+        const bool diagnosed = module.ok()
+                            && !layout.ok()
+                            && layout.errors.size() == 1
+                            && layout.errors[0].message.find("Zig-defined layout") != std::string::npos;
+        check(diagnosed, "referencing a plain struct fails with the non-ABI reason");
     }
 
     {
@@ -428,6 +442,7 @@ int main() {
         check(rejected("const Bad = packed union { a: u3, b: u5 };\n"), "packed union fields must share one bit width");
         check(rejected("const Bad = packed struct { p: *u8 };\n"), "pointers have no packed bit layout");
         check(rejected("const Bad = extern struct { x: Missing };\n"), "unknown types are rejected");
+        check(rejected("const Bad = box(i32);\n"), "generic instantiations are rejected");
     }
 
     {
@@ -504,6 +519,33 @@ int main() {
             }
         }
         check(ok, "builder produces ABI types, pointees and C ABI functions");
+    }
+
+    {
+        const skl::amc::lang::zig::SourceModule source = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Point = extern struct { x: i32, y: f64 };\n"
+                            "fn make(value: i32) Point { return .{ .x = value, .y = 0 }; }\n"));
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto layout = skl::amc::lang::zig::compute_layout(source, target);
+        skl::amc::lang::zig::ZigExposedFunction declaration;
+        declaration.name = "make_point";
+        declaration.symbol = "zig_make_point";
+        declaration.return_type = "*Point";
+        declaration.parameter_types = {"i32"};
+        const auto built = skl::amc::lang::zig::build_module(source, layout, target, "zigtest", "1.0", {declaration});
+        bool ok = source.ok() && layout.ok() && built.ok() && built.module.functions.size() == 1;
+        if (ok) {
+            const amc::Function &function = built.module.functions[0];
+            ok = function.name == "make_point"
+              && function.symbol == "zig_make_point"
+              && function.params.size() == 1
+              && function.calling_convention == amc::function_cc_c;
+            const amc::Type *result = nullptr;
+            for (const auto &type : built.module.types)
+                if (type.id == function.return_type) result = &type;
+            ok = ok && result != nullptr && result->kind == amc::TypeKind::POINTER;
+        }
+        check(ok, "[[zig.expose]] records an explicit C ABI function without a source declaration");
     }
 
     {

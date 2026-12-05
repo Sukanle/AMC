@@ -6,7 +6,7 @@
 
 布局校验、跨语言互操作与当前限制。
 
-> **状态：实验性（backend-only）。** Zig 投影还不是完整的工具链集成：Zig 源码前端只覆盖 FFI 子集；packed struct 以 bitfield blob 表示，tagged union 会被拒绝。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，并可选生成函数签名检查模块。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
+> **状态：实验性。** Zig 投影还不是完整的工具链集成：Zig 源码前端只覆盖 FFI 子集；packed struct 以 bitfield blob 表示，tagged union 会被拒绝，非 ABI 项目声明会被跳过。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，并可选生成函数签名检查模块。`[[zig.expose]]` 可为 `comptime @export` 或导入模块符号声明具体 C 签名。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
 
 ## 布局检查
 
@@ -75,7 +75,7 @@ amc-zig-helper --source api.zig --output api.json \
 
 ## 限制与说明
 
-- 目前 Zig 是实验性且 backend-only：没有 Zig 源码提取器，因此 Zig provider 必须通过其他前端或生成的 artifact 暴露 ABI 兼容边界。
+- 目前 Zig 是实验性：源码前端覆盖 FFI 子集（`extern struct`、`packed struct/union`、`extern union`、`extern fn`/`export fn`），非 ABI 项目声明会被跳过；tagged union、泛型与 `anytype` 不在 ABI 子集内。`[[zig.expose]]` 为源码不可见的符号声明显式 C 签名。
 - `[[owned]]` 类型生成 `OwnerOf<Type>`；`[[expose]]` handle 生成 `*Handle`；ABIX owner handle 与 owned string/span view 生成上文所述的包装。
 - 不再缺少 `build.zig` / `build.zig.zon`：`amc generate -l zig` 会在投影目录生成它们。`build.zig` 暴露 `amc_abi` module 与 `zig build check`（编译投影和签名检查），但不接管用户构建、也不链接 provider。AMC 不会覆盖不是自己生成的 `build.zig`，此时生成内容写到 `amc_build.zig`。
 - 生成面在单个文件内使用扁平命名（`Widget_ABIX_TYPE_ID_LO`、`ShapeProxy`）。`void*`、`int (void *, int)*` 等 C 指针拼写在调用点内联，不再生成 `@"..."` 别名。Zig 的 `@import` 已经为每个生成文件提供独立 namespace，按 `const a = @import("a.zig"); const b = @import("b.zig");` 导入即可；不要把两个投影 `usingnamespace` 到同一作用域。v0.5.x 清理前，这些扁平命名应视为不稳定。

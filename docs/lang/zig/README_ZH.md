@@ -6,7 +6,7 @@
 
 Zig 既是 ABIX 目标语言，也是实验性源码语言：AMC 可以把已有 `.abix` 投影成 Zig，也可以通过 `zig` 前端把一个小型 FFI 子集解析成 ABIX IR。
 
-> **状态：实验性。** Zig 源码前端目前覆盖 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；支持 `packed struct` bit 布局、packed union 与 extern union；tagged union 会被拒绝。`comptime`、泛型和 `anytype` 会被拒绝。生成的 `build.zig`/`build.zig.zon` 只暴露 module，不负责链接 provider。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 断言函数签名。生成的命名与结构可能变化。
+> **状态：实验性。** Zig 源码前端目前覆盖 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；支持 `packed struct` bit 布局、packed union 与 extern union；tagged union 会被拒绝。非 ABI 项目代码（普通 `fn`/`struct`、`test`、`comptime`、全局变量、`@import`）会被跳过而不是猜测；`[[zig.expose]]` 用于显式声明 `comptime @export` 或导入模块符号的具体 ABI。泛型与 `anytype` 会被拒绝。生成的 `build.zig`/`build.zig.zon` 只暴露 module，不负责链接 provider。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 断言函数签名。生成的命名与结构可能变化。
 
 ## 你会得到什么
 
@@ -37,7 +37,7 @@ symbols = ["Point", "add"]
 amc build -c api.abic.toml -B build/
 ```
 
-parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array 与 extern struct 的 C ABI size/align/offset。`packed struct` 字段记录为 bitfield，并由各 backend 投影为精确字节 blob；packed/extern union 保留 size/align 并投影为 blob。tagged union、`comptime`、泛型、`anytype`、slice 与 optional value 仍 fail closed。
+parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array、extern struct、packed struct/union 与 extern union 的 C ABI size/align/offset。`packed struct` 字段记录为 bitfield，并由各 backend 投影为精确字节 blob；packed/extern union 保留 size/align 并投影为 blob。非 ABI 项目声明（普通 `fn`/`struct`、`test`、`comptime`、全局变量、`@import`）会被跳过且不进入导出面；被 `symbols` 选中或被引用的非 ABI 声明仍会带原因失败。tagged union、泛型、`anytype`、slice 与 optional value 仍 fail closed。`[[zig.expose]]` 为 `comptime @export` 或导入模块符号记录显式 C 签名。完整契约见[源码子集](subset_ZH.md)。
 
 ## 生成的投影
 
@@ -60,6 +60,7 @@ amc generate build/package.abix -l zig -o gen/
 
 ## 下一步
 
+- [源码子集契约](subset_ZH.md)
 - [快速开始](quickstart_ZH.md)
 - [高级特性：布局检查与限制](advanced_ZH.md)
 - [用户迁移成本预览](../migration_ZH.md)

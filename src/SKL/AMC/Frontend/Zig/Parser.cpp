@@ -98,12 +98,25 @@ public:
                 continue;
             }
             if (at("fn")) {
-                error("a plain `fn` is not an ABI entry point; use `extern fn` or `export fn`");
+                // A plain fn is a Zig-internal function, not an ABI entry. It is
+                // not exported by Zig unless `export`/`@export` is used, so
+                // skipping it does not shrink the declared surface. Listing it
+                // in `symbols` still fails with the non-ABI reason.
+                if (peek(1).kind == TokenKind::IDENTIFIER) {
+                    const std::string name = peek(1).text.str();
+                    module.non_abi_symbols[name] = {
+                        "a plain `fn` (`"
+                            + name
+                            + "`) is not an ABI entry point; use `extern fn`/`export fn` or `[[zig.expose]]`",
+                        peek().location};
+                }
                 skip_declaration();
                 continue;
             }
             if (at("test") || at("comptime") || at("usingnamespace") || at("var") || at("threadlocal")) {
-                error("unsupported top-level declaration `" + peek().text.str() + "`");
+                // Not an ABI declaration. `comptime` may contain an @export,
+                // which the source frontend cannot evaluate; `[[zig.expose]]`
+                // is the explicit escape hatch for such a symbol.
                 skip_declaration();
                 continue;
             }
@@ -277,7 +290,8 @@ private:
             return;
         }
         if (at("struct")) {
-            error("a plain `struct` has Zig-defined layout and cannot cross the C ABI");
+            module.non_abi_types[name] = {
+                "a plain `struct` (`" + name + "`) has Zig-defined layout and cannot cross the C ABI", location};
             skip_declaration();
             return;
         }

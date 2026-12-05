@@ -135,12 +135,13 @@ std::optional<PrimitiveSpec> primitive_spec(const std::string &name, const ZigTa
 
 class ModuleBuilder {
 public:
-    ModuleBuilder(
-        const SourceModule &source, const ZigLayoutResult &layout, const ZigTargetFacts &target, ZigBuildResult &result)
+    ModuleBuilder(const SourceModule &source, const ZigLayoutResult &layout, const ZigTargetFacts &target,
+        ZigBuildResult &result, const std::vector<ZigExposedFunction> &exposed)
         : source(source)
         , layout(layout)
         , target(target)
-        , result(result) {
+        , result(result)
+        , exposed(exposed) {
         for (const auto &declaration : source.declarations)
             if (declaration.kind != DeclarationKind::EXTERN_FN && declaration.kind != DeclarationKind::EXPORT_FN)
                 declarations.emplace(declaration.name, &declaration);
@@ -180,6 +181,8 @@ public:
                 continue;
             add_function(declaration);
         }
+        for (const auto &declaration : exposed)
+            add_exposed_function(declaration);
         if (result.ok()) amc::recompute_layout_hashes(result.module);
     }
 
@@ -188,6 +191,7 @@ private:
     const ZigLayoutResult &layout;
     const ZigTargetFacts &target;
     ZigBuildResult &result;
+    const std::vector<ZigExposedFunction> &exposed;
     std::map<std::string, const Declaration *> declarations;
     std::map<std::string, int> named_index;
     std::map<std::string, int> spelling_index;
@@ -643,14 +647,57 @@ private:
         function.signature = amc::signature_hash(function);
         result.module.functions.push_back(std::move(function));
     }
+
+    // `[[zig.expose]]`: record an ABI function whose source declaration the
+    // parser cannot see (comptime @export, imported module, ...). This is an
+    // explicit contract, never a guess: every spelling must resolve against the
+    // same layout/types the source parser produced.
+    void add_exposed_function(const ZigExposedFunction &raw) {
+        if (raw.name.empty()) {
+            error({}, "[[zig.expose]] requires a function name");
+            return;
+        }
+        for (const auto &declaration : source.declarations) {
+            if (declaration.name != raw.name) continue;
+            error(declaration.location,
+                "[[zig.expose]] function `" + raw.name + "` is already declared in the source; list it in `symbols`");
+            return;
+        }
+        for (const auto &existing : result.module.functions) {
+            if (existing.name == raw.name) {
+                error({}, "duplicate function `" + raw.name + "`");
+                return;
+            }
+        }
+        amc::Function function;
+        function.name = raw.name;
+        function.symbol = raw.symbol.empty() ? raw.name : raw.symbol;
+        function.calling_convention = amc::function_cc_c;
+        if (raw.return_type.empty() || raw.return_type == "void") {
+            function.return_type = result.module.types[static_cast<size_t>(void_type())].id;
+        } else {
+            const int result_type = resolve_type(raw.return_type, {}, false, false);
+            if (result_type < 0) return;
+            function.return_type = result.module.types[static_cast<size_t>(result_type)].id;
+        }
+        for (size_t i = 0; i < raw.parameter_types.size(); ++i) {
+            const int parameter_type = resolve_type(raw.parameter_types[i], {}, false, false);
+            if (parameter_type < 0) return;
+            function.params.push_back(
+                {"param" + std::to_string(i), result.module.types[static_cast<size_t>(parameter_type)].id, 0});
+        }
+        function.signature = amc::signature_hash(function);
+        result.module.functions.push_back(std::move(function));
+    }
 };
 
 }   // namespace
 
 ZigBuildResult build_module(const SourceModule &source, const ZigLayoutResult &layout, const ZigTargetFacts &target,
-    const std::string &package_name, const std::string &package_version) {
+    const std::string &package_name, const std::string &package_version,
+    const std::vector<ZigExposedFunction> &exposed) {
     ZigBuildResult result;
-    ModuleBuilder builder(source, layout, target, result);
+    ModuleBuilder builder(source, layout, target, result, exposed);
     builder.run();
     result.module.package_name = package_name;
     result.module.package_version = package_version;

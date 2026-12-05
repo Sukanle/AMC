@@ -117,6 +117,19 @@ struct RustExposeDecl {
     std::string as;         // exported C symbol; empty = function
 };
 
+// An explicit Zig ABI function. The Zig source frontend only parses the
+// provable FFI subset; a function produced by `comptime`/`@export` (or one
+// declared in an `@import`ed module) cannot be read from the listed files.
+// `[[zig.expose]]` lets the user state its concrete C signature instead of
+// guessing it. The source function name is what `[[import]].symbols` selects;
+// `symbol` overrides the emitted native symbol.
+struct ZigExposeDecl {
+    std::string function;              // ABI function name
+    std::string symbol;                // native symbol; empty = function
+    std::string returns;               // ABI return spelling; empty = void
+    std::vector<std::string> params;   // ABI parameter spellings
+};
+
 // An explicit acknowledgement of a construct the frontend cannot represent in
 // the ABI model. The default is fail-closed: an unsupported construct in the
 // declared surface stops the build. `declaration` is a qualified record name;
@@ -162,6 +175,7 @@ struct Config {
     std::vector<AdaptDecl> adaptations;            // [[adapt]] native↔ABIX-STD parameter mappings
     std::vector<ExposeDecl> exposed;               // [[expose]] automatic capability generation
     std::vector<RustExposeDecl> rust_exposed;      // [[rust.expose]] explicit Rust export handoff
+    std::vector<ZigExposeDecl> zig_exposed;        // [[zig.expose]] explicit Zig ABI function
     std::vector<IgnoreDecl> ignored;               // [[ignore]] explicit unsupported-construct acknowledgements
     std::string rust_helper;                       // [rust] helper: amc-rustc-helper path (optional)
     std::vector<std::string> rust_features;        // [rust] features: additive Cargo features

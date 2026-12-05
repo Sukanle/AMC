@@ -1412,6 +1412,14 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/interop_test.py ${CMAKE_BINARY_DIR}/bin
                 ${AMC_SOURCE_DIR})
     set_tests_properties(amc-zig-source-interop-test PROPERTIES TIMEOUT 300)
+    add_test(
+        NAME amc-zig-project-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/project_test.py
+                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-zig-project-test PROPERTIES TIMEOUT 180)
+    add_test(
+        NAME amc-zig-oracle-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/oracle_test.py
+                                         ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-zig-oracle-test PROPERTIES TIMEOUT 300)
     if(_amc_rust_test_env)
         set_tests_properties(
             amc-rust-test

@@ -103,6 +103,10 @@ int run_frontend(const char *config_path, const char *output_path) {
             source.declarations.push_back(std::move(declaration));
         for (auto &diagnostic : parsed.errors)
             source.errors.push_back(std::move(diagnostic));
+        for (auto &entry : parsed.non_abi_types)
+            source.non_abi_types.emplace(entry.first, std::move(entry.second));
+        for (auto &entry : parsed.non_abi_symbols)
+            source.non_abi_symbols.emplace(entry.first, std::move(entry.second));
     }
     if (source.declarations.empty() && source.errors.empty()) {
         fmt::print(stderr, "no Zig declarations found in: {}\n", config_path);
@@ -113,12 +117,48 @@ int run_frontend(const char *config_path, const char *output_path) {
         return 1;
     }
 
+    // `symbols` is a contract. If it names a declaration the parser skipped as
+    // non-ABI, report why instead of the later generic "symbol not found".
+    const auto declared = [&](const std::string &name) {
+        for (const auto &declaration : source.declarations)
+            if (declaration.name == name) return true;
+        return false;
+    };
+    for (const std::string &symbol : config.symbols) {
+        if (declared(symbol)) continue;
+        const auto type = source.non_abi_types.find(symbol);
+        if (type != source.non_abi_types.end()) {
+            print_errors({
+                ParseError{type->second.reason, type->second.location}
+            });
+            return 1;
+        }
+        const auto function = source.non_abi_symbols.find(symbol);
+        if (function != source.non_abi_symbols.end()) {
+            print_errors({
+                ParseError{function->second.reason, function->second.location}
+            });
+            return 1;
+        }
+    }
+
     const ZigLayoutResult layout = compute_layout(source, target);
     if (!layout.ok()) {
         print_errors(layout.errors);
         return 1;
     }
-    ZigBuildResult built = build_module(source, layout, target, "zig", "1.0");
+    std::vector<ZigExposedFunction> exposed;
+    exposed.reserve(config.zig_exposed.size());
+    for (const auto &declaration : config.zig_exposed) {
+        ZigExposedFunction function;
+        function.name = declaration.function;
+        function.symbol = declaration.symbol;
+        function.return_type = declaration.returns;
+        function.parameter_types = declaration.params;
+        exposed.push_back(std::move(function));
+    }
+
+    ZigBuildResult built = build_module(source, layout, target, "zig", "1.0", exposed);
     if (!built.ok()) {
         print_errors(built.errors);
         return 1;

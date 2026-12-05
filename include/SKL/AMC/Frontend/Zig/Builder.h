@@ -35,6 +35,7 @@ struct ZigBuildResult {
 };
 
 ZigBuildResult build_module(const SourceModule &source, const ZigLayoutResult &layout, const ZigTargetFacts &target,
-    const std::string &package_name = "zig", const std::string &package_version = "1.0");
+    const std::string &package_name = "zig", const std::string &package_version = "1.0",
+    const std::vector<ZigExposedFunction> &exposed = {});
 
 }   // namespace skl::amc::lang::zig

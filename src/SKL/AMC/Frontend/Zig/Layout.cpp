@@ -312,7 +312,21 @@ private:
 
         if (auto layout = primitive(text, location)) return layout;
 
+        // A type spelling with a call is a generic instantiation the source
+        // frontend cannot verify. Function types were handled above.
+        if (text.find('(') != std::string::npos) {
+            fail(location,
+                "generic instantiation `" + text + "` is not part of the C ABI subset; "
+                "declare a concrete type alias or use [[zig.expose]]");
+            return std::nullopt;
+        }
+
         if (types.count(text) == 0) {
+            const auto skipped = module.non_abi_types.find(text);
+            if (skipped != module.non_abi_types.end()) {
+                fail(location, skipped->second.reason);
+                return std::nullopt;
+            }
             fail(location, "unknown Zig type `" + text + "`");
             return std::nullopt;
         }
@@ -399,6 +413,11 @@ private:
         }
         const auto found = types.find(text);
         if (found == types.end()) {
+            const auto skipped = module.non_abi_types.find(text);
+            if (skipped != module.non_abi_types.end()) {
+                fail(location, skipped->second.reason);
+                return std::nullopt;
+            }
             fail(location, "unknown Zig type `" + text + "`");
             return std::nullopt;
         }
