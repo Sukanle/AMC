@@ -213,8 +213,8 @@ def main():
         unsupported_text = unsupported_text.replace(
             'language = "cpp"', 'language = "cpp"\ntriple = "aarch64-unknown-linux-gnu"', 1)
         unsupported_text = unsupported_text.replace(
-            'flags = ["-std=c++17"]',
-            'flags = ["-std=c++17", "-ffreestanding", "-I' + cross_include.replace("\\", "/") + '"]', 1)
+            '"-std=c++17"',
+            '"-std=c++17", "-ffreestanding", "-I' + cross_include.replace("\\", "/") + '"', 1)
         open(unsupported_config, "w", encoding="utf-8").write(unsupported_text)
         unsupported_out = os.path.join(work, "abix_unsupported")
         r = run([amc, "build", "-c", unsupported_config, "-B", unsupported_out])
