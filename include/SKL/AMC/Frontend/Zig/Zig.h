@@ -1,0 +1,159 @@
+/*
+ * Copyright 2026 Sukanle(https://github.com/Sukanle)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#pragma once
+
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include <llvm/ADT/StringRef.h>
+
+namespace skl::amc::lang::zig {
+
+// Z0 of the Zig source frontend: a lexer with tokens and source locations.
+// The tokens are non-owning views into the source buffer, which must outlive the
+// result. Parsing, layout and the ABI builder are later stages.
+
+enum class TokenKind : uint32_t {
+    IDENTIFIER = 0,
+    KEYWORD,
+    BUILTIN,
+    INTEGER,
+    FLOAT,
+    CHAR,
+    STRING,
+    MULTILINE_STRING,
+    PUNCT,
+    END,
+};
+
+const char *token_kind_name(TokenKind kind);
+
+struct SourceLocation {
+    // The source file name; empty when the caller did not provide one. Like the
+    // token text, this is a non-owning view.
+    llvm::StringRef file;
+    uint32_t offset = 0;
+    uint32_t line = 1;
+    uint32_t column = 1;
+};
+
+struct Token {
+    TokenKind kind = TokenKind::END;
+    llvm::StringRef text;
+    SourceLocation location;
+};
+
+struct LexError {
+    std::string message;
+    SourceLocation location;
+};
+
+struct LexResult {
+    std::vector<Token> tokens;
+    std::vector<LexError> errors;
+
+    bool ok() const { return errors.empty(); }
+};
+
+// Tokenize a Zig source buffer. Comments and whitespace are skipped; a trailing
+// END token is always present so parsers can look ahead without bounds checks.
+// `file` is attached to every token and diagnostic location; it must outlive the
+// result.
+LexResult lex_source(llvm::StringRef source, llvm::StringRef file = {});
+
+// Z1 declaration discovery. The parser records the FFI-relevant declarations
+// with source locations; layout, ABI identity and function signatures are
+// later stages. Unsupported top-level constructs produce a diagnostic instead
+// of being skipped silently.
+
+enum class DeclarationKind : uint32_t {
+    EXTERN_STRUCT,
+    PACKED_STRUCT,
+    UNION,
+    OPAQUE,
+    ENUM,
+    ALIAS,
+    EXTERN_FN,
+    EXPORT_FN,
+};
+
+struct TypeSpelling {
+    std::string text;
+    SourceLocation location;
+};
+
+struct FieldDecl {
+    std::string name;
+    TypeSpelling type;
+    uint32_t align = 0;   // `align(N)`; 0 means unspecified
+    SourceLocation location;
+};
+
+struct ParameterDecl {
+    std::string name;
+    TypeSpelling type;
+    SourceLocation location;
+};
+
+struct RecordDecl {
+    bool packed = false;
+    bool is_union = false;
+    std::vector<FieldDecl> fields;
+};
+
+struct EnumDecl {
+    std::string underlying;   // empty when the source omits `enum(<type>)`
+    std::vector<std::string> enumerators;
+};
+
+struct AliasDecl {
+    TypeSpelling target;
+};
+
+struct FunctionDecl {
+    std::vector<ParameterDecl> parameters;
+    TypeSpelling return_type;
+    std::string callconv;   // `c` when the source writes `callconv(.c)`
+    bool exported = false;
+};
+
+struct Declaration {
+    DeclarationKind kind = DeclarationKind::ALIAS;
+    std::string name;
+    SourceLocation location;
+    RecordDecl record;
+    EnumDecl enumeration;
+    AliasDecl alias;
+    FunctionDecl function;
+};
+
+struct ParseError {
+    std::string message;
+    SourceLocation location;
+};
+
+struct SourceModule {
+    std::vector<Declaration> declarations;
+    std::vector<ParseError> errors;
+
+    bool ok() const { return errors.empty(); }
+};
+
+SourceModule parse_source(llvm::StringRef source, llvm::StringRef file = {});
+
+}   // namespace skl::amc::lang::zig

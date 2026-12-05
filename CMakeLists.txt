@@ -861,8 +861,9 @@ target_include_directories(amc-rust PRIVATE ${AMC_INCLUDE_DIR} ${AMC_GENERATED_I
 target_compile_definitions(amc-rust PRIVATE ${AMC_ABIX_OWNER_LAYOUT_DEFS} ${AMC_ABIX_LEASE_LAYOUT_DEFS})
 target_link_libraries(amc-rust PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
 
-add_executable(amc-zig ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Zig/Zig.cpp
-               ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Zig/Backend.cpp)
+add_executable(
+    amc-zig ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Zig/Zig.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Zig/Backend.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp)
 target_include_directories(amc-zig PRIVATE ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-zig PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
 
@@ -1052,6 +1053,14 @@ if(AMC_BUILD_TESTS)
     target_link_libraries(amc-lowering-test PRIVATE amc-core amc-pass fmt::fmt)
     set_target_properties(amc-lowering-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-lowering-test COMMAND amc-lowering-test)
+
+    add_executable(
+        amc-zig-frontend-test ${AMC_SOURCE_DIR}/tests/unit/zig_frontend_test.cpp
+        ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp)
+    target_include_directories(amc-zig-frontend-test PRIVATE ${AMC_INCLUDE_DIR})
+    target_link_libraries(amc-zig-frontend-test PRIVATE amc-llvm fmt::fmt)
+    set_target_properties(amc-zig-frontend-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_test(NAME amc-zig-frontend-test COMMAND amc-zig-frontend-test)
 
     add_executable(amc-call-abi-test ${AMC_SOURCE_DIR}/tests/unit/call_abi_test.cpp)
     target_include_directories(amc-call-abi-test PRIVATE ${AMC_INCLUDE_DIR})
