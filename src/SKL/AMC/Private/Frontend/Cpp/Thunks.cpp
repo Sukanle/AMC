@@ -368,7 +368,7 @@ bool ThunkEmitter::run(std::string &error) {
         amc::LoweringResult result;
         if (name.rfind("abix_span_", 0) == 0)
             result = amc::evaluate_sequence_view(module, id, amc::Hash128{}, "", false);
-        else if (name.rfind("abix_str_", 0) == 0)
+        else if (name.rfind("abix_str", 0) == 0)
             result = amc::evaluate_string_view(module, id, amc::Hash128{}, "", false);
         else if (name.rfind("abix_result_", 0) == 0)
             result = amc::evaluate_result(module, id, amc::Hash128{}, "");

@@ -511,7 +511,7 @@ def main() -> int:
         return 1
     native_thunks = open(os.path.join(work, "native_thunks.cpp"), encoding="utf-8").read()
     check(
-        "abix_str_utf8" in native_thunks and "std::string(" in native_thunks,
+        "abix_str8" in native_thunks and "std::string(" in native_thunks,
         "a std::string parameter becomes a StringView with a generated adapter",
     )
     check(
@@ -866,7 +866,7 @@ files = ["{toml_path(ins_header)}"]
 symbols = ["cmdly::MemoryHistory"]
 [[adapt]]
 native = "std::string"
-target = "abix_str_utf8"
+target = "abix_str8"
 [[expose]]
 type = "cmdly::MemoryHistory"
 methods = ["insert", "length"]
@@ -883,7 +883,7 @@ output = "cmdly_history.abix"
         if ok:
             history_thunks = open(os.path.join(work, "history_thunks.cpp"), encoding="utf-8").read()
             check(
-                "abix_str_utf8 line" in history_thunks and "std::string(line.data, line.len)" in history_thunks,
+                "abix_str8 line" in history_thunks and "std::string(line.data, line.len)" in history_thunks,
                 "the inherited insert takes a StringView and adapts it",
             )
             history_module = module_path(work, "cmdlyhistory")

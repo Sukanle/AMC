@@ -291,7 +291,7 @@ C++ 前端生成 `abix_<Type>_create/_destroy/_<method>` **thunk** 并登记为 
 | 字段       | 类型   | 说明                                                                                                                                                                                                             |
 | ---------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `native`   | string | 原生种类：`std::string`、`std::string_view`、`std::vector`、`std::span`、`String`、`&str`、`Vec`、`&[T]`、`Option` 或 `Box`                                                                                      |
-| `target`   | string | 参数被马歇尔到的 ABIX-STD 边界类型（如 `abix_str_utf8`、`abix_span_i32`、`abix_owner_<T>`、`abix_owned_str_utf8`、`abix_owned_span_<T>`）                                                                        |
+| `target`   | string | 参数被马歇尔到的 ABIX-STD 边界类型（如 `abix_str8`、`abix_span_i32`、`abix_owner_<T>`、`abix_owned_str8`、`abix_owned_span_<T>`）                                                                                |
 | `element`  | string | `std::vector`/`std::span` 的元素拼写（如 `int32_t`）；其它种类忽略                                                                                                                                               |
 | `encoding` | string | 可选 ABIX-STD 字符串编码（`utf8`、`utf16le`、...、`gbk`、`cp932`、`cp949`）。它把 `target` desugar 成 `abix_text_<enc>`，不是参数级注解。`bytes` 没有 typed view；`latin1`、`shift_jis`、`euc_kr` 因歧义被拒绝。 |
 

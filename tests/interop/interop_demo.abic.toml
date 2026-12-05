@@ -96,7 +96,7 @@ element = "int"
 [[instantiate]]
 template = "abix_std::abix_str"
 args = ["char"]
-as = "abix_str_utf8"
+as = "abix_str8"
 contract = "string-view"
 element = "char"
 

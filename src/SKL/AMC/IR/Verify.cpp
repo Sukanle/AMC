@@ -100,7 +100,7 @@ std::string type_family(const Type &type) {
     if (type.name.rfind("abix_owned_text_", 0) == 0) return "abix_owned_text";
     if (type.name.rfind("abix_text_", 0) == 0) return "abix_text";
     if (type.name.rfind("abix_owned_str", 0) == 0) return "abix_owned_str";
-    if (type.name.rfind("abix_str_", 0) == 0) return "abix_str";
+    if (type.name.rfind("abix_str", 0) == 0) return "abix_str";
     return type.name;
 }
 

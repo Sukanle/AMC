@@ -10,8 +10,8 @@ mod skl {
 }
 use skl::abix::*;
 
-fn text_view(bytes: &[u8]) -> abix_str_utf8 {
-    abix_str_utf8 {
+fn text_view(bytes: &[u8]) -> abix_str8 {
+    abix_str8 {
         data: bytes.as_ptr() as *const core::ffi::c_char,
         len: bytes.len() as u64,
         encoding: 0,

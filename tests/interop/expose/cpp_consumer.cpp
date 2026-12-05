@@ -36,7 +36,9 @@ int main(int argc, char **argv) {
         return 2;
     }
     dll::Object library;
-    if (!library.load(argv[1])) {
+    dll::LoadOptions load_options;
+    load_options.mode = dll::LoadMode::automatic;
+    if (!library.load(argv[1], load_options)) {
         fprintf(stderr, "load failed\n");
         return 1;
     }
@@ -54,8 +56,8 @@ int main(int argc, char **argv) {
     }
     const ModuleInterface *binding = registry.interface_at(0);
 
-    auto create = reinterpret_cast<CreateFn>(library.resolve("abix_Counter_create"));
-    auto destroy = reinterpret_cast<DestroyFn>(library.resolve("abix_Counter_destroy"));
+    auto create = reinterpret_cast<CreateFn>(library.find_symbol("abix_Counter_create"));
+    auto destroy = reinterpret_cast<DestroyFn>(library.find_symbol("abix_Counter_destroy"));
     if (create == nullptr || destroy == nullptr) {
         fprintf(stderr, "create/destroy missing\n");
         return 1;

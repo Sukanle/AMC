@@ -99,7 +99,7 @@ struct ExposeDecl {
 // dangle, so returns still require their own contract.
 struct AdaptDecl {
     std::string native;    // canonical native kind: std::string | std::string_view | std::vector | std::span
-    std::string target;    // ABIX-STD boundary type, e.g. abix_str_utf8 / abix_span_i32
+    std::string target;    // ABIX-STD boundary type, e.g. abix_str8 / abix_span_i32
     std::string element;   // element spelling, required for std::vector / std::span
     // Optional ABIX-STD encoding. It is desugared into a typed view target
     // (`abix_text_<enc>`) at configuration time; it is never carried as a

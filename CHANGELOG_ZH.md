@@ -1,5 +1,19 @@
 # 变更记录
 
+## v0.5.0 — 开发中（2026-12-05）
+
+> `devel` 上的开发快照；尚未创建 `v0.5.0` release commit 或 tag。
+
+### 破坏性变更
+
+- AMC 固定到 ABIX v0.5.0（在 ABIX tag 出现前使用提交 `91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868`）。loader 源码 API 变化：`Object::resolve` 改为 `Object::find_symbol`，`load` / `reload` / `unload` 返回 `Status`，`LoadOptions` 选择 `contract` / `raw` / `automatic`，旧 `RawFunction<FnPtr>` 改为 `RawPointer<FnPtr>`。AMC 的 loader 测试对没有 ABIX export table 的模块使用 `LoadMode::automatic`。
+- 移除过渡别名 `abix_str_utf8` / `abix_owned_str_utf8`。生成代码、夹具与文档改用 canonical `abix_str8` / `abix_owned_str8`；typed owned view 使用 `abix_owned_text_<enc>`。Rust/C++/Zig 的 owned-string 包装因此变成 `OwnedString8`（typed text 仍为 `OwnedStringUtf8`）。
+- AMC minor 版本升到 0.5：`SKL_AMC_ABI_VERSION` 为 `500000`，可选 artifact 共享库使用 `SOVERSION 0.5`。`.abix` wire format 仍为 `400000`，ABIX runtime soname 仍为 `2`。
+
+### 新增
+
+- Zig source frontend Z0 lexer 与 Z1 declaration parser。parser 能发现 `extern struct`、`packed struct`、`extern union`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`，记录字段、参数、`callconv` 与 source location；不支持的顶层构造 fail closed。`amc-zig` 的 `FRONTEND` capability 要等 layout 与函数签名能产出完整 artifact 后再接线。
+
 ## v0.4.3 — 2026-12-05
 
 ### 新增

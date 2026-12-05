@@ -38,7 +38,7 @@ comptime {
 var owner = abi.OwnerOfWidget.create(7) orelse return error.CreateFailed;
 defer owner.deinit();
 
-var text = abi.OwnedStringUtf8.from_raw(abi.demo_owned_text(7)) orelse
+var text = abi.OwnedString8.from_raw(abi.demo_owned_str8(7)) orelse
     return error.InvalidOwner;
 defer text.deinit();
 _ = text.slice();

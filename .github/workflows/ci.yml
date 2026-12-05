@@ -29,9 +29,9 @@ concurrency:
 
 env:
   CTEST_OUTPUT_ON_FAILURE: "1"
-  # AMC tracks the pinned ABIX v0.4.2 line. ABIX v0.5.0 has breaking loader/ABI
-  # changes; this workflow must not consume ABIX devel.
-  ABIX_REF: v0.4.2
+  # AMC devel tracks the ABIX v0.5.0 loader/API break. Pin the commit until the
+  # ABIX release tag exists, then switch this to v0.5.0.
+  ABIX_REF: 91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868
   # EPCD currently publishes only the main branch (no release tags).
   EPCD_REF: main
   # Minimum supported LLVM/Clang release. CI builds against the minimum while

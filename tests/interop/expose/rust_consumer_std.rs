@@ -21,7 +21,7 @@ fn main() {
         assert_eq!(metrics.sum(span), 10, "sequence view through the handle wrapper");
 
         let text = b"hello";
-        let s = abix_str_utf8 {
+        let s = abix_str8 {
             data: text.as_ptr() as *const core::ffi::c_char,
             len: text.len() as u64,
             encoding: 0,

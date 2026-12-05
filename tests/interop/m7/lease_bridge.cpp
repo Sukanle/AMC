@@ -27,7 +27,9 @@ struct M7Lease {
 extern "C" M7Lease *m7_lease_load(const char *module_path) {
     auto *lease = new (std::nothrow) M7Lease();
     if (lease == nullptr) return nullptr;
-    if (!lease->library.load(module_path)) {
+    dll::LoadOptions load_options;
+    load_options.mode = dll::LoadMode::automatic;
+    if (!lease->library.load(module_path, load_options)) {
         delete lease;
         return nullptr;
     }
@@ -42,7 +44,7 @@ extern "C" M7Lease *m7_lease_load(const char *module_path) {
         delete lease;
         return nullptr;
     }
-    auto create = reinterpret_cast<L3Session *(*)(const char *)>(lease->library.resolve("l3_session_create"));
+    auto create = reinterpret_cast<L3Session *(*)(const char *)>(lease->library.find_symbol("l3_session_create"));
     if (create == nullptr) {
         delete lease;
         return nullptr;
@@ -70,7 +72,7 @@ extern "C" void m7_lease_release(void *token) { delete static_cast<ModuleLease *
 
 extern "C" int32_t m7_lease_destroy(M7Lease *lease) {
     if (lease == nullptr) return 1;
-    auto destroy = reinterpret_cast<int32_t (*)(L3Session *)>(lease->library.resolve("l3_session_destroy"));
+    auto destroy = reinterpret_cast<int32_t (*)(L3Session *)>(lease->library.find_symbol("l3_session_destroy"));
     if (lease->object != nullptr && destroy != nullptr) {
         destroy(lease->object);
         lease->object = nullptr;
@@ -88,7 +90,7 @@ extern "C" int32_t m7_lease_destroy(M7Lease *lease) {
         return 2;
     }
     mark_unloaded(lease->control);
-    lease->library.unload();
+    (void)lease->library.unload();
     delete lease;
     return 0;
 }
