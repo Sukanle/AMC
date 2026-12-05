@@ -7,15 +7,15 @@ language = "cpp"
 flags = ["-std=c++17"]
 files = ["api.hpp"]
 symbols = [
-    "L3Session",
-    "M7Layout",
-    "l3_session_create",
-    "l3_session_destroy",
-    "l3_session_subscribe",
-    "l3_session_emit",
-    "l3_session_div",
-    "l3_session_get",
-    "l3_session_set",
+  "L3Session",
+  "M7Layout",
+  "l3_session_create",
+  "l3_session_destroy",
+  "l3_session_subscribe",
+  "l3_session_emit",
+  "l3_session_div",
+  "l3_session_get",
+  "l3_session_set",
 ]
 
 # L3 explicit ownership: the library owns the handle and is the only releaser.

@@ -72,9 +72,7 @@ def _read_int(path: Path) -> int | None:
 def cpu_scaling_advice() -> str | None:
     """Warn once when the Linux cpufreq governor is not `performance`."""
     try:
-        governor = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text(
-            encoding="ascii"
-        ).strip()
+        governor = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text(encoding="ascii").strip()
     except OSError:
         return None
     if governor == "performance":
@@ -280,10 +278,7 @@ def discover_benchmarks(exe: Path) -> list[str]:
         cwd=exe.parent,
     )
     if result.returncode != 0:
-        raise SystemExit(
-            f"`{exe} --benchmark_list_tests` failed (exit {result.returncode})\n"
-            f"{result.stderr[-800:]}"
-        )
+        raise SystemExit(f"`{exe} --benchmark_list_tests` failed (exit {result.returncode})\n{result.stderr[-800:]}")
     names: list[str] = []
     for line in result.stdout.splitlines():
         stripped = line.strip()
@@ -314,11 +309,7 @@ def run_benchmark(
     if min_time:
         cmd.append(f"--benchmark_min_time={min_time}")
 
-    preexec = (
-        functools.partial(os.sched_setaffinity, 0, set(allowed_cpus))
-        if allowed_cpus and not IS_WINDOWS
-        else None
-    )
+    preexec = functools.partial(os.sched_setaffinity, 0, set(allowed_cpus)) if allowed_cpus and not IS_WINDOWS else None
     popen_kwargs = {}
     if preexec is not None:
         popen_kwargs["preexec_fn"] = preexec
@@ -381,10 +372,7 @@ def summarize(path: Path) -> list[tuple[str, int, float, float]]:
             mean[name] = sum(values) / len(values)
             sd[name] = 0.0
 
-    return [
-        (name, threads.get(name, 1), mean[name], sd.get(name, 0.0))
-        for name in sorted(mean)
-    ]
+    return [(name, threads.get(name, 1), mean[name], sd.get(name, 0.0)) for name in sorted(mean)]
 
 
 def main() -> int:
@@ -404,8 +392,7 @@ def main() -> int:
         "--pin",
         type=pin_spec,
         default="auto",
-        help="restrict children to a CPU set: `auto`/`p` (P-cores), `e` (E-cores), "
-        "`off`/`all`, or a list like `0-7`",
+        help="restrict children to a CPU set: `auto`/`p` (P-cores), `e` (E-cores), `off`/`all`, or a list like `0-7`",
     )
     parser.add_argument("--list", action="store_true", help="list discovered benchmarks and exit")
     args = parser.parse_args()

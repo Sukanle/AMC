@@ -114,9 +114,7 @@ def abix(debugger, command, result, internal_dict=None):
         proc = _run(["metadata", "--from-elf", binary, "--format", "json"])
         if proc.returncode != 0:
             result.SetStatus(lldb.eReturnStatusFailure)
-            result.AppendMessage(
-                proc.stderr.strip() or "abix: no embedded metadata region"
-            )
+            result.AppendMessage(proc.stderr.strip() or "abix: no embedded metadata region")
             return
         _emit_json(result, json.loads(proc.stdout))
         return
@@ -141,14 +139,8 @@ def abix(debugger, command, result, internal_dict=None):
     if sub == "check" and len(argv) >= 3:
         name, other = argv[1], argv[2]
         proc = _query(binary, ["--compatible", other])
-        changes = [
-            change
-            for change in json.loads(proc.stdout).get("changes", [])
-            if change.get("type") == name
-        ]
-        _emit_json(
-            result, {"type": name, "compatible": not changes, "changes": changes}
-        )
+        changes = [change for change in json.loads(proc.stdout).get("changes", []) if change.get("type") == name]
+        _emit_json(result, {"type": name, "compatible": not changes, "changes": changes})
         if changes:
             result.SetStatus(lldb.eReturnStatusFailure)
         return
@@ -161,11 +153,7 @@ def abix(debugger, command, result, internal_dict=None):
             # image). Fall back to the plan's chain: BuildID -> symbol server ->
             # debug `.abix` (which carries the optional Source Origin section).
             fetched = _run(["fetch", binary])
-            path = (
-                fetched.stdout.strip().splitlines()[-1]
-                if fetched.returncode == 0
-                else ""
-            )
+            path = fetched.stdout.strip().splitlines()[-1] if fetched.returncode == 0 else ""
             if path.endswith(".abix"):
                 source = _source_of(path, name)
         if source is None:
@@ -227,9 +215,7 @@ def _cast(debugger, result, expression, type_name):
     data = process.ReadMemory(address, size, error)
     if data is None or not error.Success():
         result.SetStatus(lldb.eReturnStatusFailure)
-        result.AppendMessage(
-            "abix cast: cannot read %d bytes at 0x%x" % (size, address)
-        )
+        result.AppendMessage("abix cast: cannot read %d bytes at 0x%x" % (size, address))
         return
 
     lines = ["abix cast: %s @ 0x%x (%d bytes)" % (layout.get("name"), address, size)]
@@ -240,17 +226,11 @@ def _cast(debugger, result, expression, type_name):
         offset = field.get("offset", 0)
         encoding = _field_encoding(field.get("type_name", ""))
         if encoding is None:
-            lines.append(
-                "  +%-3d %-10s %-10s <opaque>"
-                % (offset, field.get("name"), field.get("type_name"))
-            )
+            lines.append("  +%-3d %-10s %-10s <opaque>" % (offset, field.get("name"), field.get("type_name")))
             continue
         width, kind = encoding
         raw = data[offset : offset + width]
-        lines.append(
-            "  +%-3d %-10s %-10s %s"
-            % (offset, field.get("name"), field.get("type_name"), _decode(kind, raw))
-        )
+        lines.append("  +%-3d %-10s %-10s %s" % (offset, field.get("name"), field.get("type_name"), _decode(kind, raw)))
     result.AppendMessage("\n".join(lines))
 
 

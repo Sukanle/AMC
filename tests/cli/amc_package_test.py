@@ -10,8 +10,7 @@ import tempfile
 
 
 def run(command, **kwargs):
-    result = subprocess.run(command, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace", **kwargs)
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
     if result.returncode != 0:
         print("command failed:", " ".join(command), file=sys.stderr)
         if result.stdout:
@@ -27,7 +26,9 @@ def main() -> int:
     parser.add_argument("build_dir", help="Configured AMC build directory")
     parser.add_argument("source_root", help="AMC source root")
     parser.add_argument("--abix-dir", required=True, help="Installed ABIX CMake package directory")
-    parser.add_argument("--epcd-dir", default=os.environ.get("EPCD_DIR", ""), help="Installed EPCD CMake package directory")
+    parser.add_argument(
+        "--epcd-dir", default=os.environ.get("EPCD_DIR", ""), help="Installed EPCD CMake package directory"
+    )
     parser.add_argument("--fmt-dir", default=os.environ.get("fmt_DIR", ""), help="fmt CMake package directory")
     parser.add_argument("--cxx", help="C++ compiler for the package consumer")
     parser.add_argument("--keep-artifacts", action="store_true")
@@ -61,17 +62,20 @@ def main() -> int:
                 "add_library(amc_cmake_consumer STATIC consumer.cpp)\n"
                 "amc_add_abi(\n"
                 "  TARGET amc_cmake_consumer\n"
-                "  CONFIG \"${CMAKE_CURRENT_SOURCE_DIR}/amc_test.abic.toml\"\n"
-                "  ABIX_OUTPUT \"${CMAKE_CURRENT_BINARY_DIR}/amc-output/build/amc_test.abix\"\n"
-                "  CPP_OUTPUT \"${CMAKE_CURRENT_BINARY_DIR}/generated/amc_metadata.hpp\"\n"
-                "  DEPENDS \"${CMAKE_CURRENT_SOURCE_DIR}/amc_test_types.hpp\")\n"
+                '  CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/amc_test.abic.toml"\n'
+                '  ABIX_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/amc-output/build/amc_test.abix"\n'
+                '  CPP_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/amc_metadata.hpp"\n'
+                '  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/amc_test_types.hpp")\n'
             )
 
         configure = [
             cmake,
-            "-S", consumer,
-            "-B", os.path.join(consumer, "build"),
-            "-G", "Ninja",
+            "-S",
+            consumer,
+            "-B",
+            os.path.join(consumer, "build"),
+            "-G",
+            "Ninja",
             f"-DCMAKE_PREFIX_PATH={prefix}",
             f"-DABIX_DIR={os.path.abspath(args.abix_dir)}",
         ]

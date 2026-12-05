@@ -37,7 +37,8 @@ language = "zig"
 executable = "amc-zig"
 roles = ["backend"]
 protocol = "jsonl-v1"
-# Backend-only: no Zig frontend, build.zig integration or [[owned]] RAII yet.
-# Full Zig AST/toolchain support is deferred beyond v0.5.0.
+# Backend-only: no Zig source frontend yet. [[owned]] handles emit
+# OwnerOf<Type>; build.zig integration is a snippet. The Rust-style source
+# frontend is planned for v0.5.0 and does not depend on zigc.
 maturity = "experimental"
 features = ["target"]

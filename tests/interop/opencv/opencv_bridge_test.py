@@ -80,9 +80,7 @@ def main():
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run(
-            args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs
-        )
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def output(result):
         return (result.stdout or "") + (result.stderr or "")
@@ -135,27 +133,53 @@ def main():
 
         provider = module_path(work, "opencv_bridge")
         result = run(
-            [rustc, "--edition", "2021", "--crate-type", "cdylib", os.path.join(work, "opencv_bridge.rs"),
-             "-o", provider, "-L", "native=" + work, "-l", "dylib=opencv_shim",
-             "-C", "link-arg=-Wl,-rpath," + work]
+            [
+                rustc,
+                "--edition",
+                "2021",
+                "--crate-type",
+                "cdylib",
+                os.path.join(work, "opencv_bridge.rs"),
+                "-o",
+                provider,
+                "-L",
+                "native=" + work,
+                "-l",
+                "dylib=opencv_shim",
+                "-C",
+                "link-arg=-Wl,-rpath," + work,
+            ]
         )
         if not check(result.returncode == 0, "Rust OpenCV bridge compiled", output(result)[-600:]):
             return 1
 
         consumer = os.path.join(work, exe("opencv_consumer"))
         result = run(
-            [rustc, "--edition", "2021", os.path.join(work, "opencv_consumer.rs"), "-o", consumer,
-             "-L", "native=" + work, "-l", "dylib=opencv_bridge",
-             "-C", "link-arg=-Wl,-rpath," + work]
+            [
+                rustc,
+                "--edition",
+                "2021",
+                os.path.join(work, "opencv_consumer.rs"),
+                "-o",
+                consumer,
+                "-L",
+                "native=" + work,
+                "-l",
+                "dylib=opencv_bridge",
+                "-C",
+                "link-arg=-Wl,-rpath," + work,
+            ]
         )
-        if check(result.returncode == 0, "OpenCV bridge consumer compiled without unsafe",
-                 output(result)[-600:]):
+        if check(result.returncode == 0, "OpenCV bridge consumer compiled without unsafe", output(result)[-600:]):
             env = dict(os.environ)
             env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
             env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
             result = run([consumer], env=env)
-            check(result.returncode == 0 and "opencv rust bridge: OK" in output(result),
-                  "Rust consumer drives OpenCV through the AMC safe facade", output(result)[-600:])
+            check(
+                result.returncode == 0 and "opencv rust bridge: OK" in output(result),
+                "Rust consumer drives OpenCV through the AMC safe facade",
+                output(result)[-600:],
+            )
 
         if failed:
             return 1

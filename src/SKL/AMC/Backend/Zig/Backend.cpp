@@ -33,6 +33,7 @@
 #include <fmt/format.h>
 
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
 namespace skl::amc::lang::zig {
@@ -82,6 +83,25 @@ std::string zig_ident(const std::string &name) {
 
 std::string zig_string(const std::string &value) { return amc::backend::escape_string_literal(value); }
 
+// `L3Session` / `demo::Widget` -> `L3Session` / `DemoWidget`. Used only for
+// generated wrapper names; the ABI type name stays untouched.
+std::string pascal_ident(const std::string &value) {
+    std::string out;
+    bool upper = true;
+    for (const char raw : value) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (std::isalnum(c)) {
+            out += upper ? static_cast<char>(std::toupper(c)) : static_cast<char>(c);
+            upper = false;
+        } else {
+            upper = true;
+        }
+    }
+    if (out.empty()) out = "Value";
+    if (std::isdigit(static_cast<unsigned char>(out.front()))) out.insert(out.begin(), '_');
+    return out;
+}
+
 // Reduce a type spelling to its bare name so a pointer's pointee can be matched
 // against the value types in the module (same approach as the Rust backend).
 std::string normalise_type_spelling(const std::string &spelling) {
@@ -108,6 +128,16 @@ std::string normalise_type_spelling(const std::string &spelling) {
     }
     flush();
     return out;
+}
+
+// C type spellings such as `struct Foo*`, `const char*` or
+// `int (void *, int)*` are not stable Zig identifiers. They are projected
+// inline at each use site instead of being exported as `@"..."` aliases.
+bool is_c_pointer_spelling(const std::string &name) {
+    return name.find('*') != std::string::npos
+        || name.find('&') != std::string::npos
+        || name.find('(') != std::string::npos
+        || name.find(' ') != std::string::npos;
 }
 
 bool spelling_has_qualifier(const std::string &spelling, const std::string &qualifier) {
@@ -436,7 +466,10 @@ void emit_type(Output &o, const Projector &p, const amc::Type &type) {
         case amc::TypeKind::ENUM:  emit_enumeration(o, p, type); break;
         case amc::TypeKind::ALIAS: emit_alias(o, p, type); break;
         case amc::TypeKind::POINTER:
-            o.print("pub const {} = {};\n", p.decl_name(type.id), p.pointer_zig_type(type));
+            // Skip C spelling aliases (`void*`, `int (void *, int)*`, ...).
+            // The pointer is still projected inline wherever it is used.
+            if (!is_c_pointer_spelling(type.name))
+                o.print("pub const {} = {};\n", p.decl_name(type.id), p.pointer_zig_type(type));
             break;
         case amc::TypeKind::ARRAY:     emit_opaque(o, p, type); break;
         case amc::TypeKind::NAMESPACE: break;
@@ -470,9 +503,9 @@ void emit_functions(Output &o, const Projector &p) {
         const bool separate_symbol = !link_symbol.empty() && extern_name != projection;
         const std::string declaration = separate_symbol ? extern_name : projection;
         if (returns_void)
-            o.print("{}extern fn {}({}) void;\n", separate_symbol ? "" : "pub ", declaration, params);
+            o.print("{}extern fn {}({}) callconv(.c) void;\n", separate_symbol ? "" : "pub ", declaration, params);
         else
-            o.print("{}extern fn {}({}) {};\n", separate_symbol ? "" : "pub ", declaration, params,
+            o.print("{}extern fn {}({}) callconv(.c) {};\n", separate_symbol ? "" : "pub ", declaration, params,
                 p.field_type(function->return_type));
         if (separate_symbol) o.print("pub const {} = {};\n", projection, declaration);
     }
@@ -557,6 +590,72 @@ void emit_exposed_handles(Output &o, const Projector &p) {
                 o.print("    pub fn {}(self: *{}{}) {} {{ return {}(self.ptr{}); }}\n", name, handle, params,
                     p.field_type(function->return_type), p.function_projection(*function), args);
         }
+        o.print("}};\n");
+    }
+}
+
+void emit_owned_handles(Output &o, const Projector &p) {
+    if (p.m.owned.empty()) return;
+    o.print("\n// Owned-handle RAII: create through the declared factory and destroy\n");
+    o.print("// through the declared release entry. Treat the wrapper as move-only.\n");
+    for (const auto &record : p.m.owned) {
+        const int index = p.index_of(record.type_id);
+        if (index < 0) continue;
+        const amc::Type &type = p.m.types[static_cast<size_t>(index)];
+        if (type.kind != amc::TypeKind::RECORD) continue;
+        const amc::Function *destroy = p.function_by_signature(record.destroy);
+        if (destroy == nullptr || destroy->params.empty()) continue;
+        const amc::Function *create = p.function_by_signature(record.create);
+        const std::string type_name = p.decl_name(record.type_id);
+        const std::string wrapper = "OwnerOf" + pascal_ident(p.raw_name(record.type_id));
+        const std::string self_type = "?*" + type_name;
+
+        o.print("pub const {} = struct {{\n", wrapper);
+        o.print("    ptr: {},\n", self_type);
+        o.print("    pub fn from_raw(ptr: {}) ?{} {{\n", self_type, wrapper);
+        o.print("        if (ptr == null) return null;\n");
+        o.print("        return .{{ .ptr = ptr }};\n");
+        o.print("    }}\n");
+
+        if (create != nullptr) {
+            std::string params, args;
+            for (size_t i = 0; i < create->params.size(); ++i) {
+                const auto &parameter = create->params[i];
+                const std::string name = parameter.name.empty() ? fmt::format("arg{}", i) : zig_ident(parameter.name);
+                if (i != 0) {
+                    params += ", ";
+                    args += ", ";
+                }
+                params += fmt::format("{}: {}", name, p.field_type(parameter.type_id));
+                args += name;
+            }
+            const std::string create_return = p.field_type(create->return_type);
+            o.print("    pub fn create({}) ?{} {{\n", params, wrapper);
+            o.print("        const raw = {}({});\n", p.function_projection(*create), args);
+            if (create_return == self_type)
+                o.print("        return from_raw(raw);\n");
+            else if (!create_return.empty() && create_return.front() == '?')
+                o.print("        return from_raw(if (raw) |__raw| @ptrCast(__raw) else null);\n");
+            else
+                o.print("        return from_raw(@ptrCast(raw));\n");
+            o.print("    }}\n");
+        }
+
+        const int destroy_return = p.index_of(destroy->return_type);
+        const bool destroy_void = destroy_return >= 0
+                               && p.m.types[static_cast<size_t>(destroy_return)].kind == amc::TypeKind::PRIMITIVE
+                               && (p.m.types[static_cast<size_t>(destroy_return)].primitive_abi & 0xffu)
+                                      == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+        o.print("    pub fn destroy(self: *{}) void {{\n", wrapper);
+        o.print("        if (self.ptr) |ptr| {{\n");
+        if (destroy_void)
+            o.print("            {}(ptr);\n", p.function_projection(*destroy));
+        else
+            o.print("            _ = {}(ptr);\n", p.function_projection(*destroy));
+        o.print("            self.ptr = null;\n");
+        o.print("        }}\n    }}\n");
+        o.print("    pub fn deinit(self: *{}) void {{ self.destroy(); }}\n", wrapper);
+        o.print("    pub fn as_ptr(self: *const {}) {} {{ return self.ptr; }}\n", wrapper, self_type);
         o.print("}};\n");
     }
 }
@@ -869,6 +968,31 @@ void emit_error_wrappers(Output &o, const Projector &p) {
     }
 }
 
+void emit_function_checks(Output &o, const Projector &p, const std::string &prefix = {}) {
+    bool any = false;
+    for (const auto &function : p.m.functions) {
+        if (function.owner_type.lo != 0 || function.owner_type.hi != 0) continue;
+        if (!any) {
+            o.print("\n// Compile-time function-signature assertions: a mismatch between\n");
+            o.print("// the projection and the C contract is a compile error.\n");
+            o.print("comptime {{\n");
+            any = true;
+        }
+        const std::string projection = prefix + p.function_projection(function);
+        o.print("    if (@typeInfo(@TypeOf({})).@\"fn\".param_types.len != {}) ", projection, function.params.size());
+        o.print("@compileError(\"{} parameter count mismatch\");\n", function.name);
+        o.print("    if (@typeInfo(@TypeOf({})).@\"fn\".return_type.? != {}) ", projection,
+            p.field_type(function.return_type));
+        o.print("@compileError(\"{} return type mismatch\");\n", function.name);
+        for (size_t i = 0; i < function.params.size(); ++i) {
+            o.print("    if (@typeInfo(@TypeOf({})).@\"fn\".param_types[{}].? != {}) ", projection, i,
+                p.field_type(function.params[i].type_id));
+            o.print("@compileError(\"{} parameter {} type mismatch\");\n", function.name, i);
+        }
+    }
+    if (any) o.print("}}\n");
+}
+
 void emit_layout_checks(Output &o, const Projector &p) {
     bool any = false;
     for (const auto &type : p.m.types) {
@@ -972,8 +1096,10 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     Output o{buffer};
     o.print(AMC_GENERATED_FILE_WARNING("//"));
     o.print("// EXPERIMENTAL: this is a backend-only Zig projection. There is no Zig\n");
-    o.print("// frontend, build.zig integration or owner RAII yet; full Zig AST/toolchain\n");
-    o.print("// support is deferred beyond v0.5.0. Treat the names and shape as unstable.\n");
+    o.print("// frontend; build.zig integration is a snippet, and owner RAII covers\n");
+    o.print("// declared [[owned]] handles. Full Zig AST/toolchain support is deferred\n");
+    o.print("// beyond v0.5.0. Treat the names and shape as unstable.\n");
+    o.print("// Optional: import amc_signature_check.zig when the full library is linked.\n");
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
         module.os, module.target_abi);
     o.print("pub const ABIX_PACKAGE_NAME = {};\n", zig_string(module.package_name));
@@ -982,18 +1108,37 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
 
     for (const auto &type : module.types) {
         if (amc::lang::cancellation_requested()) return {};
+        // C pointer spellings are projected inline and have no public alias.
+        if (type.kind == amc::TypeKind::POINTER && is_c_pointer_spelling(type.name)) continue;
         o.print("\n");
         emit_type(o, projector, type);
     }
     emit_functions(o, projector);
     emit_exposed_handles(o, projector);
+    emit_owned_handles(o, projector);
     emit_capability_contracts(o, projector);
     emit_interface_proxies(o, projector);
     emit_error_sets(o, projector);
     emit_error_wrappers(o, projector);
     emit_layout_checks(o, projector);
+    o.print("\n// build.zig integration snippet (AMC does not run `zig build`):\n");
+    o.print("//   const abi = b.addModule(\"amc_abi\", .{{ .root_source_file = b.path(\"amc_generated.zig\") }});\n");
+    o.print("//   exe.root_module.addImport(\"amc_abi\", abi);\n");
     std::string error;
     if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
+    return fmt::to_string(buffer);
+}
+
+static std::string generate_signature_checks(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering) {
+    Projector projector(module, lowering);
+    fmt::memory_buffer buffer;
+    Output o{buffer};
+    o.print(AMC_GENERATED_FILE_WARNING("//"));
+    o.print("// Optional comptime signature checks. Import this module when the full\n");
+    o.print("// native library is linked; keeping it separate lets a consumer that\n");
+    o.print("// links only a subset avoid forcing every extern symbol.\n");
+    o.print("const abi = @import(\"amc_generated.zig\");\n");
+    emit_function_checks(o, projector, "abi.");
     return fmt::to_string(buffer);
 }
 
@@ -1030,6 +1175,25 @@ int run_backend(const char *input, const char *output) {
         file.close();
         if (file.has_error()) {
             fmt::print(stderr, "cannot write {}: {}\n", output, file.error().message());
+            return 1;
+        }
+
+        // A separate opt-in file keeps signature assertions from forcing every
+        // extern symbol into consumers that only link a subset.
+        const llvm::StringRef parent = llvm::sys::path::parent_path(output);
+        const std::string checks_path =
+            parent.empty() ? std::string("amc_signature_check.zig") : parent.str() + "/amc_signature_check.zig";
+        const std::string checks = generate_signature_checks(module, &lowering);
+        std::error_code check_ec;
+        llvm::raw_fd_ostream check_file(checks_path, check_ec, llvm::sys::fs::OF_Text);
+        if (check_ec) {
+            fmt::print(stderr, "cannot write {}: {}\n", checks_path, check_ec.message());
+            return 1;
+        }
+        check_file << checks;
+        check_file.close();
+        if (check_file.has_error()) {
+            fmt::print(stderr, "cannot write {}: {}\n", checks_path, check_file.error().message());
             return 1;
         }
     } catch (const std::exception &e) {

@@ -97,19 +97,19 @@ class ProviderConformance:
         self.pass_(message) if condition else self.fail(message)
 
     def run(self, args) -> "subprocess.CompletedProcess[str]":
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace")
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
     # -- steps -------------------------------------------------------------
 
     def test_describe(self) -> None:
         lang = self.case.language
         result = self.run([self.amc, "--describe-language", lang])
-        self.check(result.returncode == 0 and "protocol=jsonl-v1" in result.stdout,
-                   f"amc --describe-language {lang} advertises the JSONL protocol")
+        self.check(
+            result.returncode == 0 and "protocol=jsonl-v1" in result.stdout,
+            f"amc --describe-language {lang} advertises the JSONL protocol",
+        )
         listed = self.run([self.amc, "--list-languages"])
-        self.check(lang in listed.stdout.split(),
-                   f"amc --list-languages advertises {lang}")
+        self.check(lang in listed.stdout.split(), f"amc --list-languages advertises {lang}")
 
         provider = os.path.join(os.path.dirname(self.amc), exe_name(f"amc-{lang}"))
         if not os.path.isfile(provider):
@@ -120,9 +120,9 @@ class ProviderConformance:
             '{"schema":"abix.plugin/1","id":2,"type":"DESCRIBE"}\n'
             '{"schema":"abix.plugin/1","id":3,"type":"DONE"}\n'
         )
-        described = subprocess.run([provider, "--ipc"], input=ipc_input,
-                                   capture_output=True, text=True,
-                                   encoding="utf-8", errors="replace")
+        described = subprocess.run(
+            [provider, "--ipc"], input=ipc_input, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        )
         self.check(
             described.returncode == 0
             and '"type":"DESCRIBE_RESULT"' in described.stdout
@@ -140,18 +140,23 @@ class ProviderConformance:
         output = os.path.join(self.work, "protocol.out")
         ipc_input = (
             '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
-            '{"schema":"abix.plugin/1","id":2,"type":"PROJECT","input":"' + artifact.replace("\\", "/")
-            + '","output":"' + output.replace("\\", "/") + '"}\n'
+            '{"schema":"abix.plugin/1","id":2,"type":"PROJECT","input":"'
+            + artifact.replace("\\", "/")
+            + '","output":"'
+            + output.replace("\\", "/")
+            + '"}\n'
             '{"schema":"abix.plugin/1","id":3,"type":"DONE"}\n'
         )
-        result = subprocess.run([provider, "--ipc"], input=ipc_input,
-                                capture_output=True, text=True,
-                                encoding="utf-8", errors="replace")
-        self.check(result.returncode == 0
-                   and '"type":"EVENT"' in result.stdout
-                   and '"type":"RESULT"' in result.stdout
-                   and '"status":"ok"' in result.stdout,
-                   f"{os.path.basename(provider)} emits EVENT before a successful RESULT")
+        result = subprocess.run(
+            [provider, "--ipc"], input=ipc_input, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        )
+        self.check(
+            result.returncode == 0
+            and '"type":"EVENT"' in result.stdout
+            and '"type":"RESULT"' in result.stdout
+            and '"status":"ok"' in result.stdout,
+            f"{os.path.basename(provider)} emits EVENT before a successful RESULT",
+        )
 
     def test_build_and_query(self) -> str:
         case = self.case
@@ -159,21 +164,20 @@ class ProviderConformance:
         result = self.run([self.amc, "build", "-c", case.config, "-B", build])
         artifact = os.path.join(build, case.artifact_name)
         if result.returncode != 0 or not os.path.isfile(artifact):
-            self.fail(f"amc build produced the {case.language_title()} artifact "
-                      f"({result.stderr.strip()})")
+            self.fail(f"amc build produced the {case.language_title()} artifact ({result.stderr.strip()})")
             return artifact
         self.pass_(f"amc build produced the {case.language_title()} artifact")
 
         inspect = self.run([self.amc, "inspect", artifact])
-        self.check(inspect.returncode == 0 and
-                   f"functions={case.expected_functions}" in inspect.stdout,
-                   f"the artifact records the {case.expected_functions} extern functions")
+        self.check(
+            inspect.returncode == 0 and f"functions={case.expected_functions}" in inspect.stdout,
+            f"the artifact records the {case.expected_functions} extern functions",
+        )
 
         layouts = {}
         for type_name, description, substrings in case.layout_checks:
             if type_name not in layouts:
-                query = self.run([self.amc, "query", artifact,
-                                  "--type", type_name, "--layout"])
+                query = self.run([self.amc, "query", artifact, "--type", type_name, "--layout"])
                 layouts[type_name] = query.stdout
             self.check(all(s in layouts[type_name] for s in substrings), description)
         return artifact
@@ -185,8 +189,7 @@ class ProviderConformance:
         result = self.run([self.amc, "generate", artifact, "-l", lang, "-o", gen_dir])
         projection = os.path.join(gen_dir, case.projection_name)
         if result.returncode != 0 or not os.path.isfile(projection):
-            self.fail(f"amc generate -l {lang} produced a projection "
-                      f"({result.stderr.strip()})")
+            self.fail(f"amc generate -l {lang} produced a projection ({result.stderr.strip()})")
             return
         self.pass_(f"amc generate -l {lang} produced a projection")
 
@@ -201,9 +204,10 @@ class ProviderConformance:
                 self.info(f"{case.compile_tool} not found: skipping projection compilation")
                 return
             compile_result = case.compile(tool, projection, os.path.dirname(projection))
-            self.check(compile_result.returncode == 0,
-                       f"generated {case.language_title()} projection compiles "
-                       f"({compile_result.stderr.strip()[:200]})")
+            self.check(
+                compile_result.returncode == 0,
+                f"generated {case.language_title()} projection compiles ({compile_result.stderr.strip()[:200]})",
+            )
 
     def test_determinism(self) -> None:
         case = self.case
@@ -217,9 +221,9 @@ class ProviderConformance:
             self.fail("determinism: both builds produced an artifact")
             return
         with open(a, "rb") as fa, open(b, "rb") as fb:
-            self.check(fa.read() == fb.read(),
-                       f"identical {case.language_title()} inputs produce "
-                       f"byte-identical artifacts")
+            self.check(
+                fa.read() == fb.read(), f"identical {case.language_title()} inputs produce byte-identical artifacts"
+            )
 
     # -- orchestration -----------------------------------------------------
 

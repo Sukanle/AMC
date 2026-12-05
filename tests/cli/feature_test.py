@@ -85,8 +85,7 @@ def main() -> int:
         return str(bin_dir / exe_name(name))
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     report = Report()
     if not amc.is_file():
@@ -131,8 +130,8 @@ def main() -> int:
         # The manifest, not a hard-coded table, is the discovery source.
         manifest = work / "providers.toml"
         manifest.write_text(
-            'version = 1\n\n'
-            '[[provider]]\n'
+            "version = 1\n\n"
+            "[[provider]]\n"
             'language = "demo"\n'
             'roles = ["backend"]\n'
             'protocol = "direct"\n'
@@ -241,12 +240,8 @@ def main() -> int:
                 continue
             linked_types = [item for item in semantic.get("types", []) if item.get("abi_type")]
             linked_functions = [item for item in semantic.get("functions", []) if item.get("abi_signature")]
-            rejected = [
-                item for item in lowering.get("types", [])
-                if item.get("status") == "rejected"
-            ] + [
-                item for item in lowering.get("functions", [])
-                if item.get("status") == "rejected"
+            rejected = [item for item in lowering.get("types", []) if item.get("status") == "rejected"] + [
+                item for item in lowering.get("functions", []) if item.get("status") == "rejected"
             ]
             if lowering.get("schema") == "amc.lowering/1" and not rejected:
                 report.ok(f"{name}: lowering sidecar has no rejected exported entity")
@@ -275,10 +270,8 @@ def main() -> int:
                 if lowered.get("types"):
                     lowered["types"][0]["abi"] = "0" * 32
                     lowered["types"][0]["status"] = "lowered"
-                    Path(str(stale_abix) + ".lowering").write_text(
-                        json.dumps(lowered, indent=2), encoding="utf-8")
-                    stale = run([str(amc), "generate", str(stale_abix), "-l", "rust",
-                                 "-o", str(work / "stale_gen")])
+                    Path(str(stale_abix) + ".lowering").write_text(json.dumps(lowered, indent=2), encoding="utf-8")
+                    stale = run([str(amc), "generate", str(stale_abix), "-l", "rust", "-o", str(work / "stale_gen")])
                     stale_output = stale.stdout + stale.stderr
                     if stale.returncode != 0 and "lowering sidecar references" in stale_output:
                         report.ok("a stale lowering sidecar is rejected at generation")
@@ -307,13 +300,12 @@ def main() -> int:
             report.fail("[[error]] without a domain (v1) is rejected", legacy_output)
 
         bad_condition_config = work / "bad_condition.abic.toml"
-        bad_condition_text = legacy_text.replace(
-            'legacy_error.abix', 'bad_condition.abix'
-        ) + 'domain = "0x1003000000000001"\ncondition = "definitely_not_a_condition"\n'
-        bad_condition_config.write_text(bad_condition_text, encoding="utf-8")
-        bad_condition = run(
-            [str(amc), "build", "-c", str(bad_condition_config), "-B", str(work / "bad_condition")]
+        bad_condition_text = (
+            legacy_text.replace("legacy_error.abix", "bad_condition.abix")
+            + 'domain = "0x1003000000000001"\ncondition = "definitely_not_a_condition"\n'
         )
+        bad_condition_config.write_text(bad_condition_text, encoding="utf-8")
+        bad_condition = run([str(amc), "build", "-c", str(bad_condition_config), "-B", str(work / "bad_condition")])
         bad_condition_output = bad_condition.stdout + bad_condition.stderr
         if bad_condition.returncode != 0 and "GenericCondition" in bad_condition_output:
             report.ok("[[error]] with an unknown condition is rejected")
@@ -321,13 +313,12 @@ def main() -> int:
             report.fail("[[error]] with an unknown condition is rejected", bad_condition_output)
 
         unknown_set_config = work / "unknown_error_set.abic.toml"
-        unknown_set_text = legacy_text.replace(
-            'legacy_error.abix', 'unknown_error_set.abix'
-        ) + 'domain = "0x1003000000000001"\nerror_set = "MissingSet"\n'
-        unknown_set_config.write_text(unknown_set_text, encoding="utf-8")
-        unknown_set = run(
-            [str(amc), "build", "-c", str(unknown_set_config), "-B", str(work / "unknown_error_set")]
+        unknown_set_text = (
+            legacy_text.replace("legacy_error.abix", "unknown_error_set.abix")
+            + 'domain = "0x1003000000000001"\nerror_set = "MissingSet"\n'
         )
+        unknown_set_config.write_text(unknown_set_text, encoding="utf-8")
+        unknown_set = run([str(amc), "build", "-c", str(unknown_set_config), "-B", str(work / "unknown_error_set")])
         unknown_set_output = unknown_set.stdout + unknown_set.stderr
         if unknown_set.returncode != 0 and "unknown error set" in unknown_set_output:
             report.ok("[[error]] with an unknown error set is rejected")
@@ -346,9 +337,7 @@ def main() -> int:
             '[[export]]\noutput = "build/mismatch.abix"\n'
         )
         mismatch_config.write_text(mismatch_text, encoding="utf-8")
-        mismatch = run(
-            [str(amc), "build", "-c", str(mismatch_config), "-B", str(work / "error_set_domain_mismatch")]
-        )
+        mismatch = run([str(amc), "build", "-c", str(mismatch_config), "-B", str(work / "error_set_domain_mismatch")])
         mismatch_output = mismatch.stdout + mismatch.stderr
         if mismatch.returncode != 0 and "does not match error set" in mismatch_output:
             report.ok("[[error]] domain must match its error set")
@@ -401,8 +390,7 @@ def main() -> int:
                     report.fail("inheritance context is valid JSON", str(error))
                 else:
                     derived = next(
-                        (item for item in context_data.get("types", [])
-                         if item.get("name") == "Derived"),
+                        (item for item in context_data.get("types", []) if item.get("name") == "Derived"),
                         None,
                     )
                     base_offsets = []
@@ -430,9 +418,7 @@ def main() -> int:
             '[[export]]\noutput = "build/overloads.abix"\n',
             encoding="utf-8",
         )
-        overload_build = run(
-            [str(amc), "build", "-c", str(overload_config), "-B", str(work / "overloads")]
-        )
+        overload_build = run([str(amc), "build", "-c", str(overload_config), "-B", str(work / "overloads")])
         overload_thunks = work / "overload_thunks.cpp"
         overload_text = overload_thunks.read_text(encoding="utf-8") if overload_thunks.is_file() else ""
         overload_symbols = set(re.findall(r"abix_Overloaded_pick_[0-9a-f]+", overload_text))
@@ -466,7 +452,7 @@ def main() -> int:
                 report.fail("amc query resolves a type from the IR", query.stderr)
 
             context = run([str(amc), "context", str(cxx_artifact), "--format", "json"])
-            if context.returncode == 0 and "{\"" in context.stdout:
+            if context.returncode == 0 and '{"' in context.stdout:
                 report.ok("amc context renders the IR as JSON")
             else:
                 report.fail("amc context renders the IR as JSON", context.stdout + context.stderr)
@@ -474,8 +460,12 @@ def main() -> int:
         # --- D. native language binding ----------------------------------
         generated: dict[str, Path] = {}
         if cxx_artifact is not None:
-            expected = {"cpp": "amc_generated.hpp", "zig": "amc_generated.zig",
-                        "rust": "amc_generated.rs", "lua": "amc_lua_contract.hpp"}
+            expected = {
+                "cpp": "amc_generated.hpp",
+                "zig": "amc_generated.zig",
+                "rust": "amc_generated.rs",
+                "lua": "amc_lua_contract.hpp",
+            }
             for lang, filename in expected.items():
                 out = work / f"gen-{lang}"
                 gen = run([str(amc), "generate", str(cxx_artifact), "-l", lang, "-o", str(out)])
@@ -519,15 +509,25 @@ def main() -> int:
                     include_flags = [f"-I{path}" for path in abix_includes.split(os.pathsep) if path]
                 else:
                     include_flags = [
-                        f"-I{source_root / 'include'}", f"-I{source_root}",
+                        f"-I{source_root / 'include'}",
+                        f"-I{source_root}",
                         f"-I{source_root / 'dependencies' / 'ABIX' / 'include'}",
                         f"-I{source_root / 'dependencies' / 'ABIX' / 'MICS' / 'include'}",
                         f"-I{source_root / 'dependencies' / 'ABIX' / 'MICS' / 'HLMD'}",
                         f"-I{source_root / 'MICS' / 'include'}",
                         f"-I{source_root / 'MICS' / 'HLMD'}",
                     ]
-                compile_result = run([cxx, "-std=c++17", f"-I{header.parent}", *include_flags,
-                                      str(src), "-o", str(work / "binding_check")])
+                compile_result = run(
+                    [
+                        cxx,
+                        "-std=c++17",
+                        f"-I{header.parent}",
+                        *include_flags,
+                        str(src),
+                        "-o",
+                        str(work / "binding_check"),
+                    ]
+                )
                 if compile_result.returncode == 0:
                     report.ok("the generated C++ binding compiles")
                 else:
@@ -544,8 +544,18 @@ def main() -> int:
                     report.ok("the CodeIn Rust metadata reader is embedded")
                 else:
                     report.fail("the CodeIn Rust metadata reader is embedded")
-                compile_result = run([rustc, "--edition", "2021", "--crate-type", "lib",
-                                      str(rust_proj), "-o", str(work / "amc_generated.rlib")])
+                compile_result = run(
+                    [
+                        rustc,
+                        "--edition",
+                        "2021",
+                        "--crate-type",
+                        "lib",
+                        str(rust_proj),
+                        "-o",
+                        str(work / "amc_generated.rlib"),
+                    ]
+                )
                 if compile_result.returncode == 0:
                     report.ok("the generated Rust binding compiles")
                 else:
@@ -556,8 +566,7 @@ def main() -> int:
             if len(generated) == 4:
                 report.ok("one .abix drives all four backends (cpp/zig/rust/lua)")
             else:
-                report.fail(
-                    f"one .abix drives all four backends (got {sorted(generated)})")
+                report.fail(f"one .abix drives all four backends (got {sorted(generated)})")
 
         # --- F. P0 regressions: bitfields, opaque handles, CLI gates -----
         p0 = work / "p0"
@@ -577,7 +586,7 @@ def main() -> int:
                 f'[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
                 f'files = ["{name}.hpp"]\nsymbols = {json.dumps(symbols)}\n'
                 f'[[export]]\noutput = "{name}.abix"\n'
-                f'{ignore_toml}',
+                f"{ignore_toml}",
                 encoding="utf-8",
             )
             built = run([str(amc), "build", "-c", str(config), "-B", str(case / "out")])
@@ -617,8 +626,10 @@ def main() -> int:
                 if isinstance(value_call, dict) and isinstance(packed_call, dict):
                     report.ok("by-value bitfields keep a call-ABI record, including packed eightbyte crossings")
                 else:
-                    report.fail("by-value bitfields keep a call-ABI record, including packed eightbyte crossings",
-                                f"use_bits_value={value_call} use_packed_bits={packed_call}")
+                    report.fail(
+                        "by-value bitfields keep a call-ABI record, including packed eightbyte crossings",
+                        f"use_bits_value={value_call} use_packed_bits={packed_call}",
+                    )
             else:
                 report.fail("amc context reads the bitfield artifact", context.stderr[-400:])
 
@@ -670,8 +681,7 @@ def main() -> int:
 
         thiscc = build_case(
             "p0_thiscc",
-            "struct S { int v; int get() const; static int make(); };\n"
-            "__attribute__((ms_abi)) int ms_fn(int x);\n",
+            "struct S { int v; int get() const; static int make(); };\n__attribute__((ms_abi)) int ms_fn(int x);\n",
             ["S", "get", "make", "ms_fn"],
         )
         if thiscc is not None:
@@ -685,8 +695,10 @@ def main() -> int:
                 if int(get.get("flags", 0)) & 2 and not (int(make.get("flags", 0)) & 2):
                     report.ok("non-static methods carry has_this and static methods do not")
                 else:
-                    report.fail("non-static methods carry has_this and static methods do not",
-                                f"get={get.get('flags')} make={make.get('flags')}")
+                    report.fail(
+                        "non-static methods carry has_this and static methods do not",
+                        f"get={get.get('flags')} make={make.get('flags')}",
+                    )
                 call_abi = ms.get("call_abi") or {}
                 if ms.get("calling_convention") == 7 and call_abi.get("target") == 1:
                     report.ok("ms_abi overrides the module call-ABI target")
@@ -697,9 +709,7 @@ def main() -> int:
 
         overloads = build_case(
             "p0_overloads",
-            "int overload_call(int x);\n"
-            "int overload_call(int x, ...);\n"
-            "double overload_call(double x, double y);\n",
+            "int overload_call(int x);\nint overload_call(int x, ...);\ndouble overload_call(double x, double y);\n",
             ["overload_call"],
         )
         if overloads is not None:
@@ -715,23 +725,35 @@ def main() -> int:
             if len(rust_names) >= 3 and len(rust_links) >= 3 and len(zig_names) >= 3:
                 report.ok("C++ overloads keep distinct Rust/Zig names and linker symbols")
             else:
-                report.fail("C++ overloads keep distinct Rust/Zig names and linker symbols",
-                            f"rust={sorted(rust_names)} links={rust_links} zig={sorted(zig_names)}")
+                report.fail(
+                    "C++ overloads keep distinct Rust/Zig names and linker symbols",
+                    f"rust={sorted(rust_names)} links={rust_links} zig={sorted(zig_names)}",
+                )
             if rustc:
-                compile_result = run([rustc, "--edition", "2021", "--crate-type", "lib",
-                                      str(rust_out / "amc_generated.rs"), "-o", str(work / "overloads.rlib")])
+                compile_result = run(
+                    [
+                        rustc,
+                        "--edition",
+                        "2021",
+                        "--crate-type",
+                        "lib",
+                        str(rust_out / "amc_generated.rs"),
+                        "-o",
+                        str(work / "overloads.rlib"),
+                    ]
+                )
                 if compile_result.returncode == 0:
                     report.ok("the overloaded Rust binding compiles")
                 else:
                     report.fail("the overloaded Rust binding compiles", compile_result.stderr)
             if zig:
-                compile_result = run([zig, "build-obj", str(zig_out / "amc_generated.zig"),
-                                      "-femit-bin=" + str(work / "overloads.o")])
+                compile_result = run(
+                    [zig, "build-obj", str(zig_out / "amc_generated.zig"), "-femit-bin=" + str(work / "overloads.o")]
+                )
                 if compile_result.returncode == 0:
                     report.ok("the overloaded Zig binding compiles")
                 else:
                     report.fail("the overloaded Zig binding compiles", compile_result.stderr)
-
 
         variadic = build_case(
             "p0_variadic",
@@ -766,8 +788,8 @@ def main() -> int:
                 directory = int.from_bytes(data[20:24], "little")
                 for index in range(count):
                     entry = directory + index * 24
-                    section = int.from_bytes(data[entry:entry + 4], "little")
-                    offset = int.from_bytes(data[entry + 4:entry + 8], "little")
+                    section = int.from_bytes(data[entry : entry + 4], "little")
+                    offset = int.from_bytes(data[entry + 4 : entry + 8], "little")
                     if section == 32:
                         data[offset + 24] ^= 0xFF
                         break
@@ -776,15 +798,15 @@ def main() -> int:
                 if rejected.returncode != 0 and "call-ABI record" in (rejected.stdout + rejected.stderr):
                     report.ok("amc validate rejects a tampered call-ABI record")
                 else:
-                    report.fail("amc validate rejects a tampered call-ABI record",
-                                (rejected.stdout + rejected.stderr)[-400:])
+                    report.fail(
+                        "amc validate rejects a tampered call-ABI record", (rejected.stdout + rejected.stderr)[-400:]
+                    )
             else:
                 report.fail("amc context reads the variadic artifact", context.stderr[-400:])
 
         poly = build_case(
             "p0_polymorphic",
-            "struct V { virtual ~V(); int value; virtual int get() const; };\n"
-            "int use_v(V *v);\nV make_v(int value);\n",
+            "struct V { virtual ~V(); int value; virtual int get() const; };\nint use_v(V *v);\nV make_v(int value);\n",
             ["V", "use_v", "make_v"],
         )
         if poly is not None:
@@ -797,14 +819,17 @@ def main() -> int:
                 if isinstance(pointer_call, dict) and value_call is None:
                     report.ok("by-value polymorphic records fail closed while pointers stay modeled")
                 else:
-                    report.fail("by-value polymorphic records fail closed while pointers stay modeled",
-                                f"use_v={pointer_call} make_v={value_call}")
+                    report.fail(
+                        "by-value polymorphic records fail closed while pointers stay modeled",
+                        f"use_v={pointer_call} make_v={value_call}",
+                    )
                 valid = run([str(amc), "validate", str(poly)])
                 if valid.returncode == 0:
                     report.ok("amc validate accepts an artifact without CALL_ABI for unsupported values")
                 else:
-                    report.fail("amc validate accepts an artifact without CALL_ABI for unsupported values",
-                                valid.stderr[-400:])
+                    report.fail(
+                        "amc validate accepts an artifact without CALL_ABI for unsupported values", valid.stderr[-400:]
+                    )
 
                 zig_out = p0 / "p0_polymorphic_zig"
                 rust_out = p0 / "p0_polymorphic_rust"
@@ -815,9 +840,11 @@ def main() -> int:
                 zig_text = (zig_out / "amc_generated.zig").read_text(encoding="utf-8")
                 rust_text = (rust_out / "amc_generated.rs").read_text(encoding="utf-8")
                 check_text = (cpp_out / "amc_abi_check.hpp").read_text(encoding="utf-8")
-                if ("bytes: [16]u8 align(8)" in zig_text
-                        and "pub struct V([u8; 16])" in rust_text
-                        and "offsetof(V, value)" not in check_text):
+                if (
+                    "bytes: [16]u8 align(8)" in zig_text
+                    and "pub struct V([u8; 16])" in rust_text
+                    and "offsetof(V, value)" not in check_text
+                ):
                     report.ok("polymorphic records project as opaque blobs, not bogus field structs")
                 else:
                     report.fail("polymorphic records project as opaque blobs, not bogus field structs")
@@ -845,8 +872,7 @@ def main() -> int:
                 else:
                     report.fail("amc diff reports removed/added types and exits non-zero", combined)
 
-        print(f"\nAMC feature set: {report.passed} passed, {report.failed} failed, "
-              f"{report.skipped} skipped")
+        print(f"\nAMC feature set: {report.passed} passed, {report.failed} failed, {report.skipped} skipped")
         return 0 if report.failed == 0 else 1
     finally:
         if KEEP_ARTIFACTS:

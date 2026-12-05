@@ -63,7 +63,14 @@ def main():
         out = os.path.join(work, "out")
         result = subprocess.run(
             [exe("amc"), "build", "-c", config, "-B", out],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=work, **run_kwargs)
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            cwd=work,
+            **run_kwargs,
+        )
         output = (result.stdout or "") + (result.stderr or "")
         artifact = os.path.join(out, "rust_demo.abix")
         ok = result.returncode == 0 and os.path.isfile(artifact)

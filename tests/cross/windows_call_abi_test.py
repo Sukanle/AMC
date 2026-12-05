@@ -21,8 +21,7 @@ from pathlib import Path
 
 
 def run(args, **kwargs):
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", **kwargs)
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
 
 def find_wine() -> str | None:
@@ -72,13 +71,22 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="amc-win-call-abi.") as temporary:
         work = Path(temporary)
         executable = work / "windows_call_abi.exe"
-        compile_result = run([
-            zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17",
-            f"-I{root / 'include'}",
-            f"-I{root / 'dependencies/ABIX/MICS/include'}",
-            f"-I{root / 'dependencies/ABIX/MICS/HLMD'}",
-            str(source), str(abi), "-o", str(executable),
-        ])
+        compile_result = run(
+            [
+                zig,
+                "c++",
+                "-target",
+                "x86_64-windows-gnu",
+                "-std=c++17",
+                f"-I{root / 'include'}",
+                f"-I{root / 'dependencies/ABIX/MICS/include'}",
+                f"-I{root / 'dependencies/ABIX/MICS/HLMD'}",
+                str(source),
+                str(abi),
+                "-o",
+                str(executable),
+            ]
+        )
         if compile_result.returncode != 0:
             print("  [FAIL] Windows call-ABI smoke did not cross-compile", file=sys.stderr)
             print((compile_result.stdout + compile_result.stderr)[-1000:], file=sys.stderr)

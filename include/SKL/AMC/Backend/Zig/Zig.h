@@ -22,7 +22,7 @@
 
 namespace skl::amc::lang::zig {
 
-// ABIX IR -> Zig projection (`extern` types + extern functions + metadata region).
+// ABIX IR -> Zig projection (`extern` types/functions, owner RAII, metadata region).
 int run_backend(const char *input, const char *output);
 
 // Map a packed ABIX primitive descriptor (see `amc::primitive_abi`) to the Zig

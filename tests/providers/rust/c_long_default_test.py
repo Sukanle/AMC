@@ -53,8 +53,7 @@ def main():
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def output(r):
         return (r.stdout or "") + (r.stderr or "")
@@ -64,32 +63,32 @@ def main():
         target = []
         if c_long_bits is not None:
             target = ["[target]", "c_long_bits = " + str(c_long_bits), ""]
-        text = "\n".join([
-            "[package]",
-            'name = "rust_clongs"',
-            'version = "0.1"',
-            "",
-            "[[import]]",
-            'language = "rust"',
-            'triple = "' + triple + '"',
-            'files = ["rust_clongs.rs"]',
-            'symbols = ["RustCLongs"]',
-            "",
-            *target,
-            "[[export]]",
-            'output = "rust_clongs.abix"',
-            "",
-        ])
+        text = "\n".join(
+            [
+                "[package]",
+                'name = "rust_clongs"',
+                'version = "0.1"',
+                "",
+                "[[import]]",
+                'language = "rust"',
+                'triple = "' + triple + '"',
+                'files = ["rust_clongs.rs"]',
+                'symbols = ["RustCLongs"]',
+                "",
+                *target,
+                "[[export]]",
+                'output = "rust_clongs.abix"',
+                "",
+            ]
+        )
         with open(config, "w", encoding="utf-8") as handle:
             handle.write(text)
         out = os.path.join(work, name)
         artifact = os.path.join(out, "rust_clongs.abix")
         r = run([str(amc), "build", "-c", config, "-B", out])
-        if not check(r.returncode == 0 and os.path.isfile(artifact),
-                     f"{name} artifact built", output(r)[-400:]):
+        if not check(r.returncode == 0 and os.path.isfile(artifact), f"{name} artifact built", output(r)[-400:]):
             return None
-        r = run([str(amc), "query", artifact, "--type", "RustCLongs",
-                 "--format", "json", "--layout"])
+        r = run([str(amc), "query", artifact, "--type", "RustCLongs", "--format", "json", "--layout"])
         if not check(r.returncode == 0, f"{name} layout queried", output(r)[-400:]):
             return None
         document = json.loads(r.stdout)
@@ -101,15 +100,15 @@ def main():
         return layout.get("size"), layout.get("align"), fields
 
     try:
-        shutil.copyfile(os.path.join(fixtures, "rust", "layouts", "rust_clongs.rs"),
-                        os.path.join(work, "rust_clongs.rs"))
+        shutil.copyfile(
+            os.path.join(fixtures, "rust", "layouts", "rust_clongs.rs"), os.path.join(work, "rust_clongs.rs")
+        )
 
         linux = build_case("linux", "x86_64-unknown-linux-gnu")
         if linux:
             size, align, fields = linux
             check(size == 16 and align == 8, "Linux x64 c_long is 8 bytes", f"size={size} align={align}")
-            check(fields.get("signed") == 0 and fields.get("unsigned") == 8,
-                  "Linux x64 c_long offsets", str(fields))
+            check(fields.get("signed") == 0 and fields.get("unsigned") == 8, "Linux x64 c_long offsets", str(fields))
 
         macos = build_case("macos", "x86_64-apple-darwin")
         if macos:
@@ -120,14 +119,14 @@ def main():
         if windows:
             size, align, fields = windows
             check(size == 8 and align == 4, "Windows x64 c_long defaults to 4 bytes", f"size={size} align={align}")
-            check(fields.get("signed") == 0 and fields.get("unsigned") == 4,
-                  "Windows x64 c_long offsets", str(fields))
+            check(fields.get("signed") == 0 and fields.get("unsigned") == 4, "Windows x64 c_long offsets", str(fields))
 
         override = build_case("windows_override", "x86_64-pc-windows-msvc", c_long_bits=64)
         if override:
             size, align, fields = override
-            check(size == 16 and align == 8, "explicit c_long_bits overrides the OS default",
-                  f"size={size} align={align}")
+            check(
+                size == 16 and align == 8, "explicit c_long_bits overrides the OS default", f"size={size} align={align}"
+            )
 
         if keep:
             print("  kept artifacts in " + work)

@@ -94,8 +94,15 @@ def main() -> int:
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run([str(arg) for arg in args], check=False, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", **kwargs)
+        return subprocess.run(
+            [str(arg) for arg in args],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **kwargs,
+        )
 
     def output(result):
         return (result.stdout or "") + (result.stderr or "")
@@ -110,8 +117,9 @@ def main() -> int:
 
         built = run([amc, "build", "-c", work / "layout.abic.toml", "-B", work / "out"])
         artifact = work / "out" / "layout_demo.abix"
-        if not check(built.returncode == 0 and artifact.is_file(),
-                     "layout fixture artifact builds", output(built)[-400:]):
+        if not check(
+            built.returncode == 0 and artifact.is_file(), "layout fixture artifact builds", output(built)[-400:]
+        ):
             return 1
 
         compile_flags = [cxx, "-std=c++17", "-shared", "-fPIC"]
@@ -128,10 +136,16 @@ def main() -> int:
         result = run([amc, "coverage", artifact, "--binary", work / "libmatch.so", "--dwarf", "--layouts"])
         text = output(result)
         check(result.returncode == 0, "matching layouts pass", text[-500:])
-        check("layouts: declared=2 compared=2 matched=2 mismatched=0 missing-debug=0" in text,
-              "matching layouts report two compared records", text[-500:])
-        check("layout: Widget  header=8 dwarf=8  OK" in text and "layout: Bits  header=8 dwarf=8  OK" in text,
-              "field sizes and bit-fields match", text[-500:])
+        check(
+            "layouts: declared=2 compared=2 matched=2 mismatched=0 missing-debug=0" in text,
+            "matching layouts report two compared records",
+            text[-500:],
+        )
+        check(
+            "layout: Widget  header=8 dwarf=8  OK" in text and "layout: Bits  header=8 dwarf=8  OK" in text,
+            "field sizes and bit-fields match",
+            text[-500:],
+        )
 
         # 2. A provider built from a different header must name every drift.
         result = run([amc, "coverage", artifact, "--binary", work / "libdrift.so", "--dwarf", "--layouts"])
@@ -144,8 +158,9 @@ def main() -> int:
         check("field a: bit width artifact=3 dwarf=4" in text, "bit-field width drift is named")
 
         # 3. The JSON report carries the same findings.
-        result = run([amc, "coverage", artifact, "--binary", work / "libdrift.so", "--dwarf", "--layouts",
-                      "--format", "json"])
+        result = run(
+            [amc, "coverage", artifact, "--binary", work / "libdrift.so", "--dwarf", "--layouts", "--format", "json"]
+        )
         report = None
         try:
             report = json.loads(result.stdout)
@@ -155,13 +170,16 @@ def main() -> int:
             check(report.get("schema") == "abix.surface/1", "layout coverage JSON schema")
             check(report.get("consistent") is False, "JSON marks the layout drift")
             layouts = report.get("layouts", {})
-            check(layouts.get("compared") == 2 and layouts.get("mismatched") == 2,
-                  "JSON carries the layout counts")
-            check(layouts.get("complete") is True and layouts.get("consistent") is False,
-                  "JSON separates completeness from consistency")
+            check(layouts.get("compared") == 2 and layouts.get("mismatched") == 2, "JSON carries the layout counts")
+            check(
+                layouts.get("complete") is True and layouts.get("consistent") is False,
+                "JSON separates completeness from consistency",
+            )
             statuses = {item["type"]: item["status"] for item in layouts.get("types", [])}
-            check(statuses.get("Widget") == "mismatch" and statuses.get("Bits") == "mismatch",
-                  "JSON marks both records as mismatched")
+            check(
+                statuses.get("Widget") == "mismatch" and statuses.get("Bits") == "mismatch",
+                "JSON marks both records as mismatched",
+            )
 
         # 4. A binary without DWARF is unverified, not compatible.
         result = run([amc, "coverage", artifact, "--binary", work / "libnodwarf.so", "--dwarf", "--layouts"])
@@ -171,14 +189,18 @@ def main() -> int:
         check("result: covered (layouts unverified)" in text, "missing debug info stays explicitly unverified")
 
         # 5. `--strict` makes the unverified case fail.
-        result = run([amc, "coverage", artifact, "--binary", work / "libnodwarf.so", "--dwarf", "--layouts",
-                      "--strict"])
+        result = run(
+            [amc, "coverage", artifact, "--binary", work / "libnodwarf.so", "--dwarf", "--layouts", "--strict"]
+        )
         check(result.returncode == 1, "--strict fails when DWARF cannot verify a declared record")
 
         # 6. `--layouts` implies DWARF reading.
         result = run([amc, "coverage", artifact, "--binary", work / "libmatch.so", "--layouts"])
-        check(result.returncode == 0 and "compared=2" in output(result),
-              "--layouts implies the DWARF pass", output(result)[-500:])
+        check(
+            result.returncode == 0 and "compared=2" in output(result),
+            "--layouts implies the DWARF pass",
+            output(result)[-500:],
+        )
     finally:
         if os.environ.get("KEEP_ARTIFACTS", "") == "1":
             print(f"  [KEEP] retained artifacts: {work}")

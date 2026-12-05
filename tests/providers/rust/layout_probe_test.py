@@ -79,12 +79,10 @@ def pass_(message: str) -> None:
 
 
 def run(args, **kwargs):
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", **kwargs)
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
 
-def build_artifact(amc: Path, config: Path, build_dir: Path,
-                   artifact_name: str = "rust_demo.abix") -> Path:
+def build_artifact(amc: Path, config: Path, build_dir: Path, artifact_name: str = "rust_demo.abix") -> Path:
     result = run([str(amc), "build", "-c", str(config), "-B", str(build_dir)])
     artifact = build_dir / artifact_name
     if result.returncode != 0 or not artifact.is_file():
@@ -93,8 +91,7 @@ def build_artifact(amc: Path, config: Path, build_dir: Path,
 
 
 def query_layout(amc: Path, artifact: Path, type_name: str) -> dict:
-    result = run([str(amc), "query", str(artifact), "--type", type_name,
-                  "--format", "json", "--layout"])
+    result = run([str(amc), "query", str(artifact), "--type", type_name, "--format", "json", "--layout"])
     if result.returncode != 0:
         raise RuntimeError(f"amc query {type_name} failed: {result.stderr.strip()}")
     document = json.loads(result.stdout)
@@ -112,17 +109,10 @@ def write_probe(source: Path, probe: Path, cases=CASES) -> None:
         "fn main() {",
     ]
     for type_name, fields in cases.items():
-        lines.append(
-            f'    println!("{type_name}.size {{}}", size_of::<fixture::{type_name}>());'
-        )
-        lines.append(
-            f'    println!("{type_name}.align {{}}", align_of::<fixture::{type_name}>());'
-        )
+        lines.append(f'    println!("{type_name}.size {{}}", size_of::<fixture::{type_name}>());')
+        lines.append(f'    println!("{type_name}.align {{}}", align_of::<fixture::{type_name}>());')
         for field in fields:
-            lines.append(
-                f'    println!("{type_name}.{field}.offset {{}}", '
-                f"offset_of!(fixture::{type_name}, {field}));"
-            )
+            lines.append(f'    println!("{type_name}.{field}.offset {{}}", offset_of!(fixture::{type_name}, {field}));')
     lines.append("}")
     probe.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -173,10 +163,13 @@ def main() -> int:
     if version.returncode != 0:
         print(f"  [FAIL] rustc -vV failed: {version.stderr.strip()}", file=sys.stderr)
         return 1
-    host = next((line.split(":", 1)[1].strip() for line in version.stdout.splitlines()
-                 if line.startswith("host:")), "<unknown>")
-    release = next((line.split(":", 1)[1].strip() for line in version.stdout.splitlines()
-                    if line.startswith("release:")), "<unknown>")
+    host = next(
+        (line.split(":", 1)[1].strip() for line in version.stdout.splitlines() if line.startswith("host:")), "<unknown>"
+    )
+    release = next(
+        (line.split(":", 1)[1].strip() for line in version.stdout.splitlines() if line.startswith("release:")),
+        "<unknown>",
+    )
     info(f"rustc {release} host={host}")
 
     with preserved_directory("amc-rust-layout-") as temporary:
@@ -228,8 +221,7 @@ def main() -> int:
 
         # 64-bit only: a 32-bit target is rejected, not projected best-effort.
         config_text = config.read_text(encoding="utf-8")
-        config_text = config_text.replace(
-            "[[export]]", "[target]\npointer_bits = 32\n\n[[export]]", 1)
+        config_text = config_text.replace("[[export]]", "[target]\npointer_bits = 32\n\n[[export]]", 1)
         config32 = work / "rust_demo32.abic.toml"
         config32.write_text(config_text, encoding="utf-8")
         shutil.copyfile(source, work / "rust_demo.rs")
@@ -258,8 +250,7 @@ def main() -> int:
             packed_probe_source = work / "probe_packed.rs"
             packed_probe_exe = work / exe_name("probe_packed")
             write_probe(packed_source, packed_probe_source, PACKED_CASES)
-            packed_compile = run([rustc, "--edition", "2021", str(packed_probe_source),
-                                  "-o", str(packed_probe_exe)])
+            packed_compile = run([rustc, "--edition", "2021", str(packed_probe_source), "-o", str(packed_probe_exe)])
             if packed_compile.returncode != 0:
                 raise RuntimeError(f"rustc packed probe failed: {packed_compile.stderr.strip()}")
             packed_run = run([str(packed_probe_exe)])
@@ -295,13 +286,13 @@ def main() -> int:
         try:
             advanced_config = fixture_dir / "rust" / "semantics" / "rust_advanced.abic.toml"
             advanced_source = fixture_dir / "rust" / "semantics" / "rust_advanced.rs"
-            advanced_artifact = build_artifact(amc, advanced_config, work / "advanced-build",
-                                               "rust_advanced.abix")
+            advanced_artifact = build_artifact(amc, advanced_config, work / "advanced-build", "rust_advanced.abix")
             advanced_probe_source = work / "probe_advanced.rs"
             advanced_probe_exe = work / exe_name("probe_advanced")
             write_probe(advanced_source, advanced_probe_source, ADVANCED_CASES)
-            advanced_compile = run([rustc, "--edition", "2021", str(advanced_probe_source),
-                                    "-o", str(advanced_probe_exe)])
+            advanced_compile = run(
+                [rustc, "--edition", "2021", str(advanced_probe_source), "-o", str(advanced_probe_exe)]
+            )
             if advanced_compile.returncode != 0:
                 raise RuntimeError(f"rustc advanced probe failed: {advanced_compile.stderr.strip()}")
             advanced_run = run([str(advanced_probe_exe)])
@@ -317,8 +308,7 @@ def main() -> int:
                 ]
                 for field in fields:
                     amc_fields = {item["name"]: item["offset"] for item in layout.get("fields", [])}
-                    checks.append((f"{type_name}.{field} offset", amc_fields.get(field),
-                                   rust.get(f"offset:{field}")))
+                    checks.append((f"{type_name}.{field} offset", amc_fields.get(field), rust.get(f"offset:{field}")))
                 for description, actual, expected_value in checks:
                     if actual != expected_value:
                         fail(f"{description}: amc={actual} rustc={expected_value}")

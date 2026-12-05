@@ -106,8 +106,10 @@ def main() -> int:
             result = run([str(amc), "generate", str(root / "out" / "ns.abix"), "-l", "lua", "-o", str(lua)])
             if check(result.returncode == 0, f"{package}: Lua contract generates", result.stderr[-400:]):
                 lua_text = (lua / "amc_lua_contract.hpp").read_text(encoding="utf-8")
-                check(f"inline namespace {namespace}" in lua_text and "lua_contract" in lua_text,
-                      f"{package}: Lua contract carries the package namespace")
+                check(
+                    f"inline namespace {namespace}" in lua_text and "lua_contract" in lua_text,
+                    f"{package}: Lua contract carries the package namespace",
+                )
 
         consumer = work / "consumer.cpp"
         consumer.write_text(
@@ -120,9 +122,11 @@ def main() -> int:
         )
         flags = [f"-I{root}" for root in include_roots(source_root)]
         compiled = run([cxx, "-std=c++17", "-fsyntax-only", str(consumer), f"-I{work}", *flags])
-        check(compiled.returncode == 0,
-              "two artifacts with the same type name compile in one TU",
-              (compiled.stdout + compiled.stderr)[-600:])
+        check(
+            compiled.returncode == 0,
+            "two artifacts with the same type name compile in one TU",
+            (compiled.stdout + compiled.stderr)[-600:],
+        )
 
         # A single-artifact TU keeps the historical `generated::Name` spelling:
         # the package namespace is inline.
@@ -134,9 +138,11 @@ def main() -> int:
             encoding="utf-8",
         )
         compiled = run([cxx, "-std=c++17", "-fsyntax-only", str(legacy), f"-I{work}", *flags])
-        check(compiled.returncode == 0,
-              "the single-artifact historical namespace remains valid",
-              (compiled.stdout + compiled.stderr)[-600:])
+        check(
+            compiled.returncode == 0,
+            "the single-artifact historical namespace remains valid",
+            (compiled.stdout + compiled.stderr)[-600:],
+        )
 
     print(f"  {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

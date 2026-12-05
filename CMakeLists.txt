@@ -842,6 +842,12 @@ target_include_directories(amc-cpp PRIVATE ${AMC_INCLUDE_DIR})
 target_compile_definitions(amc-cpp PRIVATE ABIX_CLANG_RESOURCE_DIR="${AMC_CLANG_RESOURCE_DIR}")
 target_link_libraries(
     amc-cpp PRIVATE amc-core amc-lang amc-llvm ${AMC_CLANG_CPP_LIBRARY} fmt::fmt tomlplusplus::tomlplusplus)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # LLVM 22's Clang headers inline LazyOffsetPtr::get() in a way GCC 15
+    # diagnoses as a null `this` (a false positive) while building the C++
+    # extractor and frontend.
+    target_compile_options(amc-cpp PRIVATE -Wno-nonnull)
+endif()
 # clang-cpp may need the full LLVM dylib even when AMC_LLVM_LINK_LIBRARIES uses
 # component libraries; keep the historical explicit target when available.
 if(TARGET LLVM)
@@ -859,6 +865,10 @@ add_executable(amc-zig ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Zig/Zig.cpp
                ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Zig/Backend.cpp)
 target_include_directories(amc-zig PRIVATE ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-zig PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
+
+add_executable(amc-zig-helper ${AMC_SOURCE_DIR}/tools/zig-helper/main.cpp)
+target_include_directories(amc-zig-helper PRIVATE ${AMC_INCLUDE_DIR})
+target_link_libraries(amc-zig-helper PRIVATE amc-llvm fmt::fmt)
 
 add_executable(amc-cancel-test-provider ${AMC_SOURCE_DIR}/tests/providers/cancellation/cancellation_provider.cpp)
 target_include_directories(amc-cancel-test-provider PRIVATE ${AMC_INCLUDE_DIR})
@@ -895,7 +905,14 @@ target_include_directories(amc-mcp PRIVATE ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-mcp PRIVATE amc-core)
 
 set_target_properties(
-    amc amc-cpp amc-rust amc-zig amc-dump amc-mcp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    amc
+    amc-cpp
+    amc-rust
+    amc-zig
+    amc-zig-helper
+    amc-dump
+    amc-mcp
+    PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(AMC_ARTIFACT_SHARED OR AMC_ABIX_FETCHED)
     # Installed executables live in bin/ while the artifact layer (shared build)
     # and the fetched ABIX runtime libraries land in lib/, so the tools need an
@@ -907,13 +924,20 @@ if(AMC_ARTIFACT_SHARED OR AMC_ABIX_FETCHED)
     endif()
     if(_amc_artifact_exe_rpath)
         set_target_properties(
-            amc amc-cpp amc-rust amc-zig amc-dump amc-mcp PROPERTIES INSTALL_RPATH "${_amc_artifact_exe_rpath}")
+            amc
+            amc-cpp
+            amc-rust
+            amc-zig
+            amc-zig-helper
+            amc-dump
+            amc-mcp
+            PROPERTIES INSTALL_RPATH "${_amc_artifact_exe_rpath}")
     endif()
 endif()
 if(AMC_LLVM_DYNAMIC AND AMC_LLVM_LINK_LIBRARIES STREQUAL "LLVM")
     # Keep the LLVM shared-library directory in the installed RPATH so a
     # provider outside the default loader path still finds libLLVM.
-    set_target_properties(amc-cpp amc-rust amc-zig PROPERTIES INSTALL_RPATH_USE_LINK_PATH ON)
+    set_target_properties(amc-cpp amc-rust amc-zig amc-zig-helper PROPERTIES INSTALL_RPATH_USE_LINK_PATH ON)
 endif()
 configure_file(${AMC_SOURCE_DIR}/providers.toml ${CMAKE_BINARY_DIR}/bin/amc-providers.toml COPYONLY)
 
@@ -1069,7 +1093,16 @@ if(AMC_INSTALL)
         # The artifact libraries are still installed because the tools carry an
         # `$ORIGIN/../lib` RPATH in the shared configuration.
         message(STATUS "Fetched ABIX/EPCD mode: installing AMC tools/headers without the CMake package export")
-        install(TARGETS amc amc-cpp amc-rust amc-zig amc-dump amc-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        install(
+            TARGETS
+            amc
+            amc-cpp
+            amc-rust
+            amc-zig
+            amc-zig-helper
+            amc-dump
+            amc-mcp
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
         install(
             TARGETS
             libabix-format
@@ -1098,6 +1131,7 @@ if(AMC_INSTALL)
             amc-cpp
             amc-rust
             amc-zig
+            amc-zig-helper
             amc-dump
             amc-mcp
             EXPORT AMCTargets
@@ -1346,6 +1380,10 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-rust-panic-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/panic_test.py
                                          ${CMAKE_BINARY_DIR}/bin)
+    add_test(
+        NAME amc-zig-helper-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/helper_test.py
+                                         ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-zig-helper-test PROPERTIES TIMEOUT 180)
     if(_amc_rust_test_env)
         set_tests_properties(
             amc-rust-test

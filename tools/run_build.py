@@ -26,17 +26,13 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def run(
-    cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
-) -> None:
+def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
     """Run a command and raise SystemExit on failure."""
     print(f"  \033[90m{' '.join(cmd)}\033[0m")
     child_env = None if env is None else {**os.environ, **env}
     result = subprocess.run(cmd, cwd=cwd, env=child_env)
     if result.returncode != 0:
-        raise SystemExit(
-            f"Command failed (exit code {result.returncode}): {' '.join(cmd)}"
-        )
+        raise SystemExit(f"Command failed (exit code {result.returncode}): {' '.join(cmd)}")
 
 
 def parse_key_values(items: list[str], flag: str) -> dict[str, str]:
@@ -62,18 +58,10 @@ def main() -> int:
         description="Configure and build AMC",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument(
-        "--clean", action="store_true", help="Clean the build directory first"
-    )
-    parser.add_argument(
-        "--build-type", default="Release", help="CMake build type (Release/Debug)"
-    )
-    parser.add_argument(
-        "--build-dir", default="", help="Build directory (default: build/<type>)"
-    )
-    parser.add_argument(
-        "--generator", default="", help="CMake generator (auto-detect by default)"
-    )
+    parser.add_argument("--clean", action="store_true", help="Clean the build directory first")
+    parser.add_argument("--build-type", default="Release", help="CMake build type (Release/Debug)")
+    parser.add_argument("--build-dir", default="", help="Build directory (default: build/<type>)")
+    parser.add_argument("--generator", default="", help="CMake generator (auto-detect by default)")
     parser.add_argument(
         "--cmake-env",
         action="append",
@@ -88,24 +76,12 @@ def main() -> int:
         metavar="KEY=VALUE",
         help="CMake cache variable, forwarded as -DKEY=VALUE (repeatable)",
     )
-    parser.add_argument(
-        "--target", action="append", default=[], help="Build only this target (repeatable)"
-    )
-    parser.add_argument(
-        "--no-tests", action="store_true", help="Configure with AMC_BUILD_TESTS=OFF"
-    )
-    parser.add_argument(
-        "--no-install", action="store_true", help="Configure with AMC_INSTALL=OFF"
-    )
-    parser.add_argument(
-        "--no-lldb", action="store_true", help="Configure with AMC_ENABLE_LLDB_PLUGIN=OFF"
-    )
-    parser.add_argument(
-        "--no-aue", action="store_true", help="Configure with AMC_BUILD_AUE=OFF"
-    )
-    parser.add_argument(
-        "--verbose", action="store_true", help="Verbose CMake build output"
-    )
+    parser.add_argument("--target", action="append", default=[], help="Build only this target (repeatable)")
+    parser.add_argument("--no-tests", action="store_true", help="Configure with AMC_BUILD_TESTS=OFF")
+    parser.add_argument("--no-install", action="store_true", help="Configure with AMC_INSTALL=OFF")
+    parser.add_argument("--no-lldb", action="store_true", help="Configure with AMC_ENABLE_LLDB_PLUGIN=OFF")
+    parser.add_argument("--no-aue", action="store_true", help="Configure with AMC_BUILD_AUE=OFF")
+    parser.add_argument("--verbose", action="store_true", help="Verbose CMake build output")
     args = parser.parse_args()
 
     cmake_env = parse_key_values(args.cmake_env, "--cmake-env")

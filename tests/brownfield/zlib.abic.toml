@@ -9,7 +9,15 @@ version = "1.0"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["/usr/include/zlib.h"]
-symbols = ["z_stream_s", "z_stream", "crc32", "compress2", "uncompress", "compressBound", "zlibVersion"]
+symbols = [
+  "z_stream_s",
+  "z_stream",
+  "crc32",
+  "compress2",
+  "uncompress",
+  "compressBound",
+  "zlibVersion",
+]
 
 [[export]]
 output = "zlib.abix"

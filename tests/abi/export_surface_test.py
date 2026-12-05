@@ -51,7 +51,11 @@ def find_shared_library(build_dir: Path, base: str):
 def exported_symbols(library: Path, cxxfilt: str):
     result = subprocess.run(
         ["nm", "-D", "--defined-only", "--format=posix", str(library)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if result.returncode != 0:
         raise SystemExit(f"nm failed on {library}: {result.stderr.strip()}")
     mangled = []
@@ -62,8 +66,8 @@ def exported_symbols(library: Path, cxxfilt: str):
     if not mangled:
         return []
     demangled = subprocess.run(
-        [cxxfilt], input="\n".join(mangled), capture_output=True, text=True,
-        encoding="utf-8", errors="replace")
+        [cxxfilt], input="\n".join(mangled), capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     names = [line.strip() for line in demangled.stdout.splitlines() if line.strip()]
     return sorted(set(names))
 
@@ -76,8 +80,7 @@ def main() -> int:
     args = parser.parse_args()
 
     build_dir = Path(args.build_dir).resolve()
-    snapshot = Path(args.snapshot) if args.snapshot else \
-        Path(__file__).resolve().parent / "exported_symbols.txt"
+    snapshot = Path(args.snapshot) if args.snapshot else Path(__file__).resolve().parent / "exported_symbols.txt"
 
     if not shutil.which("nm"):
         print("  [SKIP] nm is required for the ABI export gate")
@@ -133,8 +136,10 @@ def main() -> int:
         print(f"    - {line}", file=sys.stderr)
     if len(added) > 40 or len(removed) > 40:
         print("    ...", file=sys.stderr)
-    print("  If this is intentional: bump SKL_AMC_ABI_VERSION, update the policy, then rerun with --update.",
-          file=sys.stderr)
+    print(
+        "  If this is intentional: bump SKL_AMC_ABI_VERSION, update the policy, then rerun with --update.",
+        file=sys.stderr,
+    )
     return 1
 
 
