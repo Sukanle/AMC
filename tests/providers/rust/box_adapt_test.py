@@ -84,7 +84,7 @@ def main():
     # that pull in libabix-format must also carry them.
     runtime_link = []
     runtime_lib_dir = bin_dir.parent / "lib"
-    runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
+    runtime_names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-search")
     for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
         if all(
             (runtime_lib_dir / ("lib" + name + suffix if not suffix == ".lib" else name + suffix)).is_file()
@@ -578,7 +578,7 @@ fn main() {
                 header = open(cpp_header, encoding="utf-8").read()
                 check("class OwnerOfBoxWidget" in header, "C++ owner handle RAII wrapper is generated")
                 check(
-                    "class LeaseGuard" in header and "#include <SKL/ABIX/Interface/OwnerLeaseABI.h>" in header,
+                    "class LeaseGuard" in header and "#include <SKL/ABIX/CABI/OwnerLease.h>" in header,
                     "C++ lease guard is generated",
                 )
                 cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")

@@ -55,10 +55,10 @@ int Emit::preamble(std::string &error) {
         any_owned_string = any_owned_string || owned_string_type;
     }
     if (any_owner_handle || any_owned_string || any_owned_span) {
-        _o.print("#include <SKL/ABIX/Interface/OwnerLeaseABI.h>\n");
+        _o.print("#include <SKL/ABIX/CABI/OwnerLease.h>\n");
     }
     if (any_string_view) _o.print("#include <SKL/ABIX/STD/String.h>\n");
-    if (any_owned_string) _o.print("#include <SKL/ABIX/STD/OwnedString.h>\n");
+    if (any_owned_string) _o.print("#include <SKL/ABIX/CABI/STD/OwnedString.h>\n");
     if (any_owned_span) _o.print("#include <SKL/ABIX/STD/OwnedSpan.h>\n");
 
     bool any_interface_proxy = false;

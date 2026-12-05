@@ -20,6 +20,8 @@ struct AbixLeaseApi {
 const ABIX_SUCCESS: i32 = 0;
 const ABIX_ERROR_BUSY: i32 = 4;
 const ABIX_ERROR_UNLOADING: i32 = 5;
+// ABIX 0.6.0 packs the lease API version as 0.1.0.
+const ABIX_LEASE_API_VERSION: u32 = 100000;
 
 extern "C" {
     fn lease_host_api() -> *const AbixLeaseApi;
@@ -108,7 +110,7 @@ const ABIX_LEASE_INVALID: u64 = 0;
 
 unsafe fn check_api(api: *const AbixLeaseApi) {
     assert!(!api.is_null(), "lease_host_api");
-    assert_eq!((*api).abi_version, 1, "abi_version");
+    assert_eq!((*api).abi_version, ABIX_LEASE_API_VERSION, "abi_version");
     assert_eq!(
         (*api).struct_size as usize,
         core::mem::size_of::<AbixLeaseApi>(),

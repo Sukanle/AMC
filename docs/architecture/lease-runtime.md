@@ -8,7 +8,7 @@
 
 | Layer                | Location                                     | Status     |
 | -------------------- | -------------------------------------------- | ---------- |
-| ABIX lease C ABI     | `SKL/ABIX/Interface/OwnerLeaseABI.h`         | ABIX v0.4  |
+| ABIX lease C ABI     | `SKL/ABIX/CABI/OwnerLease.h`                 | ABIX v0.6  |
 | Host runtime         | `SKL/AMC/Support/LeaseRegistry.h`            | AMC v0.4.0 |
 | Generated C++ guard  | `LeaseGuard<OwnerOf*>` in the C++ projection | AMC v0.4.0 |
 | Generated Rust guard | `LeaseGuard<O>` in `amc_generated.rs`        | AMC v0.4.0 |
@@ -188,7 +188,7 @@ The generated guard:
 
 ## Declarations and metadata
 
-The C++ guard uses ABIX's `OwnerLeaseABI.h` directly. The Rust projection emits a `#[repr(C)] abix_lease_api` declaration, but its size, alignment, field offsets and status values come from `ABIX_LEASE_API_JSON` when the ABIX package or checkout provides it; the v1 values remain the fallback. [ABI metadata and shared declarations](abi-metadata.md) describes the single-source model.
+The C++ guard uses ABIX's `CABI/OwnerLease.h` directly. The Rust projection emits a `#[repr(C)] abix_lease_api` declaration, but its size, alignment, field offsets and status values come from `ABIX_LEASE_API_JSON` when the ABIX package or checkout provides it; the ABIX 0.6.0 values remain the fallback. [ABI metadata and shared declarations](abi-metadata.md) describes the single-source model.
 
 ## Tests
 
@@ -207,5 +207,5 @@ It configures a separate `build/Tsan` with `-DAMC_TSAN=ON` and builds only `amc-
 
 ## Boundaries
 
-- `Support/LeaseRegistry` depends on ABIX `Lease.h` / `OwnerLeaseABI.h`; it does not depend on a frontend, backend or CLI command.
+- `Support/LeaseRegistry` depends on ABIX `Lease.h` / `CABI/OwnerLease.h`; it does not depend on a frontend, backend or CLI command.
 - Generated guards depend only on the ABIX C ABI, not on AMC's runtime type, so a consumer can supply another Host implementation.

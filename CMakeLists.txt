@@ -30,7 +30,7 @@ project(AMC VERSION ${AMC_VERSION_MAJOR}.${AMC_VERSION_MINOR}.${AMC_VERSION_PATC
 #     -DABIX_DIR=<prefix>/lib/cmake/ABIX \
 #     -DCMAKE_PREFIX_PATH=<prefix>;/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus
 #
-# Only ABIX is fetched automatically: when no ABIX 0.5.0 package is found, the
+# Only ABIX is fetched automatically: when no ABIX 0.6.0 package is found, the
 # build clones ABIX with its submodules into ./dependencies and configures it
 # as a runtime-only subproject. LLVM/Clang, fmt and toml++ are expected to be
 # installed by the user; AMC uses the versions already present on the system.
@@ -90,11 +90,11 @@ else()
     set(AMC_ARTIFACT_LIB_TYPE STATIC)
     set(AMC_ARTIFACT_SOVERSION "")
 endif()
-# ABIX v0.5 loader/API break: Object::find_symbol / resolve_raw, Status
-# returns, LoadOptions, RawPointer, and the removal of the transitional
-# abix_str_utf8 / abix_owned_str_utf8 aliases. AMC devel pins the v0.5.0
-# devel commit until the ABIX release tag exists; pass a tag once published.
-set(AMC_ABIX_REF "91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868"
+# ABIX v0.6.0 breaking boundary: CABI header paths, packed runtime/owner-lease
+# ABI versions, the `abix_module_query` discovery symbol and the lease API
+# version. AMC devel pins the v0.6.0 devel commit until the ABIX release tag
+# exists; pass the tag once published.
+set(AMC_ABIX_REF "d9b3a928b58e4a520ef4d1e2f600a024b679fa56"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 # Forward the ABIX runtime synchronization profile when AMC fetches ABIX.
 # `c` removes std::mutex / std::condition_variable / std::unordered_map from the
@@ -136,7 +136,7 @@ endif()
 
 # Prefer an installed ABIX package. If it is missing, fetch ABIX with its
 # submodules into a repository-local checkout that is intentionally untracked.
-find_package(ABIX 0.5.0 CONFIG QUIET COMPONENTS runtime)
+find_package(ABIX 0.6.0 CONFIG QUIET COMPONENTS runtime)
 set(AMC_ABIX_FETCHED OFF)
 if(ABIX_FOUND AND NOT AMC_ABIX_RUNTIME_PROFILE STREQUAL "")
     message(
@@ -171,12 +171,12 @@ if(NOT ABIX_FOUND)
     if(EXISTS "${AMC_DEPENDENCIES_DIR}/ABIX/CMakeLists.txt")
         message(
             STATUS
-                "ABIX 0.5.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
+                "ABIX 0.6.0 package not found; using existing checkout at ${AMC_DEPENDENCIES_DIR}/ABIX (delete it to refetch)"
         )
         set(abix_SOURCE_DIR "${AMC_DEPENDENCIES_DIR}/ABIX")
         set(abix_BINARY_DIR "${CMAKE_BINARY_DIR}/abix")
     else()
-        message(STATUS "ABIX 0.5.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
+        message(STATUS "ABIX 0.6.0 package not found; fetching ABIX into ${AMC_DEPENDENCIES_DIR}")
 
         # Populate ABIX without its submodules and without adding it yet: its
         # .gitmodules uses SSH URLs, which fail on machines without GitHub SSH
@@ -342,8 +342,8 @@ set(AMC_ABIX_OWNER_LAYOUT_DEFS
 
 # The ABIX lease function table is a stable C ABI. Read its layout and status
 # values from ABIX_LEASE_API_JSON when the package (or fetched checkout)
-# provides them; fall back to the v1 values so an older ABIX still builds.
-set(AMC_ABIX_LEASE_API_VERSION 1)
+# provides them; the fallback is the ABIX 0.6.0 packed 0.1.0 version.
+set(AMC_ABIX_LEASE_API_VERSION 100000)
 set(AMC_ABIX_LEASE_API_SIZE 48)
 set(AMC_ABIX_LEASE_API_ALIGN 8)
 set(AMC_ABIX_LEASE_ABI_VERSION_OFFSET 0)
@@ -699,7 +699,7 @@ amc_configure_artifact_target(libabix-format)
 if(AMC_HAS_EPCD_INTERFACE)
     target_compile_definitions(libabix-format PRIVATE AMC_HAS_EPCD_INTERFACE=1)
 endif()
-target_compile_definitions(libabix-format PRIVATE ${AMC_ABIX_OWNER_LAYOUT_DEFS})
+target_compile_definitions(libabix-format PRIVATE ${AMC_ABIX_OWNER_LAYOUT_DEFS} ${AMC_ABIX_LEASE_LAYOUT_DEFS})
 target_compile_definitions(
     libabix-format
     PRIVATE

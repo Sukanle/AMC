@@ -64,12 +64,12 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix /opt/amc
 ```
 
-ABIX 与 EPCD 会自动获取。当 `find_package(ABIX 0.5.0 ...)` 或 `find_package(EPCD 0.1 ...)` 失败时，CMake 会把缺失的依赖克隆到项目内的 `dependencies/` 目录中并作为子项目配置：
+ABIX 与 EPCD 会自动获取。当 `find_package(ABIX 0.6.0 ...)` 或 `find_package(EPCD 0.1 ...)` 失败时，CMake 会把缺失的依赖克隆到项目内的 `dependencies/` 目录中并作为子项目配置：
 
 ```bash
 cmake -S . -B build \
   -DCMAKE_PREFIX_PATH="/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus" \
-  -DAMC_ABIX_REF=91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868
+  -DAMC_ABIX_REF=d9b3a928b58e4a520ef4d1e2f600a024b679fa56
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
@@ -80,7 +80,7 @@ ctest --test-dir build --output-on-failure
 
 **必需的依赖包：**
 
-- ABIX 0.5.0 运行时及 MICS（若未安装则自动获取）
+- ABIX 0.6.0 运行时及 MICS（若未安装则自动获取）
 - EPCD 0.1 Core/Interface（若未安装则自动获取）
 - LLVM 与 Clang（`clang-cpp`）；providers 优先链接共享 `libLLVM`，可用 `-DAMC_LLVM_DYNAMIC=OFF` 回退静态组件
 - fmt 11.2 及更高版本

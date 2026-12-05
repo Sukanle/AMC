@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.5.1 — unreleased
+
+### Breaking (dependency)
+
+- AMC now pins ABIX v0.6.0 (`d9b3a928b58e4a520ef4d1e2f600a024b679fa56` until the ABIX tag exists). The C ABI headers moved under `SKL/ABIX/CABI/`; the runtime ABI is `0.3.0`, the owner/lease ABI is `0.2.0`, the lease API is `0.1.0`, the discovery entry is `abix_module_query`, and `abix_str8/16/32` are the canonical C records. Rebuild consumers and generated hosts against the same ABIX revision; providers exporting only `abix_module_query_v1` are rejected.
+
+### Added
+
+- `[[contract-type]]` accepts `string-view` and `sequence-view` for types that already are canonical ABIX records (for example `abix_str8`), with the same `element`/`mutable` facts as `[[instantiate]]`.
+
+### Fixed
+
+- Generated C++ includes `SKL/ABIX/CABI/OwnerLease.h` and `SKL/ABIX/CABI/STD/OwnedString.h`; the reference lease fixture links the split `abix-runtime-search` library and asserts the packed lease API version.
+
 ## v0.5.0 — 2026-12-05
 
 ### Breaking

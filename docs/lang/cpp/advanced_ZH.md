@@ -14,7 +14,7 @@ C++ 接口层是 header-only 的，位于 [`SKL/ABIX/Interface/`](https://github
 - `Proxy.h`：`UniqueInterfaceProxy<Traits>`；生成或手写的代理提供 `shape.area()`。
 - `Catalog.h` / `Ref.h`：进程内注册与一次性解析。
 - `Module.h` / `ModuleCatalog.h` / `Lease.h` / `Discovery.h`：动态 module manifest 与租约。
-- `Owner.h` / `OwnerLeaseABI.h`：跨模块所有权与 canonical owner/lease C ABI。
+- `Owner.h` / `CABI/OwnerLease.h`：跨模块所有权与 canonical owner/lease C ABI。
 - `Declaration.h`：声明糖（`SKL_ABIX_INTERFACE_DECLARE`）与版本打包辅助宏。
 
 provider 保留自己的 class、虚函数与布局。适配器是唯一的桥；接口从不参与 `TypeID` / `LayoutHash` / `ABIHash`。

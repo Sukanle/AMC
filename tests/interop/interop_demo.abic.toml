@@ -93,10 +93,10 @@ contract = "sequence-view"
 element = "int"
 
 # ABIX-STD string view (P0): borrowed, read-only UTF-8 text.
-[[instantiate]]
-template = "abix_std::abix_str"
-args = ["char"]
-as = "abix_str8"
+# ABIX 0.6.0 defines abix_str8 as the canonical C record; it is already the
+# boundary type, so no template instantiation is needed.
+[[contract-type]]
+type = "abix_str8"
 contract = "string-view"
 element = "char"
 

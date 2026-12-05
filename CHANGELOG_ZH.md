@@ -1,5 +1,19 @@
 # 变更记录
 
+## v0.5.1 — 未发布
+
+### 破坏性变更（依赖）
+
+- AMC 固定到 ABIX v0.6.0（在 ABIX tag 出现前使用提交 `d9b3a928b58e4a520ef4d1e2f600a024b679fa56`）。C ABI 头迁移到 `SKL/ABIX/CABI/`；runtime ABI 为 `0.3.0`，owner/lease ABI 为 `0.2.0`，lease API 为 `0.1.0`，发现入口为 `abix_module_query`，`abix_str8/16/32` 改为 canonical C 记录。消费者与生成宿主必须针对同一 ABIX 版本重新构建；只导出 `abix_module_query_v1` 的 provider 会被拒绝。
+
+### 新增
+
+- `[[contract-type]]` 支持 `string-view` / `sequence-view`，用于已经是 canonical ABIX 记录的类型（例如 `abix_str8`），`element` / `mutable` 语义与 `[[instantiate]]` 一致。
+
+### 修复
+
+- 生成的 C++ 改用 `SKL/ABIX/CABI/OwnerLease.h` 与 `SKL/ABIX/CABI/STD/OwnedString.h`；lease 参考夹具链接拆分后的 `abix-runtime-search`，并断言 packed lease API 版本。
+
 ## v0.5.0 — 2026-12-05
 
 ### 破坏性变更

@@ -127,7 +127,7 @@ KEEP_ARTIFACTS = os.environ.get("KEEP_ARTIFACTS", "") == "1"
 def abix_runtime_link(bin_dir: str) -> list:
     """Link the split ABIX runtime state libraries for manual fixtures."""
     lib_dir = Path(bin_dir).resolve().parent / "lib"
-    names = ("abix-runtime-rcu", "abix-runtime-pool")
+    names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-search")
     for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
         if all((lib_dir / (("lib" + n + suffix) if suffix != ".lib" else (n + suffix))).is_file() for n in names):
             args = ["-L" + str(lib_dir)] + ["-l" + n for n in names]
@@ -208,10 +208,11 @@ def main() -> int:
         nm_args = ["nm", "-gU", module]
     else:
         nm_args = ["nm", "-D", module]
+    nm_output = subprocess.run(nm_args, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+    check("abix_module_query" in nm_output, "the module exports the fixed discovery entry")
     check(
-        "abix_module_query_v1"
-        in subprocess.run(nm_args, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout,
-        "the module exports the fixed discovery entry",
+        "abix_module_query_v1" not in nm_output,
+        "the removed abix_module_query_v1 alias is not exported",
     )
 
     # 3. Project the capabilities to Rust.
@@ -368,6 +369,26 @@ def main() -> int:
         "registry bus discovered, bound and leased the exposed capabilities",
         (r.stdout + r.stderr)[-400:],
     )
+
+    # 5b. A provider that only exports the removed `_v1` entry is rejected,
+    # not silently treated as raw or discovered through an alias.
+    legacy_src = os.path.join(work, "legacy_query.cpp")
+    open(legacy_src, "w", encoding="utf-8").write(
+        'extern "C" const void *abix_module_query_v1(void) { return nullptr; }\n'
+    )
+    legacy_module = module_path(work, "legacy_query")
+    r = run(
+        [cxx, "-std=c++17", "-fPIC", "-shared", "-O2", legacy_src]
+        + module_flags(work, "legacy_query")
+        + ["-o", legacy_module]
+    )
+    if check(r.returncode == 0, "the legacy discovery fixture compiles", r.stderr[-400:]):
+        r = run([cpp_consumer, legacy_module], env=env)
+        check(
+            r.returncode != 0 and "discover failed" in r.stderr,
+            "a provider with only abix_module_query_v1 is rejected",
+            (r.stdout + r.stderr)[-400:],
+        )
 
     # ABIX-STD contract mapping: exposed methods speak SequenceView / StringView
     # / Result, and the contracts are recorded and projected.

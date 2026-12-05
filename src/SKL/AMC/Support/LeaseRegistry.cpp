@@ -1,8 +1,8 @@
 #include "SKL/AMC/Support/LeaseRegistry.h"
 
-#include "SKL/ABIX/Interface/OwnerLeaseABI.h"
+#include "SKL/ABIX/CABI/OwnerLease.h"
+#include "SKL/ABIX/CABI/Runtime.h"
 #include "SKL/ABIX/Runtime/ModuleId.h"
-#include "SKL/ABIX/Runtime/RuntimeABI.h"
 
 #include <memory>
 #include <mutex>
@@ -10,8 +10,13 @@
 #include <unordered_map>
 #include <utility>
 
-static_assert(ABIX_RUNTIME_ABI_VERSION == 2, "AMC requires the ABIX runtime ABI v2");
-static_assert(ABIX_OWNER_LEASE_ABI_VERSION == 2, "AMC requires the ABIX owner/lease ABI v2");
+static_assert(ABIX_RUNTIME_ABI_VERSION == SKL_ABIX_VERSION_NUMBER(0, 3, 0), "AMC requires the ABIX runtime ABI 0.3.0");
+static_assert(
+    ABIX_OWNER_LEASE_ABI_VERSION == SKL_ABIX_VERSION_NUMBER(0, 2, 0), "AMC requires the ABIX owner/lease ABI 0.2.0");
+#ifdef AMC_ABIX_LEASE_API_VERSION
+static_assert(AMC_ABIX_LEASE_API_VERSION == ABIX_LEASE_API_VERSION,
+    "AMC lease API facts must match the ABIX header (check lease_api.json)");
+#endif
 
 namespace skl::amc::support {
 

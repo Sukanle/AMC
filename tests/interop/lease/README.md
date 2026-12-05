@@ -1,6 +1,6 @@
 # AMC Host lease fixture
 
-This directory is AMC's reference Host implementation of the ABIX cross-language lease C ABI (`SKL/ABIX/Interface/OwnerLeaseABI.h`).
+This directory is AMC's reference Host implementation of the ABIX cross-language lease C ABI (`SKL/ABIX/CABI/OwnerLease.h`).
 
 ABIX owns the contract; the Host owns the registry, the module table and the function table. The fixture proves the contract end to end without adding a runtime dependency to the compiler.
 
