@@ -151,9 +151,20 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-          use-cache: true
+          # setup-zig v2 saves its own cache as `<prefix><run-id>-<attempt>`, so
+          # every run writes a new entry that no later run can restore. Disable
+          # it and manage the build cache below with a stable key instead.
+          use-cache: false
           use-tool-cache: true
-          cache-key: v${{ env.PINNED_CACHE_VERSION }}
+
+      - name: Cache Zig build cache
+        uses: actions/cache@v4
+        with:
+          path: .zig-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
 
       - name: Resolve ABIX revision
         id: abix-ref
@@ -413,9 +424,20 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-          use-cache: true
+          # setup-zig v2 saves its own cache as `<prefix><run-id>-<attempt>`, so
+          # every run writes a new entry that no later run can restore. Disable
+          # it and manage the build cache below with a stable key instead.
+          use-cache: false
           use-tool-cache: true
-          cache-key: v${{ env.PINNED_CACHE_VERSION }}
+
+      - name: Cache Zig build cache
+        uses: actions/cache@v4
+        with:
+          path: .zig-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
 
       - name: Resolve ABIX revision
         id: abix-ref
