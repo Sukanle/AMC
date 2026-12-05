@@ -1,8 +1,6 @@
 # Changelog
 
-## v0.5.0 — development (2026-12-05)
-
-> Development snapshot on `devel`; no `v0.5.0` release commit or tag yet.
+## v0.5.0 — 2026-12-05
 
 ### Breaking
 
