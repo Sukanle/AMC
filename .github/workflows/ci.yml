@@ -66,7 +66,7 @@ jobs:
       CCACHE_MAXSIZE: 2G
     steps:
       - name: Checkout AMC
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -83,7 +83,7 @@ jobs:
             libclang-${LLVM_VERSION}-dev libclang-cpp${LLVM_VERSION}-dev libclang-common-${LLVM_VERSION}-dev
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-amc-ccache-llvm-${{ env.LLVM_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
@@ -92,7 +92,7 @@ jobs:
 
       - name: Cache pinned dependency builds
         id: pinned-deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/fmt
@@ -135,7 +135,7 @@ jobs:
           cmake --build benchmark-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Cache Rust toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.rustup
@@ -150,19 +150,21 @@ jobs:
           components: rustc-dev
 
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2
+        uses: step-security/setup-zig@v2.2.2
         with:
           version: ${{ env.ZIG_VERSION }}
-          # setup-zig v2 saves its own cache as `<prefix><run-id>-<attempt>`, so
-          # every run writes a new entry that no later run can restore. Disable
-          # it and manage the build cache below with a stable key instead. The
-          # tool cache is also disabled: restoring it costs more than extracting
-          # the tarball that setup-zig already caches across runs.
+          # step-security/setup-zig is a drop-in fork of mlugg/setup-zig that
+          # already runs on node24 (upstream v2.2.1 still targets node20).
+          # Its own cache key contains the run id, so every run would write a
+          # new entry that no later run can restore; disable it and manage the
+          # build cache below with a stable key instead. The tool cache is also
+          # disabled: restoring it costs more than extracting the tarball that
+          # the action already caches across runs.
           use-cache: false
           use-tool-cache: false
 
       - name: Cache Zig build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .zig-cache
           key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
@@ -201,7 +203,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Cache FetchContent dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dependencies
           # The clone content is determined by the resolved refs. Bump
@@ -264,7 +266,7 @@ jobs:
   #   timeout-minutes: 60
   #   steps:
   #     - name: Checkout AMC
-  #       uses: actions/checkout@v4
+  #       uses: actions/checkout@v7
   #
   #     - name: Install dependencies
   #       run: |
@@ -305,12 +307,12 @@ jobs:
   #       uses: dtolnay/rust-toolchain@stable
   #
   #     - name: Setup Zig
-  #       uses: mlugg/setup-zig@v2
+  #       uses: step-security/setup-zig@v2.2.2
   #       with:
   #         version: ${{ env.ZIG_VERSION }}
   #
   #     - name: Cache FetchContent dependencies
-  #       uses: actions/cache@v4
+  #       uses: actions/cache@v6
   #       with:
   #         path: dependencies
   #         key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ env.ABIX_REF }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
@@ -358,7 +360,7 @@ jobs:
         shell: msys2 {0}
     steps:
       - name: Checkout AMC
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
@@ -383,7 +385,7 @@ jobs:
             git
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-amc-ccache-ucrt64-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
@@ -392,7 +394,7 @@ jobs:
 
       - name: Cache pinned dependency builds
         id: pinned-deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/fmt
@@ -425,19 +427,21 @@ jobs:
           cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2
+        uses: step-security/setup-zig@v2.2.2
         with:
           version: ${{ env.ZIG_VERSION }}
-          # setup-zig v2 saves its own cache as `<prefix><run-id>-<attempt>`, so
-          # every run writes a new entry that no later run can restore. Disable
-          # it and manage the build cache below with a stable key instead. The
-          # tool cache is also disabled: restoring it costs more than extracting
-          # the tarball that setup-zig already caches across runs.
+          # step-security/setup-zig is a drop-in fork of mlugg/setup-zig that
+          # already runs on node24 (upstream v2.2.1 still targets node20).
+          # Its own cache key contains the run id, so every run would write a
+          # new entry that no later run can restore; disable it and manage the
+          # build cache below with a stable key instead. The tool cache is also
+          # disabled: restoring it costs more than extracting the tarball that
+          # the action already caches across runs.
           use-cache: false
           use-tool-cache: false
 
       - name: Cache Zig build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .zig-cache
           key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
@@ -476,7 +480,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Cache FetchContent dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dependencies
           # The clone content is determined by the resolved refs. Bump
