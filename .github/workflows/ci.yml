@@ -12,6 +12,11 @@ on:
           - windows
           - linux
           - all
+      parallel_work_threads:
+        description: "Build/test parallelism (empty = all available cores)"
+        required: false
+        default: ""
+        type: string
 
 run-name: "Cross-Platform CI (${{ inputs.platforms }}) on ${{ github.ref_name }}"
 
@@ -44,6 +49,9 @@ env:
   WINDOWS_BENCHMARK_VERSION: "1.10.0-1"
   # Bump when the pinned dependency build flags or the toolchain ABI change.
   PINNED_CACHE_VERSION: "1"
+  # Empty means "use all available cores"; set the workflow_dispatch input to
+  # cap build and test parallelism.
+  PARALLEL_WORK_THREADS: ${{ inputs.parallel_work_threads }}
 
 jobs:
   linux:
@@ -102,7 +110,7 @@ jobs:
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DFMT_TEST=OFF -DFMT_DOC=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fmt"
-          cmake --build fmt-build --target install --parallel 2
+          cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Build pinned toml++
         if: steps.pinned-deps.outputs.cache-hit != 'true'
@@ -113,7 +121,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tomlplusplus"
-          cmake --build tomlplusplus-build --target install --parallel 2
+          cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Build pinned Google Benchmark
         if: steps.pinned-deps.outputs.cache-hit != 'true'
@@ -124,7 +132,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBENCHMARK_ENABLE_TESTING=OFF -DBENCHMARK_ENABLE_GTEST_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/benchmark"
-          cmake --build benchmark-build --target install --parallel 2
+          cmake --build benchmark-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Cache Rust toolchain
         uses: actions/cache@v4
@@ -215,26 +223,26 @@ jobs:
             -DAMC_EPCD_REF="$EPCD_REF" \
             -DCMAKE_PREFIX_PATH="$LLVM_PREFIX;$RUNNER_TEMP/fmt;$RUNNER_TEMP/tomlplusplus;$RUNNER_TEMP/benchmark" \
             -DAMC_BUILD_BENCHMARKS=ON
-          cmake --build build --parallel 2
+          cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Test
         run: |
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --parallel 2 --output-on-failure --timeout 180
+          ctest --test-dir build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}" --output-on-failure --timeout 180
 
       - name: ThreadSanitizer lease gate
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
-          python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs 2
+          python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: ABIX C-profile generated smoke
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
-          python3 tools/run_c_profile.py --build-dir build-cprofile --jobs 2
+          python3 tools/run_c_profile.py --build-dir build-cprofile --jobs "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Install and smoke
         run: |
@@ -271,7 +279,7 @@ jobs:
   #           -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   #           -DFMT_TEST=OFF -DFMT_DOC=OFF \
   #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fmt"
-  #         cmake --build fmt-build --target install --parallel 2
+  #         cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Build pinned toml++
   #       run: |
@@ -281,7 +289,7 @@ jobs:
   #           -DCMAKE_BUILD_TYPE=Release \
   #           -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
   #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tomlplusplus"
-  #         cmake --build tomlplusplus-build --target install --parallel 2
+  #         cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Build pinned Google Benchmark
   #       run: |
@@ -291,7 +299,7 @@ jobs:
   #           -DCMAKE_BUILD_TYPE=Release \
   #           -DBENCHMARK_ENABLE_TESTING=OFF -DBENCHMARK_ENABLE_GTEST_TESTS=OFF \
   #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/benchmark"
-  #         cmake --build benchmark-build --target install --parallel 2
+  #         cmake --build benchmark-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Setup Rust
   #       uses: dtolnay/rust-toolchain@stable
@@ -319,7 +327,7 @@ jobs:
   #           -DAMC_EPCD_REF="$EPCD_REF" \
   #           -DAMC_BUILD_BENCHMARKS=ON \
   #           -DCMAKE_PREFIX_PATH="$PREFIXES"
-  #         cmake --build build --parallel 2
+  #         cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Test
   #       run: |
@@ -402,7 +410,7 @@ jobs:
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DFMT_TEST=OFF -DFMT_DOC=OFF \
             -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build fmt-build --target install --parallel 2
+          cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Build pinned toml++
         if: steps.pinned-deps.outputs.cache-hit != 'true'
@@ -414,7 +422,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
             -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build tomlplusplus-build --target install --parallel 2
+          cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
@@ -490,12 +498,12 @@ jobs:
             -DAMC_EPCD_REF="$EPCD_REF" \
             -DAMC_BUILD_BENCHMARKS=ON \
             -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
-          cmake --build build --parallel 2
+          cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Test
         run: |
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --parallel 2 --output-on-failure --timeout 180
+          ctest --test-dir build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}" --output-on-failure --timeout 180
 
       - name: Install and smoke
         run: |
