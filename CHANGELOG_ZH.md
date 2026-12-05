@@ -1,6 +1,6 @@
 # 变更记录
 
-## 未发布 — v0.4.0
+## v0.4.1 — 2026-12-05
 
 ### 新增
 
@@ -23,7 +23,8 @@
 - `examples/rust/ffi-workspace/`：一个真实 Cargo workspace（provider cdylib + consumer bin），端到端运行 `amc build`、Cargo、`amc generate` 和 `#![deny(unsafe_code)]` consumer。`amc-rust-workspace-example-test` 会在临时副本中运行同一流程。
 - `tests/interop/opencv/`：可选的 OpenCV 桥接测试。Rust provider 调用 C++ `cv::Mat` shim，AMC 管理 `Box<OpencvMat>` owner handle，`#![deny(unsafe_code)]` consumer 通过安全 facade 读写数值并调用 `cv::sum`。OpenCV 或 pkg-config 不可用时 CTest 会跳过。
 - `amc coverage <artifact.abix> --binary <path>` 是导出面覆盖门禁：把二进制的导出符号与 artifact 声明的面比较，报告“二进制里有、artifact 里没有”的项——`.dynsym` 中的函数，以及作为类型证据的 vtable/typeinfo 符号。`amc diff` 只比较两个 artifact，因此 `[[import]].files` 漏掉的头文件、`[[import]].symbols` 漏掉的类型此前完全不可见。`--dwarf` 还会读取 `.debug_info` 中带 linkage name 的函数（可发现 hidden visibility 导出），`--format json` 输出 `abix.surface/1`，出现漂移时返回 1。已声明的类型覆盖其成员；变量不在 `.abix` 模型中，因此不参与比较。
-- `amc coverage <artifact.abix> --binary <path> --dwarf --layouts` 把源码声明的 record/alias/enum 布局与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及存在时的 `DW_AT_alignment`。不一致返回 `1`；没有 DWARF 的二进制报告为 `missing-dwarf`，结果保持 `covered (layouts unverified)`，除非使用 `--strict`。`--layouts` 隐含 `--dwarf`，`module.sources` 会把合成的支撑类型排除在比较之外。JSON 报告新增 `layouts` 对象（`abix.surface/1`），包含每类型的 `header`/`dwarf` 记录与 issues。`amc-layout-coverage-test` 覆盖匹配 provider、header/二进制漂移（size、offset、width、bit-field）与 stripped 二进制。
+- `amc coverage <artifact.abix> --binary <path> --dwarf --layouts` 把源码声明的 record/alias/enum 布局与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及存在时的 `DW_AT_alignment`。不一致返回 `1`；没有调试类型信息的二进制报告为 `missing-debug`，结果保持 `covered (layouts unverified)`，除非使用 `--strict`。`--layouts` 隐含 `--dwarf`，`module.sources` 会把合成的支撑类型排除在比较之外。JSON 报告新增 `layouts` 对象（`abix.surface/1`），包含每类型的 `header`/`dwarf` 记录与 issues。`amc-layout-coverage-test` 覆盖匹配 provider、header/二进制漂移（size、offset、width、bit-field）与 stripped 二进制。
+- `amc coverage --pdb [--pdb-path <file>]` 为 `amc coverage` 增加 Windows PDB（CodeView）调试信息来源，使用 LLVM 原生 PDB reader：`S_PUB32` public symbol 构成函数面，TPI 类型流提供 record/union/enum 布局（字节 size、字段 offset、字段宽度、bit-field 宽度与 offset）。`--layouts` 现在同时隐含 `--dwarf` 与 `--pdb`；每个 reader 只处理自己认识的格式，因此同一条 `--layouts` 命令在 ELF 与 PE/COFF 上都可用。观测到的 size 按来源标注（`dwarf=` / `pdb=`），没有 PDB 的镜像报告 `missing-debug`（不是 compatible），显式 `--pdb-path` 缺失属于 I/O 错误；`amc-pdb-coverage-test` 交叉编译 DLL + PDB，覆盖匹配布局、漂移与无 PDB 场景。静态 LLVM 回退现在链接 `debuginfopdb`。
 - C++ 前端默认 fail-closed。union record、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member 都会带 `file:line:column` 与原因报告，`amc build` 返回非零，而不是写出静默遗漏它们的 artifact。`.abic.toml` 的 `[[ignore]] declaration = "<record>"` 是显式逃生口；匹配不到任何诊断的签字会产生警告。`[[ignore]]` 列表进入实例化缓存键，删除签字后不会复用当初接受该构造的 artifact。STL、模板与引用拼写仍按 opaque blob 处理，不进入该门禁。
 - C++ 与 Lua/Aue 投影现在位于 `skl::amc::generated::<package>`，使用 inline namespace：单个 artifact 保留历史的 `skl::amc::generated::Foo` 拼写，两个都定义 `Foo` 的 artifact 可以在同一个翻译单元中包含。`amc_abi_check.hpp` 使用 package 限定拼写。Rust/Zig 依赖各自的 module/import namespace。见 [C++ 投影](docs/lang/cpp/advanced_ZH.md)。
 - `amc generate -l rust --rust-no-metadata` 同时省略内嵌 ABIX Metadata Region 与 reader，只保留类型声明、raw extern 与包装函数。zlib killer demo 默认让 Rust consumer 使用共享 `skl-abix-metadata` crate，并同时保留 embedded / shared / no-metadata 三种投影（4 函数夹具分别为 1,243 / 319 / 114 行）。见 [Rust 投影](docs/lang/rust/advanced_ZH.md)。
@@ -38,6 +39,8 @@
 
 ### 修复
 
+- ABIX 依赖固定到 v0.4.2；ABIX v0.5.0 含破坏性 loader/ABI 变更。
+- Rust helper 同时接受 `x86_64-pc-linux-gnu` 与 `x86_64-unknown-linux-gnu`，并归一化 LLVM 回退拼写。
 - 显式 `ms_abi` / `sysv_abi` 属性即使等于宿主默认 ABI 也会被正确记录。Clang 会把属性保留在 `AttributedType` 上，却在 Windows 上把 `ms_abi` 归一化为 `CC_C`；只读 `getCallConv()` 会让 Win64/MSVC 函数产出 Itanium/SysV artifact。
 - `[[import]].symbols` 与 `[[export]].symbols` 改为 fail-closed：清单中匹配不到任何声明的条目会让构建以 `symbol '<name>' was not found in the imported files` 失败。此前该清单被当成过滤器，拼错、改名或条件编译导致声明不存在时会静默产出更小的 artifact，而 `amc build` 仍然是绿的。C++ 与 Rust 前端校验导入清单，build/verify 在加载 artifact 后再次校验，并且符号清单已纳入实例化缓存键，避免换清单后复用旧选择。
 - 当二进制没有任何导出函数时，`amc coverage` 改为 fail-closed：`declared_functions > 0 && binary_functions == 0` 现在报告 `no-evidence` 并返回 `2`，而不是 `covered`，除非传入 `--allow-empty`。文本结果与退出码使用同一套 `strict`/layout/evidence 策略（`--strict` 下缺失声明显示 `drift` 而不是 `covered`），`--dwarf` 在没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库也可检查；没有 vtable/typeinfo 证据时类型行显示 `covered=n/a`。

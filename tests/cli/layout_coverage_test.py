@@ -128,7 +128,7 @@ def main() -> int:
         result = run([amc, "coverage", artifact, "--binary", work / "libmatch.so", "--dwarf", "--layouts"])
         text = output(result)
         check(result.returncode == 0, "matching layouts pass", text[-500:])
-        check("layouts: declared=2 compared=2 matched=2 mismatched=0 missing-dwarf=0" in text,
+        check("layouts: declared=2 compared=2 matched=2 mismatched=0 missing-debug=0" in text,
               "matching layouts report two compared records", text[-500:])
         check("layout: Widget  header=8 dwarf=8  OK" in text and "layout: Bits  header=8 dwarf=8  OK" in text,
               "field sizes and bit-fields match", text[-500:])
@@ -167,8 +167,8 @@ def main() -> int:
         result = run([amc, "coverage", artifact, "--binary", work / "libnodwarf.so", "--dwarf", "--layouts"])
         text = output(result)
         check(result.returncode == 0, "a stripped binary is not a layout failure by default", text[-500:])
-        check("compared=0" in text and "missing-dwarf=2" in text, "missing DWARF is counted", text[-500:])
-        check("result: covered (layouts unverified)" in text, "missing DWARF stays explicitly unverified")
+        check("compared=0" in text and "missing-debug=2" in text, "missing debug info is counted", text[-500:])
+        check("result: covered (layouts unverified)" in text, "missing debug info stays explicitly unverified")
 
         # 5. `--strict` makes the unverified case fail.
         result = run([amc, "coverage", artifact, "--binary", work / "libnodwarf.so", "--dwarf", "--layouts",

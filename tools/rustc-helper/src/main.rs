@@ -230,7 +230,7 @@ fn run() -> Result<(), String> {
     }
     ctx.materialize_instances(&requests);
 
-    let probe = run_probe(&ctx, &source, &edition, cli.target.as_deref(), &rustc, &target)?;
+    let probe = run_probe(&ctx, &source, &edition, &rustc, &target)?;
     ctx.apply_probe(&probe, &target);
 
     let cargo_value = cargo.as_ref().map(cargo_json);
@@ -337,11 +337,37 @@ fn rustc_facts() -> Result<RustcFacts, String> {
     })
 }
 
-fn target_facts(target: Option<&str>, rustc: &RustcFacts) -> Result<TargetFacts, String> {
-    let triple = target.unwrap_or(&rustc.host).to_string();
+fn normalize_linux_vendor(triple: &str) -> String {
+    triple.replacen("-pc-linux-", "-unknown-linux-", 1)
+}
+
+fn same_target(left: &str, right: &str) -> bool {
+    left == right || normalize_linux_vendor(left) == normalize_linux_vendor(right)
+}
+
+fn target_triple_candidates(triple: &str) -> Vec<String> {
+    let mut candidates = vec![triple.to_string()];
+    // LLVM and some C++ toolchains spell the generic Linux target with vendor
+    // `pc`, while rustc ships the same target as `unknown`. Accept both and let
+    // rustc pick the spelling it knows instead of failing the whole build.
+    if triple.contains("-pc-linux-") {
+        let alternate = triple.replacen("-pc-linux-", "-unknown-linux-", 1);
+        if alternate != triple {
+            candidates.push(alternate);
+        }
+    } else if triple.contains("-unknown-linux-") {
+        let alternate = triple.replacen("-unknown-linux-", "-pc-linux-", 1);
+        if alternate != triple {
+            candidates.push(alternate);
+        }
+    }
+    candidates
+}
+
+fn target_facts_for(triple: &str) -> Result<TargetFacts, String> {
     let output = Command::new("rustc")
         .args(["--print", "cfg", "--target"])
-        .arg(&triple)
+        .arg(triple)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("cannot run rustc --print cfg: {error}"))?;
@@ -370,7 +396,7 @@ fn target_facts(target: Option<&str>, rustc: &RustcFacts) -> Result<TargetFacts,
     let endianness = value("target_endian").unwrap_or_else(|| "little".into());
     let c_long_bits = if os == "windows" { 32 } else { pointer_bits };
     Ok(TargetFacts {
-        triple,
+        triple: triple.to_string(),
         arch,
         os,
         abi,
@@ -378,6 +404,18 @@ fn target_facts(target: Option<&str>, rustc: &RustcFacts) -> Result<TargetFacts,
         endianness,
         c_long_bits,
     })
+}
+
+fn target_facts(target: Option<&str>, rustc: &RustcFacts) -> Result<TargetFacts, String> {
+    let requested = target.unwrap_or(&rustc.host).to_string();
+    let mut last_error = String::new();
+    for candidate in target_triple_candidates(&requested) {
+        match target_facts_for(&candidate) {
+            Ok(facts) => return Ok(facts),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
 }
 
 fn discover_manifest(source: &Path) -> Option<PathBuf> {
@@ -1742,19 +1780,18 @@ fn run_probe(
     ctx: &Ctx,
     source: &Path,
     edition: &str,
-    target: Option<&str>,
     rustc: &RustcFacts,
     target_facts: &TargetFacts,
 ) -> Result<HashMap<String, u32>, String> {
-    if let Some(triple) = target {
-        if triple != rustc.host {
-            return Err(format!(
-                "stable layout probe can only run for the host target ({}); cross-target layout still requires [target] + the AMC parser",
-                rustc.host
-            ));
-        }
+    // `target_facts.triple` is the spelling rustc accepted. Comparing that
+    // instead of the requested spelling lets `-pc-linux-gnu` and
+    // `-unknown-linux-gnu` both reach the host probe.
+    if !same_target(&target_facts.triple, &rustc.host) {
+        return Err(format!(
+            "stable layout probe can only run for the host target ({}); cross-target layout still requires [target] + the AMC parser",
+            rustc.host
+        ));
     }
-    let _ = target_facts;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
@@ -1795,9 +1832,9 @@ fn run_probe(
 
     let mut command = Command::new("rustc");
     command.arg("--edition").arg(edition);
-    if let Some(triple) = target {
-        command.arg("--target").arg(triple);
-    }
+    // Use the accepted spelling, not the requested one: `pc` and `unknown`
+    // Linux vendor spellings denote the same target.
+    command.arg("--target").arg(&target_facts.triple);
     command.arg(&probe_path).arg("-o").arg(&executable);
     let compiled = command
         .stdin(Stdio::null())

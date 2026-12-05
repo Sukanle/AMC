@@ -96,11 +96,11 @@ amc coverage out/zlib.abix --binary /usr/lib/libz.so --dwarf --layouts
 ```
 
 ```text
-layouts: declared=2 compared=0 matched=0 mismatched=0 missing-dwarf=2
+layouts: declared=2 compared=0 matched=0 mismatched=0 missing-debug=2
   (no DWARF type definitions observed; use a -g build)
 ```
 
-The `drift` in the full report is the function-surface drift (83 exports are not declared); the layout section stays `missing-dwarf=2`, not `compatible`. A vendor that ships a `-g` build (or a PDB) gets the real check; `amc-layout-coverage-test` covers a matching provider and a header/binary drift.
+The `drift` in the full report is the function-surface drift (83 exports are not declared); the layout section stays `missing-debug=2`, not `compatible`. A vendor that ships a `-g` build (or a PDB) gets the real check; `amc-layout-coverage-test` covers a matching provider and a header/binary drift.
 
 ## What it does not prove
 

@@ -177,20 +177,23 @@ amc coverage file.abix --binary libfoo.so
 amc coverage file.abix --binary libfoo.so --binary libfoo_plugin.so --format json
 amc coverage libfoo.so --binary libfoo.so --dwarf      # 声明与检查同一个二进制
 amc coverage file.abix --binary libfoo.so --dwarf --layouts  # header 与二进制布局核对
+amc coverage file.abix --binary foo.dll --pdb --layouts      # Windows：header 与 PDB 布局核对
 ```
 
-| 选项            | 含义                                                                                   |
-| --------------- | -------------------------------------------------------------------------------------- |
-| `--binary`      | 要检查的二进制（可重复）。支持共享库、可执行文件、可重定位对象与 `.a` 归档             |
-| `--format`      | `text`（默认）或 `json`（`abix.surface/1`）                                            |
-| `--dwarf`       | 读取 `.debug_info` 中带 linkage name 的函数；C 函数回退到 `DW_AT_name`（需 `-g`）      |
-| `--layouts`     | 把声明的 record/alias/enum 布局与 `.debug_info` 比较；隐含 `--dwarf`（需 `-g`）        |
-| `--include-std` | 保留 `std::` / `__gnu_cxx::` / `__cxxabiv1::` 符号，而不是当作工具链实例化忽略         |
-| `--ignore`      | 丢弃原始名或 demangle 名包含该子串的符号（可重复）                                     |
-| `--strict`      | 声明的函数在二进制中不存在，或声明的 record 没有 DWARF 定义（`--layouts`）时也返回失败 |
-| `--allow-empty` | 接受完全没有导出函数的二进制（否则门禁返回 `2`）                                       |
+| 选项            | 含义                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `--binary`      | 要检查的二进制（可重复）。支持共享库、可执行文件、可重定位对象与 `.a` 归档              |
+| `--format`      | `text`（默认）或 `json`（`abix.surface/1`）                                             |
+| `--dwarf`       | 读取 `.debug_info` 中带 linkage name 的函数；C 函数回退到 `DW_AT_name`（需 `-g`）       |
+| `--pdb`         | 读取 PE/COFF 镜像引用的 Windows PDB 中的 public 函数符号                                |
+| `--pdb-path`    | 从指定 PDB 读取，而不是镜像引用的那个；隐含 `--pdb`                                     |
+| `--layouts`     | 把声明的 record/alias/enum 布局与调试信息比较；隐含 `--dwarf` 与 `--pdb`（需 `-g`/PDB） |
+| `--include-std` | 保留 `std::` / `__gnu_cxx::` / `__cxxabiv1::` 符号，而不是当作工具链实例化忽略          |
+| `--ignore`      | 丢弃原始名或 demangle 名包含该子串的符号（可重复）                                      |
+| `--strict`      | 声明的函数在二进制中不存在，或声明的 record 没有调试定义（`--layouts`）时也返回失败     |
+| `--allow-empty` | 接受完全没有导出函数的二进制（否则门禁返回 `2`）                                        |
 
-证据来自 `.dynsym`（`dlsym` 能看到的集合），并用 `vtable` / `typeinfo` 符号作为类型证据。已声明的类型覆盖其成员，因此声明了 `ns::Foo` 时不会报告 `ns::Foo::bar`。前端记录了 mangled `Function.symbol` 时按它匹配。`--dwarf` 还会读取带 linkage name 的函数；C 函数没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库仍然可检查。
+证据来自 `.dynsym`（`dlsym` 能看到的集合），并用 `vtable` / `typeinfo` 符号作为类型证据。已声明的类型覆盖其成员，因此声明了 `ns::Foo` 时不会报告 `ns::Foo::bar`。前端记录了 mangled `Function.symbol` 时按它匹配。`--dwarf` 还会读取带 linkage name 的函数；C 函数没有 linkage name 时回退到 `DW_AT_name`，因此 `-fvisibility=hidden -g` 的 C 库仍然可检查。`--pdb` 读取 CodeView PDB 中的 `S_PUB32` 函数符号，是 Windows 侧的对应物：没有 `/DEBUG` 构建的 DLL 没有函数证据，门禁会 fail-closed。PDB public symbol 是 linker 可见集合，因此 DLL 未导出的外部函数仍会被报告；provider 内部 helper 请用 `--ignore` 过滤。
 
 报告区分：
 
@@ -201,14 +204,15 @@ amc coverage file.abix --binary libfoo.so --dwarf --layouts  # header 与二进�
 
 类型证据只来自 `vtable` / `typeinfo`。二进制没有这类证据时，文本显示 `covered=n/a`，而不是暗示所有声明类型都失败；布局比较请使用 `--layouts`。
 
-加 `--layouts` 时，源码声明的每个 record、alias、enum 都会与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及 `.debug_info` 中存在时的 `DW_AT_alignment`。这正是抓“header 与已交付二进制不一致”的检查：
+加 `--layouts` 时，源码声明的每个 record、alias、enum 都会与 DWARF 或 CodeView/PDB 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及 `.debug_info` 中存在时的 `DW_AT_alignment`。这正是抓“header 与已交付二进制不一致”的检查：
 
 ```bash
 amc coverage libz.abix --binary libz.so --dwarf --layouts
+amc coverage foo.abix --binary foo.dll --pdb --layouts
 ```
 
 ```text
-  layouts: declared=2 compared=2 matched=2 mismatched=0 missing-dwarf=0
+  layouts: declared=2 compared=2 matched=2 mismatched=0 missing-debug=0
     layout: Widget  header=8 dwarf=8  OK
     layout: Bits    header=8 dwarf=8  OK
 ```
@@ -221,7 +225,7 @@ amc coverage libz.abix --binary libz.so --dwarf --layouts
       field value: width artifact=4 dwarf=8
 ```
 
-没有 `.debug_info` 的二进制不算 mismatch：这些 record 会计入 `missing-dwarf`，结果保持 `covered (layouts unverified)`。`--strict` 会把它变成失败，因此 CI 可以要求布局门禁必须使用 `-g` 构建。`--layouts` 隐含 `--dwarf`。布局来源是 DWARF（`.debug_info`）；目前还不读取 PDB/CodeView，因此没有 DWARF 的 Windows 二进制会被报告为 unverified。
+观测到的 size 会按来源标注：`.debug_info` 为 `dwarf=`，PDB 为 `pdb=`。两者都没有的二进制不算 mismatch：这些 record 会计入 `missing-debug`，结果保持 `covered (layouts unverified)`。`--strict` 会把它变成失败，因此 CI 可以要求布局门禁必须提供 `-g` 构建或随包 PDB。`--layouts` 隐含 `--dwarf` 与 `--pdb`；每个 reader 只处理自己认识的二进制格式，因此同一条命令同时适用于 ELF 与 PE/COFF。PDB 布局来自 TPI 类型流，覆盖字节 size、字段 offset、字段宽度以及 bit-field 宽度/offset；CodeView 没有 alignment 属性，因此只有 DWARF 提供 `align` 时才比较。显式 `--pdb-path` 加载失败属于 I/O 错误；自动发现的 PDB 缺失则按“缺少调试信息”报告。
 
 变量不在 `.abix` 模型中，因此数据符号除类型证据外都会被忽略。当 artifact 输入是内嵌 Metadata Region 的二进制时，声明面从该 region 读取。
 
