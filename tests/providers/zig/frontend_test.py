@@ -30,6 +30,16 @@ SOURCE = """pub const Point = extern struct {
 
 pub const Handle = opaque {};
 
+pub const Bits = packed struct {
+    a: u3,
+    b: u5,
+};
+
+pub const BitsUnion = packed union {
+    a: u20,
+    b: u20,
+};
+
 pub extern fn zig_add(a: i32, b: i32) callconv(.c) i32;
 
 pub export fn zig_scale(p: *const Point, factor: f64) f64 {
@@ -44,7 +54,7 @@ version = "1.0"
 [[import]]
 language = "zig"
 files = ["api.zig"]
-symbols = ["Point", "Handle", "zig_add", "zig_scale"]
+symbols = ["Point", "Handle", "Bits", "BitsUnion", "zig_add", "zig_scale"]
 
 [[export]]
 output = "zig_source.abix"
@@ -106,6 +116,11 @@ def main():
             match = json.loads(result.stdout).get("matches", [{}])[0]
             check(match.get("size") == 16 and match.get("align") == 8, "Point keeps its C layout")
 
+        result = run([str(amc), "query", str(artifact), "--type", "Bits", "--format", "json"])
+        if check(result.returncode == 0, "packed Bits is queryable", output(result)[-400:]):
+            match = json.loads(result.stdout).get("matches", [{}])[0]
+            check(match.get("size") == 1 and match.get("align") == 1, "packed Bits keeps its backing size")
+
         result = run([str(amc), "generate", str(artifact), "-l", "zig", "-o", str(work / "gen")])
         if check(result.returncode == 0, "Zig projection generated", output(result)[-500:]):
             generated = (work / "gen" / "amc_generated.zig").read_text(encoding="utf-8")
@@ -117,7 +132,10 @@ def main():
 
         negative = work / "negative.abic.toml"
         negative.write_text(
-            CONFIG.replace('symbols = ["Point", "Handle", "zig_add", "zig_scale"]', 'symbols = ["Point", "Missing"]'),
+            CONFIG.replace(
+                'symbols = ["Point", "Handle", "Bits", "BitsUnion", "zig_add", "zig_scale"]',
+                'symbols = ["Point", "Missing"]',
+            ),
             encoding="utf-8",
         )
         result = run([str(amc), "build", "-c", str(negative), "-B", str(work / "negative")])
@@ -127,18 +145,18 @@ def main():
             output(result)[-600:],
         )
 
-        (work / "packed.zig").write_text("pub const Bad = packed struct { a: u3 };\n", encoding="utf-8")
-        packed = work / "packed.abic.toml"
-        packed.write_text(
-            CONFIG.replace('files = ["api.zig"]', 'files = ["packed.zig"]').replace(
-                'symbols = ["Point", "Handle", "zig_add", "zig_scale"]', 'symbols = ["Bad"]'
+        (work / "tagged.zig").write_text("pub const Bad = union { i: i32 };\n", encoding="utf-8")
+        tagged = work / "tagged.abic.toml"
+        tagged.write_text(
+            CONFIG.replace('files = ["api.zig"]', 'files = ["tagged.zig"]').replace(
+                'symbols = ["Point", "Handle", "Bits", "BitsUnion", "zig_add", "zig_scale"]', 'symbols = ["Bad"]'
             ),
             encoding="utf-8",
         )
-        result = run([str(amc), "build", "-c", str(packed), "-B", str(work / "packed")])
+        result = run([str(amc), "build", "-c", str(tagged), "-B", str(work / "tagged")])
         check(
-            result.returncode != 0 and "packed" in output(result).lower(),
-            "packed structs fail closed",
+            result.returncode != 0 and "tagged union" in output(result).lower(),
+            "tagged unions fail closed",
             output(result)[-600:],
         )
     finally:

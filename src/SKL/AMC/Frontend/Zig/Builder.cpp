@@ -166,15 +166,11 @@ public:
         for (const auto &declaration : source.declarations) {
             switch (declaration.kind) {
                 case DeclarationKind::EXTERN_STRUCT:
+                case DeclarationKind::PACKED_STRUCT:
+                case DeclarationKind::UNION:
                 case DeclarationKind::ENUM:
                 case DeclarationKind::ALIAS:
                 case DeclarationKind::OPAQUE: resolve_named(declaration.name, declaration.location, true, false); break;
-                case DeclarationKind::PACKED_STRUCT:
-                    error(declaration.location, "packed struct is not part of the v0.5 ABI subset");
-                    break;
-                case DeclarationKind::UNION:
-                    error(declaration.location, "union is not part of the v0.5 ABI subset");
-                    break;
                 case DeclarationKind::EXTERN_FN:
                 case DeclarationKind::EXPORT_FN: break;
             }
@@ -421,14 +417,10 @@ private:
                 shell.size = 1;
                 shell.align = 1;
                 break;
-            case DeclarationKind::PACKED_STRUCT:
-                error(declaration.location, "packed struct is not part of the v0.5 ABI subset");
-                return -1;
-            case DeclarationKind::UNION:
-                error(declaration.location, "union is not part of the v0.5 ABI subset");
-                return -1;
+            case DeclarationKind::PACKED_STRUCT: shell.kind = amc::TypeKind::RECORD; break;
+            case DeclarationKind::UNION:         shell.kind = amc::TypeKind::RECORD; break;
             case DeclarationKind::EXTERN_FN:
-            case DeclarationKind::EXPORT_FN: error(location, "`" + name + "` is a function, not a type"); return -1;
+            case DeclarationKind::EXPORT_FN:     error(location, "`" + name + "` is a function, not a type"); return -1;
         }
         amc::assign_type_identity(shell);
         const int index = add_type(std::move(shell));
@@ -439,6 +431,8 @@ private:
         int result_index = index;
         switch (declaration.kind) {
             case DeclarationKind::EXTERN_STRUCT: result_index = finish_record(declaration, index); break;
+            case DeclarationKind::PACKED_STRUCT: result_index = finish_packed_record(declaration, index); break;
+            case DeclarationKind::UNION:         result_index = finish_union(declaration, index); break;
             case DeclarationKind::ENUM:          result_index = finish_enum(declaration, index); break;
             case DeclarationKind::ALIAS:         result_index = finish_alias(declaration, index); break;
             default:                             break;
@@ -478,6 +472,103 @@ private:
             result.module.fields.push_back(std::move(field));
         record.size = static_cast<uint32_t>(record_layout->size);
         record.align = record_layout->align == 0 ? 1 : record_layout->align;
+        return index;
+    }
+
+    int packed_field_type(const std::string &raw, const SourceLocation &location) {
+        const std::string text = trim(raw);
+        // Arbitrary-width integers have no standalone C ABI type; the field is a
+        // bit-field in a blob, so keep a stable synthetic primitive carrying the
+        // width and byte size for diagnostics.
+        if (text.size() >= 2 && (text[0] == 'i' || text[0] == 'u')) {
+            uint64_t bits = 0;
+            if (parse_unsigned(text.substr(1), bits) && bits != 0 && bits <= 65'535) {
+                const bool standard = bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == 128;
+                if (!standard) {
+                    const auto seen = spelling_index.find(text);
+                    if (seen != spelling_index.end()) return seen->second;
+                    PrimitiveSpec spec;
+                    spec.kind = text[0] == 'i' ? amc::PrimitiveABIKind::AMC_SINT : amc::PrimitiveABIKind::AMC_UINT;
+                    spec.width = static_cast<uint32_t>((bits + 7) / 8);
+                    spec.format = amc::FloatFormat::NONE;
+                    spec.is_signed = text[0] == 'i';
+                    spec.descriptor = "prim:" + text;
+                    const int index = add_primitive(spec, text);
+                    // Packed fields have no independent alignment; the backing
+                    // byte size may not be a power of two (u20 -> 3 bytes).
+                    result.module.types[static_cast<size_t>(index)].align = 1;
+                    spelling_index.emplace(text, index);
+                    return index;
+                }
+            }
+        }
+        return resolve_type(text, location, false, false);
+    }
+
+    int finish_packed_record(const Declaration &declaration, int index) {
+        const ZigTypeLayout *record_layout = layout_of(declaration.name);
+        if (record_layout == nullptr) {
+            error(declaration.location, "missing layout for packed record `" + declaration.name + "`");
+            return -1;
+        }
+        if (record_layout->size > UINT32_MAX) {
+            error(declaration.location, "packed record size overflows the ABI size");
+            return -1;
+        }
+        // Resolve field types before touching the record storage: adding a
+        // synthetic primitive may reallocate module.types.
+        bool encodable = true;
+        for (const auto &field : record_layout->fields)
+            if (field.bit_width > 255) encodable = false;
+        const amc::Hash128 owner_id = result.module.types[static_cast<size_t>(index)].id;
+        std::vector<amc::Field> fields;
+        if (encodable) {
+            fields.reserve(record_layout->fields.size());
+            for (size_t i = 0; i < record_layout->fields.size(); ++i) {
+                const auto &field = declaration.record.fields[i];
+                const auto &field_layout = record_layout->fields[i];
+                const int field_type = packed_field_type(field.type.text, field.type.location);
+                if (field_type < 0) return -1;
+                amc::Field emitted;
+                emitted.owner_type = owner_id;
+                emitted.name = field.name;
+                emitted.type_id = result.module.types[static_cast<size_t>(field_type)].id;
+                emitted.offset = static_cast<uint32_t>(field_layout.bit_offset / 8);
+                emitted.flags = amc::field_bitfield
+                              | ((field_layout.bit_offset % 8) << amc::field_bit_offset_shift)
+                              | (field_layout.bit_width << amc::field_bit_width_shift);
+                fields.push_back(std::move(emitted));
+            }
+        }
+        auto &record = result.module.types[static_cast<size_t>(index)];
+        record.size = static_cast<uint32_t>(record_layout->size);
+        record.align = record_layout->align == 0 ? 1 : record_layout->align;
+        record.field_begin = static_cast<uint32_t>(result.module.fields.size());
+        record.field_count = static_cast<uint32_t>(fields.size());
+        for (auto &field : fields)
+            result.module.fields.push_back(std::move(field));
+        return index;
+    }
+
+    int finish_union(const Declaration &declaration, int index) {
+        if (declaration.record.packed) return finish_packed_record(declaration, index);
+        const ZigTypeLayout *record_layout = layout_of(declaration.name);
+        if (record_layout == nullptr) {
+            error(declaration.location, "missing layout for union `" + declaration.name + "`");
+            return -1;
+        }
+        if (record_layout->size > UINT32_MAX) {
+            error(declaration.location, "union size overflows the ABI size");
+            return -1;
+        }
+        // A C union has overlapping fields at offset 0. The ABIX field model has
+        // no union flag and the backends would emit an invalid overlapping
+        // struct, so keep the exact size/alignment as an opaque blob.
+        auto &record = result.module.types[static_cast<size_t>(index)];
+        record.size = static_cast<uint32_t>(record_layout->size);
+        record.align = record_layout->align == 0 ? 1 : record_layout->align;
+        record.field_begin = static_cast<uint32_t>(result.module.fields.size());
+        record.field_count = 0;
         return index;
     }
 

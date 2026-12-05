@@ -12,7 +12,7 @@
 
 ### Added
 
-- Zig source frontend Z0–Z3. The lexer/parser discovers `extern struct`, `opaque`, `enum`, alias, `extern fn` and `export fn` declarations with source locations; the target-aware layout engine computes primitive/pointer/array/extern-struct size/align/offset; the builder produces ABI types, pointees, C ABI functions and signature hashes. `amc build` now accepts `[[import]] language = "zig"` through the `amc-zig` `FRONTEND` capability. Plain/packed structs, unions, `comptime`, generics, slices and optional values fail closed; `packed struct`/`union` layout remains Z4.
+- Zig source frontend Z0–Z3. The lexer/parser discovers `extern struct`, `opaque`, `enum`, alias, `extern fn` and `export fn` declarations with source locations; the target-aware layout engine computes primitive/pointer/array/extern-struct size/align/offset; the builder produces ABI types, pointees, C ABI functions and signature hashes. `amc build` now accepts `[[import]] language = "zig"` through the `amc-zig` `FRONTEND` capability. Z4 adds packed struct bit layout, packed unions and extern union size/alignment; packed fields are projected as exact byte blobs, tagged unions and `comptime`/generics/slices/optional values fail closed.
 
 ## v0.4.3 — 2026-12-05
 

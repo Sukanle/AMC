@@ -6,7 +6,7 @@
 
 Zig 既是 ABIX 目标语言，也是实验性源码语言：AMC 可以把已有 `.abix` 投影成 Zig，也可以通过 `zig` 前端把一个小型 FFI 子集解析成 ABIX IR。
 
-> **状态：实验性。** Zig 源码前端目前覆盖 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；`comptime`、泛型和 `anytype` 会被拒绝。`packed struct`/`union` 布局推迟到 Z4。生成的 `build.zig`/`build.zig.zon` 只暴露 module，不负责链接 provider。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 断言函数签名。生成的命名与结构可能变化。
+> **状态：实验性。** Zig 源码前端目前覆盖 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；支持 `packed struct` bit 布局、packed union 与 extern union；tagged union 会被拒绝。`comptime`、泛型和 `anytype` 会被拒绝。生成的 `build.zig`/`build.zig.zon` 只暴露 module，不负责链接 provider。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 断言函数签名。生成的命名与结构可能变化。
 
 ## 你会得到什么
 
@@ -37,7 +37,7 @@ symbols = ["Point", "add"]
 amc build -c api.abic.toml -B build/
 ```
 
-parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array 与 extern struct 的 C ABI size/align/offset。`comptime`、泛型、`anytype`、slice、optional value 与 `packed struct`/`union` 目前 fail closed。
+parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array 与 extern struct 的 C ABI size/align/offset。`packed struct` 字段记录为 bitfield，并由各 backend 投影为精确字节 blob；packed/extern union 保留 size/align 并投影为 blob。tagged union、`comptime`、泛型、`anytype`、slice 与 optional value 仍 fail closed。
 
 ## 生成的投影
 

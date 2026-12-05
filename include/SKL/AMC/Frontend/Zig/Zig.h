@@ -114,6 +114,7 @@ struct ParameterDecl {
 struct RecordDecl {
     bool packed = false;
     bool is_union = false;
+    bool is_extern = false;
     std::vector<FieldDecl> fields;
 };
 
@@ -176,12 +177,17 @@ struct ZigFieldLayout {
     uint64_t offset = 0;
     uint64_t size = 0;
     uint32_t align = 1;
+    uint32_t bit_offset = 0;
+    uint32_t bit_width = 0;
     SourceLocation location;
 };
 
 struct ZigTypeLayout {
     uint64_t size = 0;
     uint32_t align = 1;
+    uint32_t bit_size = 0;
+    bool packed = false;
+    bool is_union = false;
     std::vector<ZigFieldLayout> fields;
 };
 

@@ -6,7 +6,7 @@
 
 Zig is both an ABIX target and an experimental source language: AMC can project an existing `.abix` artifact to Zig, and the `zig` frontend can parse a small FFI subset of Zig source into ABIX IR.
 
-> **Status: experimental.** The Zig source frontend covers `extern struct`, `opaque`, `enum`, aliases, `extern fn` and `export fn`; `comptime`, generics and `anytype` are rejected. `packed struct`/`union` layout is deferred to Z4. The generated `build.zig`/`build.zig.zon` expose the module but do not link the provider. `[[owned]]` handles and ABIX owner/owned-view types emit RAII wrappers, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` asserts function signatures. The generated names and shapes may change.
+> **Status: experimental.** The Zig source frontend covers `extern struct`, `opaque`, `enum`, aliases, `extern fn` and `export fn`; `packed struct` bit layout, packed unions and extern unions are supported; tagged unions are rejected. `comptime`, generics and `anytype` are rejected. The generated `build.zig`/`build.zig.zon` expose the module but do not link the provider. `[[owned]]` handles and ABIX owner/owned-view types emit RAII wrappers, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` asserts function signatures. The generated names and shapes may change.
 
 ## What you get
 
@@ -37,7 +37,7 @@ symbols = ["Point", "add"]
 amc build -c api.abic.toml -B build/
 ```
 
-The parser discovers `extern struct`, `opaque`, `enum`, aliases, `extern fn` and `export fn`; the layout engine computes C ABI size/align/offset for primitives, pointers, arrays and extern structs. `comptime`, generics, `anytype`, slices, optional values and `packed struct`/`union` fail closed for now.
+The parser discovers `extern struct`, `opaque`, `enum`, aliases, `extern fn` and `export fn`; the layout engine computes C ABI size/align/offset for primitives, pointers, arrays and extern structs. `packed struct` fields are recorded as bit-fields and projected as exact byte blobs by the backends; packed/extern unions keep their size/alignment as blobs. Tagged unions, `comptime`, generics, `anytype`, slices and optional values fail closed.
 
 ## Generated projection
 

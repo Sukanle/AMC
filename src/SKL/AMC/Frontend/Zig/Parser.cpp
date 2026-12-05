@@ -250,10 +250,16 @@ private:
             parse_record(DeclarationKind::PACKED_STRUCT, name, location, true, false);
             return;
         }
+        if (at("packed") && is_word(peek(1), "union")) {
+            take();
+            take();
+            parse_record(DeclarationKind::UNION, name, location, true, true);
+            return;
+        }
         if (at("extern") && is_word(peek(1), "union")) {
             take();
             take();
-            parse_record(DeclarationKind::UNION, name, location, false, true);
+            parse_record(DeclarationKind::UNION, name, location, false, true, true);
             return;
         }
         if (at("union")) {
@@ -303,14 +309,15 @@ private:
         module.declarations.push_back(std::move(declaration));
     }
 
-    void parse_record(
-        DeclarationKind kind, const std::string &name, const SourceLocation &location, bool packed, bool is_union) {
+    void parse_record(DeclarationKind kind, const std::string &name, const SourceLocation &location, bool packed,
+        bool is_union, bool is_extern = false) {
         Declaration declaration;
         declaration.kind = kind;
         declaration.name = name;
         declaration.location = location;
         declaration.record.packed = packed;
         declaration.record.is_union = is_union;
+        declaration.record.is_extern = is_extern;
 
         if (!accept("{")) {
             error("expected `{` in a record declaration");

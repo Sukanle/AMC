@@ -377,6 +377,44 @@ int main() {
     }
 
     {
+        const skl::amc::lang::zig::SourceModule module = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Packed = packed struct { a: u3, b: u5, c: u9 };\n"
+                            "const PackedUnion = packed union { a: u20, b: u20 };\n"
+                            "const ExternUnion = extern union { i: i32, f: f64 };\n"));
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto layout = skl::amc::lang::zig::compute_layout(module, target);
+        const auto &packed = layout.types.at("Packed");
+        const auto &packed_union = layout.types.at("PackedUnion");
+        const auto &extern_union = layout.types.at("ExternUnion");
+        const bool ok = module.ok()
+                     && layout.ok()
+                     && packed.size == 4
+                     && packed.align == 4
+                     && packed.bit_size == 17
+                     && packed.packed
+                     && packed.fields.size() == 3
+                     && packed.fields[0].bit_offset == 0
+                     && packed.fields[0].bit_width == 3
+                     && packed.fields[1].bit_offset == 3
+                     && packed.fields[1].bit_width == 5
+                     && packed.fields[2].bit_offset == 8
+                     && packed.fields[2].bit_width == 9
+                     && packed_union.size == 4
+                     && packed_union.align == 4
+                     && packed_union.packed
+                     && packed_union.fields[0].bit_offset == 0
+                     && packed_union.fields[0].bit_width == 20
+                     && packed_union.fields[1].bit_offset == 0
+                     && packed_union.fields[1].bit_width == 20
+                     && extern_union.size == 8
+                     && extern_union.align == 8
+                     && extern_union.is_union
+                     && extern_union.fields[0].offset == 0
+                     && extern_union.fields[1].offset == 0;
+        check(ok, "packed struct/union bit offsets and extern union offsets are computed");
+    }
+
+    {
         const skl::amc::lang::zig::ZigTargetFacts target;
         const auto rejected = [&](const char *source) {
             const auto module = skl::amc::lang::zig::parse_source(llvm::StringRef(source));
@@ -386,8 +424,9 @@ int main() {
         check(rejected("const Bad = extern struct { x: ?i32 };\n"), "optional value types are rejected");
         check(rejected("const Bad = extern struct { s: []u8 };\n"), "slices are rejected");
         check(rejected("const Bad = enum { a, b };\n"), "enums without an explicit tag type are rejected");
-        check(rejected("const Bad = packed struct { a: u3 };\n"), "packed structs fail closed until Z4");
-        check(rejected("const Bad = union { i: i32 };\n"), "unions fail closed until Z4");
+        check(rejected("const Bad = union { i: i32 };\n"), "tagged unions are rejected");
+        check(rejected("const Bad = packed union { a: u3, b: u5 };\n"), "packed union fields must share one bit width");
+        check(rejected("const Bad = packed struct { p: *u8 };\n"), "pointers have no packed bit layout");
         check(rejected("const Bad = extern struct { x: Missing };\n"), "unknown types are rejected");
     }
 
@@ -468,6 +507,79 @@ int main() {
     }
 
     {
+        const skl::amc::lang::zig::SourceModule module = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Packed = packed struct { a: u3, b: u5, c: u9 };\n"
+                            "const PackedUnion = packed union { a: u20, b: u20 };\n"
+                            "const ExternUnion = extern union { i: i32, f: f64 };\n"));
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto layout = skl::amc::lang::zig::compute_layout(module, target);
+        const auto &packed = layout.types.at("Packed");
+        const auto &packed_union = layout.types.at("PackedUnion");
+        const auto &extern_union = layout.types.at("ExternUnion");
+        const bool ok = module.ok()
+                     && layout.ok()
+                     && packed.size == 4
+                     && packed.align == 4
+                     && packed.bit_size == 17
+                     && packed.packed
+                     && packed.fields.size() == 3
+                     && packed.fields[0].bit_offset == 0
+                     && packed.fields[0].bit_width == 3
+                     && packed.fields[1].bit_offset == 3
+                     && packed.fields[1].bit_width == 5
+                     && packed.fields[2].bit_offset == 8
+                     && packed.fields[2].bit_width == 9
+                     && packed_union.size == 4
+                     && packed_union.align == 4
+                     && packed_union.packed
+                     && packed_union.fields[0].bit_offset == 0
+                     && packed_union.fields[0].bit_width == 20
+                     && packed_union.fields[1].bit_offset == 0
+                     && packed_union.fields[1].bit_width == 20
+                     && extern_union.size == 8
+                     && extern_union.align == 8
+                     && extern_union.is_union
+                     && extern_union.fields[0].offset == 0
+                     && extern_union.fields[1].offset == 0;
+        check(ok, "packed struct/union bit offsets and extern union offsets are computed");
+    }
+
+    {
+        const skl::amc::lang::zig::SourceModule source = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Bits = packed struct { a: u3, b: u5 };\n"
+                            "const BitsUnion = packed union { a: u20, b: u20 };\n"
+                            "const CUnion = extern union { i: i32, f: f64 };\n"
+                            "pub extern fn use_bits(value: Bits) callconv(.c) u8;\n"));
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto layout = skl::amc::lang::zig::compute_layout(source, target);
+        const auto built = skl::amc::lang::zig::build_module(source, layout, target, "zigtest", "1.0");
+        const auto find = [&](const char *name) -> const amc::Type * {
+            for (const auto &type : built.module.types)
+                if (type.name == name) return &type;
+            return nullptr;
+        };
+        bool ok = source.ok() && layout.ok() && built.ok();
+        if (ok) {
+            const amc::Type *bits = find("Bits");
+            ok = bits != nullptr
+              && bits->size == 1
+              && bits->align == 1
+              && bits->field_count == 2
+              && (built.module.fields[bits->field_begin].flags & amc::field_bitfield) != 0
+              && (built.module.fields[bits->field_begin + 1].flags & amc::field_bitfield) != 0;
+        }
+        if (ok) {
+            const amc::Type *bits_union = find("BitsUnion");
+            ok = bits_union != nullptr && bits_union->size == 4 && bits_union->align == 4;
+        }
+        if (ok) {
+            const amc::Type *c_union = find("CUnion");
+            ok = c_union != nullptr && c_union->size == 8 && c_union->align == 8 && c_union->field_count == 0;
+        }
+        check(ok, "builder keeps packed bit fields and blobs unpacked unions");
+    }
+
+    {
         const skl::amc::lang::zig::ZigTargetFacts target;
         const auto rejected = [&](const char *source) {
             const auto parsed = skl::amc::lang::zig::parse_source(llvm::StringRef(source));
@@ -477,8 +589,9 @@ int main() {
         };
         check(
             rejected("pub extern fn bad(x: i32) callconv(.stdcall) void;\n"), "non-C calling conventions are rejected");
-        check(rejected("const Bad = packed struct { a: u3 };\n"), "packed structs are rejected by the builder");
-        check(rejected("const Bad = union { i: i32 };\n"), "unions are rejected by the builder");
+        check(rejected("const Bad = union { i: i32 };\n"), "tagged unions are rejected by the builder");
+        check(rejected("const Bad = packed union { a: u3, b: u5 };\n"),
+            "mismatched packed unions are rejected by the builder");
     }
 
     if (failures != 0) {

@@ -87,16 +87,12 @@ public:
         for (const auto &declaration : module.declarations) {
             switch (declaration.kind) {
                 case DeclarationKind::EXTERN_STRUCT:
+                case DeclarationKind::PACKED_STRUCT:
+                case DeclarationKind::UNION:
                 case DeclarationKind::ENUM:
                 case DeclarationKind::ALIAS:
                     if (auto layout = layout_declaration(declaration.name, declaration.location))
                         result.types[declaration.name] = std::move(*layout);
-                    break;
-                case DeclarationKind::PACKED_STRUCT:
-                    fail(declaration.location, "packed struct layout is not modelled until Z4; fail closed");
-                    break;
-                case DeclarationKind::UNION:
-                    fail(declaration.location, "union layout is not modelled until Z4; fail closed");
                     break;
                 case DeclarationKind::OPAQUE:
                 case DeclarationKind::EXTERN_FN:
@@ -338,17 +334,13 @@ private:
         const Declaration &declaration = *found->second;
         std::optional<ZigTypeLayout> layout;
         switch (declaration.kind) {
-            case DeclarationKind::EXTERN_STRUCT: layout = layout_record(declaration); break;
+            case DeclarationKind::EXTERN_STRUCT:
+            case DeclarationKind::PACKED_STRUCT: layout = layout_record(declaration); break;
+            case DeclarationKind::UNION:         layout = layout_union(declaration); break;
             case DeclarationKind::ENUM:          layout = layout_enum(declaration); break;
             case DeclarationKind::ALIAS:         layout = layout_alias(declaration); break;
             case DeclarationKind::OPAQUE:
                 fail(location, "opaque type `" + name + "` has no size; use a pointer");
-                break;
-            case DeclarationKind::PACKED_STRUCT:
-                fail(declaration.location, "packed struct layout is not modelled until Z4; fail closed");
-                break;
-            case DeclarationKind::UNION:
-                fail(declaration.location, "union layout is not modelled until Z4; fail closed");
                 break;
             case DeclarationKind::EXTERN_FN:
             case DeclarationKind::EXPORT_FN: fail(location, "`" + name + "` is a function, not a type"); break;
@@ -358,7 +350,158 @@ private:
         return layout;
     }
 
+    bool packed_layout(uint64_t bits, uint64_t &size, uint32_t &align) {
+        if (bits == 0) {
+            size = 0;
+            align = 1;
+            return true;
+        }
+        if (bits <= 128) {
+            uint64_t bytes = (bits + 7) / 8;
+            uint64_t rounded = 1;
+            while (rounded < bytes)
+                rounded <<= 1;
+            size = rounded;
+            align = static_cast<uint32_t>(rounded);
+            return true;
+        }
+        const uint64_t blocks = (bits + 127) / 128;
+        if (blocks > UINT32_MAX / 16) return false;
+        size = blocks * 16;
+        align = 16;
+        return true;
+    }
+
+    std::optional<uint32_t> bit_size_of(const std::string &raw, const SourceLocation &location) {
+        const std::string text = trim(raw);
+        if (text.empty()) {
+            fail(location, "missing packed field type");
+            return std::nullopt;
+        }
+        if (text == "bool") return 1;
+        if (text.size() >= 2 && (text[0] == 'i' || text[0] == 'u')) {
+            uint64_t bits = 0;
+            if (parse_unsigned(text.substr(1), bits) && bits != 0 && bits <= 65'535) return static_cast<uint32_t>(bits);
+        }
+        if (text == "usize" || text == "isize") return target.pointer_bits;
+        if (text == "c_char" || text == "c_schar" || text == "c_uchar") return 8;
+        if (text == "c_short" || text == "c_ushort") return 16;
+        if (text == "c_int" || text == "c_uint") return 32;
+        if (text == "c_long" || text == "c_ulong") return target.c_long_bits;
+        if (text == "c_longlong" || text == "c_ulonglong") return 64;
+        if (starts_with(text, "f") || text == "void" || text == "anyopaque" || text == "noreturn") {
+            fail(location, "`" + text + "` has no packed bit layout");
+            return std::nullopt;
+        }
+        if (text[0] == '*' || text[0] == '?' || text[0] == '[' || text[0] == '!') {
+            fail(location, "pointers, optionals, arrays and error unions are not packed fields");
+            return std::nullopt;
+        }
+        const auto found = types.find(text);
+        if (found == types.end()) {
+            fail(location, "unknown Zig type `" + text + "`");
+            return std::nullopt;
+        }
+        const Declaration &declaration = *found->second;
+        if (declaration.kind == DeclarationKind::ENUM) {
+            auto layout = layout_enum(declaration);
+            if (!layout) return std::nullopt;
+            return static_cast<uint32_t>(layout->size * 8);
+        }
+        if (declaration.kind == DeclarationKind::PACKED_STRUCT || declaration.kind == DeclarationKind::UNION) {
+            auto layout = layout_declaration(text, location);
+            if (!layout) return std::nullopt;
+            if (!layout->packed) {
+                fail(location, "only packed types can be packed fields");
+                return std::nullopt;
+            }
+            return layout->bit_size;
+        }
+        if (declaration.kind == DeclarationKind::ALIAS) {
+            return bit_size_of(declaration.alias.target.text, declaration.alias.target.location);
+        }
+        fail(location, "type `" + text + "` has no packed bit layout");
+        return std::nullopt;
+    }
+
+    std::optional<ZigTypeLayout> layout_packed_record(const Declaration &declaration) {
+        ZigTypeLayout layout;
+        layout.packed = true;
+        layout.is_union = declaration.record.is_union;
+        uint64_t bit_offset = 0;
+        std::optional<uint32_t> union_width;
+        for (const auto &field : declaration.record.fields) {
+            if (field.align != 0) {
+                fail(field.location, "packed fields cannot override alignment");
+                return std::nullopt;
+            }
+            auto width = bit_size_of(field.type.text, field.type.location);
+            if (!width) return std::nullopt;
+            if (layout.is_union) {
+                if (!union_width) union_width = *width;
+                if (*union_width != *width) {
+                    fail(field.location, "all packed union fields must have the same bit width");
+                    return std::nullopt;
+                }
+            }
+            ZigFieldLayout emitted;
+            emitted.name = field.name;
+            emitted.location = field.location;
+            emitted.bit_width = *width;
+            emitted.bit_offset = layout.is_union ? 0 : static_cast<uint32_t>(bit_offset);
+            emitted.offset = emitted.bit_offset / 8;
+            emitted.size = (*width + 7) / 8;
+            emitted.align = 1;
+            layout.fields.push_back(std::move(emitted));
+            if (!layout.is_union) {
+                bit_offset += *width;
+                if (bit_offset > UINT32_MAX) {
+                    fail(field.location, "packed struct bit size overflows 32 bits");
+                    return std::nullopt;
+                }
+            }
+        }
+        layout.bit_size = layout.is_union ? (union_width ? *union_width : 0) : static_cast<uint32_t>(bit_offset);
+        if (!packed_layout(layout.bit_size, layout.size, layout.align)) {
+            fail(declaration.location, "packed layout size overflows 32 bits");
+            return std::nullopt;
+        }
+        return layout;
+    }
+
+    std::optional<ZigTypeLayout> layout_c_union(const Declaration &declaration) {
+        ZigTypeLayout layout;
+        layout.is_union = true;
+        uint64_t size = 0;
+        uint32_t align = 1;
+        for (const auto &field : declaration.record.fields) {
+            auto field_layout = layout_type(field.type.text, field.type.location);
+            if (!field_layout) return std::nullopt;
+            ZigFieldLayout emitted;
+            emitted.name = field.name;
+            emitted.location = field.location;
+            emitted.offset = 0;
+            emitted.size = field_layout->size;
+            emitted.align = field_layout->align == 0 ? 1 : field_layout->align;
+            layout.fields.push_back(std::move(emitted));
+            size = std::max(size, field_layout->size);
+            align = std::max(align, field_layout->align == 0 ? 1 : field_layout->align);
+        }
+        layout.align = align;
+        layout.size = align_up(size, align);
+        layout.bit_size = static_cast<uint32_t>(layout.size * 8);
+        return layout;
+    }
+
+    std::optional<ZigTypeLayout> layout_union(const Declaration &declaration) {
+        if (declaration.record.packed) return layout_packed_record(declaration);
+        if (declaration.record.is_extern) return layout_c_union(declaration);
+        fail(declaration.location, "tagged unions are not part of the C ABI subset; use extern union");
+        return std::nullopt;
+    }
+
     std::optional<ZigTypeLayout> layout_record(const Declaration &declaration) {
+        if (declaration.kind == DeclarationKind::PACKED_STRUCT) return layout_packed_record(declaration);
         ZigTypeLayout layout;
         if (declaration.record.fields.empty()) {
             layout.size = 0;
@@ -388,6 +531,8 @@ private:
             emitted.offset = offset;
             emitted.size = field_layout->size;
             emitted.align = field_align;
+            emitted.bit_offset = static_cast<uint32_t>(offset * 8);
+            emitted.bit_width = static_cast<uint32_t>(field_layout->size * 8);
             emitted.location = field.location;
             layout.fields.push_back(std::move(emitted));
             if (field_layout->size > UINT64_MAX - offset) {
@@ -399,6 +544,7 @@ private:
         }
         layout.align = struct_align;
         layout.size = align_up(offset, struct_align);
+        layout.bit_size = static_cast<uint32_t>(layout.size * 8);
         return layout;
     }
 

@@ -6,7 +6,7 @@
 
 Layout verification, cross-language interop and current limits.
 
-> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: the Zig source frontend covers only the FFI subset and `packed struct`/`union` layout is not modelled yet. `[[owned]]` handles plus ABIX owner/owned-view types emit RAII wrappers, and an optional signature-check module is generated. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: the Zig source frontend covers only the FFI subset; packed structs are bit-field blobs and tagged unions are rejected. `[[owned]]` handles plus ABIX owner/owned-view types emit RAII wrappers, and an optional signature-check module is generated. Full Zig AST/toolchain support is deferred beyond v0.5.0.
 
 ## Layout checks
 
@@ -75,7 +75,7 @@ The same artifact that drives the Rust projection drives the Zig projection. `te
 
 ## Limits and notes
 
-- Zig is experimental and backend-only today: there is no Zig source extractor, so a Zig provider must expose an ABI-compatible boundary through another frontend or a generated artifact.
+- Zig is experimental: the source frontend covers the FFI subset; tagged unions, `comptime`, generics and `anytype` are not part of the ABI subset.
 - `[[owned]]` types get `OwnerOf<Type>`; `[[expose]]` handles get a `*Handle`; ABIX owner handles and owned string/span views get the wrappers described above.
 - `amc generate -l zig` writes `build.zig` and `build.zig.zon` next to the projection. The script exposes the `amc_abi` module and a `zig build check` step that compiles the projection and signature checks; it does not take over your build or link the provider. AMC never overwrites a `build.zig` it did not write — the generated content goes to `amc_build.zig` instead.
 - The generated surface uses flat names inside one file (`Widget_ABIX_TYPE_ID_LO`, `ShapeProxy`). C pointer spellings such as `void*` or `int (void *, int)*` are projected inline and no longer become `@"..."` aliases. Zig `@import` already gives each generated file its own namespace, so import them as `const a = @import("a.zig"); const b = @import("b.zig");`; do not `usingnamespace` two projections into one scope. Treat the flat names as unstable until the v0.5.x cleanup.
