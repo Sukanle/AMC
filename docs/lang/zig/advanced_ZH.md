@@ -6,7 +6,7 @@
 
 布局校验、跨语言互操作与当前限制。
 
-> **状态：实验性（backend-only）。** Zig 投影还不是完整的工具链集成：没有 Zig 前端，也没有完整的 `build.zig`/`build.zig.zon` 辅助。`[[owned]]` handle 现在生成 `OwnerOf<Type>` RAII，并可选生成函数签名检查模块。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
+> **状态：实验性（backend-only）。** Zig 投影还不是完整的工具链集成：没有 Zig 前端，也没有完整的 `build.zig`/`build.zig.zon` 辅助。`[[owned]]` handle 与 ABIX owner / owned-view 类型会生成 RAII 包装，并可选生成函数签名检查模块。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
 
 ## 布局检查
 
@@ -22,18 +22,29 @@ comptime {
 
 这是 C++ `static_assert` 与 Rust `const assert!` 在 Zig 中的对应物：记录的 ABI 在编译期被验证，原生调用还来不及出错。
 
-## Owned handle RAII
+枚举投影为其底层整数；`comptime` 块会断言 size、align 与 tag 位宽（`@typeInfo(E).int.bits`）。alias 与 array 断言 size/align。bitfield、union 与 packed 记录投影为精确的字节 blob，因此只断言 size/align，不声称字段 offset。
 
-`[[owned]]` 类型会生成 `OwnerOf<Type>` 包装。包装调用声明的 factory 与 release 入口；`deinit` 是常规销毁路径：
+投影还记录 artifact 的 `pointer_bits` / `endianness` 并生成 comptime guard：消费者目标的数据模型与 artifact 不一致时直接编译失败。
+
+## Ownership RAII
+
+三类相关包装由 lowering 记录生成：
+
+- `[[owned]]` 记录（factory + release 入口）生成 `OwnerOf<Type>`，提供 `create` / `from_raw` / `destroy` / `deinit` / `as_ptr`。
+- ABIX owner handle（`abix_owner_<T>`）生成 `OwnerOf<T>`，提供 `from_raw` / `object` / `module_instance` / `deinit` / `into_raw`。
+- ABIX owned view（`abix_owned_str*`、`abix_owned_text_<enc>`、`abix_owned_span_<T>`）生成 `OwnedString*` / `OwnedText*` / `OwnedSpan*`，提供 `from_raw` / `view` / `slice`（字符串 code unit）或 `items` / `len` / `module_instance` / `deinit` / `into_raw`。
 
 ```zig
 var owner = abi.OwnerOfWidget.create(7) orelse return error.CreateFailed;
 defer owner.deinit();
 
-const widget = owner.as_ptr();
+var text = abi.OwnedStringUtf8.from_raw(abi.demo_owned_text(7)) orelse
+    return error.InvalidOwner;
+defer text.deinit();
+_ = text.slice();
 ```
 
-包装提供 `create` / `from_raw` / `destroy` / `deinit` / `as_ptr`，按约定是 move-only。它不走 `abix_owner_handle` 的 mode 检查；它对应的是 `[[owned]]` 的 create/destroy 契约，不是 ABIX-STD owner handle。
+`from_raw` 校验 ABIX owner envelope：`flags == 0`、`mode` 为 owned 或 copied、`object != null`、`destroy != null`。包装通过 `owner.destroy(owner.object)` 恰好释放一次。Zig 没有 move-only 类型，因此按约定视为 move-only：`deinit` 与 `into_raw` 会清空 owner，使重复 `deinit` 成为 no-op；但在释放前复制出的副本仍会别名同一块分配。
 
 ## 函数签名检查
 
@@ -65,8 +76,8 @@ amc-zig-helper --source api.zig --output api.json \
 ## 限制与说明
 
 - 目前 Zig 是实验性且 backend-only：没有 Zig 源码提取器，因此 Zig provider 必须通过其他前端或生成的 artifact 暴露 ABI 兼容边界。
-- `[[owned]]` 类型生成 `OwnerOf<Type>`；`[[expose]]` handle 生成 `*Handle`。ABIX-STD `abix_owner_handle` / owned-string / owned-span 的 RAII 包装尚未生成。
-- 没有完整的 `build.zig` / `build.zig.zon` 集成：消费方需手动把 `amc_generated.zig` 加入模块并链接 provider。生成文件头带有小型 `build.zig` 片段。
+- `[[owned]]` 类型生成 `OwnerOf<Type>`；`[[expose]]` handle 生成 `*Handle`；ABIX owner handle 与 owned string/span view 生成上文所述的包装。
+- 不再缺少 `build.zig` / `build.zig.zon`：`amc generate -l zig` 会在投影目录生成它们。`build.zig` 暴露 `amc_abi` module 与 `zig build check`（编译投影和签名检查），但不接管用户构建、也不链接 provider。AMC 不会覆盖不是自己生成的 `build.zig`，此时生成内容写到 `amc_build.zig`。
 - 生成面在单个文件内使用扁平命名（`Widget_ABIX_TYPE_ID_LO`、`ShapeProxy`）。`void*`、`int (void *, int)*` 等 C 指针拼写在调用点内联，不再生成 `@"..."` 别名。Zig 的 `@import` 已经为每个生成文件提供独立 namespace，按 `const a = @import("a.zig"); const b = @import("b.zig");` 导入即可；不要把两个投影 `usingnamespace` 到同一作用域。v0.5.x 清理前，这些扁平命名应视为不稳定。
 - C++ 重载会投影为不同条目：源码名重复时使用稳定的 `name_<identity>` 别名，`extern fn` 使用记录的 mangled symbol。
 - 导出面仍必须能用原生 ABI 表达；Zig 内部类型与 allocator 留在模块内部。

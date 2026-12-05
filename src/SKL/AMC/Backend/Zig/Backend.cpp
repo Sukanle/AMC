@@ -33,6 +33,7 @@
 #include <fmt/format.h>
 
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
@@ -78,6 +79,21 @@ std::string zig_ident(const std::string &name) {
         out += c;
     }
     out += '"';
+    return out;
+}
+
+// Constants cannot use the quoted `@"..."` identifier form, because a suffix
+// cannot be appended to it. Array spellings such as `unsigned char[8]` and
+// namespaced names therefore get a flat, deterministic prefix instead.
+std::string zig_const_prefix(const std::string &name) {
+    if (is_zig_identifier(name) && !is_zig_keyword(name)) return name;
+    std::string out;
+    for (const char raw : name) {
+        const auto c = static_cast<unsigned char>(raw);
+        out += (std::isalnum(c) || raw == '_') ? raw : '_';
+    }
+    if (out.empty()) out = "_";
+    if (std::isdigit(static_cast<unsigned char>(out.front()))) out.insert(out.begin(), '_');
     return out;
 }
 
@@ -187,42 +203,61 @@ public:
         return index < 0 ? empty : names[static_cast<size_t>(index)];
     }
 
-    std::string decl_name(amc::Hash128 id) const { return zig_ident(raw_name(id)); }
+    std::string decl_name(amc::Hash128 id, const std::string &qualifier = {}) const {
+        return qualifier + zig_ident(raw_name(id));
+    }
 
-    std::string field_type(amc::Hash128 id) const {
+    std::string field_type(amc::Hash128 id, const std::string &qualifier = {}) const {
         const int index = index_of(id);
         if (index < 0) return "anyopaque";
         const auto &type = m.types[static_cast<size_t>(index)];
         if (type.kind == amc::TypeKind::PRIMITIVE) return primitive_zig_type(type.primitive_abi);
-        if (type.kind == amc::TypeKind::POINTER) return pointer_zig_type(type);
-        return decl_name(id);
+        if (type.kind == amc::TypeKind::POINTER) return pointer_zig_type(type, qualifier);
+        return decl_name(id, qualifier);
     }
 
-    std::string pointer_zig_type(const amc::Type &type) const {
+    std::string pointer_pointee_spelling(const amc::Type &type) const {
         const std::string &n = type.name;
+        if (!n.empty() && n.back() == '*') return n.substr(0, n.size() - 1);
+        if (n.rfind("*const", 0) == 0) return n.substr(6);
+        if (n.rfind("*mut", 0) == 0) return n.substr(4);
+        if (!n.empty() && n[0] == '&') return n.rfind("&mut", 0) == 0 ? n.substr(4) : n.substr(1);
+        return {};
+    }
+
+    // Zig type of the pointee for an owned-view data pointer, or empty when the
+    // spelling cannot be resolved (the caller falls back to `u8`).
+    std::string pointee_zig_type(amc::Hash128 pointer_id) const {
+        const int index = index_of(pointer_id);
+        if (index < 0) return {};
+        const auto &type = m.types[static_cast<size_t>(index)];
+        if (type.kind != amc::TypeKind::POINTER) return {};
+        const std::string pointee = pointer_pointee_spelling(type);
+        if (pointee.empty() || pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
+            return {};
+        return resolve_spelling(pointee);
+    }
+
+    std::string pointer_zig_type(const amc::Type &type, const std::string &qualifier = {}) const {
+        const std::string &n = type.name;
+        std::string pointee = pointer_pointee_spelling(type);
+        if (pointee.empty()) return "?*anyopaque";
         bool is_const = false;
-        std::string pointee;
-        if (!n.empty() && n.back() == '*') {
-            pointee = n.substr(0, n.size() - 1);
+        if (!n.empty() && n.back() == '*')
             is_const = spelling_has_qualifier(pointee, "const");
-        } else if (n.rfind("*const", 0) == 0) {
+        else if (n.rfind("*const", 0) == 0)
             is_const = true;
-            pointee = n.substr(6);
-        } else if (n.rfind("*mut", 0) == 0) {
-            pointee = n.substr(4);
-        } else if (!n.empty() && n[0] == '&') {
-            pointee = n.rfind("&mut", 0) == 0 ? n.substr(4) : n.substr(1);
+        else if (n.rfind("*mut", 0) == 0)
+            is_const = false;
+        else if (!n.empty() && n[0] == '&')
             is_const = n.rfind("&mut", 0) != 0;
-        } else {
-            return "?*anyopaque";
-        }
         if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
             return is_const ? "?*const anyopaque" : "?*anyopaque";
         const auto spelled = by_spelling.find(normalise_type_spelling(pointee));
         if (spelled != by_spelling.end()
             && (m.types[static_cast<size_t>(spelled->second)].flags & amc::type_opaque) != 0)
             return is_const ? "?*const anyopaque" : "?*anyopaque";
-        const std::string base = resolve_spelling(pointee);
+        const std::string base = resolve_spelling(pointee, qualifier);
         // Zig 0.16 rejects `[*c]anyopaque`; opaque pointees use a nullable pointer.
         if (base.empty() || base == "void" || base == "anyopaque")
             return is_const ? "?*const anyopaque" : "?*anyopaque";
@@ -265,10 +300,10 @@ public:
     const amc::ABIModule &m;
 
 private:
-    std::string resolve_spelling(const std::string &spelling) const {
+    std::string resolve_spelling(const std::string &spelling, const std::string &qualifier = {}) const {
         const auto found = by_spelling.find(normalise_type_spelling(spelling));
         if (found == by_spelling.end()) return {};
-        return field_type(m.types[static_cast<size_t>(found->second)].id);
+        return field_type(m.types[static_cast<size_t>(found->second)].id, qualifier);
     }
 
     const amc::ir::LoweringResult *lowering = nullptr;
@@ -289,17 +324,17 @@ std::string enum_underlying(uint32_t size) {
 }
 
 void emit_constants(Output &o, const Projector &p, const amc::Type &type, bool include_layout = true) {
-    const std::string name = p.decl_name(type.id);
-    o.print("pub const {}_ABIX_TYPE_ID_LO: u64 = 0x{:x};\n", p.raw_name(type.id), type.id.lo);
-    o.print("pub const {}_ABIX_TYPE_ID_HI: u64 = 0x{:x};\n", p.raw_name(type.id), type.id.hi);
+    const std::string prefix = zig_const_prefix(p.raw_name(type.id));
+    o.print("pub const {}_ABIX_TYPE_ID_LO: u64 = 0x{:x};\n", prefix, type.id.lo);
+    o.print("pub const {}_ABIX_TYPE_ID_HI: u64 = 0x{:x};\n", prefix, type.id.hi);
     if (include_layout) {
-        o.print("pub const {}_ABIX_SIZE: usize = {};\n", p.raw_name(type.id), type.size);
-        o.print("pub const {}_ABIX_ALIGN: usize = {};\n", p.raw_name(type.id), type.align);
+        o.print("pub const {}_ABIX_SIZE: usize = {};\n", prefix, type.size);
+        o.print("pub const {}_ABIX_ALIGN: usize = {};\n", prefix, type.align);
     }
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const auto &field = p.m.fields[type.field_begin + i];
         if (field.name.empty()) continue;
-        o.print("pub const {}_ABIX_{}_OFFSET: usize = {};\n", p.raw_name(type.id), field.name, field.offset);
+        o.print("pub const {}_ABIX_{}_OFFSET: usize = {};\n", prefix, zig_const_prefix(field.name), field.offset);
     }
 }
 
@@ -356,12 +391,14 @@ void emit_string_slice(Output &o, const Projector &p, const amc::Type &type) {
     o.print("pub fn {}_slice(value: {}) []const {} {{\n", p.raw_name(type.id), name, unit);
     const uint32_t validation = p.m.validation;
     if (validation != 0 && encoding != nullptr && flags != nullptr) {
-        const std::string expected =
-            type.string_encoding != amc::string_encoding_absent ? std::to_string(type.string_encoding) : "0xffffffff";
+        const bool pinned = type.string_encoding != amc::string_encoding_absent;
         if (validation == 2) o.print("    if (@import(\"builtin\").mode == .Debug) {{\n");
         o.print("        if (value.{} > 12) @panic(\"unknown string encoding\");\n", zig_ident(encoding->name));
-        o.print("        if (value.{} != {}) @panic(\"string encoding tag does not match the type\");\n",
-            zig_ident(encoding->name), expected);
+        // A dynamic view (abix_str8/16/32 and the abix_str_utf8 alias) carries
+        // its encoding at runtime; only a typed view pins the tag.
+        if (pinned)
+            o.print("        if (value.{} != {}) @panic(\"string encoding tag does not match the type\");\n",
+                zig_ident(encoding->name), std::to_string(type.string_encoding));
         o.print("        if ((value.{} & ~@as(c_uint, 1)) != 0) @panic(\"unknown string flags\");\n",
             zig_ident(flags->name));
         o.print("        if (value.{} == 0) {{\n", zig_ident(len->name));
@@ -594,7 +631,7 @@ void emit_exposed_handles(Output &o, const Projector &p) {
     }
 }
 
-void emit_owned_handles(Output &o, const Projector &p) {
+void emit_owned_handles(Output &o, const Projector &p, std::set<std::string> &wrappers) {
     if (p.m.owned.empty()) return;
     o.print("\n// Owned-handle RAII: create through the declared factory and destroy\n");
     o.print("// through the declared release entry. Treat the wrapper as move-only.\n");
@@ -608,6 +645,7 @@ void emit_owned_handles(Output &o, const Projector &p) {
         const amc::Function *create = p.function_by_signature(record.create);
         const std::string type_name = p.decl_name(record.type_id);
         const std::string wrapper = "OwnerOf" + pascal_ident(p.raw_name(record.type_id));
+        if (!wrappers.emplace(wrapper).second) continue;
         const std::string self_type = "?*" + type_name;
 
         o.print("pub const {} = struct {{\n", wrapper);
@@ -656,6 +694,191 @@ void emit_owned_handles(Output &o, const Projector &p) {
         o.print("        }}\n    }}\n");
         o.print("    pub fn deinit(self: *{}) void {{ self.destroy(); }}\n", wrapper);
         o.print("    pub fn as_ptr(self: *const {}) {} {{ return self.ptr; }}\n", wrapper, self_type);
+        o.print("}};\n");
+    }
+}
+
+const amc::Type *find_type_by_id(const amc::ABIModule &module, amc::Hash128 id) {
+    for (const auto &type : module.types)
+        if (type.id == id) return &type;
+    return nullptr;
+}
+
+const amc::Field *find_visible_field(const amc::ABIModule &module, const amc::Type &type, const char *name) {
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const amc::Field &field = module.fields[type.field_begin + i];
+        if ((field.flags & amc::field_base) == 0 && (field.flags & amc::field_bitfield) == 0 && field.name == name)
+            return &field;
+    }
+    return nullptr;
+}
+
+std::string strip_name_prefix(const std::string &value, const char *prefix) {
+    const std::string p(prefix);
+    return value.rfind(p, 0) == 0 ? value.substr(p.size()) : value;
+}
+
+void emit_owned_views(Output &o, const Projector &p, std::set<std::string> &wrappers) {
+    struct OwnedView {
+        amc::LoweringKind kind;
+        const amc::Type *type;
+        const amc::Field *view;
+        const amc::Field *owner;
+    };
+    std::set<std::string> emitted;
+    std::vector<OwnedView> views;
+    std::vector<const amc::Type *> owners;
+    for (const auto &record : p.m.lowerings) {
+        const auto kind = static_cast<amc::LoweringKind>(record.kind);
+        if (kind != amc::LoweringKind::OWNER
+            && kind != amc::LoweringKind::OWNED_STRING
+            && kind != amc::LoweringKind::OWNED_SPAN)
+            continue;
+        if (record.status != static_cast<uint32_t>(amc::LoweringStatus::DIRECT)) continue;
+        const int index = p.index_of(record.type_id);
+        if (index < 0) continue;
+        const amc::Type &type = p.m.types[static_cast<size_t>(index)];
+        if (type.kind != amc::TypeKind::RECORD) continue;
+        if (kind == amc::LoweringKind::OWNER) {
+            if (emitted.emplace("owner:" + type.name).second) owners.push_back(&type);
+            continue;
+        }
+        if (!emitted.emplace(type.name).second) continue;
+        const amc::Field *view = find_visible_field(p.m, type, "view");
+        const amc::Field *owner = find_visible_field(p.m, type, "owner");
+        if (view == nullptr || owner == nullptr) continue;
+        views.push_back({kind, &type, view, owner});
+    }
+    if (views.empty() && owners.empty()) return;
+
+    const amc::Type *owner_record = views.empty() ? owners.front() : find_type_by_id(p.m, views.front().owner->type_id);
+    const amc::Field *owner_object =
+        owner_record != nullptr ? find_visible_field(p.m, *owner_record, "object") : nullptr;
+    const amc::Field *owner_mode = owner_record != nullptr ? find_visible_field(p.m, *owner_record, "mode") : nullptr;
+    const amc::Field *owner_flags = owner_record != nullptr ? find_visible_field(p.m, *owner_record, "flags") : nullptr;
+    const amc::Field *owner_destroy =
+        owner_record != nullptr ? find_visible_field(p.m, *owner_record, "destroy") : nullptr;
+    const amc::Field *owner_module =
+        owner_record != nullptr ? find_visible_field(p.m, *owner_record, "module_instance") : nullptr;
+    if (owner_object == nullptr
+        || owner_mode == nullptr
+        || owner_flags == nullptr
+        || owner_destroy == nullptr
+        || owner_module == nullptr)
+        return;
+    const std::string owner_type = p.field_type(owner_record->id);
+
+    o.print("\n// ABIX owner-handle envelope checks shared by the owner and owned-view wrappers.\n");
+    o.print("fn amc_owner_owned(owner: {}) bool {{\n", owner_type);
+    o.print("    return owner.{} == 0 and (owner.{} == 1 or owner.{} == 2)\n", zig_ident(owner_flags->name),
+        zig_ident(owner_mode->name), zig_ident(owner_mode->name));
+    o.print("        and owner.{} != null and owner.{} != null;\n}}\n", zig_ident(owner_object->name),
+        zig_ident(owner_destroy->name));
+    o.print("fn amc_owner_clear(owner: *{}) void {{\n", owner_type);
+    o.print("    owner.{} = null;\n", zig_ident(owner_object->name));
+    o.print("    owner.{} = 0;\n", zig_ident(owner_mode->name));
+    o.print("    owner.{} = 0;\n", zig_ident(owner_flags->name));
+    o.print("    owner.{} = null;\n", zig_ident(owner_destroy->name));
+    o.print("    owner.{} = 0;\n}}\n", zig_ident(owner_module->name));
+
+    for (const amc::Type *type : owners) {
+        const std::string raw_name = type->name;
+        const std::string wrapper = "OwnerOf" + pascal_ident(strip_name_prefix(raw_name, "abix_owner_"));
+        if (!wrappers.emplace(wrapper).second) continue;
+        o.print("\n// ABIX owner handle `{}`: owns the object and releases it exactly once\n", raw_name);
+        o.print("// through `destroy`. Zig cannot forbid value copies; treat it as move-only.\n");
+        o.print("pub const {} = struct {{\n    raw: {},\n\n", wrapper, raw_name);
+        o.print("    /// Adopts `raw` when the handle carries a live owned/copied allocation.\n");
+        o.print("    pub fn from_raw(raw: {}) ?{} {{\n", raw_name, wrapper);
+        o.print("        if (!amc_owner_owned(raw)) return null;\n        return .{{ .raw = raw }};\n    }}\n\n");
+        o.print("    pub fn object(self: *const {}) ?*anyopaque {{ return self.raw.{}; }}\n", wrapper,
+            zig_ident(owner_object->name));
+        o.print("    pub fn module_instance(self: *const {}) u64 {{ return self.raw.{}; }}\n", wrapper,
+            zig_ident(owner_module->name));
+        o.print("\n    /// Releases the object through `destroy` and clears the handle, so a\n");
+        o.print("    /// repeated `deinit` is a no-op.\n");
+        o.print("    pub fn deinit(self: *{}) void {{\n", wrapper);
+        o.print("        const owner = &self.raw;\n");
+        o.print("        if (amc_owner_owned(owner.*)) {{\n");
+        o.print(
+            "            const destroy: *const fn (?*anyopaque) callconv(.c) void = @ptrCast(owner.{} orelse "
+            "unreachable);\n",
+            zig_ident(owner_destroy->name));
+        o.print("            destroy(owner.{});\n", zig_ident(owner_object->name));
+        o.print("        }}\n        amc_owner_clear(owner);\n    }}\n");
+        o.print("\n    /// Transfers the raw ABI handle without destroying it.\n");
+        o.print("    pub fn into_raw(self: *{}) {} {{\n", wrapper, raw_name);
+        o.print("        const raw = self.raw;\n        amc_owner_clear(&self.raw);\n        return raw;\n    }}\n");
+        o.print("}};\n");
+    }
+
+    for (const auto &view : views) {
+        const amc::Type &type = *view.type;
+        const std::string raw_name = type.name;
+        std::string wrapper;
+        if (view.kind == amc::LoweringKind::OWNED_STRING) {
+            if (raw_name.rfind("abix_owned_text_", 0) == 0)
+                wrapper = "OwnedText" + pascal_ident(strip_name_prefix(raw_name, "abix_owned_text_"));
+            else
+                wrapper = "OwnedString" + pascal_ident(strip_name_prefix(raw_name, "abix_owned_str_"));
+        } else {
+            wrapper = "OwnedSpan" + pascal_ident(strip_name_prefix(raw_name, "abix_owned_span_"));
+        }
+        if (!wrappers.emplace(wrapper).second) continue;
+        const amc::Type *view_record = find_type_by_id(p.m, view.view->type_id);
+        if (view_record == nullptr) continue;
+        const amc::Field *data = find_visible_field(p.m, *view_record, "data");
+        const amc::Field *length = find_visible_field(p.m, *view_record, "len");
+        if (data == nullptr || length == nullptr) continue;
+        const std::string view_type = p.field_type(view.view->type_id);
+
+        o.print("\n// ABIX owned view `{}`: borrowed view plus the owner that keeps the\n", raw_name);
+        o.print("// allocation alive. Zig cannot forbid value copies, so treat the wrapper\n");
+        o.print("// as move-only: call `deinit` exactly once, or use `into_raw` to transfer.\n");
+        o.print("pub const {} = struct {{\n", wrapper);
+        o.print("    raw: {},\n\n", raw_name);
+        o.print("    /// Adopts `raw` when the owner carries a live owned/copied allocation.\n");
+        o.print("    pub fn from_raw(raw: {}) ?{} {{\n", raw_name, wrapper);
+        o.print("        if (!amc_owner_owned(raw.{})) return null;\n", zig_ident(view.owner->name));
+        o.print("        return .{{ .raw = raw }};\n    }}\n\n");
+        o.print("    pub fn view(self: *const {}) {} {{ return self.raw.view; }}\n", wrapper, view_type);
+        o.print("    pub fn module_instance(self: *const {}) u64 {{ return self.raw.{}.{}; }}\n", wrapper,
+            zig_ident(view.owner->name), zig_ident(owner_module->name));
+        if (view.kind == amc::LoweringKind::OWNED_STRING) {
+            const uint32_t width = string_unit_width(*view_record);
+            const char *unit = width == 2 ? "u16" : (width == 4 ? "u32" : "u8");
+            o.print("    /// Borrowed code units; the encoding is carried by the ABI view.\n");
+            o.print("    pub fn slice(self: *const {}) []const {} {{ return {}(self.raw.view); }}\n", wrapper, unit,
+                zig_ident(p.raw_name(view.view->type_id) + "_slice"));
+        } else {
+            std::string element = p.pointee_zig_type(data->type_id);
+            if (element.empty()) element = "u8";
+            o.print("    /// Borrowed elements; the length comes from the ABI view.\n");
+            o.print("    pub fn items(self: *const {}) []const {} {{\n", wrapper, element);
+            o.print("        if (self.raw.view.{} == 0) return &[_]{}{{}};\n", zig_ident(length->name), element);
+            o.print("        return self.raw.view.{}[0..@intCast(self.raw.view.{})];\n", zig_ident(data->name),
+                zig_ident(length->name));
+            o.print("    }}\n");
+            o.print("    pub fn len(self: *const {}) usize {{ return @intCast(self.raw.view.{}); }}\n", wrapper,
+                zig_ident(length->name));
+            o.print("    pub fn is_empty(self: *const {}) bool {{ return self.raw.view.{} == 0; }}\n", wrapper,
+                zig_ident(length->name));
+        }
+        o.print("\n    /// Releases the allocation through the owner handle and clears the\n");
+        o.print("    /// wrapper, so a repeated `deinit` is a no-op.\n");
+        o.print("    pub fn deinit(self: *{}) void {{\n", wrapper);
+        o.print("        const owner = &self.raw.{};\n", zig_ident(view.owner->name));
+        o.print("        if (amc_owner_owned(owner.*)) {{\n");
+        o.print(
+            "            const destroy: *const fn (?*anyopaque) callconv(.c) void = @ptrCast(owner.{} orelse "
+            "unreachable);\n",
+            zig_ident(owner_destroy->name));
+        o.print("            destroy(owner.{});\n", zig_ident(owner_object->name));
+        o.print("        }}\n        amc_owner_clear(owner);\n    }}\n");
+        o.print("\n    /// Transfers the raw ABI view without destroying it.\n");
+        o.print("    pub fn into_raw(self: *{}) {} {{\n", wrapper, raw_name);
+        o.print("        const raw = self.raw;\n        amc_owner_clear(&self.raw.{});\n", zig_ident(view.owner->name));
+        o.print("        return raw;\n    }}\n");
         o.print("}};\n");
     }
 }
@@ -981,12 +1204,17 @@ void emit_function_checks(Output &o, const Projector &p, const std::string &pref
         const std::string projection = prefix + p.function_projection(function);
         o.print("    if (@typeInfo(@TypeOf({})).@\"fn\".param_types.len != {}) ", projection, function.params.size());
         o.print("@compileError(\"{} parameter count mismatch\");\n", function.name);
+        o.print(
+            "    if (!std.meta.eql(@typeInfo(@TypeOf({})).@\"fn\".attrs.@\"callconv\", "
+            "std.builtin.CallingConvention.c)) ",
+            projection);
+        o.print("@compileError(\"{} calling convention mismatch\");\n", function.name);
         o.print("    if (@typeInfo(@TypeOf({})).@\"fn\".return_type.? != {}) ", projection,
-            p.field_type(function.return_type));
+            p.field_type(function.return_type, "abi."));
         o.print("@compileError(\"{} return type mismatch\");\n", function.name);
         for (size_t i = 0; i < function.params.size(); ++i) {
             o.print("    if (@typeInfo(@TypeOf({})).@\"fn\".param_types[{}].? != {}) ", projection, i,
-                p.field_type(function.params[i].type_id));
+                p.field_type(function.params[i].type_id, "abi."));
             o.print("@compileError(\"{} parameter {} type mismatch\");\n", function.name, i);
         }
     }
@@ -996,9 +1224,17 @@ void emit_function_checks(Output &o, const Projector &p, const std::string &pref
 void emit_layout_checks(Output &o, const Projector &p) {
     bool any = false;
     for (const auto &type : p.m.types) {
-        if (type.kind != amc::TypeKind::RECORD || type.name.empty()) continue;
+        if (type.name.empty()) continue;
+        const bool record = type.kind == amc::TypeKind::RECORD;
+        const bool enumeration = type.kind == amc::TypeKind::ENUM;
+        const bool array = type.kind == amc::TypeKind::ARRAY;
+        bool alias = type.kind == amc::TypeKind::ALIAS;
+        if (!record && !enumeration && !array && !alias) continue;
         // `opaque {}` has no size or alignment; skip the whole type.
         if ((type.flags & amc::type_opaque) != 0) continue;
+        // An alias without a recorded underlying type projects to `anyopaque`;
+        // there is no size to assert.
+        if (alias && find_visible_field(p.m, type, "underlying") == nullptr) continue;
         if (!any) {
             o.print("\n// Compile-time ABI assertions: a layout drift is a compile error.\n");
             o.print("comptime {{\n");
@@ -1008,7 +1244,19 @@ void emit_layout_checks(Output &o, const Projector &p) {
         o.print("    if (@sizeOf({}) != {}) @compileError(\"{} size mismatch\");\n", name, type.size, type.name);
         o.print("    if (@alignOf({}) != {}) @compileError(\"{} align mismatch\");\n", name,
             type.align == 0 ? 1 : type.align, type.name);
-        if (needs_opaque_blob(p.m, type)) continue;
+        if (enumeration) {
+            // The enumeration is projected as its underlying integer. ABIX does
+            // not retain enumerator values, but the tag width must still match.
+            o.print("    if (@typeInfo({}).int.bits != {}) @compileError(\"{} enum tag width mismatch\");\n", name,
+                type.size * 8, type.name);
+            continue;
+        }
+        if (!record) continue;
+        if (needs_opaque_blob(p.m, type)) {
+            o.print("    // Bit-fields and polymorphic records project as a byte blob;\n");
+            o.print("    // only size and alignment are asserted.\n");
+            continue;
+        }
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const auto &field = p.m.fields[type.field_begin + i];
             if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;
@@ -1034,6 +1282,168 @@ bool emit_metadata_region(Output &o, const amc::ABIModule &m, std::string &error
     o.print("}};\n");
     o.print("pub const AMC_METADATA_REGION_SIZE: usize = {};\n", region.size());
     return true;
+}
+
+const char * const kBuildFileMarker = "// Generated by AMC for the Zig projection.";
+
+uint32_t crc32_ieee(const std::string &text) {
+    uint32_t crc = 0xffffffffu;
+    for (const char raw : text) {
+        crc ^= static_cast<uint8_t>(raw);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+std::string zig_package_ident(const std::string &name) {
+    std::string out;
+    for (const char raw : name) {
+        const auto c = static_cast<unsigned char>(raw);
+        out += (std::isalnum(c) || raw == '_') ? static_cast<char>(std::tolower(c)) : '_';
+    }
+    if (out.empty()) out = "amc_abi";
+    if (std::isdigit(static_cast<unsigned char>(out.front()))) out.insert(0, "amc_");
+    return out;
+}
+
+// Zig package manifests require a semantic version; artifacts often carry a
+// two-component version such as `0.1`.
+std::string zig_semver(const std::string &version) {
+    const std::string core = version.substr(0, version.find('-'));
+    bool valid = !core.empty();
+    int dots = 0;
+    for (const char c : core) {
+        if (c == '.')
+            ++dots;
+        else if (!std::isdigit(static_cast<unsigned char>(c)))
+            valid = false;
+    }
+    if (!valid || dots > 2) return "0.1.0";
+    if (dots == 0) return core + ".0.0";
+    if (dots == 1) return core + ".0";
+    return core;
+}
+
+std::string build_zig_source(const amc::ABIModule &module) {
+    const std::string package = zig_package_ident(module.package_name);
+    std::string out;
+    out += kBuildFileMarker;
+    out += "\n";
+    out += "//\n";
+    out += "// This file exposes the generated ABI module and a `check` step. It does not\n";
+    out += "// take over your build: import `amc_abi` from your own build, and link the\n";
+    out += "// native provider library in the consumer, not here.\n";
+    out += "const std = @import(\"std\");\n\n";
+    out += "pub fn build(b: *std.Build) void {\n";
+    out += "    const target = b.standardTargetOptions(.{});\n";
+    out += "    const optimize = b.standardOptimizeOption(.{});\n\n";
+    out += "    // Public module for `@import(\"amc_abi\")`.\n";
+    out += "    _ = b.addModule(\"amc_abi\", .{\n";
+    out += "        .root_source_file = b.path(\"amc_generated.zig\"),\n";
+    out += "        .target = target,\n";
+    out += "        .optimize = optimize,\n";
+    out += "        .link_libc = true,\n";
+    out += "    });\n\n";
+    out += "    // `zig build check` compiles the projection, so the layout and comptime\n";
+    out += "    // assertions run without resolving the provider's symbols. A consumer\n";
+    out += "    // links the native library itself.\n";
+    out += "    const check_module = b.createModule(.{\n";
+    out += "        .root_source_file = b.path(\"amc_generated.zig\"),\n";
+    out += "        .target = target,\n";
+    out += "        .optimize = optimize,\n";
+    out += "        .link_libc = true,\n";
+    out += "    });\n";
+    out += "    const check_lib = b.addLibrary(.{\n";
+    out += fmt::format("        .name = \"{}_abi_check\",\n", package);
+    out += "        .root_module = check_module,\n";
+    out += "        .linkage = .static,\n";
+    out += "    });\n\n";
+    out += "    // The opt-in signature module asserts return types, parameter types and\n";
+    out += "    // `callconv(.c)` for every extern function.\n";
+    out += "    const signature_module = b.createModule(.{\n";
+    out += "        .root_source_file = b.path(\"amc_signature_check.zig\"),\n";
+    out += "        .target = target,\n";
+    out += "        .optimize = optimize,\n";
+    out += "        .link_libc = true,\n";
+    out += "    });\n";
+    out += "    const signature_lib = b.addLibrary(.{\n";
+    out += fmt::format("        .name = \"{}_signature_check\",\n", package);
+    out += "        .root_module = signature_module,\n";
+    out += "        .linkage = .static,\n";
+    out += "    });\n";
+    out += "    const check_step = b.step(\"check\", \"Compile the generated ABI projection\");\n";
+    out += "    check_step.dependOn(&check_lib.step);\n";
+    out += "    check_step.dependOn(&signature_lib.step);\n";
+    out += "}\n";
+    return out;
+}
+
+std::string build_zig_zon_source(const amc::ABIModule &module) {
+    const std::string package = zig_package_ident(module.package_name);
+    const uint32_t checksum = crc32_ieee(package);
+    uint32_t id = checksum;
+    if (id == 0 || id == 0xffffffffu) id = 1;
+    std::string out;
+    out += kBuildFileMarker;
+    out += "\n";
+    out += "//\n";
+    out += "// Package identity for the generated projection. AMC derives the fingerprint\n";
+    out += "// from the package name; merging these paths into an existing manifest is fine.\n";
+    out += ".{\n";
+    out += fmt::format("    .name = .{},\n", package);
+    out += fmt::format("    .version = \"{}\",\n", zig_semver(module.package_version));
+    out += fmt::format("    .fingerprint = 0x{:08x}{:08x},\n", checksum, id);
+    out += "    .paths = .{\n";
+    out += "        \"build.zig\",\n";
+    out += "        \"build.zig.zon\",\n";
+    out += "        \"amc_generated.zig\",\n";
+    out += "        \"amc_signature_check.zig\",\n";
+    out += "    },\n";
+    out += "}\n";
+    return out;
+}
+
+bool write_aux_file(const std::string &path, const std::string &text, std::string &error) {
+    std::error_code ec;
+    llvm::raw_fd_ostream file(path, ec, llvm::sys::fs::OF_Text);
+    if (ec) {
+        error = "cannot write " + path + ": " + ec.message();
+        return false;
+    }
+    file << text;
+    file.close();
+    if (file.has_error()) {
+        error = "cannot write " + path + ": " + file.error().message();
+        return false;
+    }
+    return true;
+}
+
+bool file_has_marker(const std::string &path) {
+    auto buffer = llvm::MemoryBuffer::getFile(path);
+    return buffer && buffer.get()->getBuffer().contains(kBuildFileMarker);
+}
+
+// Write build.zig / build.zig.zon next to the projection. An existing file is
+// only replaced when AMC wrote it; a user build script is never clobbered, and
+// the generated content goes to an `amc_build.*` fallback instead.
+bool emit_build_integration(const std::string &directory, const amc::ABIModule &module, std::string &error) {
+    const auto path_in = [&](const char *name) {
+        return directory.empty() ? std::string(name) : directory + "/" + name;
+    };
+    const auto place = [&](const char *name, const char *fallback, const std::string &content) {
+        const std::string primary = path_in(name);
+        if (llvm::sys::fs::exists(primary) && !file_has_marker(primary)) {
+            const std::string alternate = path_in(fallback);
+            if (!write_aux_file(alternate, content, error)) return false;
+            fmt::print(stderr, "note: {} exists and was not written by AMC; wrote {}\n", primary, alternate);
+            return true;
+        }
+        return write_aux_file(primary, content, error);
+    };
+    return place("build.zig", "amc_build.zig", build_zig_source(module))
+        && place("build.zig.zon", "amc_build.zig.zon", build_zig_zon_source(module));
 }
 
 }   // namespace
@@ -1096,15 +1506,36 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     Output o{buffer};
     o.print(AMC_GENERATED_FILE_WARNING("//"));
     o.print("// EXPERIMENTAL: this is a backend-only Zig projection. There is no Zig\n");
-    o.print("// frontend; build.zig integration is a snippet, and owner RAII covers\n");
-    o.print("// declared [[owned]] handles. Full Zig AST/toolchain support is deferred\n");
-    o.print("// beyond v0.5.0. Treat the names and shape as unstable.\n");
+    o.print("// frontend; build.zig integration is a snippet, and RAII wrappers cover\n");
+    o.print("// declared [[owned]] handles plus ABIX owned string/span views. Full Zig\n");
+    o.print("// AST/toolchain support is deferred beyond v0.5.0. Treat the names and\n");
+    o.print("// shape as unstable.\n");
     o.print("// Optional: import amc_signature_check.zig when the full library is linked.\n");
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
         module.os, module.target_abi);
     o.print("pub const ABIX_PACKAGE_NAME = {};\n", zig_string(module.package_name));
     o.print("pub const ABIX_PACKAGE_VERSION = {};\n", zig_string(module.package_version));
     o.print("pub const ABIX_LIBRARY_NAME = {};\n", zig_string(module.package_name));
+    o.print("pub const ABIX_POINTER_BITS: usize = {};\n", module.pointer_bits);
+    o.print("pub const ABIX_ENDIANNESS: u32 = {};\n", module.endianness);
+
+    if (module.pointer_bits != 0 || module.endianness != 0) {
+        o.print("\n// Target facts recorded in the artifact. The consumer must compile for\n");
+        o.print("// the same data model; a mismatch is a build failure, not a silent ABI bug.\n");
+        o.print("comptime {{\n");
+        if (module.pointer_bits != 0)
+            o.print(
+                "    if (@sizeOf(usize) * 8 != {}) @compileError(\"pointer width mismatch\");\n", module.pointer_bits);
+        if (module.endianness == 1)
+            o.print(
+                "    if (@import(\"builtin\").target.cpu.arch.endian() != .little) "
+                "@compileError(\"endianness mismatch\");\n");
+        else if (module.endianness == 2)
+            o.print(
+                "    if (@import(\"builtin\").target.cpu.arch.endian() != .big) "
+                "@compileError(\"endianness mismatch\");\n");
+        o.print("}}\n");
+    }
 
     for (const auto &type : module.types) {
         if (amc::lang::cancellation_requested()) return {};
@@ -1115,15 +1546,17 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     }
     emit_functions(o, projector);
     emit_exposed_handles(o, projector);
-    emit_owned_handles(o, projector);
+    std::set<std::string> wrappers;
+    emit_owned_handles(o, projector, wrappers);
+    emit_owned_views(o, projector, wrappers);
     emit_capability_contracts(o, projector);
     emit_interface_proxies(o, projector);
     emit_error_sets(o, projector);
     emit_error_wrappers(o, projector);
     emit_layout_checks(o, projector);
-    o.print("\n// build.zig integration snippet (AMC does not run `zig build`):\n");
-    o.print("//   const abi = b.addModule(\"amc_abi\", .{{ .root_source_file = b.path(\"amc_generated.zig\") }});\n");
-    o.print("//   exe.root_module.addImport(\"amc_abi\", abi);\n");
+    o.print("\n// build.zig and build.zig.zon are generated next to this file.\n");
+    o.print("//   import: const abi = @import(\"amc_abi\");\n");
+    o.print("//   check:  zig build check\n");
     std::string error;
     if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
     return fmt::to_string(buffer);
@@ -1138,6 +1571,8 @@ static std::string generate_signature_checks(const amc::ABIModule &module, const
     o.print("// native library is linked; keeping it separate lets a consumer that\n");
     o.print("// links only a subset avoid forcing every extern symbol.\n");
     o.print("const abi = @import(\"amc_generated.zig\");\n");
+    o.print("// `std.meta.eql` compares the generated callconv against the target C one.\n");
+    o.print("const std = @import(\"std\");\n");
     emit_function_checks(o, projector, "abi.");
     return fmt::to_string(buffer);
 }
@@ -1194,6 +1629,15 @@ int run_backend(const char *input, const char *output) {
         check_file.close();
         if (check_file.has_error()) {
             fmt::print(stderr, "cannot write {}: {}\n", checks_path, check_file.error().message());
+            return 1;
+        }
+
+        // build.zig / build.zig.zon make the generated directory a package with
+        // an `amc_abi` module and a `zig build check` step. AMC never replaces
+        // a user build script.
+        std::string build_error;
+        if (!emit_build_integration(parent.str(), module, build_error)) {
+            fmt::print(stderr, "{}\n", build_error);
             return 1;
         }
     } catch (const std::exception &e) {

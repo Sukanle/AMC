@@ -46,6 +46,7 @@ def main():
         fixtures = source_root / "AMC" / "tests" / "fixtures"
     amc = bin_dir / exe("amc")
     rustc = shutil.which("rustc")
+    zig = shutil.which("zig")
     if not rustc:
         print("  [SKIP] rustc is required for the container adaptation test")
         return 0
@@ -390,6 +391,109 @@ fn main() {
                 "safe owned view facade runs without unsafe",
                 output(result)[-500:],
             )
+
+        if zig:
+            zig_gen = os.path.join(work, "gen_zig")
+            result = run([str(amc), "generate", artifact, "-l", "zig", "-o", zig_gen])
+            if check(result.returncode == 0, "owned view Zig projection generated", output(result)[-400:]):
+                zig_projection = os.path.join(zig_gen, "amc_generated.zig")
+                zig_text = open(zig_projection, encoding="utf-8").read()
+                check(
+                    "pub const OwnedStringUtf8" in zig_text
+                    and "pub const OwnedSpanContainerPoint" in zig_text
+                    and "pub const OwnedSpanI32" in zig_text,
+                    "Zig owned view RAII wrappers are generated",
+                )
+                check(
+                    "fn amc_owner_owned(" in zig_text
+                    and "owner.destroy orelse unreachable" in zig_text
+                    and "pub fn deinit(self: *OwnedStringUtf8)" in zig_text,
+                    "Zig owned view deinit releases through the owner envelope",
+                )
+                check(
+                    "pub fn slice(self: *const OwnedStringUtf8)" in zig_text
+                    and "pub fn items(self: *const OwnedSpanI32)" in zig_text,
+                    "Zig owned views expose borrowed slices",
+                )
+                check("@cImport" not in zig_text, "Zig owned views do not require @cImport")
+
+                zig_consumer = os.path.join(work, "zig_owner_consumer.zig")
+                with open(zig_consumer, "w", encoding="utf-8") as handle:
+                    handle.write("""const std = @import("std");
+const abi = @import("gen_zig/amc_generated.zig");
+
+extern fn amc_module_set_instance(instance: u64) void;
+
+pub fn main() !void {
+    amc_module_set_instance(0x4321);
+
+    var owned = abi.OwnedStringUtf8.from_raw(abi.container_owned_string(7)) orelse
+        return error.BadOwnedString;
+    if (owned.module_instance() != 0x4321) return error.BadModuleInstance;
+    const units = owned.slice();
+    if (units.len != 1 or units[0] != '7') return error.BadStringBytes;
+    if (owned.view().encoding != 0) return error.BadEncoding;
+    owned.deinit();
+    owned.deinit(); // repeated deinit is a documented no-op
+
+    var points = abi.OwnedSpanContainerPoint.from_raw(abi.container_owned_points(5)) orelse
+        return error.BadOwnedPoints;
+    if (points.len() != 1 or points.is_empty()) return error.BadPointLen;
+    if (points.items()[0].x != 5 or points.items()[0].y != 6) return error.BadPointData;
+    points.deinit();
+
+    var numbers = abi.OwnedSpanI32.from_raw(abi.container_owned_numbers(3)) orelse
+        return error.BadOwnedNumbers;
+    if (numbers.len() != 2 or numbers.items()[0] != 3 or numbers.items()[1] != 4) return error.BadNumberData;
+    numbers.deinit();
+
+    // Transfer back across the boundary: the callee takes ownership, so the
+    // wrapper must not release the allocation afterwards.
+    var transfer = abi.OwnedStringUtf8.from_raw(abi.container_owned_string(11)) orelse
+        return error.BadTransfer;
+    if (abi.container_take_string(transfer.into_raw()) != 2) return error.BadTakeString;
+
+    // Negative: a borrowed owner envelope must not be adopted.
+    const borrowed = abi.abix_owned_str_utf8{
+        .view = .{ .data = null, .len = 0, .encoding = 0, .flags = 0 },
+        .owner = .{ .object = null, .mode = 0, .flags = 0, .destroy = null, .module_instance = 0 },
+    };
+    if (abi.OwnedStringUtf8.from_raw(borrowed) != null) return error.BorrowedAccepted;
+
+    // Negative: an owned mode without a destroy entry must not be adopted.
+    const missing = abi.abix_owned_str_utf8{
+        .view = .{ .data = null, .len = 0, .encoding = 0, .flags = 0 },
+        .owner = .{ .object = @ptrFromInt(0x1000), .mode = 1, .flags = 0, .destroy = null, .module_instance = 0 },
+    };
+    if (abi.OwnedStringUtf8.from_raw(missing) != null) return error.MissingDestroyAccepted;
+
+    std.debug.print("zig owned views: OK\\n", .{});
+}
+""")
+                if sys.platform != "win32":
+                    zig_consumer_bin = os.path.join(work, exe("zig_owner_consumer"))
+                    result = run(
+                        [
+                            zig,
+                            "build-exe",
+                            zig_consumer,
+                            "-lc",
+                            "-L",
+                            work,
+                            "-lrust_container_api",
+                            "-femit-bin=" + zig_consumer_bin,
+                        ]
+                    )
+                    if check(result.returncode == 0, "Zig owned view consumer compiled", output(result)[-600:]):
+                        env = dict(os.environ)
+                        env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                        env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                        result = run([zig_consumer_bin], env=env)
+                        check(
+                            result.returncode == 0 and "zig owned views: OK" in output(result),
+                            "Zig owned view RAII wrappers release through the owner",
+                            output(result)[-600:],
+                        )
 
         class AbixStr(ctypes.Structure):
             _fields_ = [

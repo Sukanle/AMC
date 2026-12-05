@@ -1,5 +1,21 @@
 # 变更记录
 
+## v0.4.3 — 2026-12-05
+
+### 新增
+
+- Zig 的 ABIX owner 与 owned-view RAII。`amc generate -l zig` 为 `abix_owner_<T>` 生成 `OwnerOf<T>`，为 `abix_owned_str*` / `abix_owned_text_<enc>` / `abix_owned_span_<T>` 生成 `OwnedString*` / `OwnedText*` / `OwnedSpan*`。`from_raw` 校验 owner envelope（`flags == 0`、owned/copied、object 与 destroy 非空）；`deinit` 通过 `owner.destroy(owner.object)` 恰好释放一次并清空 owner，重复调用为 no-op；`into_raw` 转移所有权。owned string 暴露 `view`/`slice`，owned span 暴露 `items`/`len`/`is_empty`，两者都暴露 `module_instance`。
+- Zig comptime 断言覆盖 enum tag、alias、array、bitfield、union 与 packed record。enum 断言 size、align 与 `@typeInfo(E).int.bits`；alias 与 array 断言 size/align；bitfield、union、packed 保持精确字节 blob，只断言 size/align，不声称字段 offset。投影还记录 `pointer_bits` / `endianness`，消费者 target 数据模型不一致时直接编译失败。
+- `amc generate -l zig` 在投影目录写出 `build.zig` 与 `build.zig.zon`。脚本暴露 `amc_abi` module 与 `zig build check`（编译投影与签名检查），不链接 provider，也不接管消费者构建。不是 AMC 生成的 `build.zig` 会被保留，生成内容改写 `amc_build.zig`。
+- `amc-zig-layout-test` 用包含 enum、alias、array 字段、bitfield record、union 与 packed record 的 fixture 覆盖上述投影，并在干净目录运行 `zig build check`。
+- container 与 Box provider 测试新增 Zig consumer，与 C++/Rust consumer 共享同一个 artifact 与原生库，覆盖 owned string/span view、owner handle、所有权转移、重复 `deinit` 以及 borrowed / missing destroy 拒绝。
+
+### 修复
+
+- Zig 动态 string view 的校验不再拒绝运行时 encoding。`abix_str8` / `abix_str_utf8` 的 encoding 由 view 携带，只有 typed `abix_text_<enc>` 才钉死 tag。
+- `amc_signature_check.zig` 为记录类型参数加上 `abi.` module 限定，并断言 `callconv(.c)`；此前记录类型参数会引用未声明标识符。
+- Zig 为数组与命名空间类型名生成的常量使用合法标识符前缀，不再产生 `unsigned char[8]_ABIX_*` 这类声明。
+
 ## v0.4.2 — 2026-12-05
 
 ### 新增

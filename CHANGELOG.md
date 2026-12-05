@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.4.3 — 2026-12-05
+
+### Added
+
+- Zig ABIX owner and owned-view RAII. `amc generate -l zig` now emits `OwnerOf<T>` for `abix_owner_<T>` handles and `OwnedString*` / `OwnedText*` / `OwnedSpan*` for `abix_owned_str*` / `abix_owned_text_<enc>` / `abix_owned_span_<T>`. `from_raw` checks the owner envelope (`flags == 0`, owned/copied mode, non-null object and destroy); `deinit` releases through `owner.destroy(owner.object)` exactly once and clears the owner, so a repeated call is a no-op; `into_raw` transfers ownership. Owned strings expose `view`/`slice`, owned spans expose `items`/`len`/`is_empty`, and both expose `module_instance`.
+- Zig comptime assertions now cover enum tags, aliases, arrays, bit-fields, unions and packed records. Enums assert size, alignment and `@typeInfo(E).int.bits`; aliases and arrays assert size/alignment; bit-field, union and packed records stay exact byte blobs with size/alignment assertions and no claimed field offsets. The projection also records `pointer_bits` / `endianness` and fails the consumer build when its data model differs.
+- `amc generate -l zig` writes `build.zig` and `build.zig.zon` next to the projection. The script exposes an `amc_abi` module and a `zig build check` step that compiles the projection and signature checks; it does not link the provider or take over the consumer's build. A `build.zig` that AMC did not write is preserved, and the generated content goes to `amc_build.zig` instead.
+- `amc-zig-layout-test` covers the new projections with a fixture containing an enum, alias, array field, bit-field record, union and packed record, and runs `zig build check` in a clean directory.
+- The container and Box provider tests run Zig consumers against the same artifact and native library as the C++/Rust consumers, covering owned string/span views, owner handles, ownership transfer, repeated `deinit` and borrowed/missing-destroy rejection.
+
+### Fixed
+
+- Zig validation for dynamic string views no longer rejects a runtime encoding. `abix_str8` / `abix_str_utf8` carry the encoding in the view, so only typed `abix_text_<enc>` views pin the tag.
+- `amc_signature_check.zig` qualifies module record types with the `abi.` module prefix and asserts `callconv(.c)`; previously a record-typed parameter produced a reference to an undeclared identifier.
+- Zig constants for array and namespaced type names use a valid identifier prefix instead of emitting declarations such as `unsigned char[8]_ABIX_*`.
+
 ## v0.4.2 — 2026-12-05
 
 ### Added
