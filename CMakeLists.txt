@@ -1407,6 +1407,11 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-zig-source-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/frontend_test.py
                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     set_tests_properties(amc-zig-source-test PROPERTIES TIMEOUT 180)
+    add_test(
+        NAME amc-zig-source-interop-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/interop_test.py ${CMAKE_BINARY_DIR}/bin
+                ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-zig-source-interop-test PROPERTIES TIMEOUT 300)
     if(_amc_rust_test_env)
         set_tests_properties(
             amc-rust-test

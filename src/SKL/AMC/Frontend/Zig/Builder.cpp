@@ -270,7 +270,11 @@ private:
         }
         const amc::Hash128 pointee_id = result.module.types[static_cast<size_t>(pointee_index)].id;
         amc::Type type;
-        type.name = name;
+        // Normalize Zig pointer spellings (`*T`, `?*T`, `[*c]T`, `[*]T`) to the
+        // const/mut form the existing backends understand. The TypeID is the
+        // pointee identity plus constness either way.
+        type.name = pointee == "anyopaque" || pointee == "void" ? (is_const ? "*const anyopaque" : "*mut anyopaque")
+                                                                : (is_const ? "*const " : "*mut ") + pointee;
         type.kind = amc::TypeKind::POINTER;
         type.id = amc::pointer_type_id(pointee_id, is_const);
         type.size = target.pointer_bits / 8;
