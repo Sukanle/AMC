@@ -105,8 +105,15 @@ def main() -> int:
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run([str(arg) for arg in args], check=False, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", **kwargs)
+        return subprocess.run(
+            [str(arg) for arg in args],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **kwargs,
+        )
 
     def output(result):
         return (result.stdout or "") + (result.stderr or "")
@@ -116,21 +123,27 @@ def main() -> int:
         (work / "api.hpp").write_text(API, encoding="utf-8")
         (work / "api_drift.hpp").write_text(API_DRIFT, encoding="utf-8")
         (work / "api.abic.toml").write_text(CONFIG.format(header="api.hpp"), encoding="utf-8")
-        (work / "match.cpp").write_text(
-            PROVIDER.format(widget=MATCH_TYPES[0], bits=MATCH_TYPES[1]), encoding="utf-8")
-        (work / "drift.cpp").write_text(
-            PROVIDER.format(widget=DRIFT_TYPES[0], bits=DRIFT_TYPES[1]), encoding="utf-8")
-        (work / "nodebug.cpp").write_text(
-            PROVIDER.format(widget=MATCH_TYPES[0], bits=MATCH_TYPES[1]), encoding="utf-8")
+        (work / "match.cpp").write_text(PROVIDER.format(widget=MATCH_TYPES[0], bits=MATCH_TYPES[1]), encoding="utf-8")
+        (work / "drift.cpp").write_text(PROVIDER.format(widget=DRIFT_TYPES[0], bits=DRIFT_TYPES[1]), encoding="utf-8")
+        (work / "nodebug.cpp").write_text(PROVIDER.format(widget=MATCH_TYPES[0], bits=MATCH_TYPES[1]), encoding="utf-8")
 
         built = run([amc, "build", "-c", work / "api.abic.toml", "-B", work / "out"], cwd=work)
         artifact = work / "out" / "pdb_demo.abix"
-        if not check(built.returncode == 0 and artifact.is_file(),
-                     "PDB fixture artifact builds", output(built)[-400:]):
+        if not check(built.returncode == 0 and artifact.is_file(), "PDB fixture artifact builds", output(built)[-400:]):
             return 1
 
-        compile_flags = [clang, "--target=x86_64-pc-windows-msvc", "-O0", "-fno-exceptions", "-fno-rtti",
-                         "-nostdlib", "-shared", "-fuse-ld=lld", "-Wl,/noentry", "-Wl,/nodefaultlib"]
+        compile_flags = [
+            clang,
+            "--target=x86_64-pc-windows-msvc",
+            "-O0",
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-nostdlib",
+            "-shared",
+            "-fuse-ld=lld",
+            "-Wl,/noentry",
+            "-Wl,/nodefaultlib",
+        ]
         for name, source, debug in (
             ("provider.dll", "match.cpp", True),
             ("drift.dll", "drift.cpp", True),
@@ -153,10 +166,16 @@ def main() -> int:
         result = run([amc, "coverage", artifact, "--binary", work / "provider.dll", "--pdb", "--layouts"])
         text = output(result)
         check(result.returncode == 0, "matching PDB layouts pass", text[-500:])
-        check("layouts: declared=2 compared=2 matched=2 mismatched=0 missing-debug=0" in text,
-              "matching PDB layouts report two compared records", text[-500:])
-        check("layout: Widget  header=8 pdb=8  OK" in text and "layout: Bits  header=8 pdb=8  OK" in text,
-              "PDB sizes and bit-fields match", text[-500:])
+        check(
+            "layouts: declared=2 compared=2 matched=2 mismatched=0 missing-debug=0" in text,
+            "matching PDB layouts report two compared records",
+            text[-500:],
+        )
+        check(
+            "layout: Widget  header=8 pdb=8  OK" in text and "layout: Bits  header=8 pdb=8  OK" in text,
+            "PDB sizes and bit-fields match",
+            text[-500:],
+        )
 
         # 3. A provider built from a different header names every drift.
         result = run([amc, "coverage", artifact, "--binary", work / "drift.dll", "--pdb", "--layouts"])
@@ -169,8 +188,9 @@ def main() -> int:
         check("field a: bit width artifact=3 pdb=4" in text, "bit-field width drift is named")
 
         # 4. The JSON report carries the PDB findings.
-        result = run([amc, "coverage", artifact, "--binary", work / "drift.dll", "--pdb", "--layouts",
-                      "--format", "json"])
+        result = run(
+            [amc, "coverage", artifact, "--binary", work / "drift.dll", "--pdb", "--layouts", "--format", "json"]
+        )
         report = None
         try:
             report = json.loads(result.stdout)
@@ -180,43 +200,68 @@ def main() -> int:
             check(report.get("schema") == "abix.surface/1", "PDB coverage JSON schema")
             check(report.get("pdb") is True, "JSON records that the PDB pass ran")
             layouts = report.get("layouts", {})
-            check(layouts.get("compared") == 2 and layouts.get("mismatched") == 2,
-                  "JSON carries the PDB layout counts")
+            check(layouts.get("compared") == 2 and layouts.get("mismatched") == 2, "JSON carries the PDB layout counts")
             types = layouts.get("types", [])
             statuses = {item["type"]: item["status"] for item in types}
-            check(statuses.get("Widget") == "mismatch" and statuses.get("Bits") == "mismatch",
-                  "JSON marks both records as mismatched")
+            check(
+                statuses.get("Widget") == "mismatch" and statuses.get("Bits") == "mismatch",
+                "JSON marks both records as mismatched",
+            )
             check(all(("pdb" in item) for item in types), "JSON labels the observed layout as pdb")
             sizes = {item["type"]: item["pdb"]["size"] for item in types}
             check(sizes.get("Widget") == 16, "JSON carries the PDB record size")
 
         # 5. `--layouts` implies the PDB pass, and an explicit path is honoured.
         result = run([amc, "coverage", artifact, "--binary", work / "provider.dll", "--layouts"])
-        check(result.returncode == 0 and "compared=2" in output(result),
-              "--layouts implies the PDB pass", output(result)[-500:])
-        result = run([amc, "coverage", artifact, "--binary", work / "provider.dll",
-                      "--pdb-path", "provider.pdb", "--layouts"], cwd=work)
-        check(result.returncode == 0 and "layout: Widget  header=8 pdb=8  OK" in output(result),
-              "--pdb-path loads the named PDB", output(result)[-500:])
+        check(
+            result.returncode == 0 and "compared=2" in output(result),
+            "--layouts implies the PDB pass",
+            output(result)[-500:],
+        )
+        result = run(
+            [amc, "coverage", artifact, "--binary", work / "provider.dll", "--pdb-path", "provider.pdb", "--layouts"],
+            cwd=work,
+        )
+        check(
+            result.returncode == 0 and "layout: Widget  header=8 pdb=8  OK" in output(result),
+            "--pdb-path loads the named PDB",
+            output(result)[-500:],
+        )
 
         # 6. Without a PDB the layout stays unverified instead of compatible.
-        result = run([amc, "coverage", artifact, "--binary", work / "nodebug.dll",
-                      "--pdb", "--layouts", "--allow-empty"])
+        result = run(
+            [amc, "coverage", artifact, "--binary", work / "nodebug.dll", "--pdb", "--layouts", "--allow-empty"]
+        )
         text = output(result)
         check(result.returncode == 0, "a PDB-less DLL is not a layout failure by default", text[-500:])
         check("compared=0" in text and "missing-debug=2" in text, "missing PDB is counted", text[-500:])
         check("result: covered (layouts unverified)" in text, "missing PDB stays explicitly unverified")
 
         # 7. `--strict` makes the unverified layout fail.
-        result = run([amc, "coverage", artifact, "--binary", work / "nodebug.dll",
-                      "--pdb", "--layouts", "--allow-empty", "--strict"])
+        result = run(
+            [
+                amc,
+                "coverage",
+                artifact,
+                "--binary",
+                work / "nodebug.dll",
+                "--pdb",
+                "--layouts",
+                "--allow-empty",
+                "--strict",
+            ]
+        )
         check(result.returncode == 1, "--strict fails when the PDB cannot verify a declared record")
 
         # 8. An explicitly named, missing PDB is an I/O error, not "unverified".
-        result = run([amc, "coverage", artifact, "--binary", work / "provider.dll",
-                      "--pdb-path", "absent.pdb"], cwd=work)
-        check(result.returncode == 1 and "absent.pdb" in output(result),
-              "a missing explicit PDB is reported", output(result)[-500:])
+        result = run(
+            [amc, "coverage", artifact, "--binary", work / "provider.dll", "--pdb-path", "absent.pdb"], cwd=work
+        )
+        check(
+            result.returncode == 1 and "absent.pdb" in output(result),
+            "a missing explicit PDB is reported",
+            output(result)[-500:],
+        )
     finally:
         if os.environ.get("KEEP_ARTIFACTS", "") == "1":
             print(f"  [KEEP] retained artifacts: {work}")

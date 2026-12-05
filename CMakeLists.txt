@@ -905,7 +905,13 @@ target_include_directories(amc-mcp PRIVATE ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-mcp PRIVATE amc-core)
 
 set_target_properties(
-    amc amc-cpp amc-rust amc-zig amc-zig-helper amc-dump amc-mcp
+    amc
+    amc-cpp
+    amc-rust
+    amc-zig
+    amc-zig-helper
+    amc-dump
+    amc-mcp
     PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(AMC_ARTIFACT_SHARED OR AMC_ABIX_FETCHED)
     # Installed executables live in bin/ while the artifact layer (shared build)
@@ -918,7 +924,13 @@ if(AMC_ARTIFACT_SHARED OR AMC_ABIX_FETCHED)
     endif()
     if(_amc_artifact_exe_rpath)
         set_target_properties(
-            amc amc-cpp amc-rust amc-zig amc-zig-helper amc-dump amc-mcp
+            amc
+            amc-cpp
+            amc-rust
+            amc-zig
+            amc-zig-helper
+            amc-dump
+            amc-mcp
             PROPERTIES INSTALL_RPATH "${_amc_artifact_exe_rpath}")
     endif()
 endif()
@@ -1082,7 +1094,14 @@ if(AMC_INSTALL)
         # `$ORIGIN/../lib` RPATH in the shared configuration.
         message(STATUS "Fetched ABIX/EPCD mode: installing AMC tools/headers without the CMake package export")
         install(
-            TARGETS amc amc-cpp amc-rust amc-zig amc-zig-helper amc-dump amc-mcp
+            TARGETS
+            amc
+            amc-cpp
+            amc-rust
+            amc-zig
+            amc-zig-helper
+            amc-dump
+            amc-mcp
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
         install(
             TARGETS
@@ -1362,9 +1381,8 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-rust-panic-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/interop/panic_test.py
                                          ${CMAKE_BINARY_DIR}/bin)
     add_test(
-        NAME amc-zig-helper-test
-        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/helper_test.py
-                ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+        NAME amc-zig-helper-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/helper_test.py
+                                         ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     set_tests_properties(amc-zig-helper-test PROPERTIES TIMEOUT 180)
     if(_amc_rust_test_env)
         set_tests_properties(

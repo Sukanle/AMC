@@ -52,8 +52,13 @@ def find_runtime_library(build_dir):
     The default build ships static `libabix-format.a`; with
     `-DAMC_ARTIFACT_SHARED=ON` the same target is a versioned shared library.
     """
-    for name in ("libabix-format.a", "libabix-format.lib", "libabix-format.so",
-                 "libabix-format.dylib", "abix-format.dll"):
+    for name in (
+        "libabix-format.a",
+        "libabix-format.lib",
+        "libabix-format.so",
+        "libabix-format.dylib",
+        "abix-format.dll",
+    ):
         candidate = build_dir / name
         if candidate.is_file():
             return candidate
@@ -127,8 +132,7 @@ def main():
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def output(r):
         return (r.stdout or "") + (r.stderr or "")
@@ -138,9 +142,16 @@ def main():
 
     try:
         fixture = os.path.dirname(os.path.abspath(__file__))
-        for name in ("host_lease.hpp", "host_lease_test.cpp",
-                     "lease_bridge.hpp", "lease_bridge.cpp", "provider.cpp",
-                     "rust_consumer.rs", "rust_takeover.rs", "zig_consumer.zig"):
+        for name in (
+            "host_lease.hpp",
+            "host_lease_test.cpp",
+            "lease_bridge.hpp",
+            "lease_bridge.cpp",
+            "provider.cpp",
+            "rust_consumer.rs",
+            "rust_takeover.rs",
+            "zig_consumer.zig",
+        ):
             shutil.copyfile(os.path.join(fixture, name), os.path.join(work, name))
 
         # The public Host registry lives in libabix-format now; the interop
@@ -158,8 +169,10 @@ def main():
         runtime_lib_dir = build_dir / "lib"
         runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
         for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
-            if all((runtime_lib_dir / ("lib" + name + suffix if suffix != ".lib" else name + suffix)).is_file()
-                   for name in runtime_names):
+            if all(
+                (runtime_lib_dir / ("lib" + name + suffix if suffix != ".lib" else name + suffix)).is_file()
+                for name in runtime_names
+            ):
                 runtime_link = ["-L" + str(runtime_lib_dir)] + ["-l" + name for name in runtime_names]
                 if suffix in (".so", ".dylib"):
                     runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
@@ -169,49 +182,95 @@ def main():
         includes = include_flags(str(source_root))
         provider = module_path(work, "lease_provider")
         zig_src = os.path.join(work, "zig_consumer.zig")
-        zig_text = open(zig_src, encoding="utf-8").read().replace(
-            "LEASE_MODULE_PATH", provider.replace("\\", "/"))
+        zig_text = open(zig_src, encoding="utf-8").read().replace("LEASE_MODULE_PATH", provider.replace("\\", "/"))
         open(zig_src, "w", encoding="utf-8").write(zig_text)
         bridge = module_path(work, "lease_bridge")
 
-        r = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", os.path.join(work, "provider.cpp"),
-                 "-o", provider] + module_flags(work, "lease_provider"))
+        r = run(
+            [cxx, "-std=c++17", "-shared", "-fPIC", "-O2", os.path.join(work, "provider.cpp"), "-o", provider]
+            + module_flags(work, "lease_provider")
+        )
         check(r.returncode == 0, "provider module built", failure_detail(r))
 
         provider_b = module_path(work, "lease_provider_b")
-        r = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", os.path.join(work, "provider.cpp"),
-                 "-o", provider_b] + module_flags(work, "lease_provider_b"))
+        r = run(
+            [cxx, "-std=c++17", "-shared", "-fPIC", "-O2", os.path.join(work, "provider.cpp"), "-o", provider_b]
+            + module_flags(work, "lease_provider_b")
+        )
         check(r.returncode == 0, "second provider module built", failure_detail(r))
 
         bridge_link = [] if sys.platform != "linux" else ["-ldl"]
-        r = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", "-pthread",
-                 os.path.join(work, "lease_bridge.cpp"),
-                 "-I", work, *includes, "-o", bridge, *bridge_link,
-                 *module_flags(work, "lease_bridge"), runtime_archive] + runtime_link)
+        r = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-shared",
+                "-fPIC",
+                "-O2",
+                "-pthread",
+                os.path.join(work, "lease_bridge.cpp"),
+                "-I",
+                work,
+                *includes,
+                "-o",
+                bridge,
+                *bridge_link,
+                *module_flags(work, "lease_bridge"),
+                runtime_archive,
+            ]
+            + runtime_link
+        )
         check(r.returncode == 0, "Host lease bridge built", failure_detail(r))
 
         takeover = module_path(work, "rust_takeover")
-        r = run([rustc, "--edition", "2021", "--crate-type", "cdylib",
-                 os.path.join(work, "rust_takeover.rs"), "-o", takeover]
-                + rust_link(work, "lease_bridge"))
+        r = run(
+            [
+                rustc,
+                "--edition",
+                "2021",
+                "--crate-type",
+                "cdylib",
+                os.path.join(work, "rust_takeover.rs"),
+                "-o",
+                takeover,
+            ]
+            + rust_link(work, "lease_bridge")
+        )
         takeover_built = check(r.returncode == 0, "Rust lease takeover built", failure_detail(r))
 
         host_test = os.path.join(work, exe("host_lease_test"))
-        r = run([cxx, "-std=c++17", "-O2", "-Wall", "-Wextra", "-pthread",
-                 os.path.join(work, "host_lease_test.cpp"),
-                 "-I", work, *includes, "-o", host_test, runtime_archive] + runtime_link)
+        r = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-pthread",
+                os.path.join(work, "host_lease_test.cpp"),
+                "-I",
+                work,
+                *includes,
+                "-o",
+                host_test,
+                runtime_archive,
+            ]
+            + runtime_link
+        )
         if check(r.returncode == 0, "Host lease contract test compiled", failure_detail(r)):
             r = run([host_test], env=env_for(work, bin_dir))
-            check(r.returncode == 0 and "lease host: OK" in output(r),
-                  "Host lease contract test passed", output(r)[-400:])
+            check(
+                r.returncode == 0 and "lease host: OK" in output(r), "Host lease contract test passed", output(r)[-400:]
+            )
 
         rust_bin = os.path.join(work, exe("rust_consumer"))
-        r = run([rustc, "--edition", "2021", os.path.join(work, "rust_consumer.rs"),
-                 "-o", rust_bin] + rust_link(work, "lease_bridge"))
+        r = run(
+            [rustc, "--edition", "2021", os.path.join(work, "rust_consumer.rs"), "-o", rust_bin]
+            + rust_link(work, "lease_bridge")
+        )
         if check(r.returncode == 0, "Rust lease consumer compiled", failure_detail(r)):
             r = run([rust_bin, provider, provider_b], env=env_for(work, bin_dir))
-            check(r.returncode == 0 and "lease rust: OK" in output(r),
-                  "Rust lease consumer ran", output(r)[-400:])
+            check(r.returncode == 0 and "lease rust: OK" in output(r), "Rust lease consumer ran", output(r)[-400:])
 
         if zig:
             zig_bin = os.path.join(work, exe("zig_consumer"))
@@ -226,12 +285,10 @@ def main():
                 zig_link = [bridge]
                 if takeover_built:
                     zig_link.append(takeover)
-            r = run([zig, "build-exe", zig_src, "-lc",
-                     *zig_link, "-rpath", work, "-femit-bin=" + zig_bin], cwd=work)
+            r = run([zig, "build-exe", zig_src, "-lc", *zig_link, "-rpath", work, "-femit-bin=" + zig_bin], cwd=work)
             if check(r.returncode == 0, "Zig lease consumer compiled", failure_detail(r)):
                 r = run([zig_bin, provider], env=env_for(work, bin_dir))
-                check(r.returncode == 0 and "lease zig: OK" in output(r),
-                      "Zig lease consumer ran", output(r)[-400:])
+                check(r.returncode == 0 and "lease zig: OK" in output(r), "Zig lease consumer ran", output(r)[-400:])
         else:
             print("  [SKIP] Zig lease consumer (zig not available)")
 

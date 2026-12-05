@@ -37,9 +37,7 @@ def main() -> None:
     amc_bin = os.path.abspath(args.amc_bin_dir)
     amc_root = os.path.abspath(args.source_root)
 
-    build_dir = tempfile.mkdtemp(
-        prefix="amc-cmake.", dir=os.environ.get("TMPDIR")
-    )
+    build_dir = tempfile.mkdtemp(prefix="amc-cmake.", dir=os.environ.get("TMPDIR"))
     print(f"  [INFO] BUILD_DIR: {build_dir}")
 
     try:
@@ -59,9 +57,12 @@ def main() -> None:
         amc = os.path.join(amc_bin, "amc.exe" if sys.platform == "win32" else "amc")
         cmake_cmd = [
             "cmake",
-            "-S", fixture,
-            "-B", build_dir,
-            "-G", "Ninja",
+            "-S",
+            fixture,
+            "-B",
+            build_dir,
+            "-G",
+            "Ninja",
             f"-DAMC_MODULE_DIR={module_dir}",
             f"-DAMC_FIXTURE_DIR={fixture_dir}",
             f"-DAMC_EXECUTABLE={amc}",
@@ -69,8 +70,7 @@ def main() -> None:
         if args.abix_include_dirs:
             include_dirs = [p for p in args.abix_include_dirs.split(os.pathsep) if p]
             cmake_cmd.append("-DABIX_INCLUDE_DIRS=" + ";".join(include_dirs))
-        subprocess.run(cmake_cmd, check=True, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+        subprocess.run(cmake_cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
         # Step 2: cmake build
         print("  [INFO] Building CMake target...")

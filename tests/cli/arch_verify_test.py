@@ -101,21 +101,25 @@ def main() -> int:
             check(f"arch {arch}" in r.stdout, f"arch={arch} diagnostic names the target arch")
 
             r = run([str(amc), "verify", "--allow-unsupported-call-abi", str(artifact), str(artifact)])
-            check(r.returncode == 0 and "consistent" in r.stdout,
-                  f"arch={arch} layout-only opt-out is consistent", r.stdout + r.stderr)
+            check(
+                r.returncode == 0 and "consistent" in r.stdout,
+                f"arch={arch} layout-only opt-out is consistent",
+                r.stdout + r.stderr,
+            )
 
             r = run([str(amc), "verify", "--format", "json", str(artifact), str(artifact)])
             try:
                 document = json.loads(r.stdout)
                 changes = [
-                    change.get("kind")
-                    for module in document.get("modules", [])
-                    for change in module.get("changes", [])
+                    change.get("kind") for module in document.get("modules", []) for change in module.get("changes", [])
                 ]
             except (json.JSONDecodeError, AttributeError):
                 document, changes = {}, []
-            check(r.returncode != 0 and "call_abi_unsupported" in changes,
-                  f"arch={arch} JSON verify carries call_abi_unsupported", r.stdout[-400:])
+            check(
+                r.returncode != 0 and "call_abi_unsupported" in changes,
+                f"arch={arch} JSON verify carries call_abi_unsupported",
+                r.stdout[-400:],
+            )
 
         # A declared [target] no longer selects the compiler ABI by itself: the
         # import must name the Clang triple, and the two declarations must agree.
@@ -128,23 +132,33 @@ def main() -> int:
         removed_config = policy / "removed-key.abic.toml"
         removed_config.write_text(removed, encoding="utf-8")
         r = run([str(amc), "build", "-c", str(removed_config), "-B", str(policy / "removed_out")])
-        check(r.returncode != 0 and "[target].arch was removed" in r.stderr,
-              "removed [target] keys fail with a migration message", r.stderr[-400:])
+        check(
+            r.returncode != 0 and "[target].arch was removed" in r.stderr,
+            "removed [target] keys fail with a migration message",
+            r.stderr[-400:],
+        )
 
         narrow = base + "\n[target]\npointer_bits = 32\n"
         narrow_config = policy / "narrow.abic.toml"
         narrow_config.write_text(narrow, encoding="utf-8")
         r = run([str(amc), "build", "-c", str(narrow_config), "-B", str(policy / "narrow_out")])
-        check(r.returncode != 0 and "64-bit targets only" in r.stderr,
-              "a pointer-width assertion cannot select a 32-bit target", r.stderr[-400:])
+        check(
+            r.returncode != 0 and "64-bit targets only" in r.stderr,
+            "a pointer-width assertion cannot select a 32-bit target",
+            r.stderr[-400:],
+        )
 
-        conflict = base.replace('flags = ["-std=c++17"]',
-                                'flags = ["-std=c++17", "-target", "x86_64-unknown-linux-gnu"]')
+        conflict = base.replace(
+            'flags = ["-std=c++17"]', 'flags = ["-std=c++17", "-target", "x86_64-unknown-linux-gnu"]'
+        )
         conflict_config = policy / "conflict.abic.toml"
         conflict_config.write_text(conflict, encoding="utf-8")
         r = run([str(amc), "build", "-c", str(conflict_config), "-B", str(policy / "conflict_out")])
-        check(r.returncode != 0 and "conflicts with a compiler target" in r.stderr,
-              "[[import]].triple rejects a second target source", r.stderr[-400:])
+        check(
+            r.returncode != 0 and "conflicts with a compiler target" in r.stderr,
+            "[[import]].triple rejects a second target source",
+            r.stderr[-400:],
+        )
 
         # MSVC mangling follows the explicit triple.
         msvc_dir = work / "msvc"
@@ -162,8 +176,11 @@ def main() -> int:
                 symbol = json.loads(r.stdout).get("matches", [{}])[0].get("symbol", "")
             except json.JSONDecodeError:
                 pass
-            check(r.returncode == 0 and symbol.startswith("?point_area@@"),
-                  "the msvc triple produces an msvc-mangled symbol", symbol)
+            check(
+                r.returncode == 0 and symbol.startswith("?point_area@@"),
+                "the msvc triple produces an msvc-mangled symbol",
+                symbol,
+            )
 
     print(f"  {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

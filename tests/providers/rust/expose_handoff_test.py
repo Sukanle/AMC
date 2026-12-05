@@ -65,8 +65,7 @@ def main():
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def output(r):
         return (r.stdout or "") + (r.stderr or "")
@@ -79,14 +78,14 @@ def main():
         artifact = os.path.join(out, "rust_expose.abix")
 
         r = run([str(amc), "build", "-c", config, "-B", out])
-        if not check(r.returncode == 0 and os.path.isfile(artifact),
-                     "explicit rust.expose artifact built", output(r)[-400:]):
+        if not check(
+            r.returncode == 0 and os.path.isfile(artifact), "explicit rust.expose artifact built", output(r)[-400:]
+        ):
             return 1
 
         dump_json = os.path.join(work, "dump.json")
         r = run([str(dump), artifact, "--json", dump_json])
-        if check(r.returncode == 0 and os.path.isfile(dump_json),
-                 "artifact dumped as JSON", output(r)[-400:]):
+        if check(r.returncode == 0 and os.path.isfile(dump_json), "artifact dumped as JSON", output(r)[-400:]):
             data = json.load(open(dump_json, encoding="utf-8"))
             names = {function["name"] for function in data["functions"]}
             check("rust_expose_add_exported" in names, "renamed function is recorded")
@@ -100,15 +99,18 @@ def main():
         thunks = os.path.join(work, "rust_expose_thunks.rs")
         text = open(thunks, encoding="utf-8").read() if os.path.isfile(thunks) else ""
         check(os.path.isfile(thunks), "wrapper source generated")
-        check('#[export_name = "rust_expose_add_exported"]' in text
-              and 'pub extern "C" fn __amc_export_rust_expose_add_exported(p0: i32, p1: i32) -> i32' in text,
-              "renamed scalar wrapper has the expected signature")
+        check(
+            '#[export_name = "rust_expose_add_exported"]' in text
+            and 'pub extern "C" fn __amc_export_rust_expose_add_exported(p0: i32, p1: i32) -> i32' in text,
+            "renamed scalar wrapper has the expected signature",
+        )
         check("crate::rust_expose_add(p0, p1)" in text, "scalar wrapper calls the source function")
-        check('#[export_name = "rust_expose_point_sum_exported"]' in text
-              and 'pub extern "C" fn __amc_export_rust_expose_point_sum_exported(p0: RustExposePoint) -> i32' in text,
-              "struct wrapper has the expected signature")
-        check('#[export_name = "rust_expose_plain"]' in text,
-              "plain function gets a wrapper even without a rename")
+        check(
+            '#[export_name = "rust_expose_point_sum_exported"]' in text
+            and 'pub extern "C" fn __amc_export_rust_expose_point_sum_exported(p0: RustExposePoint) -> i32' in text,
+            "struct wrapper has the expected signature",
+        )
+        check('#[export_name = "rust_expose_plain"]' in text, "plain function gets a wrapper even without a rename")
         check("unsafe { crate::rust_expose_unsafe(p0) }" in text, "unsafe call is wrapped in unsafe")
         check("fn rust_expose_direct(" not in text, "already extern C function gets no wrapper")
 
@@ -141,19 +143,22 @@ def main():
 
             lib.rust_expose_point_sum_exported.argtypes = [Point]
             lib.rust_expose_point_sum_exported.restype = ctypes.c_int32
-            check(lib.rust_expose_point_sum_exported(Point(4, 5)) == 9,
-                  "wrapped struct function runs with the C layout")
+            check(
+                lib.rust_expose_point_sum_exported(Point(4, 5)) == 9, "wrapped struct function runs with the C layout"
+            )
 
         # Negative: an explicit function that does not exist must fail early.
         missing = os.path.join(work, "missing.abic.toml")
         with open(config, encoding="utf-8") as handle:
-            missing_text = handle.read().replace(
-                'function = "rust_expose_add"', 'function = "rust_expose_missing"', 1)
+            missing_text = handle.read().replace('function = "rust_expose_add"', 'function = "rust_expose_missing"', 1)
         with open(missing, "w", encoding="utf-8") as handle:
             handle.write(missing_text)
         r = run([str(amc), "build", "-c", missing, "-B", os.path.join(work, "missing_out")])
-        check(r.returncode != 0 and "function not found" in output(r),
-              "missing expose target is rejected", output(r)[-400:])
+        check(
+            r.returncode != 0 and "function not found" in output(r),
+            "missing expose target is rejected",
+            output(r)[-400:],
+        )
 
         # Negative: selecting a plain Rust function through symbols used to be
         # recorded as a C ABI even though no export exists.
@@ -161,25 +166,34 @@ def main():
         with open(config, encoding="utf-8") as handle:
             text_symbol_only = handle.read()
         text_symbol_only = text_symbol_only.replace(
-            'symbols = ["RustExposePoint"]', 'symbols = ["rust_expose_plain"]', 1)
-        text_symbol_only = (text_symbol_only.split("[[rust.expose]]", 1)[0].rstrip()
-                            + "\n\n" + text_symbol_only[text_symbol_only.index("[[export]]"):])
+            'symbols = ["RustExposePoint"]', 'symbols = ["rust_expose_plain"]', 1
+        )
+        text_symbol_only = (
+            text_symbol_only.split("[[rust.expose]]", 1)[0].rstrip()
+            + "\n\n"
+            + text_symbol_only[text_symbol_only.index("[[export]]") :]
+        )
         with open(symbol_only, "w", encoding="utf-8") as handle:
             handle.write(text_symbol_only)
         r = run([str(amc), "build", "-c", symbol_only, "-B", os.path.join(work, "symbol_only_out")])
-        check(r.returncode != 0 and "use [[rust.expose]]" in output(r),
-              "plain function in symbols is rejected with a wrapper hint", output(r)[-400:])
+        check(
+            r.returncode != 0 and "use [[rust.expose]]" in output(r),
+            "plain function in symbols is rejected with a wrapper hint",
+            output(r)[-400:],
+        )
 
         # Negative: a wrapper needs an explicit output path.
         no_thunks = os.path.join(work, "no_thunks.abic.toml")
         with open(config, encoding="utf-8") as handle:
-            text_no_thunks = handle.read().replace(
-                '[thunks]\noutput = "rust_expose_thunks.rs"\n\n', "", 1)
+            text_no_thunks = handle.read().replace('[thunks]\noutput = "rust_expose_thunks.rs"\n\n', "", 1)
         with open(no_thunks, "w", encoding="utf-8") as handle:
             handle.write(text_no_thunks)
         r = run([str(amc), "build", "-c", no_thunks, "-B", os.path.join(work, "no_thunks_out")])
-        check(r.returncode != 0 and "requires a [thunks] output path" in output(r),
-              "wrapper without [thunks] output is rejected", output(r)[-400:])
+        check(
+            r.returncode != 0 and "requires a [thunks] output path" in output(r),
+            "wrapper without [thunks] output is rejected",
+            output(r)[-400:],
+        )
 
         if keep:
             print("  kept artifacts in " + work)

@@ -64,8 +64,7 @@ def main():
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def output(result):
         return (result.stdout or "") + (result.stderr or "")
@@ -78,41 +77,64 @@ def main():
         artifact = os.path.join(out, "rust_container_api.abix")
 
         result = run([str(amc), "build", "-c", config, "-B", out])
-        if not check(result.returncode == 0 and os.path.isfile(artifact),
-                     "container adaptation artifact built", output(result)[-600:]):
+        if not check(
+            result.returncode == 0 and os.path.isfile(artifact),
+            "container adaptation artifact built",
+            output(result)[-600:],
+        ):
             return 1
 
         thunks_path = os.path.join(work, "container_thunks.rs")
         thunks = open(thunks_path, encoding="utf-8").read() if os.path.isfile(thunks_path) else ""
-        check("pub struct abix_str_utf8" in thunks and "pub flags: u32" in thunks,
-              "StringView boundary struct is generated")
-        check("pub struct abix_span_i32" in thunks and "pub data: *const i32" in thunks,
-              "SequenceView boundary struct is generated")
-        check("pub struct abix_optional_i32" in thunks and "MaybeUninit<i32>" in thunks,
-              "Optional boundary struct is generated")
-        check("from_utf8_lossy" in thunks and ".into_owned()" in thunks,
-              "String parameter is marshalled from the StringView")
+        check(
+            "pub struct abix_str_utf8" in thunks and "pub flags: u32" in thunks,
+            "StringView boundary struct is generated",
+        )
+        check(
+            "pub struct abix_span_i32" in thunks and "pub data: *const i32" in thunks,
+            "SequenceView boundary struct is generated",
+        )
+        check(
+            "pub struct abix_optional_i32" in thunks and "MaybeUninit<i32>" in thunks,
+            "Optional boundary struct is generated",
+        )
+        check(
+            "from_utf8_lossy" in thunks and ".into_owned()" in thunks,
+            "String parameter is marshalled from the StringView",
+        )
         check(".to_vec()" in thunks, "Vec parameter is marshalled from the SequenceView")
-        check("discriminant == 1" in thunks and "assume_init()" in thunks,
-              "Option parameter is marshalled from the Optional boundary")
+        check(
+            "discriminant == 1" in thunks and "assume_init()" in thunks,
+            "Option parameter is marshalled from the Optional boundary",
+        )
         check("from_utf8_unchecked" in thunks, "borrowed &str parameter is zero-copy")
-        check("pub struct abix_span_ContainerPoint" in thunks
-              and "pub data: *const ContainerPoint" in thunks,
-              "non-primitive SequenceView element is generated")
-        check("pub struct abix_optional_ContainerPoint" in thunks
-              and "MaybeUninit<ContainerPoint>" in thunks,
-              "non-primitive Optional element is generated")
-        check("MaybeUninit::new(value)" in thunks and "MaybeUninit::uninit()" in thunks,
-              "Option return is marshalled into the Optional boundary")
-        check("pub struct abix_owned_str_utf8" in thunks
-              and "pub struct abix_owner_handle" in thunks
-              and "__amc_owned_str_destroy" in thunks,
-              "owned String return uses the ABIX-owned view")
-        check("pub struct abix_owned_span_ContainerPoint" in thunks
-              and "__amc_owned_span_ContainerPoint_destroy" in thunks,
-              "owned Vec return uses the ABIX-owned span view")
-        check("amc_module_set_instance" in thunks and "__AMC_MODULE_INSTANCE" in thunks,
-              "module instance setter is generated")
+        check(
+            "pub struct abix_span_ContainerPoint" in thunks and "pub data: *const ContainerPoint" in thunks,
+            "non-primitive SequenceView element is generated",
+        )
+        check(
+            "pub struct abix_optional_ContainerPoint" in thunks and "MaybeUninit<ContainerPoint>" in thunks,
+            "non-primitive Optional element is generated",
+        )
+        check(
+            "MaybeUninit::new(value)" in thunks and "MaybeUninit::uninit()" in thunks,
+            "Option return is marshalled into the Optional boundary",
+        )
+        check(
+            "pub struct abix_owned_str_utf8" in thunks
+            and "pub struct abix_owner_handle" in thunks
+            and "__amc_owned_str_destroy" in thunks,
+            "owned String return uses the ABIX-owned view",
+        )
+        check(
+            "pub struct abix_owned_span_ContainerPoint" in thunks
+            and "__amc_owned_span_ContainerPoint_destroy" in thunks,
+            "owned Vec return uses the ABIX-owned span view",
+        )
+        check(
+            "amc_module_set_instance" in thunks and "__AMC_MODULE_INSTANCE" in thunks,
+            "module instance setter is generated",
+        )
 
         for function, expected in (
             ("container_string_len", "abix_str_utf8"),
@@ -125,13 +147,11 @@ def main():
             ("container_take_string", "abix_owned_str_utf8"),
             ("container_take_points", "abix_owned_span_ContainerPoint"),
         ):
-            result = run([str(amc), "query", artifact, "--function", function,
-                          "--format", "json"])
+            result = run([str(amc), "query", artifact, "--function", function, "--format", "json"])
             if check(result.returncode == 0, f"{function} is recorded", output(result)[-300:]):
                 match = json.loads(result.stdout).get("matches", [{}])[0]
                 parameter = (match.get("parameters") or [{}])[0]
-                check(parameter.get("type_name") == expected,
-                      f"{function} takes the adapted boundary type")
+                check(parameter.get("type_name") == expected, f"{function} takes the adapted boundary type")
 
         for function, expected in (
             ("container_option_make", "abix_optional_i32"),
@@ -142,25 +162,35 @@ def main():
             result = run([str(amc), "query", artifact, "--function", function, "--format", "json"])
             if check(result.returncode == 0, f"{function} is recorded", output(result)[-300:]):
                 match = json.loads(result.stdout).get("matches", [{}])[0]
-                check(match.get("return_type_name") == expected,
-                      f"{function} uses the expected boundary return type")
+                check(match.get("return_type_name") == expected, f"{function} uses the expected boundary return type")
 
         gen = os.path.join(work, "gen_owner")
         result = run([str(amc), "generate", artifact, "-l", "rust", "-o", gen])
         if check(result.returncode == 0, "owned view Rust projection generated", output(result)[-400:]):
             projection = open(os.path.join(gen, "amc_generated.rs"), encoding="utf-8").read()
-            check("pub struct OwnedStringUtf8" in projection and "pub struct OwnedSpanContainerPoint" in projection
-                  and "pub fn from_handle" in projection and "pub fn into_handle" in projection,
-                  "owned view RAII wrappers are generated")
-            check("pub mod safe" in projection and "pub fn container_owned_string" in projection
-                  and "pub fn container_take_points" in projection,
-                  "safe owned view facade is generated")
-            check("pub fn container_string_len(value: &str)" in projection
-                  and "pub fn container_vec_sum(value: &[core::ffi::c_int])" in projection
-                  and "pub fn container_points_sum(value: &[ContainerPoint])" in projection,
-                  "safe borrowed view facade is generated")
-            check("impl Drop for OwnedStringUtf8" in projection and "owner.destroy" in projection,
-                  "owned view Drop calls the owner destroy")
+            check(
+                "pub struct OwnedStringUtf8" in projection
+                and "pub struct OwnedSpanContainerPoint" in projection
+                and "pub fn from_handle" in projection
+                and "pub fn into_handle" in projection,
+                "owned view RAII wrappers are generated",
+            )
+            check(
+                "pub mod safe" in projection
+                and "pub fn container_owned_string" in projection
+                and "pub fn container_take_points" in projection,
+                "safe owned view facade is generated",
+            )
+            check(
+                "pub fn container_string_len(value: &str)" in projection
+                and "pub fn container_vec_sum(value: &[core::ffi::c_int])" in projection
+                and "pub fn container_points_sum(value: &[ContainerPoint])" in projection,
+                "safe borrowed view facade is generated",
+            )
+            check(
+                "impl Drop for OwnedStringUtf8" in projection and "owner.destroy" in projection,
+                "owned view Drop calls the owner destroy",
+            )
 
         lib_rs = os.path.join(work, "lib.rs")
         with open(lib_rs, "w", encoding="utf-8") as handle:
@@ -175,15 +205,17 @@ def main():
         result = run([str(amc), "generate", artifact, "-l", "cpp", "-o", cpp_header])
         if check(result.returncode == 0, "owned view C++ projection generated", output(result)[-400:]):
             header = open(cpp_header, encoding="utf-8").read()
-            check("class OwnedStringUtf8" in header and "reinterpret_cast<void (*)(void *)>" in header,
-                  "C++ owned string RAII wrapper is generated")
-            check("class OwnedSpanContainerPoint" in header
-                  and "using abix_owned_span_ContainerPoint = ::abix_std::abix_owned_span<void>;" in header,
-                  "C++ arbitrary-element owned span RAII wrapper is generated")
-            check("class OwnedSpanI32" in header,
-                  "C++ ABIX-standard owned span RAII wrapper is generated")
-            check("template <class T> const T *data() const" in header,
-                  "C++ owned span exposes typed data()")
+            check(
+                "class OwnedStringUtf8" in header and "reinterpret_cast<void (*)(void *)>" in header,
+                "C++ owned string RAII wrapper is generated",
+            )
+            check(
+                "class OwnedSpanContainerPoint" in header
+                and "using abix_owned_span_ContainerPoint = ::abix_std::abix_owned_span<void>;" in header,
+                "C++ arbitrary-element owned span RAII wrapper is generated",
+            )
+            check("class OwnedSpanI32" in header, "C++ ABIX-standard owned span RAII wrapper is generated")
+            check("template <class T> const T *data() const" in header, "C++ owned span exposes typed data()")
             cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
             if cxx:
                 include_flags = [
@@ -237,8 +269,11 @@ int main() {
                         env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
                         env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
                         result = run([cpp_consumer_bin], env=env)
-                        check(result.returncode == 0,
-                              "C++ owned view RAII wrappers release through the owner", output(result)[-500:])
+                        check(
+                            result.returncode == 0,
+                            "C++ owned view RAII wrappers release through the owner",
+                            output(result)[-500:],
+                        )
 
         owner_consumer = os.path.join(work, "owner_consumer.rs")
         with open(owner_consumer, "w", encoding="utf-8") as handle:
@@ -291,8 +326,11 @@ fn main() {
                 env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
                 env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
             result = run([owner_consumer_bin], env=env)
-            check(result.returncode == 0 and "owned views: OK" in output(result),
-                  "owned view RAII wrappers release through the owner", output(result)[-500:])
+            check(
+                result.returncode == 0 and "owned views: OK" in output(result),
+                "owned view RAII wrappers release through the owner",
+                output(result)[-500:],
+            )
 
         safe_consumer = os.path.join(work, "safe_owner_consumer.rs")
         with open(safe_consumer, "w", encoding="utf-8") as handle:
@@ -347,42 +385,43 @@ fn main() {
                 env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
                 env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
             result = run([safe_consumer_bin], env=env)
-            check(result.returncode == 0 and "safe owned views: OK" in output(result),
-                  "safe owned view facade runs without unsafe", output(result)[-500:])
+            check(
+                result.returncode == 0 and "safe owned views: OK" in output(result),
+                "safe owned view facade runs without unsafe",
+                output(result)[-500:],
+            )
 
         class AbixStr(ctypes.Structure):
-            _fields_ = [("data", ctypes.POINTER(ctypes.c_uint8)),
-                        ("len", ctypes.c_uint64),
-                        ("encoding", ctypes.c_uint32),
-                        ("reserved", ctypes.c_uint32)]
+            _fields_ = [
+                ("data", ctypes.POINTER(ctypes.c_uint8)),
+                ("len", ctypes.c_uint64),
+                ("encoding", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
 
         class AbixSpanI32(ctypes.Structure):
-            _fields_ = [("data", ctypes.POINTER(ctypes.c_int32)),
-                        ("len", ctypes.c_uint64)]
+            _fields_ = [("data", ctypes.POINTER(ctypes.c_int32)), ("len", ctypes.c_uint64)]
 
         class AbixOptionalI32(ctypes.Structure):
-            _fields_ = [("discriminant", ctypes.c_uint32),
-                        ("reserved", ctypes.c_uint32),
-                        ("value", ctypes.c_int32)]
+            _fields_ = [("discriminant", ctypes.c_uint32), ("reserved", ctypes.c_uint32), ("value", ctypes.c_int32)]
 
         class ContainerPoint(ctypes.Structure):
             _fields_ = [("x", ctypes.c_int32), ("y", ctypes.c_int32)]
 
         class AbixSpanPoint(ctypes.Structure):
-            _fields_ = [("data", ctypes.POINTER(ContainerPoint)),
-                        ("len", ctypes.c_uint64)]
+            _fields_ = [("data", ctypes.POINTER(ContainerPoint)), ("len", ctypes.c_uint64)]
 
         class AbixOptionalPoint(ctypes.Structure):
-            _fields_ = [("discriminant", ctypes.c_uint32),
-                        ("reserved", ctypes.c_uint32),
-                        ("value", ContainerPoint)]
+            _fields_ = [("discriminant", ctypes.c_uint32), ("reserved", ctypes.c_uint32), ("value", ContainerPoint)]
 
         class AbixOwnerHandle(ctypes.Structure):
-            _fields_ = [("object", ctypes.c_void_p),
-                        ("mode", ctypes.c_uint32),
-                        ("flags", ctypes.c_uint32),
-                        ("destroy", ctypes.c_void_p),
-                        ("module_instance", ctypes.c_uint64)]
+            _fields_ = [
+                ("object", ctypes.c_void_p),
+                ("mode", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("destroy", ctypes.c_void_p),
+                ("module_instance", ctypes.c_uint64),
+            ]
 
         class AbixOwnedStr(ctypes.Structure):
             _fields_ = [("view", AbixStr), ("owner", AbixOwnerHandle)]
@@ -402,97 +441,117 @@ fn main() {
         string_view = AbixStr(ctypes.cast(buffer, ctypes.POINTER(ctypes.c_uint8)), len(text), 0, 0)
         lib.container_string_len.argtypes = [AbixStr]
         lib.container_string_len.restype = ctypes.c_size_t
-        check(lib.container_string_len(string_view) == len(text),
-              "StringView parameter reaches the Rust String function")
+        check(
+            lib.container_string_len(string_view) == len(text), "StringView parameter reaches the Rust String function"
+        )
 
         values = (ctypes.c_int32 * 4)(1, 2, 3, 4)
         span = AbixSpanI32(values, 4)
         lib.container_vec_sum.argtypes = [AbixSpanI32]
         lib.container_vec_sum.restype = ctypes.c_int32
-        check(lib.container_vec_sum(span) == 10,
-              "SequenceView parameter reaches the Rust Vec function")
+        check(lib.container_vec_sum(span) == 10, "SequenceView parameter reaches the Rust Vec function")
 
         lib.container_option_value.argtypes = [AbixOptionalI32]
         lib.container_option_value.restype = ctypes.c_int32
-        check(lib.container_option_value(AbixOptionalI32(1, 0, 42)) == 42,
-              "Optional parameter reaches the Rust Option function")
-        check(lib.container_option_value(AbixOptionalI32(0, 0, 0)) == -1,
-              "Optional None is preserved")
+        check(
+            lib.container_option_value(AbixOptionalI32(1, 0, 42)) == 42,
+            "Optional parameter reaches the Rust Option function",
+        )
+        check(lib.container_option_value(AbixOptionalI32(0, 0, 0)) == -1, "Optional None is preserved")
 
         lib.container_str_view_len.argtypes = [AbixStr]
         lib.container_str_view_len.restype = ctypes.c_size_t
-        check(lib.container_str_view_len(string_view) == len(text),
-              "borrowed &str parameter is zero-copy")
+        check(lib.container_str_view_len(string_view) == len(text), "borrowed &str parameter is zero-copy")
         lib.container_slice_sum.argtypes = [AbixSpanI32]
         lib.container_slice_sum.restype = ctypes.c_int32
-        check(lib.container_slice_sum(span) == 10,
-              "borrowed &[T] parameter is zero-copy")
+        check(lib.container_slice_sum(span) == 10, "borrowed &[T] parameter is zero-copy")
 
         points = (ContainerPoint * 2)(ContainerPoint(1, 2), ContainerPoint(3, 4))
         point_span = AbixSpanPoint(points, 2)
         lib.container_points_sum.argtypes = [AbixSpanPoint]
         lib.container_points_sum.restype = ctypes.c_int32
-        check(lib.container_points_sum(point_span) == 10,
-              "non-primitive SequenceView reaches the Rust Vec function")
+        check(lib.container_points_sum(point_span) == 10, "non-primitive SequenceView reaches the Rust Vec function")
         lib.container_option_point.argtypes = [AbixOptionalPoint]
         lib.container_option_point.restype = ctypes.c_int32
-        check(lib.container_option_point(AbixOptionalPoint(1, 0, ContainerPoint(5, 6))) == 11,
-              "non-primitive Optional reaches the Rust Option function")
-        check(lib.container_option_point(AbixOptionalPoint(0, 0, ContainerPoint(0, 0))) == -1,
-              "non-primitive Optional None is preserved")
+        check(
+            lib.container_option_point(AbixOptionalPoint(1, 0, ContainerPoint(5, 6))) == 11,
+            "non-primitive Optional reaches the Rust Option function",
+        )
+        check(
+            lib.container_option_point(AbixOptionalPoint(0, 0, ContainerPoint(0, 0))) == -1,
+            "non-primitive Optional None is preserved",
+        )
         lib.container_option_make.argtypes = [ctypes.c_int32]
         lib.container_option_make.restype = AbixOptionalI32
         some = lib.container_option_make(7)
-        check(some.discriminant == 1 and some.value == 7,
-              "Option return produces Some")
+        check(some.discriminant == 1 and some.value == 7, "Option return produces Some")
         none = lib.container_option_make(-1)
         check(none.discriminant == 0, "Option return produces None")
 
         lib.container_owned_string.argtypes = [ctypes.c_int32]
         lib.container_owned_string.restype = AbixOwnedStr
         owned_str = lib.container_owned_string(7)
-        check(owned_str.view.len == 1 and owned_str.view.data[0] == ord("7")
-              and owned_str.owner.mode == 1 and owned_str.owner.object,
-              "owned String return carries a view and an owner")
-        check(owned_str.owner.object == ctypes.cast(owned_str.view.data, ctypes.c_void_p).value,
-              "owned String owner.object equals view.data")
-        check(owned_str.owner.module_instance == 0x1234,
-              "owned String carries the provider module instance")
+        check(
+            owned_str.view.len == 1
+            and owned_str.view.data[0] == ord("7")
+            and owned_str.owner.mode == 1
+            and owned_str.owner.object,
+            "owned String return carries a view and an owner",
+        )
+        check(
+            owned_str.owner.object == ctypes.cast(owned_str.view.data, ctypes.c_void_p).value,
+            "owned String owner.object equals view.data",
+        )
+        check(owned_str.owner.module_instance == 0x1234, "owned String carries the provider module instance")
         ctypes.CFUNCTYPE(None, ctypes.c_void_p)(owned_str.owner.destroy)(owned_str.owner.object)
 
         lib.container_owned_points.argtypes = [ctypes.c_int32]
         lib.container_owned_points.restype = AbixOwnedSpanPoint
         owned_span = lib.container_owned_points(5)
-        check(owned_span.view.len == 1 and owned_span.view.data[0].x == 5
-              and owned_span.view.data[0].y == 6 and owned_span.owner.mode == 1,
-              "owned Vec return carries a span view and an owner")
-        check(owned_span.owner.object == ctypes.cast(owned_span.view.data, ctypes.c_void_p).value,
-              "owned Vec owner.object equals view.data")
-        check(owned_span.owner.module_instance == 0x1234,
-              "owned Vec carries the provider module instance")
+        check(
+            owned_span.view.len == 1
+            and owned_span.view.data[0].x == 5
+            and owned_span.view.data[0].y == 6
+            and owned_span.owner.mode == 1,
+            "owned Vec return carries a span view and an owner",
+        )
+        check(
+            owned_span.owner.object == ctypes.cast(owned_span.view.data, ctypes.c_void_p).value,
+            "owned Vec owner.object equals view.data",
+        )
+        check(owned_span.owner.module_instance == 0x1234, "owned Vec carries the provider module instance")
         ctypes.CFUNCTYPE(None, ctypes.c_void_p)(owned_span.owner.destroy)(owned_span.owner.object)
 
         lib.container_owned_numbers.argtypes = [ctypes.c_int32]
         lib.container_owned_numbers.restype = AbixOwnedSpanI32
         owned_numbers = lib.container_owned_numbers(3)
-        check(owned_numbers.view.len == 2 and owned_numbers.view.data[0] == 3
-              and owned_numbers.view.data[1] == 4 and owned_numbers.owner.mode == 1,
-              "owned i32 Vec return uses the ABIX-standard span")
-        check(owned_numbers.owner.object == ctypes.cast(owned_numbers.view.data, ctypes.c_void_p).value,
-              "owned i32 Vec owner.object equals view.data")
-        check(owned_numbers.owner.module_instance == 0x1234,
-              "owned i32 Vec carries the provider module instance")
+        check(
+            owned_numbers.view.len == 2
+            and owned_numbers.view.data[0] == 3
+            and owned_numbers.view.data[1] == 4
+            and owned_numbers.owner.mode == 1,
+            "owned i32 Vec return uses the ABIX-standard span",
+        )
+        check(
+            owned_numbers.owner.object == ctypes.cast(owned_numbers.view.data, ctypes.c_void_p).value,
+            "owned i32 Vec owner.object equals view.data",
+        )
+        check(owned_numbers.owner.module_instance == 0x1234, "owned i32 Vec carries the provider module instance")
         ctypes.CFUNCTYPE(None, ctypes.c_void_p)(owned_numbers.owner.destroy)(owned_numbers.owner.object)
 
         lib.container_take_string.argtypes = [AbixOwnedStr]
         lib.container_take_string.restype = ctypes.c_size_t
-        check(lib.container_take_string(lib.container_owned_string(7)) == 1,
-              "owned-view String parameter copies before releasing the owner")
+        check(
+            lib.container_take_string(lib.container_owned_string(7)) == 1,
+            "owned-view String parameter copies before releasing the owner",
+        )
 
         lib.container_take_points.argtypes = [AbixOwnedSpanPoint]
         lib.container_take_points.restype = ctypes.c_int32
-        check(lib.container_take_points(lib.container_owned_points(5)) == 11,
-              "owned-view Vec parameter copies before releasing the owner")
+        check(
+            lib.container_take_points(lib.container_owned_points(5)) == 11,
+            "owned-view Vec parameter copies before releasing the owner",
+        )
 
         # A container parameter without a declared mapping still fails closed.
         no_adapt = os.path.join(work, "no_adapt.abic.toml")
@@ -519,25 +578,32 @@ output = "rust_container_no_adapt.abix"
 """)
         result = run([str(amc), "build", "-c", no_adapt, "-B", os.path.join(work, "no_adapt_out")])
         no_adapt_output = output(result)
-        check(result.returncode != 0 and "Rust String is an owned buffer" in no_adapt_output,
-              "container parameter without [[adapt]] fails closed", no_adapt_output[-500:])
+        check(
+            result.returncode != 0 and "Rust String is an owned buffer" in no_adapt_output,
+            "container parameter without [[adapt]] fails closed",
+            no_adapt_output[-500:],
+        )
 
         # Owned container returns are not silently borrowed.
         return_config = os.path.join(work, "return_adapt.abic.toml")
         with open(config, encoding="utf-8") as handle:
             text = handle.read()
-        text = text.replace(
-            '[[adapt]]\nnative = "String"\ntarget = "abix_owned_str_utf8"\n\n', '', 1)
+        text = text.replace('[[adapt]]\nnative = "String"\ntarget = "abix_owned_str_utf8"\n\n', "", 1)
         text = text.replace(
             '[[rust.expose]]\nfunction = "container_string_len"\nas = "container_string_len"',
             '[[rust.expose]]\nfunction = "container_make_string"\nas = "container_make_string"\n\n'
-            '[[rust.expose]]\nfunction = "container_string_len"\nas = "container_string_len"', 1)
+            '[[rust.expose]]\nfunction = "container_string_len"\nas = "container_string_len"',
+            1,
+        )
         with open(return_config, "w", encoding="utf-8") as handle:
             handle.write(text)
         result = run([str(amc), "build", "-c", return_config, "-B", os.path.join(work, "return_out")])
         return_output = output(result)
-        check(result.returncode != 0 and "needs an explicit owned contract" in return_output,
-              "container return without an owned contract fails closed", return_output[-500:])
+        check(
+            result.returncode != 0 and "needs an explicit owned contract" in return_output,
+            "container return without an owned contract fails closed",
+            return_output[-500:],
+        )
 
         # An owned-view parameter must select an owned boundary, never silently
         # fall back to the borrowed view.
@@ -573,8 +639,11 @@ output = "rust_container_owned_view_bad.abix"
 """)
         result = run([str(amc), "build", "-c", owned_view_bad, "-B", os.path.join(work, "owned_view_bad_out")])
         bad_output = output(result)
-        check(result.returncode != 0 and "requires an owned view [[adapt]] target" in bad_output,
-              "owned-view parameter without an owned adapt fails closed", bad_output[-500:])
+        check(
+            result.returncode != 0 and "requires an owned view [[adapt]] target" in bad_output,
+            "owned-view parameter without an owned adapt fails closed",
+            bad_output[-500:],
+        )
 
         if keep:
             print("  kept artifacts in " + work)

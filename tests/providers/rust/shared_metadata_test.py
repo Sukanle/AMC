@@ -161,15 +161,15 @@ def main() -> int:
         crate_path = str(crate).replace("\\", "/")
         (cargo_project / "Cargo.toml").write_text(
             "[package]\n"
-            "name = \"amc_shared_projection_check\"\n"
-            "version = \"0.1.0\"\n"
-            "edition = \"2021\"\n"
+            'name = "amc_shared_projection_check"\n'
+            'version = "0.1.0"\n'
+            'edition = "2021"\n'
             "\n"
             "[lib]\n"
-            "path = \"src/lib.rs\"\n"
+            'path = "src/lib.rs"\n'
             "\n"
             "[dependencies]\n"
-            f"skl-abix-metadata = {{ path = \"{crate_path}\" }}\n"
+            f'skl-abix-metadata = {{ path = "{crate_path}" }}\n'
             "\n"
             "[workspace]\n",
             encoding="utf-8",
@@ -185,30 +185,30 @@ def main() -> int:
         (build_project / "src").mkdir(parents=True)
         (build_project / "Cargo.toml").write_text(
             "[package]\n"
-            "name = \"amc_shared_projection_build\"\n"
-            "version = \"0.1.0\"\n"
-            "edition = \"2021\"\n"
-            "build = \"build.rs\"\n"
+            'name = "amc_shared_projection_build"\n'
+            'version = "0.1.0"\n'
+            'edition = "2021"\n'
+            'build = "build.rs"\n'
             "\n"
             "[dependencies]\n"
-            f"skl-abix-metadata = {{ path = \"{crate_path}\" }}\n"
+            f'skl-abix-metadata = {{ path = "{crate_path}" }}\n'
             "\n"
             "[workspace]\n",
             encoding="utf-8",
         )
         (build_project / "build.rs").write_text(
             "fn main() {\n"
-            "    let amc = std::env::var(\"AMC\").expect(\"AMC must point at the amc binary\");\n"
-            "    let abix = std::env::var(\"AMC_ABIX\").expect(\"AMC_ABIX must point at an artifact\");\n"
-            "    let out_dir = std::env::var(\"OUT_DIR\").expect(\"OUT_DIR\");\n"
+            '    let amc = std::env::var("AMC").expect("AMC must point at the amc binary");\n'
+            '    let abix = std::env::var("AMC_ABIX").expect("AMC_ABIX must point at an artifact");\n'
+            '    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");\n'
             "    let status = std::process::Command::new(&amc)\n"
-            "        .args([\"generate\", &abix, \"-l\", \"rust\", \"--rust-module\", \"-o\", &out_dir])\n"
+            '        .args(["generate", &abix, "-l", "rust", "--rust-module", "-o", &out_dir])\n'
             "        .status()\n"
-            "        .expect(\"run amc generate\");\n"
-            "    assert!(status.success(), \"amc generate failed\");\n"
-            "    println!(\"cargo:rerun-if-changed={}\", abix);\n"
-            "    println!(\"cargo:rerun-if-env-changed=AMC\");\n"
-            "    println!(\"cargo:rerun-if-env-changed=AMC_ABIX\");\n"
+            '        .expect("run amc generate");\n'
+            '    assert!(status.success(), "amc generate failed");\n'
+            '    println!("cargo:rerun-if-changed={}", abix);\n'
+            '    println!("cargo:rerun-if-env-changed=AMC");\n'
+            '    println!("cargo:rerun-if-env-changed=AMC_ABIX");\n'
             "}\n",
             encoding="utf-8",
         )

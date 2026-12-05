@@ -73,8 +73,9 @@ def main() -> int:
         return 2
 
     bin_dir = os.path.abspath(argv[0])
-    source_root = os.path.abspath(argv[1]) if len(argv) > 1 else os.path.abspath(
-        os.path.join(SCRIPT_DIR, "..", "..", ".."))
+    source_root = (
+        os.path.abspath(argv[1]) if len(argv) > 1 else os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
+    )
     amc = os.path.join(bin_dir, exe_name("amc"))
 
     cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
@@ -100,8 +101,7 @@ def main() -> int:
     failed = 0
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def check(ok, message, detail=""):
         nonlocal passed, failed
@@ -121,14 +121,24 @@ def main() -> int:
         if sys.platform == "win32":
             # Emit the import library rustc/zig link against alongside the DLL.
             implib = os.path.join(work, "libinterop_demo.dll.a")
-            result = run([cxx, "-std=c++17", "-shared", "-O2", demo_lib,
-                          *include_flags(source_root), "-o", lib,
-                          f"-Wl,--out-implib,{implib}"])
+            result = run(
+                [
+                    cxx,
+                    "-std=c++17",
+                    "-shared",
+                    "-O2",
+                    demo_lib,
+                    *include_flags(source_root),
+                    "-o",
+                    lib,
+                    f"-Wl,--out-implib,{implib}",
+                ]
+            )
         else:
-            result = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", demo_lib,
-                          *include_flags(source_root), "-o", lib])
-        check(result.returncode == 0, "native demo library built",
-              result.stderr.strip()[:2000])
+            result = run(
+                [cxx, "-std=c++17", "-shared", "-fPIC", "-O2", demo_lib, *include_flags(source_root), "-o", lib]
+            )
+        check(result.returncode == 0, "native demo library built", result.stderr.strip()[:2000])
 
         # 2. AMC derives the ABI from the public header. The import flags carry
         #    the SKL include roots so the fixture resolves ABIX-STD headers from
@@ -138,43 +148,59 @@ def main() -> int:
             os.path.join(work, "demo_api.hpp"),
         )
         config = os.path.join(work, "interop_demo.abic.toml")
-        config_text = open(
-            os.path.join(SCRIPT_DIR, "interop_demo.abic.toml"), encoding="utf-8"
-        ).read().replace(
-            'flags = ["-std=c++17"]',
-            'flags = ["-std=c++17", ' + toml_include_flags(source_root) + "]",
+        config_text = (
+            open(os.path.join(SCRIPT_DIR, "interop_demo.abic.toml"), encoding="utf-8")
+            .read()
+            .replace(
+                'flags = ["-std=c++17"]',
+                'flags = ["-std=c++17", ' + toml_include_flags(source_root) + "]",
+            )
         )
         open(config, "w", encoding="utf-8").write(config_text)
         abix_dir = os.path.join(work, "abix")
         result = run([amc, "build", "-c", config, "-B", abix_dir])
         artifact = os.path.join(abix_dir, "interop_demo.abix")
-        check(result.returncode == 0 and os.path.isfile(artifact),
-              "amc build produced interop_demo.abix",
-              (result.stderr.strip() + result.stdout.strip())[:2000])
+        check(
+            result.returncode == 0 and os.path.isfile(artifact),
+            "amc build produced interop_demo.abix",
+            (result.stderr.strip() + result.stdout.strip())[:2000],
+        )
 
         # 3. Project the artifact to Rust.
         gen_dir = os.path.join(work, "gen")
         result = run([amc, "generate", artifact, "-l", "rust", "-o", gen_dir]) if os.path.isfile(artifact) else None
         generated = os.path.join(gen_dir, "amc_generated.rs")
-        check(result is not None and result.returncode == 0 and os.path.isfile(generated),
-              "amc generate -l rust produced amc_generated.rs",
-              (result.stderr.strip() if result else "skipped (no artifact)")[:2000])
+        check(
+            result is not None and result.returncode == 0 and os.path.isfile(generated),
+            "amc generate -l rust produced amc_generated.rs",
+            (result.stderr.strip() if result else "skipped (no artifact)")[:2000],
+        )
 
         if os.path.isfile(generated):
             generated_text = open(generated, encoding="utf-8").read()
-            check("demo_div_result" in generated_text and "pub struct DemoErrors(pub i32)" in generated_text,
-                  "Rust projection emits the named error-set Result wrapper")
-            check("pub const INVALID_INPUT: Self = Self(1)" in generated_text
-                  and "pub const fn condition_name(self)" in generated_text,
-                  "Rust projection exposes named error values and generic conditions")
-            check("demo_div_unknown_result" in generated_text
-                  and "pub struct DemoDivUnknownError(pub" in generated_text,
-                  "Rust projection keeps an FFI-safe newtype for an unknown-status error boundary")
-            check("demo_add_result" not in generated_text,
-                  "Rust projection does not invent a Result wrapper for a function without an error contract")
-            check("pub mod capabilities" in generated_text and "IVECTORMATH_CONTRACT" in generated_text
-                  and "demo_add" in generated_text,
-                  "Rust projection exposes typed interface capability contracts")
+            check(
+                "demo_div_result" in generated_text and "pub struct DemoErrors(pub i32)" in generated_text,
+                "Rust projection emits the named error-set Result wrapper",
+            )
+            check(
+                "pub const INVALID_INPUT: Self = Self(1)" in generated_text
+                and "pub const fn condition_name(self)" in generated_text,
+                "Rust projection exposes named error values and generic conditions",
+            )
+            check(
+                "demo_div_unknown_result" in generated_text and "pub struct DemoDivUnknownError(pub" in generated_text,
+                "Rust projection keeps an FFI-safe newtype for an unknown-status error boundary",
+            )
+            check(
+                "demo_add_result" not in generated_text,
+                "Rust projection does not invent a Result wrapper for a function without an error contract",
+            )
+            check(
+                "pub mod capabilities" in generated_text
+                and "IVECTORMATH_CONTRACT" in generated_text
+                and "demo_add" in generated_text,
+                "Rust projection exposes typed interface capability contracts",
+            )
 
         # 3b. The same artifact projects to a C++ header. The interface contract
         #     must surface its identity, version, typed slot table and adapter
@@ -184,23 +210,36 @@ def main() -> int:
         result = run([amc, "generate", artifact, "-l", "cpp", "-o", cpp_header]) if os.path.isfile(artifact) else None
         if result is not None and result.returncode == 0 and os.path.isfile(cpp_header):
             header = open(cpp_header, encoding="utf-8").read()
-            check("kIVectorMathInterface" in header and "kIVectorMathVersion" in header,
-                  "amc generate -l cpp emitted the interface identity")
-            check("struct alignas(8) Slots" in header and "uint32_t demo_add;" in header
-                  and "uint32_t demo_scale;" in header,
-                  "amc generate -l cpp emitted the typed slot table")
-            check("alignas(8) static constexpr Slots slots" in header
-                  and "static constexpr ::skl::mics::util::array signatures" in header,
-                  "amc generate -l cpp emitted the signature array and zero-based slot table")
-            check("IVectorMath_demo_scale_fn" in header and "(*)(const struct DemoVec2*, double)" in header,
-                  "amc generate -l cpp emitted the interface method typedefs")
-            check("struct DemoErrors" in header and "static constexpr int invalid_input = 1;" in header,
-                  "amc generate -l cpp emitted the named error set")
-            check("Result<int, DemoErrors> demo_div_result" in header,
-                  "amc generate -l cpp typed the error-set Result")
+            check(
+                "kIVectorMathInterface" in header and "kIVectorMathVersion" in header,
+                "amc generate -l cpp emitted the interface identity",
+            )
+            check(
+                "struct alignas(8) Slots" in header
+                and "uint32_t demo_add;" in header
+                and "uint32_t demo_scale;" in header,
+                "amc generate -l cpp emitted the typed slot table",
+            )
+            check(
+                "alignas(8) static constexpr Slots slots" in header
+                and "static constexpr ::skl::mics::util::array signatures" in header,
+                "amc generate -l cpp emitted the signature array and zero-based slot table",
+            )
+            check(
+                "IVectorMath_demo_scale_fn" in header and "(*)(const struct DemoVec2*, double)" in header,
+                "amc generate -l cpp emitted the interface method typedefs",
+            )
+            check(
+                "struct DemoErrors" in header and "static constexpr int invalid_input = 1;" in header,
+                "amc generate -l cpp emitted the named error set",
+            )
+            check("Result<int, DemoErrors> demo_div_result" in header, "amc generate -l cpp typed the error-set Result")
         else:
-            check(False, "amc generate -l cpp produced the interface projection",
-                  (result.stderr.strip() if result else "skipped (no artifact)")[:2000])
+            check(
+                False,
+                "amc generate -l cpp produced the interface projection",
+                (result.stderr.strip() if result else "skipped (no artifact)")[:2000],
+            )
 
         # 4. Compile the Rust consumer against the generated projection. The
         #    `abix_link` cfg turns the projection's `#[link(name = ...)]` on, so
@@ -209,10 +248,8 @@ def main() -> int:
         consumer_src = os.path.join(work, "rust_consumer.rs")
         shutil.copyfile(os.path.join(SCRIPT_DIR, "rust_consumer.rs"), consumer_src)
         consumer = os.path.join(work, exe_name("rust_consumer"))
-        result = run([rustc, "--edition", "2021", "-O", consumer_src,
-                      "--cfg", "abix_link", "-L", work, "-o", consumer])
-        check(result.returncode == 0, "Rust consumer compiled against the projection",
-              result.stderr.strip()[:2000])
+        result = run([rustc, "--edition", "2021", "-O", consumer_src, "--cfg", "abix_link", "-L", work, "-o", consumer])
+        check(result.returncode == 0, "Rust consumer compiled against the projection", result.stderr.strip()[:2000])
 
         # 5. Run the consumer against the native library.
         if os.path.isfile(consumer):
@@ -220,9 +257,11 @@ def main() -> int:
             if load_env:
                 env[load_env] = work + os.pathsep + env.get(load_env, "")
             result = run([consumer], env=env)
-            check(result.returncode == 0 and "interop ok" in result.stdout,
-                  "Rust consumer ran the native library",
-                  (result.stderr.strip() + result.stdout.strip())[:2000])
+            check(
+                result.returncode == 0 and "interop ok" in result.stdout,
+                "Rust consumer ran the native library",
+                (result.stderr.strip() + result.stdout.strip())[:2000],
+            )
         else:
             check(False, "Rust consumer ran the native library", "consumer was not built")
 
@@ -231,20 +270,34 @@ def main() -> int:
         #     consumers against the same native library.
         cpp_consumer_src = os.path.join(SCRIPT_DIR, "cpp_consumer.cpp")
         cpp_consumer = os.path.join(work, exe_name("cpp_consumer"))
-        result = run([cxx, "-std=c++17", "-O2", cpp_consumer_src,
-                      "-I", work, *include_flags(source_root),
-                      "-L", work, "-linterop_demo", "-o", cpp_consumer])
-        check(result.returncode == 0, "C++ consumer compiled against the projection",
-              result.stderr.strip()[:2000])
+        result = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-O2",
+                cpp_consumer_src,
+                "-I",
+                work,
+                *include_flags(source_root),
+                "-L",
+                work,
+                "-linterop_demo",
+                "-o",
+                cpp_consumer,
+            ]
+        )
+        check(result.returncode == 0, "C++ consumer compiled against the projection", result.stderr.strip()[:2000])
 
         if os.path.isfile(cpp_consumer):
             env = dict(os.environ)
             if load_env:
                 env[load_env] = work + os.pathsep + env.get(load_env, "")
             result = run([cpp_consumer], env=env)
-            check(result.returncode == 0 and "cpp interop ok" in result.stdout,
-                  "C++ consumer ran the native library",
-                  (result.stderr.strip() + result.stdout.strip())[:2000])
+            check(
+                result.returncode == 0 and "cpp interop ok" in result.stdout,
+                "C++ consumer ran the native library",
+                (result.stderr.strip() + result.stdout.strip())[:2000],
+            )
         else:
             check(False, "C++ consumer ran the native library", "consumer was not built")
 
@@ -258,34 +311,42 @@ def main() -> int:
             zig_gen = os.path.join(work, "gen")
             result = run([amc, "generate", artifact, "-l", "zig", "-o", zig_gen]) if os.path.isfile(artifact) else None
             zig_projection = os.path.join(zig_gen, "amc_generated.zig")
-            check(result is not None and result.returncode == 0 and os.path.isfile(zig_projection),
-                  "amc generate -l zig produced amc_generated.zig",
-                  (result.stderr.strip() if result else "skipped (no artifact)")[:2000])
+            check(
+                result is not None and result.returncode == 0 and os.path.isfile(zig_projection),
+                "amc generate -l zig produced amc_generated.zig",
+                (result.stderr.strip() if result else "skipped (no artifact)")[:2000],
+            )
             if os.path.isfile(zig_projection):
                 zig_text = open(zig_projection, encoding="utf-8").read()
-                check("pub const DemoErrors" in zig_text and "pub const invalid_input: c_int = 1;" in zig_text,
-                      "amc generate -l zig emitted the named error set")
-                check("pub fn condition_name(value: c_int)" in zig_text,
-                      "amc generate -l zig maps error codes to generic conditions")
-                check("CapabilityContract" in zig_text and "IVectorMath_CONTRACT" in zig_text,
-                      "amc generate -l zig exposes typed interface capability contracts")
+                check(
+                    "pub const DemoErrors" in zig_text and "pub const invalid_input: c_int = 1;" in zig_text,
+                    "amc generate -l zig emitted the named error set",
+                )
+                check(
+                    "pub fn condition_name(value: c_int)" in zig_text,
+                    "amc generate -l zig maps error codes to generic conditions",
+                )
+                check(
+                    "CapabilityContract" in zig_text and "IVectorMath_CONTRACT" in zig_text,
+                    "amc generate -l zig exposes typed interface capability contracts",
+                )
 
             zig_src = os.path.join(work, "zig_consumer.zig")
             shutil.copyfile(os.path.join(SCRIPT_DIR, "zig_consumer.zig"), zig_src)
             zig_exe = os.path.join(work, exe_name("zig_consumer"))
-            result = run([zig, "build-exe", zig_src, "-lc", "-L", work, "-linterop_demo",
-                          "-femit-bin=" + zig_exe])
-            check(result.returncode == 0, "Zig consumer compiled against the projection",
-                  result.stderr.strip()[:2000])
+            result = run([zig, "build-exe", zig_src, "-lc", "-L", work, "-linterop_demo", "-femit-bin=" + zig_exe])
+            check(result.returncode == 0, "Zig consumer compiled against the projection", result.stderr.strip()[:2000])
 
             if os.path.isfile(zig_exe):
                 env = dict(os.environ)
                 if load_env:
                     env[load_env] = work + os.pathsep + env.get(load_env, "")
                 result = run([zig_exe], env=env)
-                check(result.returncode == 0 and "zig interop ok" in (result.stdout + result.stderr),
-                      "Zig consumer ran the native library",
-                      (result.stderr.strip() + result.stdout.strip())[:2000])
+                check(
+                    result.returncode == 0 and "zig interop ok" in (result.stdout + result.stderr),
+                    "Zig consumer ran the native library",
+                    (result.stderr.strip() + result.stdout.strip())[:2000],
+                )
             else:
                 check(False, "Zig consumer ran the native library", "zig consumer was not built")
 
@@ -300,22 +361,29 @@ def main() -> int:
                 target = json.loads(result.stdout)
             except json.JSONDecodeError:
                 pass
-            if check(result.returncode == 0 and target.get("present"),
-                     "amc target reads the artifact target", result.stdout[-400:]):
+            if check(
+                result.returncode == 0 and target.get("present"),
+                "amc target reads the artifact target",
+                result.stdout[-400:],
+            ):
                 expect = ",".join(
                     f"{key}={target.get(key, 0)}"
                     for key in ("arch", "os", "abi", "pointer_bits", "endianness", "calling_convention")
                 )
                 result = run([amc, "target", artifact, "--expect", expect])
-                check(result.returncode == 0 and "platform: compatible" in result.stdout,
-                      "amc target verifies the artifact target",
-                      (result.stderr + result.stdout)[:2000])
+                check(
+                    result.returncode == 0 and "platform: compatible" in result.stdout,
+                    "amc target verifies the artifact target",
+                    (result.stderr + result.stdout)[:2000],
+                )
                 # arch=0 is also the "unknown" sentinel, so use the pointer
                 # width to force a deterministic incompatibility on every host.
                 result = run([amc, "target", artifact, "--expect", "pointer_bits=32"])
-                check(result.returncode == 1 and "platform: incompatible" in result.stdout,
-                      "amc target rejects a mismatched target",
-                      (result.stderr + result.stdout)[:2000])
+                check(
+                    result.returncode == 1 and "platform: incompatible" in result.stdout,
+                    "amc target rejects a mismatched target",
+                    (result.stderr + result.stdout)[:2000],
+                )
         else:
             check(False, "amc target verifies the artifact target", "no artifact")
 

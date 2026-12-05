@@ -350,8 +350,15 @@ def main() -> int:
     # that keeps the module loaded while the object is alive.
     cpp_consumer = os.path.join(work, exe_name("cpp_consumer"))
     r = run(
-        [cxx, "-std=c++17", os.path.join(work, "cpp_consumer.cpp"), *include_flags(source_root),
-         *abix_runtime_link(bin_dir), "-o", cpp_consumer]
+        [
+            cxx,
+            "-std=c++17",
+            os.path.join(work, "cpp_consumer.cpp"),
+            *include_flags(source_root),
+            *abix_runtime_link(bin_dir),
+            "-o",
+            cpp_consumer,
+        ]
     )
     if not check(r.returncode == 0, "the registry consumer compiles", r.stderr[-400:]):
         return 1

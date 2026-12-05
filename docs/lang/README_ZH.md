@@ -103,10 +103,10 @@ graph TD
 
 ## 语言支持状态
 
-| 语言 | 前端                                   | 后端                       | 投影                                                                           | 指南                      |
-| ---- | -------------------------------------- | -------------------------- | ------------------------------------------------------------------------------ | ------------------------- |
-| C++  | Clang AST                              | C++17                      | `amc_generated.hpp` + `amc_abi_check.hpp`；`Traits`，条件满足时生成 proxy      | [C++](cpp/README_ZH.md)   |
-| Rust | `#[repr(C)]` / `extern "C"` 源码提取器 | Rust                       | `amc_generated.rs`；`repr(C)`、`extern "C"`、`core::ffi::c_*`、`const assert!` | [Rust](rust/README_ZH.md) |
+| 语言 | 前端                                   | 后端                       | 投影                                                                              | 指南                      |
+| ---- | -------------------------------------- | -------------------------- | --------------------------------------------------------------------------------- | ------------------------- |
+| C++  | Clang AST                              | C++17                      | `amc_generated.hpp` + `amc_abi_check.hpp`；`Traits`，条件满足时生成 proxy         | [C++](cpp/README_ZH.md)   |
+| Rust | `#[repr(C)]` / `extern "C"` 源码提取器 | Rust                       | `amc_generated.rs`；`repr(C)`、`extern "C"`、`core::ffi::c_*`、`const assert!`    | [Rust](rust/README_ZH.md) |
 | Zig  | 暂未提供（推迟到 v0.5.0 之后）         | Zig（实验性 backend-only） | `amc_generated.zig`；`extern struct`、`extern fn`、`[*c]`、`OwnerOf*`、`comptime` | [Zig](zig/README_ZH.md)   |
 
 ## 文档结构

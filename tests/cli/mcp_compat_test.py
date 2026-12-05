@@ -70,9 +70,7 @@ def main() -> int:
         )
         host = call(process, 2, "abix.get_module", {})
         plugin = call(process, 3, "abix.get_module", {"module": args.plugin})
-        verdict = call(
-            process, 4, "abix.compare_abi", {"module": args.host, "other": args.plugin}
-        )
+        verdict = call(process, 4, "abix.compare_abi", {"module": args.host, "other": args.plugin})
     finally:
         process.stdin.close()
         process.wait()

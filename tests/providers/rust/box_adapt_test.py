@@ -38,8 +38,13 @@ def find_runtime_library(build_dir: Path):
     The default build ships static `libabix-format.a`; with
     `-DAMC_ARTIFACT_SHARED=ON` the same target is a versioned shared library.
     """
-    for name in ("libabix-format.a", "libabix-format.lib", "libabix-format.so",
-                 "libabix-format.dylib", "abix-format.dll"):
+    for name in (
+        "libabix-format.a",
+        "libabix-format.lib",
+        "libabix-format.so",
+        "libabix-format.dylib",
+        "abix-format.dll",
+    ):
         candidate = build_dir / name
         if candidate.is_file():
             return candidate
@@ -81,8 +86,10 @@ def main():
     runtime_lib_dir = bin_dir.parent / "lib"
     runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
     for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
-        if all((runtime_lib_dir / ("lib" + name + suffix if not suffix == ".lib" else name + suffix)).is_file()
-               for name in runtime_names):
+        if all(
+            (runtime_lib_dir / ("lib" + name + suffix if not suffix == ".lib" else name + suffix)).is_file()
+            for name in runtime_names
+        ):
             runtime_link = ["-L" + str(runtime_lib_dir)] + ["-l" + name for name in runtime_names]
             if suffix in (".so", ".dylib"):
                 runtime_link.append("-Wl,-rpath," + str(runtime_lib_dir))
@@ -119,8 +126,7 @@ def main():
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", **kwargs)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
 
     def output(result):
         return (result.stdout or "") + (result.stderr or "")
@@ -133,13 +139,15 @@ def main():
         artifact = os.path.join(out, "rust_box_api.abix")
 
         result = run([str(amc), "build", "-c", config, "-B", out])
-        if not check(result.returncode == 0 and os.path.isfile(artifact),
-                     "explicit Box owned handle built", output(result)[-600:]):
+        if not check(
+            result.returncode == 0 and os.path.isfile(artifact),
+            "explicit Box owned handle built",
+            output(result)[-600:],
+        ):
             return 1
 
         thunks = open(os.path.join(work, "box_thunks.rs"), encoding="utf-8").read()
-        check("Box::into_raw(crate::box_widget_make" in thunks,
-              "Box return becomes an owned raw handle")
+        check("Box::into_raw(crate::box_widget_make" in thunks, "Box return becomes an owned raw handle")
         check("Box::from_raw(p0)" in thunks, "Box parameter takes ownership")
         check("-> *mut BoxWidget" in thunks, "wrapper return type is the owned pointer")
 
@@ -148,14 +156,18 @@ def main():
             if check(result.returncode == 0, f"{function} is recorded", output(result)[-300:]):
                 match = json.loads(result.stdout).get("matches", [{}])[0]
                 if function == "box_widget_make":
-                    check(match.get("return_type_name", "").startswith("*mut")
-                          and "BoxWidget" in match.get("return_type_name", ""),
-                          "create returns the owned pointer type")
+                    check(
+                        match.get("return_type_name", "").startswith("*mut")
+                        and "BoxWidget" in match.get("return_type_name", ""),
+                        "create returns the owned pointer type",
+                    )
                 else:
                     parameter = (match.get("parameters") or [{}])[0]
-                    check(parameter.get("type_name", "").startswith("*mut")
-                          and "BoxWidget" in parameter.get("type_name", ""),
-                          "consume takes the owned pointer type")
+                    check(
+                        parameter.get("type_name", "").startswith("*mut")
+                        and "BoxWidget" in parameter.get("type_name", ""),
+                        "consume takes the owned pointer type",
+                    )
 
         gen = os.path.join(work, "gen")
         result = run([str(amc), "generate", artifact, "-l", "rust", "-o", gen])
@@ -170,8 +182,7 @@ def main():
             handle.write('include!("rust_box_api.rs");\n')
             handle.write('include!("box_thunks.rs");\n')
         provider = module_path(work, "rust_box_api")
-        result = run([rustc, "--edition", "2021", "--crate-type", "cdylib",
-                      provider_root, "-o", provider])
+        result = run([rustc, "--edition", "2021", "--crate-type", "cdylib", provider_root, "-o", provider])
         if not check(result.returncode == 0, "native Box provider compiled", output(result)[-500:]):
             return 1
 
@@ -206,8 +217,11 @@ fn main() {
         if check(result.returncode == 0, "Box consumer compiled", output(result)[-500:]):
             env = runtime_env(work)
             result = run([consumer_bin], env=env)
-            check(result.returncode == 0 and "rust box: OK" in output(result),
-                  "consumer drives create, transfer and destroy", output(result)[-500:])
+            check(
+                result.returncode == 0 and "rust box: OK" in output(result),
+                "consumer drives create, transfer and destroy",
+                output(result)[-500:],
+            )
 
         # ABIX v0.4.0 owner handle: Box<T> maps to abix_owner_T with the
         # canonical object/mode/flags/destroy/module_instance layout.
@@ -246,57 +260,64 @@ output = "rust_box_owner.abix"
 """)
         result = run([str(amc), "build", "-c", owner_config, "-B", os.path.join(owner_dir, "out")])
         owner_artifact = os.path.join(owner_dir, "out", "rust_box_owner.abix")
-        if check(result.returncode == 0 and os.path.isfile(owner_artifact),
-                 "owner handle Box build", output(result)[-600:]):
+        if check(
+            result.returncode == 0 and os.path.isfile(owner_artifact), "owner handle Box build", output(result)[-600:]
+        ):
             owner_thunks = open(os.path.join(owner_dir, "box_owner_thunks.rs"), encoding="utf-8").read()
-            check("pub struct abix_owner_BoxWidget" in owner_thunks
-                  and "mode: 1" in owner_thunks
-                  and "Box::into_raw(__amc_value)" in owner_thunks,
-                  "owner handle return is generated")
-            check("Box::from_raw(p0.object as *mut BoxWidget)" in owner_thunks,
-                  "owner handle parameter is unwrapped")
-            check("__amc_owner_destroy_BoxWidget" in owner_thunks,
-                  "owner handle destroy trampoline is generated")
-            check("amc_module_set_instance" in owner_thunks
-                  and "__AMC_MODULE_INSTANCE.load" in owner_thunks,
-                  "owner handle carries the provider module instance")
-            for function, expected in (("box_widget_make", "abix_owner_BoxWidget"),
-                                       ("box_widget_value", "abix_owner_BoxWidget")):
-                result = run([str(amc), "query", owner_artifact, "--function", function,
-                              "--format", "json"])
+            check(
+                "pub struct abix_owner_BoxWidget" in owner_thunks
+                and "mode: 1" in owner_thunks
+                and "Box::into_raw(__amc_value)" in owner_thunks,
+                "owner handle return is generated",
+            )
+            check("Box::from_raw(p0.object as *mut BoxWidget)" in owner_thunks, "owner handle parameter is unwrapped")
+            check("__amc_owner_destroy_BoxWidget" in owner_thunks, "owner handle destroy trampoline is generated")
+            check(
+                "amc_module_set_instance" in owner_thunks and "__AMC_MODULE_INSTANCE.load" in owner_thunks,
+                "owner handle carries the provider module instance",
+            )
+            for function, expected in (
+                ("box_widget_make", "abix_owner_BoxWidget"),
+                ("box_widget_value", "abix_owner_BoxWidget"),
+            ):
+                result = run([str(amc), "query", owner_artifact, "--function", function, "--format", "json"])
                 if check(result.returncode == 0, f"owner {function} is recorded", output(result)[-300:]):
                     match = json.loads(result.stdout).get("matches", [{}])[0]
                     if function == "box_widget_make":
-                        check(match.get("return_type_name") == expected,
-                              "owner make returns the owner handle")
+                        check(match.get("return_type_name") == expected, "owner make returns the owner handle")
                     else:
                         parameter = (match.get("parameters") or [{}])[0]
-                        check(parameter.get("type_name") == expected,
-                              "owner consume takes the owner handle")
+                        check(parameter.get("type_name") == expected, "owner consume takes the owner handle")
             owner_gen = os.path.join(owner_dir, "gen")
             result = run([str(amc), "generate", owner_artifact, "-l", "rust", "-o", owner_gen])
             if check(result.returncode == 0, "owner Box Rust projection generated", output(result)[-400:]):
                 owner_projection = open(os.path.join(owner_gen, "amc_generated.rs"), encoding="utf-8").read()
-                check("pub struct OwnerOfBoxWidget" in owner_projection
-                      and "pub struct BorrowedOwnerOfBoxWidget" in owner_projection
-                      and "impl LeaseOwned for OwnerOfBoxWidget" in owner_projection
-                      and "impl Drop for OwnerOfBoxWidget" not in owner_projection
-                      and "pub fn from_handle" in owner_projection
-                      and "pub fn into_handle" in owner_projection,
-                      "owner/borrowed/leased typestate wrappers are generated")
-                check("pub mod safe" in owner_projection and "pub fn box_widget_make" in owner_projection,
-                      "safe owner facade is generated")
-                check("pub struct LeaseHost" in owner_projection and "pub enum LeaseError" in owner_projection
-                      and "pub use super::{LeaseError, LeaseGuard, LeaseHost}" in owner_projection,
-                      "safe lease host facade is generated")
+                check(
+                    "pub struct OwnerOfBoxWidget" in owner_projection
+                    and "pub struct BorrowedOwnerOfBoxWidget" in owner_projection
+                    and "impl LeaseOwned for OwnerOfBoxWidget" in owner_projection
+                    and "impl Drop for OwnerOfBoxWidget" not in owner_projection
+                    and "pub fn from_handle" in owner_projection
+                    and "pub fn into_handle" in owner_projection,
+                    "owner/borrowed/leased typestate wrappers are generated",
+                )
+                check(
+                    "pub mod safe" in owner_projection and "pub fn box_widget_make" in owner_projection,
+                    "safe owner facade is generated",
+                )
+                check(
+                    "pub struct LeaseHost" in owner_projection
+                    and "pub enum LeaseError" in owner_projection
+                    and "pub use super::{LeaseError, LeaseGuard, LeaseHost}" in owner_projection,
+                    "safe lease host facade is generated",
+                )
 
             owner_root = os.path.join(owner_dir, "provider.rs")
             with open(owner_root, "w", encoding="utf-8") as handle:
                 handle.write('include!("rust_box_api.rs");\n')
                 handle.write('include!("box_owner_thunks.rs");\n')
             owner_provider = module_path(owner_dir, "rust_box_owner")
-            result = run([rustc, "--edition", "2021", "--crate-type", "cdylib",
-                          owner_root, "-o", owner_provider])
+            result = run([rustc, "--edition", "2021", "--crate-type", "cdylib", owner_root, "-o", owner_provider])
             if check(result.returncode == 0, "owner Box provider compiled", output(result)[-500:]):
                 owner_consumer = os.path.join(owner_dir, "consumer.py")
                 with open(owner_consumer, "w", encoding="utf-8") as handle:
@@ -332,8 +353,11 @@ print('owner box: OK')
 """)
                 env = runtime_env(owner_dir)
                 result = run([sys.executable, owner_consumer], env=env)
-                check(result.returncode == 0 and "owner box: OK" in output(result),
-                      "owner handle create/consume/destroy runs", output(result)[-500:])
+                check(
+                    result.returncode == 0 and "owner box: OK" in output(result),
+                    "owner handle create/consume/destroy runs",
+                    output(result)[-500:],
+                )
 
             safe_consumer = os.path.join(owner_dir, "safe_consumer.rs")
             with open(safe_consumer, "w", encoding="utf-8") as handle:
@@ -466,17 +490,21 @@ fn main() {
             if check(result.returncode == 0, "safe owner consumer compiled", output(result)[-600:]):
                 env = runtime_env(owner_dir)
                 result = run([safe_bin], env=env)
-                check(result.returncode == 0 and "safe owner: OK" in output(result),
-                      "safe owner facade runs without unsafe", output(result)[-600:])
+                check(
+                    result.returncode == 0 and "safe owner: OK" in output(result),
+                    "safe owner facade runs without unsafe",
+                    output(result)[-600:],
+                )
 
             cpp_header = os.path.join(owner_dir, "owner_gen.hpp")
             result = run([str(amc), "generate", owner_artifact, "-l", "cpp", "-o", cpp_header])
             if check(result.returncode == 0, "owner handle C++ projection generated", output(result)[-400:]):
                 header = open(cpp_header, encoding="utf-8").read()
-                check("class OwnerOfBoxWidget" in header,
-                      "C++ owner handle RAII wrapper is generated")
-                check("class LeaseGuard" in header and "#include <SKL/ABIX/Interface/OwnerLeaseABI.h>" in header,
-                      "C++ lease guard is generated")
+                check("class OwnerOfBoxWidget" in header, "C++ owner handle RAII wrapper is generated")
+                check(
+                    "class LeaseGuard" in header and "#include <SKL/ABIX/Interface/OwnerLeaseABI.h>" in header,
+                    "C++ lease guard is generated",
+                )
                 cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
                 if cxx:
                     include_flags = [
@@ -518,12 +546,17 @@ int main() {
                     if sys.platform != "win32":
                         cpp_consumer_bin = os.path.join(owner_dir, exe("consumer_cpp"))
                         link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir]
-                        result = run([cxx, "-std=c++17"] + include_flags + [cpp_consumer, "-o", cpp_consumer_bin] + link)
+                        result = run(
+                            [cxx, "-std=c++17"] + include_flags + [cpp_consumer, "-o", cpp_consumer_bin] + link
+                        )
                         if check(result.returncode == 0, "C++ owner handle consumer linked", output(result)[-500:]):
                             env = runtime_env(owner_dir)
                             result = run([cpp_consumer_bin], env=env)
-                            check(result.returncode == 0,
-                                  "C++ owner handle RAII releases through destroy", output(result)[-500:])
+                            check(
+                                result.returncode == 0,
+                                "C++ owner handle RAII releases through destroy",
+                                output(result)[-500:],
+                            )
 
                     if runtime_archive:
                         cpp_lease = os.path.join(owner_dir, "lease_guard_consumer.cpp")
@@ -632,14 +665,20 @@ int main() {
 }
 """)
                         cpp_lease_bin = os.path.join(owner_dir, exe("lease_guard_cpp"))
-                        link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir,
-                                "-pthread", runtime_archive] + runtime_link
+                        link = [
+                            "-L" + owner_dir,
+                            "-lrust_box_owner",
+                            "-Wl,-rpath," + owner_dir,
+                            "-pthread",
+                            runtime_archive,
+                        ] + runtime_link
                         result = run([cxx, "-std=c++17"] + include_flags + [cpp_lease, "-o", cpp_lease_bin] + link)
                         if check(result.returncode == 0, "C++ lease guard consumer linked", output(result)[-600:]):
                             env = runtime_env(owner_dir)
                             result = run([cpp_lease_bin], env=env)
-                            check(result.returncode == 0, "C++ lease guard destroys then releases",
-                                  output(result)[-600:])
+                            check(
+                                result.returncode == 0, "C++ lease guard destroys then releases", output(result)[-600:]
+                            )
 
                     if runtime_archive:
                         lease_host = os.path.join(owner_dir, "lease_host.cpp")
@@ -707,9 +746,12 @@ uint32_t amc_test_lease_count(uint64_t module) {
 }
 """)
                         lease_host_lib = module_path(owner_dir, "lease_host")
-                        result = run([cxx, "-std=c++17", "-shared", "-fPIC", "-O2", "-pthread",
-                                      lease_host, "-o", lease_host_lib] + include_flags + [runtime_archive] +
-                                   runtime_link)
+                        result = run(
+                            [cxx, "-std=c++17", "-shared", "-fPIC", "-O2", "-pthread", lease_host, "-o", lease_host_lib]
+                            + include_flags
+                            + [runtime_archive]
+                            + runtime_link
+                        )
                         if check(result.returncode == 0, "Rust lease host linked", output(result)[-500:]):
                             lease_rs = os.path.join(owner_dir, "lease_guard.rs")
                             with open(lease_rs, "w", encoding="utf-8") as handle:
@@ -819,17 +861,20 @@ fn main() {
 }
 """)
                             lease_bin = os.path.join(owner_dir, exe("lease_guard_rust"))
-                            link = ["-L", "native=" + owner_dir, "-l", "dylib=lease_host",
-                                    "-l", "dylib=rust_box_owner"]
+                            link = ["-L", "native=" + owner_dir, "-l", "dylib=lease_host", "-l", "dylib=rust_box_owner"]
                             if sys.platform != "win32":
                                 link += ["-C", "link-arg=-Wl,-rpath," + owner_dir]
                             result = run([rustc, "--edition", "2021", lease_rs, "-o", lease_bin] + link)
-                            if check(result.returncode == 0, "Rust lease guard consumer compiled",
-                                     output(result)[-700:]):
+                            if check(
+                                result.returncode == 0, "Rust lease guard consumer compiled", output(result)[-700:]
+                            ):
                                 env = runtime_env(owner_dir)
                                 result = run([lease_bin], env=env)
-                                check(result.returncode == 0 and "lease guard rust: OK" in output(result),
-                                      "Rust lease guard destroys then releases", output(result)[-700:])
+                                check(
+                                    result.returncode == 0 and "lease guard rust: OK" in output(result),
+                                    "Rust lease guard destroys then releases",
+                                    output(result)[-700:],
+                                )
 
             owner_rs = os.path.join(owner_dir, "consumer.rs")
             with open(owner_rs, "w", encoding="utf-8") as handle:
@@ -869,8 +914,11 @@ fn main() {
             if check(result.returncode == 0, "owner Box Rust consumer compiled", output(result)[-500:]):
                 env = runtime_env(owner_dir)
                 result = run([owner_rs_bin], env=env)
-                check(result.returncode == 0 and "owner box raii: OK" in output(result),
-                      "owner handle RAII wrapper releases through destroy", output(result)[-500:])
+                check(
+                    result.returncode == 0 and "owner box raii: OK" in output(result),
+                    "owner handle RAII wrapper releases through destroy",
+                    output(result)[-500:],
+                )
 
             borrowed_rs = os.path.join(owner_dir, "borrowed_consumer.rs")
             with open(borrowed_rs, "w", encoding="utf-8") as handle:
@@ -906,8 +954,11 @@ fn main() {
             if check(result.returncode == 0, "borrowed owner consumer compiled", output(result)[-500:]):
                 env = runtime_env(owner_dir)
                 result = run([borrowed_bin], env=env)
-                check(result.returncode == 0 and "borrowed owner was rejected without abort" in output(result),
-                      "owner handle parameter rejects borrowed mode without abort", output(result)[-500:])
+                check(
+                    result.returncode == 0 and "borrowed owner was rejected without abort" in output(result),
+                    "owner handle parameter rejects borrowed mode without abort",
+                    output(result)[-500:],
+                )
 
         # Optional auto thunks: create = "auto" / destroy = "auto" synthesize
         # the Box::new and Box::from_raw pair, while [[owned]]/[[contract]]
@@ -961,28 +1012,32 @@ output = "rust_box_auto.abix"
 """)
         result = run([str(amc), "build", "-c", auto_config, "-B", os.path.join(auto_dir, "out")])
         auto_artifact = os.path.join(auto_dir, "out", "rust_box_auto.abix")
-        if check(result.returncode == 0 and os.path.isfile(auto_artifact),
-                 "auto create/destroy thunks build", output(result)[-600:]):
+        if check(
+            result.returncode == 0 and os.path.isfile(auto_artifact),
+            "auto create/destroy thunks build",
+            output(result)[-600:],
+        ):
             auto_thunks = open(os.path.join(auto_dir, "box_auto_thunks.rs"), encoding="utf-8").read()
-            check('export_name = "__amc_auto_create_BoxWidget"' in auto_thunks
-                  and "Box::into_raw(Box::new(value))" in auto_thunks,
-                  "auto create thunk is generated")
-            check('export_name = "__amc_auto_destroy_BoxWidget"' in auto_thunks
-                  and "Box::from_raw(ptr)" in auto_thunks,
-                  "auto destroy thunk is generated")
+            check(
+                'export_name = "__amc_auto_create_BoxWidget"' in auto_thunks
+                and "Box::into_raw(Box::new(value))" in auto_thunks,
+                "auto create thunk is generated",
+            )
+            check(
+                'export_name = "__amc_auto_destroy_BoxWidget"' in auto_thunks and "Box::from_raw(ptr)" in auto_thunks,
+                "auto destroy thunk is generated",
+            )
             auto_gen = os.path.join(auto_dir, "gen")
             result = run([str(amc), "generate", auto_artifact, "-l", "rust", "-o", auto_gen])
             if check(result.returncode == 0, "auto Box Rust projection generated", output(result)[-400:]):
                 auto_projection = open(os.path.join(auto_gen, "amc_generated.rs"), encoding="utf-8").read()
-                check("pub fn create(value: BoxWidget)" in auto_projection,
-                      "auto create keeps the value parameter")
+                check("pub fn create(value: BoxWidget)" in auto_projection, "auto create keeps the value parameter")
                 auto_root = os.path.join(auto_dir, "provider.rs")
                 with open(auto_root, "w", encoding="utf-8") as handle:
                     handle.write('include!("rust_box_api.rs");\n')
                     handle.write('include!("box_auto_thunks.rs");\n')
                 auto_provider = module_path(auto_dir, "rust_box_auto")
-                result = run([rustc, "--edition", "2021", "--crate-type", "cdylib",
-                              auto_root, "-o", auto_provider])
+                result = run([rustc, "--edition", "2021", "--crate-type", "cdylib", auto_root, "-o", auto_provider])
                 if check(result.returncode == 0, "auto Box provider compiled", output(result)[-500:]):
                     auto_consumer = os.path.join(auto_dir, "consumer.rs")
                     with open(auto_consumer, "w", encoding="utf-8") as handle:
@@ -1011,13 +1066,17 @@ fn main() {
                     if check(result.returncode == 0, "auto Box consumer compiled", output(result)[-500:]):
                         env = runtime_env(auto_dir)
                         result = run([auto_bin], env=env)
-                        check(result.returncode == 0 and "rust box auto: OK" in output(result),
-                              "auto create/destroy pair runs", output(result)[-500:])
+                        check(
+                            result.returncode == 0 and "rust box auto: OK" in output(result),
+                            "auto create/destroy pair runs",
+                            output(result)[-500:],
+                        )
 
         # API-10 / RS-06: a panic in the provider destructor must not unwind
         # across the C ABI. The generated destroy thunk contains it.
-        shutil.copyfile(os.path.join(fixtures, "rust", "containers", "rust_box_panic.rs"),
-                        os.path.join(work, "rust_box_panic.rs"))
+        shutil.copyfile(
+            os.path.join(fixtures, "rust", "containers", "rust_box_panic.rs"), os.path.join(work, "rust_box_panic.rs")
+        )
         panic_config = os.path.join(work, "box_panic.abic.toml")
         with open(panic_config, "w", encoding="utf-8") as handle:
             handle.write("""[package]
@@ -1043,18 +1102,22 @@ output = "rust_box_panic.abix"
 """)
         result = run([str(amc), "build", "-c", panic_config, "-B", os.path.join(work, "panic_out")])
         panic_artifact = os.path.join(work, "panic_out", "rust_box_panic.abix")
-        if check(result.returncode == 0 and os.path.isfile(panic_artifact),
-                 "destroy-panic fixture builds", output(result)[-600:]):
+        if check(
+            result.returncode == 0 and os.path.isfile(panic_artifact),
+            "destroy-panic fixture builds",
+            output(result)[-600:],
+        ):
             panic_thunks = open(os.path.join(work, "box_panic_thunks.rs"), encoding="utf-8").read()
-            check("catch_unwind" in panic_thunks and "AssertUnwindSafe" in panic_thunks,
-                  "generated destroy thunk contains an unwind barrier")
+            check(
+                "catch_unwind" in panic_thunks and "AssertUnwindSafe" in panic_thunks,
+                "generated destroy thunk contains an unwind barrier",
+            )
             panic_root = os.path.join(work, "panic_provider.rs")
             with open(panic_root, "w", encoding="utf-8") as handle:
                 handle.write('include!("rust_box_panic.rs");\n')
                 handle.write('include!("box_panic_thunks.rs");\n')
             panic_provider = module_path(work, "rust_box_panic")
-            result = run([rustc, "--edition", "2021", "--crate-type", "cdylib",
-                          panic_root, "-o", panic_provider])
+            result = run([rustc, "--edition", "2021", "--crate-type", "cdylib", panic_root, "-o", panic_provider])
             if check(result.returncode == 0, "destroy-panic provider compiled", output(result)[-500:]):
                 panic_consumer = os.path.join(work, "panic_consumer.rs")
                 with open(panic_consumer, "w", encoding="utf-8") as handle:
@@ -1082,8 +1145,11 @@ fn main() {
                 if check(result.returncode == 0, "destroy-panic consumer compiled", output(result)[-500:]):
                     env = runtime_env(work)
                     result = run([panic_bin], env=env)
-                    check(result.returncode == 0 and "destroy panic was contained" in output(result),
-                          "destroy panic does not unwind across the FFI boundary", output(result)[-700:])
+                    check(
+                        result.returncode == 0 and "destroy panic was contained" in output(result),
+                        "destroy panic does not unwind across the FFI boundary",
+                        output(result)[-700:],
+                    )
 
         # A Box<dyn Trait> is a fat pointer and cannot use the thin owned handle.
         dyn_config = os.path.join(work, "box_dyn.abic.toml")
@@ -1114,57 +1180,77 @@ output = "rust_box_dyn.abix"
 """)
         result = run([str(amc), "build", "-c", dyn_config, "-B", os.path.join(work, "box_dyn_out")])
         dyn_output = output(result)
-        check(result.returncode != 0 and "fat pointer" in dyn_output,
-              "Box<dyn Trait> is rejected as a fat pointer", dyn_output[-500:])
+        check(
+            result.returncode != 0 and "fat pointer" in dyn_output,
+            "Box<dyn Trait> is rejected as a fat pointer",
+            dyn_output[-500:],
+        )
 
         # Explicit means explicit: dropping [[owned]] or [[contract]] fails closed.
         no_owned = os.path.join(work, "no_owned.abic.toml")
         with open(config, encoding="utf-8") as handle:
             text = handle.read()
-        text = text.replace("""[[owned]]
+        text = text.replace(
+            """[[owned]]
 type = "BoxWidget"
 create = "box_widget_make"
 destroy = "box_widget_destroy"
 
-""", "")
+""",
+            "",
+        )
         with open(no_owned, "w", encoding="utf-8") as handle:
             handle.write(text)
         result = run([str(amc), "build", "-c", no_owned, "-B", os.path.join(work, "no_owned_out")])
         no_owned_output = output(result)
-        check(result.returncode != 0 and "requires [[owned]]" in no_owned_output,
-              "Box mapping without [[owned]] fails closed", no_owned_output[-500:])
+        check(
+            result.returncode != 0 and "requires [[owned]]" in no_owned_output,
+            "Box mapping without [[owned]] fails closed",
+            no_owned_output[-500:],
+        )
 
         no_return_contract = os.path.join(work, "no_return_contract.abic.toml")
         with open(config, encoding="utf-8") as handle:
             text = handle.read()
-        text = text.replace("""[[contract]]
+        text = text.replace(
+            """[[contract]]
 function = "box_widget_make"
 returns = "owned"
 release = "box_widget_destroy"
 
-""", "")
+""",
+            "",
+        )
         with open(no_return_contract, "w", encoding="utf-8") as handle:
             handle.write(text)
-        result = run([str(amc), "build", "-c", no_return_contract,
-                      "-B", os.path.join(work, "no_return_contract_out")])
+        result = run([str(amc), "build", "-c", no_return_contract, "-B", os.path.join(work, "no_return_contract_out")])
         no_return_output = output(result)
-        check(result.returncode != 0 and "returns = \"owned\"" in no_return_output,
-              "Box return without an owned contract fails closed", no_return_output[-500:])
+        check(
+            result.returncode != 0 and 'returns = "owned"' in no_return_output,
+            "Box return without an owned contract fails closed",
+            no_return_output[-500:],
+        )
 
         no_contract = os.path.join(work, "no_contract.abic.toml")
         with open(config, encoding="utf-8") as handle:
             text = handle.read()
-        text = text.replace("""[[contract]]
+        text = text.replace(
+            """[[contract]]
 function = "box_widget_value"
 params = ["owned"]
 
-""", "")
+""",
+            "",
+        )
         with open(no_contract, "w", encoding="utf-8") as handle:
             handle.write(text)
         result = run([str(amc), "build", "-c", no_contract, "-B", os.path.join(work, "no_contract_out")])
         no_contract_output = output(result)
-        check(result.returncode != 0 and "params[0] = \"owned\"" in no_contract_output,
-              "Box parameter without an owned contract fails closed", no_contract_output[-500:])
+        check(
+            result.returncode != 0 and 'params[0] = "owned"' in no_contract_output,
+            "Box parameter without an owned contract fails closed",
+            no_contract_output[-500:],
+        )
 
         if keep:
             print("  kept artifacts in " + work)

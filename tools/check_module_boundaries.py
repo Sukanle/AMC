@@ -280,8 +280,7 @@ def main() -> int:
                 {
                     "edges": len(edges),
                     "violations": [
-                        {"file": file, "from": source, "to": target}
-                        for file, source, target in sorted(set(violations))
+                        {"file": file, "from": source, "to": target} for file, source, target in sorted(set(violations))
                     ],
                     "compat_forwarders": {
                         str(path): [str(user) for user in users] for path, users in forwarders.items()

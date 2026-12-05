@@ -14,17 +14,20 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.normpath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "conformance")))
+sys.path.insert(
+    0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "conformance"))
+)
 
 from provider_harness import ProviderCase, ProviderConformance
 
 
 def rust_compile(tool: str, projection: str, out_dir: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [tool, "--edition", "2021", "--crate-type=lib", "--emit=metadata",
-         "--out-dir", out_dir, projection],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        [tool, "--edition", "2021", "--crate-type=lib", "--emit=metadata", "--out-dir", out_dir, projection],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
@@ -42,19 +45,16 @@ def make_case(source_root: str) -> ProviderCase:
             ("RustRect", "RustRect::width offset = 8", ["width", "offset=8"]),
             ("RustRect", "RustRect::height offset = 16", ["height", "offset=16"]),
             ("RustBuffer", "RustBuffer::data offset = 0", ["data", "offset=0"]),
-            ("RustBuffer", "RustBuffer::len follows the target pointer width",
-             ["len", "offset=8"]),
+            ("RustBuffer", "RustBuffer::len follows the target pointer width", ["len", "offset=8"]),
             ("RustIntPtrs", "RustIntPtrs::signed offset = 0", ["signed", "offset=0"]),
-            ("RustIntPtrs", "RustIntPtrs::unsigned follows the target pointer width",
-             ["unsigned", "offset=8"]),
+            ("RustIntPtrs", "RustIntPtrs::unsigned follows the target pointer width", ["unsigned", "offset=8"]),
             ("RustArray", "RustArray uses C field alignment", ["size=8", "align=2"]),
             ("RustArray", "RustArray::values offset = 2", ["values", "offset=2"]),
             ("RustTransparent", "repr(transparent) matches its field", ["size=4", "align=4"]),
             ("RustTransparent", "RustTransparent::code offset = 0", ["code", "offset=0"]),
             ("RustHandle", "RustHandle is a target-sized alias", ["size=8", "align=8"]),
             ("RustSmallColor", "repr(u8) enum is one byte", ["size=1", "align=1"]),
-            ("RustAligned", "repr(C, align(16)) overrides the alignment",
-             ["size=16", "align=16"]),
+            ("RustAligned", "repr(C, align(16)) overrides the alignment", ["size=16", "align=16"]),
         ],
         projection_name="amc_generated.rs",
         projection_checks=[
@@ -65,7 +65,7 @@ def make_case(source_root: str) -> ProviderCase:
             ("pointer-sized aliases keep isize", ["pub signed: isize"]),
             ("pointer-sized aliases keep usize", ["pub unsigned: usize"]),
             ("projection embeds the ABIX metadata region", ["AMC_METADATA_REGION"]),
-            ("raw FFI declarations are isolated", ["pub mod raw", "unsafe extern \"C\""]),
+            ("raw FFI declarations are isolated", ["pub mod raw", 'unsafe extern "C"']),
             ("unsafe calls go through one macro", ["macro_rules! amc_ffi", "unsafe { raw::"]),
             ("value-only functions get safe wrappers", ["pub fn rust_make_rect("]),
             ("pointer functions stay unsafe", ["pub unsafe fn rust_rect_area("]),
@@ -85,9 +85,7 @@ def export_name_probe(bin_dir: str, source_root: str) -> int:
         source = os.path.join(work, "lib.rs")
         with open(source, "w", encoding="utf-8") as handle:
             handle.write(
-                '#[no_mangle]\n'
-                '#[export_name = "real_symbol"]\n'
-                'pub extern "C" fn source_name(x: i32) -> i32 { x + 1 }\n'
+                '#[no_mangle]\n#[export_name = "real_symbol"]\npub extern "C" fn source_name(x: i32) -> i32 { x + 1 }\n'
             )
         config = os.path.join(work, "fixture.abic.toml")
         with open(config, "w", encoding="utf-8") as handle:
@@ -98,7 +96,10 @@ def export_name_probe(bin_dir: str, source_root: str) -> int:
             )
         built = subprocess.run(
             [amc, "build", "-c", config, "-B", work],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         artifact = os.path.join(work, "export_probe.abix")
         if built.returncode != 0 or not os.path.isfile(artifact):
@@ -107,7 +108,10 @@ def export_name_probe(bin_dir: str, source_root: str) -> int:
             return 1
         queried = subprocess.run(
             [amc, "query", artifact, "--function=source_name", "--format=json"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         try:
             document = json.loads(queried.stdout)
@@ -131,8 +135,11 @@ def main() -> int:
         print(__doc__)
         return 2
     bin_dir = argv[0]
-    source_root = argv[1] if len(argv) > 1 else os.path.normpath(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
+    source_root = (
+        argv[1]
+        if len(argv) > 1
+        else os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
+    )
     status = ProviderConformance(bin_dir, make_case(source_root)).run_all()
     if status != 0:
         return status

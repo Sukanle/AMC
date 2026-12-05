@@ -123,13 +123,12 @@ def main() -> int:
         root.mkdir(exist_ok=True)
         config = root / "corpus.abic.toml"
         ignore_text = "".join(
-            f'\n[[ignore]]\ndeclaration = {json.dumps(name)}\nreason = "hostile corpus"\n'
-            for name in (ignores or [])
+            f'\n[[ignore]]\ndeclaration = {json.dumps(name)}\nreason = "hostile corpus"\n' for name in (ignores or [])
         )
         config.write_text(
             f'[package]\nname = "corpus_{case.name}"\nversion = "1.0"\n'
             f'[[import]]\nlanguage = "cpp"\nflags = {json.dumps(case.flags)}\n'
-            f'files = [{json.dumps(case.header)}]\nsymbols = {json.dumps(case.symbols)}\n'
+            f"files = [{json.dumps(case.header)}]\nsymbols = {json.dumps(case.symbols)}\n"
             f'[[export]]\noutput = "corpus.abix"\n{ignore_text}',
             encoding="utf-8",
         )
@@ -157,25 +156,36 @@ def main() -> int:
                 check(first.returncode == 0 and artifact.is_file(), f"{case.name}: supported", first.stderr[-400:])
                 rows.append({"name": case.name, "header": case.header, "status": "supported", "note": case.note})
             elif case.expectation == "rejected":
-                check(first.returncode != 0 and "unsupported ABI construct" in first.stderr,
-                      f"{case.name}: rejected by fail-closed", first.stderr[-400:])
+                check(
+                    first.returncode != 0 and "unsupported ABI construct" in first.stderr,
+                    f"{case.name}: rejected by fail-closed",
+                    first.stderr[-400:],
+                )
                 rows.append({"name": case.name, "header": case.header, "status": "rejected", "note": case.note})
             elif case.expectation == "ignored":
-                check(first.returncode != 0 and "unsupported ABI construct" in first.stderr,
-                      f"{case.name}: rejected without an acknowledgement", first.stderr[-400:])
+                check(
+                    first.returncode != 0 and "unsupported ABI construct" in first.stderr,
+                    f"{case.name}: rejected without an acknowledgement",
+                    first.stderr[-400:],
+                )
                 declarations = sorted(set(re.findall(r"unsupported ABI construct `([^`]+)`", first.stderr)))
                 check(bool(declarations), f"{case.name}: reports the skipped declarations", first.stderr[-400:])
                 second, accepted = build(work, case, case.ignores)
-                check(second.returncode == 0 and accepted.is_file(),
-                      f"{case.name}: accepted with explicit [[ignore]]", second.stderr[-400:])
-                rows.append({
-                    "name": case.name,
-                    "header": case.header,
-                    "status": "ignored",
-                    "ignores": case.ignores,
-                    "declarations": declarations,
-                    "note": case.note,
-                })
+                check(
+                    second.returncode == 0 and accepted.is_file(),
+                    f"{case.name}: accepted with explicit [[ignore]]",
+                    second.stderr[-400:],
+                )
+                rows.append(
+                    {
+                        "name": case.name,
+                        "header": case.header,
+                        "status": "ignored",
+                        "ignores": case.ignores,
+                        "declarations": declarations,
+                        "note": case.note,
+                    }
+                )
             else:
                 check(False, f"{case.name}: unknown expectation {case.expectation}")
 

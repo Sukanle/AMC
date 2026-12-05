@@ -9,6 +9,7 @@ Two fixtures:
   * `typed`: free functions over explicit typed views. It checks the Rust,
     C++ and Zig projections and compiles them when the compiler is available.
 """
+
 import json
 import os
 import shutil
@@ -69,8 +70,15 @@ def main():
 
     amc = bin_dir / "amc"
     dump = bin_dir / "amc-dump"
-    flags = ["-std=c++17", "-I", str(abix / "include"), "-I", str(abix / "MICS" / "include"),
-             "-I", str(abix / "MICS" / "HLMD")]
+    flags = [
+        "-std=c++17",
+        "-I",
+        str(abix / "include"),
+        "-I",
+        str(abix / "MICS" / "include"),
+        "-I",
+        str(abix / "MICS" / "HLMD"),
+    ]
 
     try:
         # --- explicit typed views -----------------------------------------
@@ -84,8 +92,7 @@ extern "C" uint64_t dyn_utf16_len(abix_text_utf16le text);
 """,
             encoding="utf-8",
         )
-        write_config(work / "typed.abic.toml", flags, ["typed.hpp"],
-                     ["dyn_gbk_len", "dyn_utf8_len", "dyn_utf16_len"])
+        write_config(work / "typed.abic.toml", flags, ["typed.hpp"], ["dyn_gbk_len", "dyn_utf8_len", "dyn_utf16_len"])
 
         # --- config sugar: encoding = "gbk" -------------------------------
         (work / "adapt.hpp").write_text(
@@ -128,15 +135,15 @@ output = "thunks.cpp"
         # --- encoding-only diff and binary compatibility gate ---------------
         for variant, encoding in (("gbk", "abix_text_gbk"), ("utf8", "abix_text_utf8")):
             (work / f"pair_{variant}.hpp").write_text(
-                f'''#pragma once
+                f"""#pragma once
 #include <stdint.h>
 #include "SKL/ABIX/STD/String.h"
 extern "C" uint64_t len({encoding} text);
-''',
+""",
                 encoding="utf-8",
             )
             (work / f"pair_{variant}.abic.toml").write_text(
-                f'''[package]
+                f"""[package]
 name = "pair"
 version = "1.0"
 
@@ -148,7 +155,7 @@ symbols = ["len"]
 
 [[export]]
 output = "pair_{variant}.abix"
-''',
+""",
                 encoding="utf-8",
             )
             r = run([str(amc), "build", f"pair_{variant}.abic.toml"], work)
@@ -159,8 +166,10 @@ output = "pair_{variant}.abix"
         check(r.returncode == 1, "amc diff reports encoding drift", f"rc={r.returncode}")
         check("type_encoding_changed" in r.stdout, "amc diff emits type_encoding_changed")
         check("function_signature_changed" not in r.stdout, "pure encoding change is not a signature change")
-        check("type_added" not in r.stdout and "type_removed" not in r.stdout,
-              "pure encoding change is not add/remove noise")
+        check(
+            "type_added" not in r.stdout and "type_removed" not in r.stdout,
+            "pure encoding change is not add/remove noise",
+        )
 
         r = run([str(amc), "compatibility", "pair_gbk.abix", "pair_utf8.abix"], work)
         check(r.returncode == 0, "amc compatibility accepts an encoding-only change", f"rc={r.returncode}")
@@ -168,7 +177,7 @@ output = "pair_{variant}.abix"
 
         # An unknown validation mode is a configuration error, not a fallback.
         (work / "bad_validation.abic.toml").write_text(
-            f'''validation = "strict"
+            f"""validation = "strict"
 [package]
 name = "bad_validation"
 version = "1.0"
@@ -181,7 +190,7 @@ symbols = ["TextApi"]
 
 [[export]]
 output = "bad_validation.abix"
-''',
+""",
             encoding="utf-8",
         )
         r = run([str(amc), "build", "bad_validation.abic.toml"], work)
@@ -255,8 +264,7 @@ output = "val_{mode}.abix"
             if not check(r.returncode == 0, f"generate rust validation={mode}", r.stderr[-400:]):
                 return 1
             rust_val = (rust_out / "amc_generated.rs").read_text(encoding="utf-8")
-            check(f'pub const AMC_VALIDATION: &str = "{mode}"' in rust_val,
-                  f"Rust records validation={mode}")
+            check(f'pub const AMC_VALIDATION: &str = "{mode}"' in rust_val, f"Rust records validation={mode}")
 
             cpp_out = work / f"gen_cpp_val_{mode}"
             cpp_out.mkdir()
@@ -311,8 +319,9 @@ output = "val_{mode}.abix"
         check("abix_text_gbk /* encoding: gbk */" in cpp_adapt, "C++ adapted method uses the typed view")
 
         zig = (work / "gen_zig" / "amc_generated.zig").read_text(encoding="utf-8")
-        check("pub fn abix_text_gbk_slice(value: abix_text_gbk) []const u8" in zig,
-              "Zig exposes a gbk []const u8 slice")
+        check(
+            "pub fn abix_text_gbk_slice(value: abix_text_gbk) []const u8" in zig, "Zig exposes a gbk []const u8 slice"
+        )
         check("string encoding 7 (gbk)" in zig, "Zig record documents the encoding")
 
         cxx = shutil.which(os.environ.get("CXX", "c++"))
@@ -321,31 +330,90 @@ output = "val_{mode}.abix"
                 '#include "typed.hpp"\n#include "gen_cpp/amc_generated.hpp"\nint main() { return 0; }\n',
                 encoding="utf-8",
             )
-            r = run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(abix / "include"),
-                     "-I", str(work), "-c", "consumer.cpp", "-o", "consumer.o"], work)
+            r = run(
+                [
+                    cxx,
+                    "-std=c++17",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-I",
+                    str(abix / "include"),
+                    "-I",
+                    str(work),
+                    "-c",
+                    "consumer.cpp",
+                    "-o",
+                    "consumer.o",
+                ],
+                work,
+            )
             check(r.returncode == 0, "generated C++ projection compiles", r.stderr[-800:])
 
             (work / "consumer_adapt.cpp").write_text(
                 '#include "adapt.hpp"\n#include "gen_cpp_adapt/amc_generated.hpp"\nint main() { return 0; }\n',
                 encoding="utf-8",
             )
-            r = run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(abix / "include"),
-                     "-I", str(work), "-c", "consumer_adapt.cpp", "-o", "consumer_adapt.o"], work)
+            r = run(
+                [
+                    cxx,
+                    "-std=c++17",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-I",
+                    str(abix / "include"),
+                    "-I",
+                    str(work),
+                    "-c",
+                    "consumer_adapt.cpp",
+                    "-o",
+                    "consumer_adapt.o",
+                ],
+                work,
+            )
             check(r.returncode == 0, "generated adapted C++ projection compiles", r.stderr[-800:])
 
             for mode in ("none", "boundary", "debug"):
                 r = run(
-                    [cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(abix / "include"),
-                     "-I", str(abix / "MICS" / "include"), "-I", str(abix / "MICS" / "HLMD"),
-                     "-I", str(work), "-c", f"val_{mode}.thunks.cpp", "-o", f"val_{mode}.thunks.o"],
+                    [
+                        cxx,
+                        "-std=c++17",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        "-I",
+                        str(abix / "include"),
+                        "-I",
+                        str(abix / "MICS" / "include"),
+                        "-I",
+                        str(abix / "MICS" / "HLMD"),
+                        "-I",
+                        str(work),
+                        "-c",
+                        f"val_{mode}.thunks.cpp",
+                        "-o",
+                        f"val_{mode}.thunks.o",
+                    ],
                     work,
                 )
                 check(r.returncode == 0, f"generated thunk compiles with validation={mode}", r.stderr[-800:])
 
         rustc = shutil.which("rustc")
         if rustc:
-            r = run([rustc, "--edition", "2021", "--crate-type", "lib", "gen_rust/amc_generated.rs",
-                     "-o", "libstring_encoding.rlib"], work)
+            r = run(
+                [
+                    rustc,
+                    "--edition",
+                    "2021",
+                    "--crate-type",
+                    "lib",
+                    "gen_rust/amc_generated.rs",
+                    "-o",
+                    "libstring_encoding.rlib",
+                ],
+                work,
+            )
             check(r.returncode == 0, "generated Rust projection compiles", r.stderr[-800:])
 
         zigc = shutil.which("zig")

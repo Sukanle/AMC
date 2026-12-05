@@ -55,7 +55,9 @@ def module_path(work: Path, base: str) -> Path:
 
 def env_for(work: Path) -> dict:
     env = dict(os.environ)
-    key = "PATH" if sys.platform == "win32" else ("DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH")
+    key = (
+        "PATH" if sys.platform == "win32" else ("DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH")
+    )
     env[key] = str(work) + os.pathsep + env.get(key, "")
     return env
 
@@ -139,9 +141,7 @@ def main() -> int:
         config = work / "api.abic.toml"
         config_text = config.read_text(encoding="utf-8")
         toml_flags = ", ".join(json.dumps(flag.replace("\\", "/")) for flag in includes)
-        config_text = config_text.replace(
-            'flags = ["-std=c++17"]', f'flags = ["-std=c++17", {toml_flags}]', 1
-        )
+        config_text = config_text.replace('flags = ["-std=c++17"]', f'flags = ["-std=c++17", {toml_flags}]', 1)
         config.write_text(config_text, encoding="utf-8")
         out = work / "out"
         build = run([str(amc), "build", "-c", str(config), "-B", str(out)])
@@ -155,8 +155,10 @@ def main() -> int:
             if not check(result.returncode == 0, f"{language} projection generates", failure(result)):
                 return 1
         lua_contract = gen / "amc_lua_contract.hpp"
-        check(lua_contract.is_file() and "killer_crc32" in lua_contract.read_text(encoding="utf-8"),
-              "Lua contract carries the same entry points")
+        check(
+            lua_contract.is_file() and "killer_crc32" in lua_contract.read_text(encoding="utf-8"),
+            "Lua contract carries the same entry points",
+        )
 
         # Same artifact, a second Lua shape: the LuaJIT FFI binding the consumer
         # actually loads. The cdef, the layout guard and the span helper are all
@@ -164,12 +166,17 @@ def main() -> int:
         ffi_module = gen / "amc_lua_ffi.lua"
         ffi_result = run([str(amc), "generate", str(artifact), "-l", "lua", "--lua-ffi", "-o", str(gen)])
         ffi_text = ""
-        if check(ffi_result.returncode == 0 and ffi_module.is_file(), "LuaJIT FFI projection generates",
-                 failure(ffi_result)):
+        if check(
+            ffi_result.returncode == 0 and ffi_module.is_file(), "LuaJIT FFI projection generates", failure(ffi_result)
+        ):
             ffi_text = ffi_module.read_text(encoding="utf-8")
-            check("M.cdef = [==[" in ffi_text and "function M.span_u8" in ffi_text
-                  and "ffi.offsetof" in ffi_text and '"killer_crc32"' in ffi_text,
-                  "FFI projection carries the cdef, span helper and layout guard")
+            check(
+                "M.cdef = [==[" in ffi_text
+                and "function M.span_u8" in ffi_text
+                and "ffi.offsetof" in ffi_text
+                and '"killer_crc32"' in ffi_text,
+                "FFI projection carries the cdef, span helper and layout guard",
+            )
 
         # The demo's default Rust consumer uses the shared metadata crate, the
         # smallest ecosystem path that still exposes the full metadata module.
@@ -193,28 +200,57 @@ def main() -> int:
             full_lines = full_text.count("\n") + 1
             shared_lines = shared_text.count("\n") + 1
             lean_lines = lean_text.count("\n") + 1
-            print(f"  rust projection: embedded={full_lines} lines / {len(full_text)} bytes, "
-                  f"shared={shared_lines} lines / {len(shared_text)} bytes, "
-                  f"lean={lean_lines} lines / {len(lean_text)} bytes")
-            check(shared_lines < full_lines and lean_lines < shared_lines and lean_lines < 250,
-                  "shared metadata removes the parser and --rust-no-metadata removes the payload")
+            print(
+                f"  rust projection: embedded={full_lines} lines / {len(full_text)} bytes, "
+                f"shared={shared_lines} lines / {len(shared_text)} bytes, "
+                f"lean={lean_lines} lines / {len(lean_text)} bytes"
+            )
+            check(
+                shared_lines < full_lines and lean_lines < shared_lines and lean_lines < 250,
+                "shared metadata removes the parser and --rust-no-metadata removes the payload",
+            )
 
         lib = module_path(work, "killer")
-        compile_provider = run([
-            cxx, "-std=c++17", "-shared", "-fPIC", "-O2",
-            str(work / "api.cpp"), str(work / "metadata.cpp"), *includes,
-            f"-I{gen}", "-lz", "-o", str(lib),
-        ])
-        if not check(compile_provider.returncode == 0, "C++ provider builds with embedded metadata", failure(compile_provider)):
+        compile_provider = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-shared",
+                "-fPIC",
+                "-O2",
+                str(work / "api.cpp"),
+                str(work / "metadata.cpp"),
+                *includes,
+                f"-I{gen}",
+                "-lz",
+                "-o",
+                str(lib),
+            ]
+        )
+        if not check(
+            compile_provider.returncode == 0, "C++ provider builds with embedded metadata", failure(compile_provider)
+        ):
             return 1
 
         # 1a. C++
         cpp_bin = work / exe("cpp_consumer")
-        compile_cpp = run([
-            cxx, "-std=c++17", "-O2", str(work / "cpp_consumer.cpp"), *includes,
-            f"-I{gen}", "-L", str(work), "-lkiller", "-lz",
-            f"-Wl,-rpath,{work}", "-o", str(cpp_bin),
-        ])
+        compile_cpp = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-O2",
+                str(work / "cpp_consumer.cpp"),
+                *includes,
+                f"-I{gen}",
+                "-L",
+                str(work),
+                "-lkiller",
+                "-lz",
+                f"-Wl,-rpath,{work}",
+                "-o",
+                str(cpp_bin),
+            ]
+        )
         if check(compile_cpp.returncode == 0, "C++ consumer compiles", failure(compile_cpp)):
             result = run([str(cpp_bin)], env=env_for(work))
             check(result.returncode == 0 and "killer cpp: OK" in result.stdout, "C++ consumer runs", failure(result))
@@ -231,17 +267,34 @@ def main() -> int:
             if not check(built.returncode == 0, "shared metadata crate builds", failure(built)):
                 return 1
             rust_bin = work / exe("rust_consumer")
-            rust = run([
-                rustc, "--edition", "2021", str(work / "rust_consumer.rs"), "-o", str(rust_bin),
-                "--extern", f"skl_abix_metadata={rlib}",
-                "-L", f"dependency={work / 'cargo-target' / 'debug' / 'deps'}",
-                "-L", f"native={work}", "-l", "dylib=killer",
-                "-C", f"link-arg=-Wl,-rpath,{work}",
-            ], env=cargo_env)
+            rust = run(
+                [
+                    rustc,
+                    "--edition",
+                    "2021",
+                    str(work / "rust_consumer.rs"),
+                    "-o",
+                    str(rust_bin),
+                    "--extern",
+                    f"skl_abix_metadata={rlib}",
+                    "-L",
+                    f"dependency={work / 'cargo-target' / 'debug' / 'deps'}",
+                    "-L",
+                    f"native={work}",
+                    "-l",
+                    "dylib=killer",
+                    "-C",
+                    f"link-arg=-Wl,-rpath,{work}",
+                ],
+                env=cargo_env,
+            )
             if check(rust.returncode == 0, "Rust consumer compiles with the shared metadata crate", failure(rust)):
                 result = run([str(rust_bin)], env=cargo_env, cwd=work)
-                check(result.returncode == 0 and "killer rust: OK" in (result.stdout + result.stderr),
-                      "Rust consumer runs", failure(result))
+                check(
+                    result.returncode == 0 and "killer rust: OK" in (result.stdout + result.stderr),
+                    "Rust consumer runs",
+                    failure(result),
+                )
         else:
             print("  [SKIP] Rust consumer (rustc, cargo or the shared metadata crate is unavailable)")
             skipped += 1
@@ -249,22 +302,37 @@ def main() -> int:
         # 1c. Zig
         if zig:
             zig_bin = work / exe("zig_consumer")
-            result = run([
-                zig, "build-exe", "zig_consumer.zig", "-lc", "-L", str(work), "-lkiller",
-                "-rpath", str(work), "-femit-bin=" + str(zig_bin),
-            ], cwd=work)
+            result = run(
+                [
+                    zig,
+                    "build-exe",
+                    "zig_consumer.zig",
+                    "-lc",
+                    "-L",
+                    str(work),
+                    "-lkiller",
+                    "-rpath",
+                    str(work),
+                    "-femit-bin=" + str(zig_bin),
+                ],
+                cwd=work,
+            )
             if check(result.returncode == 0, "Zig consumer compiles", failure(result)):
                 result = run([str(zig_bin)], env=env_for(work), cwd=work)
-                check(result.returncode == 0 and "killer zig: OK" in (result.stdout + result.stderr),
-                      "Zig consumer runs", failure(result))
+                check(
+                    result.returncode == 0 and "killer zig: OK" in (result.stdout + result.stderr),
+                    "Zig consumer runs",
+                    failure(result),
+                )
         else:
             print("  [SKIP] Zig consumer (zig not available)")
             skipped += 1
 
         # 1d. LuaJIT FFI, driven entirely by the generated binding module.
         if luajit:
-            result = run([luajit, str(work / "lua_consumer.lua"), str(ffi_module), str(lib)],
-                         cwd=work, env=env_for(work))
+            result = run(
+                [luajit, str(work / "lua_consumer.lua"), str(ffi_module), str(lib)], cwd=work, env=env_for(work)
+            )
             check(result.returncode == 0 and "killer lua: OK" in result.stdout, "Lua consumer runs", failure(result))
 
             # The generated layout guard runs before the first call: a stale or
@@ -277,8 +345,11 @@ def main() -> int:
                     encoding="utf-8",
                 )
                 guard = run([luajit, "-e", f"dofile([[{stale.as_posix()}]])"])
-                check(guard.returncode != 0 and "KillerStats" in failure(guard),
-                      "FFI layout drift is rejected when the module loads", failure(guard))
+                check(
+                    guard.returncode != 0 and "KillerStats" in failure(guard),
+                    "FFI layout drift is rejected when the module loads",
+                    failure(guard),
+                )
         else:
             print("  [SKIP] Lua consumer (luajit not available)")
             skipped += 1
@@ -289,17 +360,29 @@ def main() -> int:
             '#include "api_bad_layout.hpp"\n#include "amc_abi_check.hpp"\nint main() { return 0; }\n',
             encoding="utf-8",
         )
-        result = run([
-            cxx, "-std=c++17", "-fsyntax-only", str(bad_layout_src), *includes, f"-I{gen}",
-        ])
+        result = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-fsyntax-only",
+                str(bad_layout_src),
+                *includes,
+                f"-I{gen}",
+            ]
+        )
         text = failure(result)
-        check(result.returncode != 0 and ("size mismatch" in text or "offset mismatch" in text or "field width mismatch" in text),
-              "field-width drift is rejected at compile time", text[-500:])
+        check(
+            result.returncode != 0
+            and ("size mismatch" in text or "offset mismatch" in text or "field width mismatch" in text),
+            "field-width drift is rejected at compile time",
+            text[-500:],
+        )
 
         # 3. Function signature drift must be reported by `amc diff`.
         bad_config = work / "api_bad_sig.abic.toml"
         bad_config.write_text(
-            (work / "api.abic.toml").read_text(encoding="utf-8")
+            (work / "api.abic.toml")
+            .read_text(encoding="utf-8")
             .replace('files = ["api.hpp"]', 'files = ["api_bad_sig.hpp"]')
             .replace('output = "killer.abix"', 'output = "killer_bad.abix"'),
             encoding="utf-8",
@@ -307,11 +390,18 @@ def main() -> int:
         bad_out = work / "bad_out"
         bad_build = run([str(amc), "build", "-c", str(bad_config), "-B", str(bad_out)])
         bad_artifact = bad_out / "killer_bad.abix"
-        if check(bad_build.returncode == 0 and bad_artifact.is_file(), "changed-signature artifact builds", failure(bad_build)):
+        if check(
+            bad_build.returncode == 0 and bad_artifact.is_file(),
+            "changed-signature artifact builds",
+            failure(bad_build),
+        ):
             diff = run([str(amc), "diff", str(artifact), str(bad_artifact)])
             diff_text = failure(diff)
-            check(diff.returncode != 0 and "function_signature_changed" in diff_text,
-                  "function signature drift is reported by amc diff", diff_text[-500:])
+            check(
+                diff.returncode != 0 and "function_signature_changed" in diff_text,
+                "function signature drift is reported by amc diff",
+                diff_text[-500:],
+            )
 
         # 4. A mismatched `.so` is rejected by its embedded metadata identity
         # before the dynamic loader is allowed to map it.
@@ -327,17 +417,34 @@ def main() -> int:
         bad_gen = work / "gen_bad"
         bad_gen_result = run([str(amc), "generate", str(bad_artifact), "-l", "cpp", "-o", str(bad_gen)])
         bad_lib = module_path(work, "killer_bad")
-        bad_compile = run([
-            cxx, "-std=c++17", "-shared", "-fPIC", "-O2",
-            str(work / "api_bad.cpp"), str(work / "metadata.cpp"), *includes,
-            f"-I{bad_gen}", "-lz", "-o", str(bad_lib),
-        ])
-        if check(bad_gen_result.returncode == 0 and bad_compile.returncode == 0,
-                 "mismatched provider builds", failure(bad_compile)):
+        bad_compile = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-shared",
+                "-fPIC",
+                "-O2",
+                str(work / "api_bad.cpp"),
+                str(work / "metadata.cpp"),
+                *includes,
+                f"-I{bad_gen}",
+                "-lz",
+                "-o",
+                str(bad_lib),
+            ]
+        )
+        if check(
+            bad_gen_result.returncode == 0 and bad_compile.returncode == 0,
+            "mismatched provider builds",
+            failure(bad_compile),
+        ):
             expected = metadata_id(lib)
             actual = metadata_id(bad_lib)
-            check(bool(expected) and bool(actual) and expected != actual,
-                  "provider metadata identities differ", f"expected={expected} actual={actual}")
+            check(
+                bool(expected) and bool(actual) and expected != actual,
+                "provider metadata identities differ",
+                f"expected={expected} actual={actual}",
+            )
 
             loaded = False
             if actual == expected:

@@ -31,12 +31,9 @@ def exe_name(base: str) -> str:
     return f"{base}.exe" if sys.platform == "win32" else base
 
 
-def run_cmd(
-    cmd: list[str], cwd: Path | None = None, check: bool = True
-) -> subprocess.CompletedProcess[str]:
+def run_cmd(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
     print(f"  \033[90m{' '.join(cmd)}\033[0m")
-    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
+    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and result.returncode != 0:
         raise SystemExit(
             f"Command failed (exit code {result.returncode}): {' '.join(cmd)}\n"
@@ -45,9 +42,7 @@ def run_cmd(
     return result
 
 
-def run_bootstrap_test(
-    amc_bin_dir: Path, source_root: Path, include_dirs: list[str], keep: bool
-) -> int:
+def run_bootstrap_test(amc_bin_dir: Path, source_root: Path, include_dirs: list[str], keep: bool) -> int:
     print("=" * 60)
     print("AMC Core Metadata Bootstrap")
     print("=" * 60)
@@ -178,9 +173,7 @@ def main() -> int:
     args = parser.parse_args()
 
     include_dirs = [p for p in args.abix_include_dirs.split(os.pathsep) if p]
-    return run_bootstrap_test(
-        Path(args.amc_bin_dir), Path(args.source_root), include_dirs, args.keep_artifacts
-    )
+    return run_bootstrap_test(Path(args.amc_bin_dir), Path(args.source_root), include_dirs, args.keep_artifacts)
 
 
 if __name__ == "__main__":

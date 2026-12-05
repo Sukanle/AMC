@@ -65,9 +65,7 @@ def preferred_rust_toolchain() -> str | None:
     if sys.platform != "win32" or os.environ.get("RUSTUP_TOOLCHAIN"):
         return None
     try:
-        result = subprocess.run(
-            ["rustup", "toolchain", "list"], capture_output=True, text=True, check=False
-        )
+        result = subprocess.run(["rustup", "toolchain", "list"], capture_output=True, text=True, check=False)
     except OSError:
         return None
     if result.returncode != 0:
@@ -167,9 +165,7 @@ def main() -> int:
         default="build/Release",
         help="Build directory (default: build/Release)",
     )
-    parser.add_argument(
-        "--list", action="store_true", dest="list_only", help="List registered CTest tests"
-    )
+    parser.add_argument("--list", action="store_true", dest="list_only", help="List registered CTest tests")
     parser.add_argument(
         "--keep",
         action="store_true",
@@ -180,13 +176,9 @@ def main() -> int:
     tier_group = parser.add_argument_group("test tiers")
     for key in TIERS:
         if key == "elf_pe":
-            tier_group.add_argument(
-                "--elf-pe", action="store_true", help="ELF/Mach-O/PE metadata section test"
-            )
+            tier_group.add_argument("--elf-pe", action="store_true", help="ELF/Mach-O/PE metadata section test")
         elif key == "cmake_integration":
-            tier_group.add_argument(
-                "--cmake-integration", action="store_true", help="CMake integration test"
-            )
+            tier_group.add_argument("--cmake-integration", action="store_true", help="CMake integration test")
         else:
             tier_group.add_argument(f"--{key}", action="store_true", help=f"{key} test tier")
 
@@ -218,9 +210,7 @@ def main() -> int:
     if args.mcp:
         if not args.host or not args.plugin:
             parser.error("--mcp requires --host and --plugin")
-        return run_mcp_test(
-            build_dir, args.host, args.plugin, args.amc_mcp, args.keep
-        )
+        return run_mcp_test(build_dir, args.host, args.plugin, args.amc_mcp, args.keep)
 
     selected: list[str] = []
     for key, names in TIERS.items():

@@ -43,7 +43,12 @@ def validate(doc: object) -> list[str]:
     require(isinstance(target, dict), errors, "target", "must be an object")
     if isinstance(target, dict):
         pointer_bits = target.get("pointer_bits")
-        require(isinstance(pointer_bits, int) and pointer_bits > 0, errors, "target.pointer_bits", "must be a positive integer")
+        require(
+            isinstance(pointer_bits, int) and pointer_bits > 0,
+            errors,
+            "target.pointer_bits",
+            "must be a positive integer",
+        )
         require(target.get("endianness") in ("little", "big"), errors, "target.endianness", "must be little or big")
         require(isinstance(target.get("triple", ""), str), errors, "target.triple", "must be a string")
         require(isinstance(target.get("c_long_bits", 0), int), errors, "target.c_long_bits", "must be an integer")
@@ -51,8 +56,15 @@ def validate(doc: object) -> list[str]:
     crate = doc.get("crate")
     require(isinstance(crate, dict), errors, "crate", "must be an object")
     if isinstance(crate, dict):
-        require(isinstance(crate.get("name"), str) and crate["name"], errors, "crate.name", "must be a non-empty string")
-        require(isinstance(crate.get("edition"), str) and crate["edition"], errors, "crate.edition", "must be a non-empty string")
+        require(
+            isinstance(crate.get("name"), str) and crate["name"], errors, "crate.name", "must be a non-empty string"
+        )
+        require(
+            isinstance(crate.get("edition"), str) and crate["edition"],
+            errors,
+            "crate.edition",
+            "must be a non-empty string",
+        )
 
     types = doc.get("types")
     require(isinstance(types, list), errors, "types", "must be an array")
@@ -63,10 +75,22 @@ def validate(doc: object) -> list[str]:
             if not isinstance(item, dict):
                 continue
             require(isinstance(item.get("id"), str) and item["id"], errors, f"{path}.id", "must be a non-empty string")
-            require(isinstance(item.get("name"), str) and item["name"], errors, f"{path}.name", "must be a non-empty string")
+            require(
+                isinstance(item.get("name"), str) and item["name"], errors, f"{path}.name", "must be a non-empty string"
+            )
             require(item.get("kind") in TYPE_KINDS, errors, f"{path}.kind", f"must be one of {sorted(TYPE_KINDS)}")
-            require(isinstance(item.get("size"), int) and item["size"] >= 0, errors, f"{path}.size", "must be a non-negative integer")
-            require(isinstance(item.get("align"), int) and item["align"] > 0, errors, f"{path}.align", "must be a positive integer")
+            require(
+                isinstance(item.get("size"), int) and item["size"] >= 0,
+                errors,
+                f"{path}.size",
+                "must be a non-negative integer",
+            )
+            require(
+                isinstance(item.get("align"), int) and item["align"] > 0,
+                errors,
+                f"{path}.align",
+                "must be a positive integer",
+            )
             require(isinstance(item.get("repr"), list), errors, f"{path}.repr", "must be an array")
             fields = item.get("fields")
             require(isinstance(fields, list), errors, f"{path}.fields", "must be an array")
@@ -76,9 +100,24 @@ def validate(doc: object) -> list[str]:
                     require(isinstance(field, dict), errors, field_path, "must be an object")
                     if not isinstance(field, dict):
                         continue
-                    require(isinstance(field.get("name"), str) and field["name"], errors, f"{field_path}.name", "must be a non-empty string")
-                    require(isinstance(field.get("offset"), int) and field["offset"] >= 0, errors, f"{field_path}.offset", "must be a non-negative integer")
-                    require(isinstance(field.get("type"), str) and field["type"], errors, f"{field_path}.type", "must be a non-empty string")
+                    require(
+                        isinstance(field.get("name"), str) and field["name"],
+                        errors,
+                        f"{field_path}.name",
+                        "must be a non-empty string",
+                    )
+                    require(
+                        isinstance(field.get("offset"), int) and field["offset"] >= 0,
+                        errors,
+                        f"{field_path}.offset",
+                        "must be a non-negative integer",
+                    )
+                    require(
+                        isinstance(field.get("type"), str) and field["type"],
+                        errors,
+                        f"{field_path}.type",
+                        "must be a non-empty string",
+                    )
 
     functions = doc.get("functions")
     require(isinstance(functions, list), errors, "functions", "must be an array")
@@ -88,10 +127,24 @@ def validate(doc: object) -> list[str]:
             require(isinstance(item, dict), errors, path, "must be an object")
             if not isinstance(item, dict):
                 continue
-            require(isinstance(item.get("name"), str) and item["name"], errors, f"{path}.name", "must be a non-empty string")
-            require(isinstance(item.get("symbol"), str) and item["symbol"], errors, f"{path}.symbol", "must be a non-empty string")
-            require(isinstance(item.get("abi"), str) and item["abi"], errors, f"{path}.abi", "must be a non-empty string")
-            require(isinstance(item.get("return_type"), str) and item["return_type"], errors, f"{path}.return_type", "must be a non-empty string")
+            require(
+                isinstance(item.get("name"), str) and item["name"], errors, f"{path}.name", "must be a non-empty string"
+            )
+            require(
+                isinstance(item.get("symbol"), str) and item["symbol"],
+                errors,
+                f"{path}.symbol",
+                "must be a non-empty string",
+            )
+            require(
+                isinstance(item.get("abi"), str) and item["abi"], errors, f"{path}.abi", "must be a non-empty string"
+            )
+            require(
+                isinstance(item.get("return_type"), str) and item["return_type"],
+                errors,
+                f"{path}.return_type",
+                "must be a non-empty string",
+            )
             parameters = item.get("parameters")
             require(isinstance(parameters, list), errors, f"{path}.parameters", "must be an array")
             if isinstance(parameters, list):
@@ -100,11 +153,22 @@ def validate(doc: object) -> list[str]:
                     require(isinstance(parameter, dict), errors, parameter_path, "must be an object")
                     if not isinstance(parameter, dict):
                         continue
-                    require(isinstance(parameter.get("name"), str), errors, f"{parameter_path}.name", "must be a string")
-                    require(isinstance(parameter.get("type"), str) and parameter["type"], errors, f"{parameter_path}.type", "must be a non-empty string")
+                    require(
+                        isinstance(parameter.get("name"), str), errors, f"{parameter_path}.name", "must be a string"
+                    )
+                    require(
+                        isinstance(parameter.get("type"), str) and parameter["type"],
+                        errors,
+                        f"{parameter_path}.type",
+                        "must be a non-empty string",
+                    )
                     if "mode" in parameter:
-                        require(parameter["mode"] in ("borrowed", "owned", "copy", "unspecified"), errors,
-                                f"{parameter_path}.mode", "must be a known ownership mode")
+                        require(
+                            parameter["mode"] in ("borrowed", "owned", "copy", "unspecified"),
+                            errors,
+                            f"{parameter_path}.mode",
+                            "must be a known ownership mode",
+                        )
 
     for optional in ("generics", "traits", "errors", "lifetimes", "trait_objects", "async_functions"):
         if optional in doc:

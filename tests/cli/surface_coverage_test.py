@@ -127,8 +127,9 @@ def main() -> int:
         return ok
 
     def run(args, **kwargs):
-        return subprocess.run([str(a) for a in args], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", **kwargs)
+        return subprocess.run(
+            [str(a) for a in args], capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs
+        )
 
     def output(result):
         return (result.stdout or "") + (result.stderr or "")
@@ -140,12 +141,23 @@ def main() -> int:
         (work / "provider.cpp").write_text(PROVIDER, encoding="utf-8")
         (work / "provider_vis.cpp").write_text(PROVIDER_VISIBILITY, encoding="utf-8")
 
-        result = run([cxx, "-std=c++17", "-shared", "-fPIC", "provider.cpp", "-o", "libprovider.so", "-g"],
-                     cwd=work)
+        result = run([cxx, "-std=c++17", "-shared", "-fPIC", "provider.cpp", "-o", "libprovider.so", "-g"], cwd=work)
         if not check(result.returncode == 0, "provider shared library built", output(result)[-400:]):
             return 1
-        result = run([cxx, "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", "-g", "provider_vis.cpp",
-                      "-o", "libprovider_vis.so"], cwd=work)
+        result = run(
+            [
+                cxx,
+                "-std=c++17",
+                "-shared",
+                "-fPIC",
+                "-fvisibility=hidden",
+                "-g",
+                "provider_vis.cpp",
+                "-o",
+                "libprovider_vis.so",
+            ],
+            cwd=work,
+        )
         if not check(result.returncode == 0, "hidden-visibility provider built", output(result)[-400:]):
             return 1
 
@@ -153,17 +165,20 @@ def main() -> int:
         narrow.write_text(config_text("api.hpp", ["Widget", "foo_public"], "narrow.abix"), encoding="utf-8")
         result = run([amc, "build", "-c", narrow, "-B", work / "narrow_out"])
         narrow_artifact = work / "narrow_out" / "narrow.abix"
-        if not check(result.returncode == 0 and narrow_artifact.is_file(),
-                     "narrow artifact built", output(result)[-400:]):
+        if not check(
+            result.returncode == 0 and narrow_artifact.is_file(), "narrow artifact built", output(result)[-400:]
+        ):
             return 1
 
         wide = work / "wide.abic.toml"
-        wide.write_text(config_text("api.hpp", ["Widget", "Hidden", "foo_public", "foo_optional"], "wide.abix"),
-                        encoding="utf-8")
+        wide.write_text(
+            config_text("api.hpp", ["Widget", "Hidden", "foo_public", "foo_optional"], "wide.abix"), encoding="utf-8"
+        )
         result = run([amc, "build", "-c", wide, "-B", work / "wide_out"])
         wide_artifact = work / "wide_out" / "wide.abix"
-        if not check(result.returncode == 0 and wide_artifact.is_file(),
-                     "fully declared artifact built", output(result)[-400:]):
+        if not check(
+            result.returncode == 0 and wide_artifact.is_file(), "fully declared artifact built", output(result)[-400:]
+        ):
             return 1
 
         # 1. The gate: undeclared exports and type evidence make it fail.
@@ -196,15 +211,27 @@ def main() -> int:
 
         # 4. A hidden-visibility export is invisible to .dynsym; --dwarf finds it.
         result = run([amc, "coverage", narrow_artifact, "--binary", work / "libprovider_vis.so"])
-        check(result.returncode == 0, "dynsym alone misses a hidden export (documented blind spot)",
-              output(result)[-400:])
+        check(
+            result.returncode == 0, "dynsym alone misses a hidden export (documented blind spot)", output(result)[-400:]
+        )
         result = run([amc, "coverage", narrow_artifact, "--binary", work / "libprovider_vis.so", "--dwarf"])
         check(result.returncode == 1, "--dwarf finds the hidden export", output(result)[-400:])
         check("foo_optional" in output(result), "--dwarf reports the hidden function")
 
         # 5. --ignore suppresses a known symbol.
-        result = run([amc, "coverage", narrow_artifact, "--binary", work / "libprovider.so",
-                      "--ignore", "foo_optional", "--ignore", "Hidden"])
+        result = run(
+            [
+                amc,
+                "coverage",
+                narrow_artifact,
+                "--binary",
+                work / "libprovider.so",
+                "--ignore",
+                "foo_optional",
+                "--ignore",
+                "Hidden",
+            ]
+        )
         check(result.returncode == 0, "--ignore clears the reported drift", output(result)[-400:])
 
         # 6. --strict also fails on declared-but-not-observed functions.
@@ -221,28 +248,44 @@ def main() -> int:
         if cc:
             (work / "c_api.h").write_text(C_API, encoding="utf-8")
             (work / "c_provider.c").write_text(C_PROVIDER, encoding="utf-8")
-            result = run([cc, "-x", "c", "-shared", "-fPIC", "-fvisibility=hidden", "-g", "c_provider.c",
-                          "-o", "libc_hidden.so"], cwd=work)
+            result = run(
+                [
+                    cc,
+                    "-x",
+                    "c",
+                    "-shared",
+                    "-fPIC",
+                    "-fvisibility=hidden",
+                    "-g",
+                    "c_provider.c",
+                    "-o",
+                    "libc_hidden.so",
+                ],
+                cwd=work,
+            )
             if check(result.returncode == 0, "C hidden-visibility provider built", output(result)[-400:]):
                 c_config = work / "c_api.abic.toml"
                 c_config.write_text(config_text("c_api.h", ["all_hidden"], "c_api.abix"), encoding="utf-8")
                 result = run([amc, "build", "-c", c_config, "-B", work / "c_out"])
                 c_artifact = work / "c_out" / "c_api.abix"
-                if check(result.returncode == 0 and c_artifact.is_file(), "C artifact built",
-                         output(result)[-400:]):
+                if check(result.returncode == 0 and c_artifact.is_file(), "C artifact built", output(result)[-400:]):
                     result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so"])
                     text = output(result)
                     check(result.returncode == 2, "a binary with no observable functions exits 2", text[-400:])
                     check("result: no-evidence" in text, "no evidence is named", text[-400:])
                     check("covered=n/a" in text, "type evidence reports n/a when unavailable")
-                    result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so",
-                                  "--allow-empty"])
-                    check(result.returncode == 0 and "result: covered" in output(result),
-                          "--allow-empty accepts the no-evidence case")
+                    result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so", "--allow-empty"])
+                    check(
+                        result.returncode == 0 and "result: covered" in output(result),
+                        "--allow-empty accepts the no-evidence case",
+                    )
                     result = run([amc, "coverage", c_artifact, "--binary", work / "libc_hidden.so", "--dwarf"])
                     text = output(result)
-                    check(result.returncode == 0 and "binary=1" in text and "covered=1" in text,
-                          "--dwarf finds a C function through DW_AT_name", text[-400:])
+                    check(
+                        result.returncode == 0 and "binary=1" in text and "covered=1" in text,
+                        "--dwarf finds a C function through DW_AT_name",
+                        text[-400:],
+                    )
         else:
             print("  [SKIP] C DWARF fixture (no C compiler)")
     finally:

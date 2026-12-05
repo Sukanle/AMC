@@ -134,8 +134,10 @@ std::string normalise_type_spelling(const std::string &spelling) {
 // `int (void *, int)*` are not stable Zig identifiers. They are projected
 // inline at each use site instead of being exported as `@"..."` aliases.
 bool is_c_pointer_spelling(const std::string &name) {
-    return name.find('*') != std::string::npos || name.find('&') != std::string::npos
-        || name.find('(') != std::string::npos || name.find(' ') != std::string::npos;
+    return name.find('*') != std::string::npos
+        || name.find('&') != std::string::npos
+        || name.find('(') != std::string::npos
+        || name.find(' ') != std::string::npos;
 }
 
 bool spelling_has_qualifier(const std::string &spelling, const std::string &qualifier) {
@@ -1127,8 +1129,7 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     return fmt::to_string(buffer);
 }
 
-static std::string generate_signature_checks(
-    const amc::ABIModule &module, const amc::ir::LoweringResult *lowering) {
+static std::string generate_signature_checks(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering) {
     Projector projector(module, lowering);
     fmt::memory_buffer buffer;
     Output o{buffer};
@@ -1180,9 +1181,8 @@ int run_backend(const char *input, const char *output) {
         // A separate opt-in file keeps signature assertions from forcing every
         // extern symbol into consumers that only link a subset.
         const llvm::StringRef parent = llvm::sys::path::parent_path(output);
-        const std::string checks_path = parent.empty()
-                                          ? std::string("amc_signature_check.zig")
-                                          : parent.str() + "/amc_signature_check.zig";
+        const std::string checks_path =
+            parent.empty() ? std::string("amc_signature_check.zig") : parent.str() + "/amc_signature_check.zig";
         const std::string checks = generate_signature_checks(module, &lowering);
         std::error_code check_ec;
         llvm::raw_fd_ostream check_file(checks_path, check_ec, llvm::sys::fs::OF_Text);

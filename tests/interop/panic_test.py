@@ -109,9 +109,11 @@ def main() -> int:
             encoding="utf-8",
             errors="replace",
         )
-        check(result.returncode == 0 and os.path.isfile(library),
-              "test-only Rust panic provider compiled",
-              (result.stderr + result.stdout).strip()[:2000])
+        check(
+            result.returncode == 0 and os.path.isfile(library),
+            "test-only Rust panic provider compiled",
+            (result.stderr + result.stdout).strip()[:2000],
+        )
         if not os.path.isfile(library):
             print(f"\npanic boundary: {passed} passed, {failed} failed")
             return 1
@@ -121,8 +123,7 @@ def main() -> int:
         catch.argtypes = []
         catch.restype = ctypes.c_int
         status = catch()
-        check(status == 77, "caught panic becomes an explicit status code",
-              f"expected 77, got {status}")
+        check(status == 77, "caught panic becomes an explicit status code", f"expected 77, got {status}")
 
         try:
             child = subprocess.run(
@@ -133,15 +134,22 @@ def main() -> int:
                 errors="replace",
                 timeout=30,
             )
-            check(child.returncode != 0,
-                  "uncaught panic aborts instead of unwinding into the caller",
-                  f"child exited with {child.returncode}")
-            check("RETURNED" not in child.stdout,
-                  "uncaught panic never returns normally",
-                  (child.stderr + child.stdout).strip()[:2000])
+            check(
+                child.returncode != 0,
+                "uncaught panic aborts instead of unwinding into the caller",
+                f"child exited with {child.returncode}",
+            )
+            check(
+                "RETURNED" not in child.stdout,
+                "uncaught panic never returns normally",
+                (child.stderr + child.stdout).strip()[:2000],
+            )
         except subprocess.TimeoutExpired:
-            check(False, "uncaught panic test completed",
-                  "child process timed out; an uncaught panic may have unwound or hung")
+            check(
+                False,
+                "uncaught panic test completed",
+                "child process timed out; an uncaught panic may have unwound or hung",
+            )
 
         print(f"\npanic boundary: {passed} passed, {failed} failed")
         return 0 if failed == 0 else 1

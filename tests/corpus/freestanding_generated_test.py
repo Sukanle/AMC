@@ -109,7 +109,10 @@ def find_runtime_libraries(build_dir: Path) -> list[Path]:
             build_dir / "lib" / f"libabix-runtime-pool{suffix}",
         ]
         if sys.platform == "win32":
-            candidates = [build_dir / "lib" / f"abix-runtime-rcu{suffix}", build_dir / "lib" / f"abix-runtime-pool{suffix}"]
+            candidates = [
+                build_dir / "lib" / f"abix-runtime-rcu{suffix}",
+                build_dir / "lib" / f"abix-runtime-pool{suffix}",
+            ]
         if all(path.is_file() for path in candidates):
             return candidates
     return []
@@ -189,7 +192,9 @@ def main() -> int:
             str(smoke),
         ]
         compile_result = run(command)
-        if not check(compile_result.returncode == 0, "generated C++ compiles without libstdc++", compile_result.stderr[-800:]):
+        if not check(
+            compile_result.returncode == 0, "generated C++ compiles without libstdc++", compile_result.stderr[-800:]
+        ):
             return 1
 
         run_result = run([str(smoke)])

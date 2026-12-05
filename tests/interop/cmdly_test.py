@@ -143,8 +143,7 @@ def main() -> int:
         return ok
 
     def run(args, env=None):
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=env)
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
 
     work = os.environ.get("AMC_INTEROP_WORK_DIR") or tempfile.mkdtemp(prefix="amc-cmdly.")
     fixture = os.path.join(SCRIPT_DIR, "cmdly")
@@ -161,13 +160,23 @@ def main() -> int:
     if fmt_probe.returncode == 0:
         fmt_cflags = fmt_probe.stdout.split()
     facade_link = ["-L" + cmdly_lib, "-lcmdly"] + ([] if IS_WINDOWS else ["-Wl,-rpath," + cmdly_lib])
-    r = run([
-        cxx, "-std=c++17", "-fPIC", "-shared", "-O2",
-        os.path.join(work, "cmdly_c.cpp"),
-        "-I" + cmdly_include,
-        "-I" + os.path.join(cmdly_root, "libcmdly", "include"),
-        "-o", facade,
-    ] + facade_link + fmt_cflags + module_flags(work, "cmdly_c"))
+    r = run(
+        [
+            cxx,
+            "-std=c++17",
+            "-fPIC",
+            "-shared",
+            "-O2",
+            os.path.join(work, "cmdly_c.cpp"),
+            "-I" + cmdly_include,
+            "-I" + os.path.join(cmdly_root, "libcmdly", "include"),
+            "-o",
+            facade,
+        ]
+        + facade_link
+        + fmt_cflags
+        + module_flags(work, "cmdly_c")
+    )
     if not check(r.returncode == 0, "compiled the cmdly C facade", r.stderr[-400:]):
         return 1
 
@@ -194,17 +203,29 @@ def main() -> int:
     link_args = []
     if not (IS_MACOS or IS_WINDOWS):
         link_args = ["-C", "link-arg=-Wl,-rpath-link," + cmdly_lib]
-    r = run([
-        rustc, "--edition", "2021", os.path.join(work, "rust_consumer.rs"), "-o", consumer,
-    ] + rustc_link(work, "cmdly_c", [cmdly_lib]) + link_args)
+    r = run(
+        [
+            rustc,
+            "--edition",
+            "2021",
+            os.path.join(work, "rust_consumer.rs"),
+            "-o",
+            consumer,
+        ]
+        + rustc_link(work, "cmdly_c", [cmdly_lib])
+        + link_args
+    )
     if not check(r.returncode == 0, "rustc compiled the consumer", r.stderr[-400:]):
         return 1
 
     # 5. Run it.
     env = runtime_env(work, [cmdly_lib])
     r = run([consumer], env=env)
-    check(r.returncode == 0 and "cmdly ABIX interop" in r.stdout,
-          "the Rust consumer drove cmdly through the ABIX facade", (r.stdout + r.stderr)[-400:])
+    check(
+        r.returncode == 0 and "cmdly ABIX interop" in r.stdout,
+        "the Rust consumer drove cmdly through the ABIX facade",
+        (r.stdout + r.stderr)[-400:],
+    )
 
     if KEEP_ARTIFACTS:
         print("  [KEEP] retained artifacts: " + work)

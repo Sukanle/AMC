@@ -112,13 +112,9 @@ def main() -> int:
         for index in range(args.cold_rounds):
             shutil.rmtree(cache, ignore_errors=True)
             cache.mkdir(parents=True, exist_ok=True)
-            results.append(
-                run_round(amc, config, args.output, args.instances, workdir, cache, f"cold-{index}")
-            )
+            results.append(run_round(amc, config, args.output, args.instances, workdir, cache, f"cold-{index}"))
         for index in range(args.warm_rounds):
-            results.append(
-                run_round(amc, config, args.output, args.instances, workdir, cache, f"warm-{index}")
-            )
+            results.append(run_round(amc, config, args.output, args.instances, workdir, cache, f"warm-{index}"))
     except RuntimeError as error:
         print(f"stress failed: {error}", file=sys.stderr)
         return 1

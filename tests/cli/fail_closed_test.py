@@ -80,8 +80,9 @@ def main() -> int:
 
         union = root / "union"
         union.mkdir()
-        header, config, result = build(union, "union", "union Value { int i; float f; };\nint value_touch(Value *);\n",
-                                       ["Value", "value_touch"])
+        header, config, result = build(
+            union, "union", "union Value { int i; float f; };\nint value_touch(Value *);\n", ["Value", "value_touch"]
+        )
         check(result.returncode != 0, "a union in the declared surface fails the build", result.stderr)
         check(f"{header.as_posix()}:1:" in result.stderr, "the union diagnostic carries file:line")
         check("union layout is not modelled" in result.stderr, "the union diagnostic carries a reason")
@@ -147,7 +148,9 @@ def main() -> int:
         cached = root / "cached"
         cached.mkdir()
         cache_dir = cached / "cache"
-        cache_extra = f'\n[cache]\ndir = "{cache_dir.as_posix()}"\n\n[[ignore]]\ndeclaration = "Value"\nreason = "first pass"\n'
+        cache_extra = (
+            f'\n[cache]\ndir = "{cache_dir.as_posix()}"\n\n[[ignore]]\ndeclaration = "Value"\nreason = "first pass"\n'
+        )
         header, config, result = build(
             cached,
             "cached",

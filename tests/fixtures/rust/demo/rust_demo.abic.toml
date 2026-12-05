@@ -6,21 +6,21 @@ version = "0.1"
 language = "rust"
 files = ["rust_demo.rs"]
 symbols = [
-    "RustPoint",
-    "RustRect",
-    "RustColor",
-    "RustBuffer",
-    "RustIntPtrs",
-    "RustArray",
-    "RustTransparent",
-    "RustHandle",
-    "RustSmallColor",
-    "RustAligned",
-    "rust_make_rect",
-    "rust_rect_area",
-    "rust_shade",
-    "rust_buffer_len",
-    "rust_touch",
+  "RustPoint",
+  "RustRect",
+  "RustColor",
+  "RustBuffer",
+  "RustIntPtrs",
+  "RustArray",
+  "RustTransparent",
+  "RustHandle",
+  "RustSmallColor",
+  "RustAligned",
+  "rust_make_rect",
+  "rust_rect_area",
+  "rust_shade",
+  "rust_buffer_len",
+  "rust_touch",
 ]
 
 

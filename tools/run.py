@@ -71,28 +71,14 @@ Examples:
     )
 
     pipeline = parser.add_mutually_exclusive_group()
-    pipeline.add_argument(
-        "--build-only", action="store_true", help="Build only, skip tests and benchmark"
-    )
-    pipeline.add_argument(
-        "--test-only", action="store_true", help="Test only, skip build and bench"
-    )
-    pipeline.add_argument(
-        "--bench-only", action="store_true", help="Benchmark only, skip build and test"
-    )
+    pipeline.add_argument("--build-only", action="store_true", help="Build only, skip tests and benchmark")
+    pipeline.add_argument("--test-only", action="store_true", help="Test only, skip build and bench")
+    pipeline.add_argument("--bench-only", action="store_true", help="Benchmark only, skip build and test")
     build_group = parser.add_argument_group("build options (forwarded to run_build.py)")
-    build_group.add_argument(
-        "--clean", action="store_true", help="Clean the build directory first"
-    )
-    build_group.add_argument(
-        "--build-type", default="Release", help="CMake build type (Release/Debug)"
-    )
-    build_group.add_argument(
-        "--build-dir", default="", help="Build directory (default: build/<type>)"
-    )
-    build_group.add_argument(
-        "--generator", default="", help="CMake generator (auto-detect by default)"
-    )
+    build_group.add_argument("--clean", action="store_true", help="Clean the build directory first")
+    build_group.add_argument("--build-type", default="Release", help="CMake build type (Release/Debug)")
+    build_group.add_argument("--build-dir", default="", help="Build directory (default: build/<type>)")
+    build_group.add_argument("--generator", default="", help="CMake generator (auto-detect by default)")
     build_group.add_argument(
         "--cmake-env",
         action="append",
@@ -107,24 +93,12 @@ Examples:
         metavar="KEY=VALUE",
         help="CMake cache variable (repeatable)",
     )
-    build_group.add_argument(
-        "--target", action="append", default=[], help="Build only this target (repeatable)"
-    )
-    build_group.add_argument(
-        "--no-tests", action="store_true", help="Configure with AMC_BUILD_TESTS=OFF"
-    )
-    build_group.add_argument(
-        "--no-install", action="store_true", help="Configure with AMC_INSTALL=OFF"
-    )
-    build_group.add_argument(
-        "--no-lldb", action="store_true", help="Configure with AMC_ENABLE_LLDB_PLUGIN=OFF"
-    )
-    build_group.add_argument(
-        "--no-aue", action="store_true", help="Configure with AMC_BUILD_AUE=OFF"
-    )
-    build_group.add_argument(
-        "--verbose", action="store_true", help="Verbose CMake build output"
-    )
+    build_group.add_argument("--target", action="append", default=[], help="Build only this target (repeatable)")
+    build_group.add_argument("--no-tests", action="store_true", help="Configure with AMC_BUILD_TESTS=OFF")
+    build_group.add_argument("--no-install", action="store_true", help="Configure with AMC_INSTALL=OFF")
+    build_group.add_argument("--no-lldb", action="store_true", help="Configure with AMC_ENABLE_LLDB_PLUGIN=OFF")
+    build_group.add_argument("--no-aue", action="store_true", help="Configure with AMC_BUILD_AUE=OFF")
+    build_group.add_argument("--verbose", action="store_true", help="Verbose CMake build output")
 
     test_group = parser.add_argument_group("test options (forwarded to run_test.py)")
     test_group.add_argument("--core", action="store_true", help="amc-core-test")
@@ -132,24 +106,12 @@ Examples:
     test_group.add_argument("--package", action="store_true", help="amc-package-test")
     test_group.add_argument("--feature", action="store_true", help="amc-feature-test")
     test_group.add_argument("--rust", action="store_true", help="Rust provider tests")
-    test_group.add_argument(
-        "--interop", action="store_true", help="interop and expose interop tests"
-    )
-    test_group.add_argument(
-        "--cancellation", action="store_true", help="provider cancellation test"
-    )
-    test_group.add_argument(
-        "--cmake-integration", action="store_true", help="CMake integration test"
-    )
-    test_group.add_argument(
-        "--elf-pe", action="store_true", help="ELF/Mach-O/PE metadata section test"
-    )
-    test_group.add_argument(
-        "--bootstrap", action="store_true", help="AMC metadata bootstrap test"
-    )
-    test_group.add_argument(
-        "--keep", action="store_true", help="Keep temporary test artifacts"
-    )
+    test_group.add_argument("--interop", action="store_true", help="interop and expose interop tests")
+    test_group.add_argument("--cancellation", action="store_true", help="provider cancellation test")
+    test_group.add_argument("--cmake-integration", action="store_true", help="CMake integration test")
+    test_group.add_argument("--elf-pe", action="store_true", help="ELF/Mach-O/PE metadata section test")
+    test_group.add_argument("--bootstrap", action="store_true", help="AMC metadata bootstrap test")
+    test_group.add_argument("--keep", action="store_true", help="Keep temporary test artifacts")
     test_group.add_argument(
         "--artifact-dir",
         default="build/tmp",
@@ -325,9 +287,7 @@ Examples:
         for item in args.ctest_arg:
             test_args.extend(["--ctest-arg", item])
         if args.mcp:
-            test_args.extend(
-                ["--mcp", "--host", args.host, "--plugin", args.plugin]
-            )
+            test_args.extend(["--mcp", "--host", args.host, "--plugin", args.plugin])
             if args.amc_mcp:
                 test_args.extend(["--amc-mcp", args.amc_mcp])
 

@@ -6,11 +6,11 @@ version = "0.1"
 language = "rust"
 files = ["rust_contracts.rs"]
 symbols = [
-    "RustOwnedBuffer",
-    "rust_owned_create",
-    "rust_owned_destroy",
-    "rust_owned_live",
-    "rust_div",
+  "RustOwnedBuffer",
+  "rust_owned_create",
+  "rust_owned_destroy",
+  "rust_owned_live",
+  "rust_div",
 ]
 
 # Release policy for the owned type: the destroy entry point lives in the
