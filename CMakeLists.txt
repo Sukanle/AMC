@@ -842,6 +842,12 @@ target_include_directories(amc-cpp PRIVATE ${AMC_INCLUDE_DIR})
 target_compile_definitions(amc-cpp PRIVATE ABIX_CLANG_RESOURCE_DIR="${AMC_CLANG_RESOURCE_DIR}")
 target_link_libraries(
     amc-cpp PRIVATE amc-core amc-lang amc-llvm ${AMC_CLANG_CPP_LIBRARY} fmt::fmt tomlplusplus::tomlplusplus)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # LLVM 22's Clang headers inline LazyOffsetPtr::get() in a way GCC 15
+    # diagnoses as a null `this` (a false positive) while building the C++
+    # extractor and frontend.
+    target_compile_options(amc-cpp PRIVATE -Wno-nonnull)
+endif()
 # clang-cpp may need the full LLVM dylib even when AMC_LLVM_LINK_LIBRARIES uses
 # component libraries; keep the historical explicit target when available.
 if(TARGET LLVM)
