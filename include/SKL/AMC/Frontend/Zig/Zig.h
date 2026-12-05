@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -155,5 +156,39 @@ struct SourceModule {
 };
 
 SourceModule parse_source(llvm::StringRef source, llvm::StringRef file = {});
+
+// Z2 layout: resolve the parsed type spellings against the recorded target and
+// compute C ABI size/align/offset for primitives, pointers, arrays and extern
+// structs. Plain structs, packed structs and unions are rejected here until
+// their layout is modelled; no layout is guessed from the host.
+
+struct ZigTargetFacts {
+    uint32_t pointer_bits = 64;   // AMC supports 64-bit targets only
+    uint32_t c_long_bits = 64;    // LP64 by default; 32 on LLP64
+    bool little_endian = true;
+};
+
+struct ZigFieldLayout {
+    std::string name;
+    uint64_t offset = 0;
+    uint64_t size = 0;
+    uint32_t align = 1;
+    SourceLocation location;
+};
+
+struct ZigTypeLayout {
+    uint64_t size = 0;
+    uint32_t align = 1;
+    std::vector<ZigFieldLayout> fields;
+};
+
+struct ZigLayoutResult {
+    std::map<std::string, ZigTypeLayout> types;
+    std::vector<ParseError> errors;
+
+    bool ok() const { return errors.empty(); }
+};
+
+ZigLayoutResult compute_layout(const SourceModule &module, const ZigTargetFacts &target = {});
 
 }   // namespace skl::amc::lang::zig

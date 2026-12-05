@@ -862,7 +862,8 @@ target_link_libraries(amc-rust PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
 
 add_executable(
     amc-zig ${AMC_SOURCE_DIR}/src/SKL/AMC/Lang/Zig/Zig.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Zig/Backend.cpp
-    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp)
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Layout.cpp)
 target_include_directories(amc-zig PRIVATE ${AMC_INCLUDE_DIR})
 target_link_libraries(amc-zig PRIVATE amc-core amc-lang amc-llvm fmt::fmt)
 
@@ -1055,7 +1056,8 @@ if(AMC_BUILD_TESTS)
 
     add_executable(
         amc-zig-frontend-test ${AMC_SOURCE_DIR}/tests/unit/zig_frontend_test.cpp
-        ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp)
+        ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Lexer.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Parser.cpp
+        ${AMC_SOURCE_DIR}/src/SKL/AMC/Frontend/Zig/Layout.cpp)
     target_include_directories(amc-zig-frontend-test PRIVATE ${AMC_INCLUDE_DIR})
     target_link_libraries(amc-zig-frontend-test PRIVATE amc-llvm fmt::fmt)
     set_target_properties(amc-zig-frontend-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)

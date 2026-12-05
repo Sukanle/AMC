@@ -288,6 +288,106 @@ int main() {
             "lexer errors surface through the parser");
     }
 
+    {
+        const skl::amc::lang::zig::SourceModule module = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Point = extern struct { x: i32, y: f64 };\n"
+                            "const Handle = opaque {};\n"
+                            "const Ptr = *const Point;\n"
+                            "const Buf = [4]u8;\n"
+                            "const Color = enum(u8) { red, green };\n"
+                            "const Use = extern struct { p: *const Point, buf: [4]u8, c: c_long, n: usize };\n"
+                            "const Node = extern struct { next: *Node, value: i32 };\n"));
+        skl::amc::lang::zig::ZigTargetFacts target;
+        target.pointer_bits = 64;
+        target.c_long_bits = 64;
+        const auto layout = skl::amc::lang::zig::compute_layout(module, target);
+        bool ok = module.ok() && layout.ok();
+        if (ok) {
+            const auto &point = layout.types.at("Point");
+            ok = point.size == 16
+              && point.align == 8
+              && point.fields.size() == 2
+              && point.fields[0].offset == 0
+              && point.fields[1].offset == 8;
+        }
+        if (ok) {
+            const auto &ptr = layout.types.at("Ptr");
+            ok = ptr.size == 8 && ptr.align == 8;
+        }
+        if (ok) {
+            const auto &buf = layout.types.at("Buf");
+            ok = buf.size == 4 && buf.align == 1;
+        }
+        if (ok) {
+            const auto &color = layout.types.at("Color");
+            ok = color.size == 1 && color.align == 1;
+        }
+        if (ok) {
+            const auto &use = layout.types.at("Use");
+            ok = use.size == 32
+              && use.align == 8
+              && use.fields.size() == 4
+              && use.fields[0].offset == 0
+              && use.fields[1].offset == 8
+              && use.fields[2].offset == 16
+              && use.fields[3].offset == 24;
+        }
+        if (ok) {
+            const auto &node = layout.types.at("Node");
+            ok = node.size == 16 && node.align == 8 && node.fields[0].offset == 0 && node.fields[1].offset == 8;
+        }
+        check(ok, "layout computes primitive/pointer/array/enum/extern struct offsets");
+    }
+
+    {
+        const skl::amc::lang::zig::SourceModule module = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Use = extern struct { p: *const u8, buf: [4]u8, c: c_long, n: usize };\n"));
+        skl::amc::lang::zig::ZigTargetFacts target;
+        target.pointer_bits = 64;
+        target.c_long_bits = 32;
+        const auto layout = skl::amc::lang::zig::compute_layout(module, target);
+        const bool ok = module.ok()
+                     && layout.ok()
+                     && layout.types.at("Use").size == 24
+                     && layout.types.at("Use").fields[2].offset == 12
+                     && layout.types.at("Use").fields[3].offset == 16;
+        check(ok, "c_long and usize follow the target data model");
+    }
+
+    {
+        const skl::amc::lang::zig::SourceModule module = skl::amc::lang::zig::parse_source(
+            llvm::StringRef("const Aligned = extern struct { a: u8, b: u32 align(8) };\n"
+                            "const Pointers = extern struct { opt: ?*u8, many: [*]u8, c: [*c]const u8 };\n"));
+        skl::amc::lang::zig::ZigTargetFacts target;
+        const auto layout = skl::amc::lang::zig::compute_layout(module, target);
+        const auto &aligned = layout.types.at("Aligned");
+        const auto &pointers = layout.types.at("Pointers");
+        const bool ok = layout.ok()
+                     && aligned.fields[1].offset == 8
+                     && aligned.size == 16
+                     && aligned.align == 8
+                     && pointers.size == 24
+                     && pointers.fields[0].offset == 0
+                     && pointers.fields[1].offset == 8
+                     && pointers.fields[2].offset == 16;
+        check(ok, "field align(N), optional pointers and C pointers keep their layout");
+    }
+
+    {
+        const skl::amc::lang::zig::ZigTargetFacts target;
+        const auto rejected = [&](const char *source) {
+            const auto module = skl::amc::lang::zig::parse_source(llvm::StringRef(source));
+            const auto layout = skl::amc::lang::zig::compute_layout(module, target);
+            return module.errors.empty() && !layout.ok();
+        };
+        check(rejected("const Bad = extern struct { x: ?i32 };\n"), "optional value types are rejected");
+        check(rejected("const Bad = extern struct { s: []u8 };\n"), "slices are rejected");
+        check(rejected("const Bad = enum { a, b };\n"), "enums without an explicit tag type are rejected");
+        check(rejected("const Bad = packed struct { a: u3 };\n"), "packed structs fail closed until Z4");
+        check(rejected("const Bad = union { i: i32 };\n"), "unions fail closed until Z4");
+        check(rejected("const Bad = extern struct { x: Missing };\n"), "unknown types are rejected");
+    }
+
     if (failures != 0) {
         fmt::print(stderr, "amc-zig-frontend-test: {} failure(s)\n", failures);
         return 1;
