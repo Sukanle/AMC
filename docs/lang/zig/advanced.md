@@ -6,7 +6,7 @@
 
 Layout verification, cross-language interop and current limits.
 
-> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: there is no Zig frontend and no full `build.zig`/`build.zig.zon` helper. `[[owned]]` handles now emit `OwnerOf<Type>` RAII, and an optional signature-check module is generated. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+> **Status: experimental (backend-only).** The Zig projection is not a complete toolchain integration: there is no Zig frontend and no full `build.zig`/`build.zig.zon` helper. `[[owned]]` handles plus ABIX owner/owned-view types emit RAII wrappers, and an optional signature-check module is generated. Full Zig AST/toolchain support is deferred beyond v0.5.0.
 
 ## Layout checks
 
@@ -22,18 +22,29 @@ comptime {
 
 This is the Zig counterpart of the C++ `static_assert` checks and the Rust `const assert!` checks: the recorded ABI is verified at compile time, before the native call can go wrong.
 
-## Owned-handle RAII
+Enumerations project to their underlying integer; the `comptime` block asserts their size, alignment and tag width (`@typeInfo(E).int.bits`). Aliases and arrays assert size and alignment. Bit-field, union and packed records project as an exact byte blob, so only their size and alignment are asserted and no field offset is claimed.
 
-A `[[owned]]` type gets an `OwnerOf<Type>` wrapper. The wrapper calls the declared factory and release entry; `deinit` is the normal teardown path:
+The projection also records the artifact's `pointer_bits` and `endianness` and emits comptime guards, so a consumer built for a different data model fails at compile time.
+
+## Ownership RAII
+
+Three related wrapper families are generated from the lowering records:
+
+- A `[[owned]]` record (factory + release entry) gets `OwnerOf<Type>` with `create` / `from_raw` / `destroy` / `deinit` / `as_ptr`.
+- An ABIX owner handle (`abix_owner_<T>`) gets `OwnerOf<T>` with `from_raw` / `object` / `module_instance` / `deinit` / `into_raw`.
+- An ABIX owned view (`abix_owned_str*`, `abix_owned_text_<enc>`, `abix_owned_span_<T>`) gets `OwnedString*` / `OwnedText*` / `OwnedSpan*` with `from_raw` / `view` / `slice` (string code units) or `items` / `len` / `module_instance` / `deinit` / `into_raw`.
 
 ```zig
 var owner = abi.OwnerOfWidget.create(7) orelse return error.CreateFailed;
 defer owner.deinit();
 
-const widget = owner.as_ptr();
+var text = abi.OwnedStringUtf8.from_raw(abi.demo_owned_text(7)) orelse
+    return error.InvalidOwner;
+defer text.deinit();
+_ = text.slice();
 ```
 
-The wrapper is `create` / `from_raw` / `destroy` / `deinit` / `as_ptr` and is move-only by convention. It does not use `abix_owner_handle` mode checks; it is the `[[owned]]` create/destroy contract, not the ABIX-STD owner handle.
+`from_raw` checks the ABIX owner envelope: `flags == 0`, `mode` is owned or copied, `object != null` and `destroy != null`. The wrappers release through `owner.destroy(owner.object)` exactly once. Zig has no move-only types, so they are move-only by convention: `deinit` and `into_raw` clear the owner, which makes a repeated `deinit` a no-op, but copies taken before release still alias the same allocation.
 
 ## Signature checks
 
@@ -65,8 +76,8 @@ The same artifact that drives the Rust projection drives the Zig projection. `te
 ## Limits and notes
 
 - Zig is experimental and backend-only today: there is no Zig source extractor, so a Zig provider must expose an ABI-compatible boundary through another frontend or a generated artifact.
-- `[[owned]]` types get `OwnerOf<Type>`; `[[expose]]` handles get a `*Handle`. ABIX-STD `abix_owner_handle` / owned-string / owned-span RAII wrappers are not generated yet.
-- There is no full `build.zig` / `build.zig.zon` integration: a consumer adds `amc_generated.zig` to the module graph and links the provider manually. The generated header carries a small `build.zig` snippet.
+- `[[owned]]` types get `OwnerOf<Type>`; `[[expose]]` handles get a `*Handle`; ABIX owner handles and owned string/span views get the wrappers described above.
+- `amc generate -l zig` writes `build.zig` and `build.zig.zon` next to the projection. The script exposes the `amc_abi` module and a `zig build check` step that compiles the projection and signature checks; it does not take over your build or link the provider. AMC never overwrites a `build.zig` it did not write — the generated content goes to `amc_build.zig` instead.
 - The generated surface uses flat names inside one file (`Widget_ABIX_TYPE_ID_LO`, `ShapeProxy`). C pointer spellings such as `void*` or `int (void *, int)*` are projected inline and no longer become `@"..."` aliases. Zig `@import` already gives each generated file its own namespace, so import them as `const a = @import("a.zig"); const b = @import("b.zig");`; do not `usingnamespace` two projections into one scope. Treat the flat names as unstable until the v0.5.x cleanup.
 - C++ overloads are projected as distinct entries: the shared source name gets a stable `name_<identity>` alias and the `extern fn` uses the recorded mangled symbol.
 - The exported surface still has to be representable in the native ABI; internal Zig types and allocators stay inside the module.

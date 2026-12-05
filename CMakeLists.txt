@@ -1384,6 +1384,10 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-zig-helper-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/helper_test.py
                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     set_tests_properties(amc-zig-helper-test PROPERTIES TIMEOUT 180)
+    add_test(
+        NAME amc-zig-layout-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/providers/zig/layout_test.py
+                                         ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-zig-layout-test PROPERTIES TIMEOUT 180)
     if(_amc_rust_test_env)
         set_tests_properties(
             amc-rust-test

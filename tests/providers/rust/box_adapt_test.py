@@ -108,6 +108,7 @@ def main():
         return env
 
     rustc = shutil.which("rustc")
+    zig = shutil.which("zig")
     if not rustc:
         print("  [SKIP] rustc is required for the Box adaptation test")
         return 0
@@ -358,6 +359,81 @@ print('owner box: OK')
                     "owner handle create/consume/destroy runs",
                     output(result)[-500:],
                 )
+
+            if zig:
+                owner_zig_gen = os.path.join(owner_dir, "gen_zig")
+                result = run([str(amc), "generate", owner_artifact, "-l", "zig", "-o", owner_zig_gen])
+                if check(result.returncode == 0, "owner Box Zig projection generated", output(result)[-400:]):
+                    owner_zig = open(os.path.join(owner_zig_gen, "amc_generated.zig"), encoding="utf-8").read()
+                    check(
+                        "pub const OwnerOfBoxWidget" in owner_zig
+                        and "pub fn from_raw(raw: abix_owner_BoxWidget)" in owner_zig
+                        and "amc_owner_owned" in owner_zig,
+                        "Zig owner handle RAII wrapper is generated with an envelope check",
+                    )
+                    check(
+                        "pub fn deinit(self: *OwnerOfBoxWidget)" in owner_zig
+                        and "pub fn into_raw(self: *OwnerOfBoxWidget) abix_owner_BoxWidget" in owner_zig,
+                        "Zig owner handle exposes deinit and ownership transfer",
+                    )
+                    zig_owner = os.path.join(owner_dir, "owner_consumer.zig")
+                    with open(zig_owner, "w", encoding="utf-8") as handle:
+                        handle.write("""const std = @import("std");
+const abi = @import("gen_zig/amc_generated.zig");
+
+extern fn amc_module_set_instance(instance: u64) void;
+extern fn box_widget_live() usize;
+
+pub fn main() !void {
+    amc_module_set_instance(0x5A5A);
+
+    var owned = abi.OwnerOfBoxWidget.from_raw(abi.box_widget_make(7)) orelse
+        return error.BadOwner;
+    if (owned.object() == null) return error.NullObject;
+    if (owned.module_instance() != 0x5A5A) return error.BadModuleInstance;
+    if (box_widget_live() != 1) return error.LiveAfterCreate;
+
+    // Transfer: the callee takes ownership and destroys the object.
+    if (abi.box_widget_value(owned.into_raw()) != 7) return error.BadValue;
+    if (box_widget_live() != 0) return error.LiveAfterTransfer;
+    owned.deinit(); // no-op after transfer
+
+    var second = abi.OwnerOfBoxWidget.from_raw(abi.box_widget_make(9)) orelse
+        return error.BadSecond;
+    second.deinit();
+    second.deinit(); // repeated deinit is a documented no-op
+    if (box_widget_live() != 0) return error.LiveAfterDeinit;
+
+    // Negative: a borrowed envelope must not be adopted.
+    const borrowed = abi.abix_owner_BoxWidget{
+        .object = null, .mode = 0, .flags = 0, .destroy = null, .module_instance = 0,
+    };
+    if (abi.OwnerOfBoxWidget.from_raw(borrowed) != null) return error.BorrowedAccepted;
+
+    std.debug.print("zig owner box: OK\\n", .{});
+}
+""")
+                    if sys.platform != "win32":
+                        zig_owner_bin = os.path.join(owner_dir, exe("owner_consumer_zig"))
+                        result = run(
+                            [
+                                zig,
+                                "build-exe",
+                                zig_owner,
+                                "-lc",
+                                "-L",
+                                owner_dir,
+                                "-lrust_box_owner",
+                                "-femit-bin=" + zig_owner_bin,
+                            ]
+                        )
+                        if check(result.returncode == 0, "Zig owner handle consumer compiled", output(result)[-600:]):
+                            result = run([zig_owner_bin], env=runtime_env(owner_dir))
+                            check(
+                                result.returncode == 0 and "zig owner box: OK" in output(result),
+                                "Zig owner handle RAII releases through destroy",
+                                output(result)[-600:],
+                            )
 
             safe_consumer = os.path.join(owner_dir, "safe_consumer.rs")
             with open(safe_consumer, "w", encoding="utf-8") as handle:
