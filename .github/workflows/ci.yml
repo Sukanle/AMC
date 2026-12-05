@@ -196,7 +196,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: dependencies
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+          # The clone content is determined by the resolved refs. Bump
+          # PINNED_CACHE_VERSION when the FetchContent configuration changes.
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-v${{ env.PINNED_CACHE_VERSION }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-
 
@@ -218,7 +220,7 @@ jobs:
       - name: Test
         run: |
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --output-on-failure --timeout 180
+          ctest --test-dir build --parallel 2 --output-on-failure --timeout 180
 
       - name: ThreadSanitizer lease gate
         env:
@@ -469,7 +471,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: dependencies
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+          # The clone content is determined by the resolved refs. Bump
+          # PINNED_CACHE_VERSION when the FetchContent configuration changes.
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-v${{ env.PINNED_CACHE_VERSION }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-
 
@@ -491,7 +495,7 @@ jobs:
       - name: Test
         run: |
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --output-on-failure --timeout 180
+          ctest --test-dir build --parallel 2 --output-on-failure --timeout 180
 
       - name: Install and smoke
         run: |
