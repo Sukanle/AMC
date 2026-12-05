@@ -85,7 +85,7 @@ Rust 容器不能裸跨边界。通过 `[[adapt]]` 声明映射，并用 `[[rust
 ```toml
 [[adapt]]
 native = "String"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[adapt]]
 native = "Vec"
@@ -107,7 +107,7 @@ output = "container_thunks.rs"
 
 AMC 会合成边界 record，在 thunk 源码中生成对应的 `#[repr(C)]` 结构，并生成 marshal 代码：
 
-- `String` / `&str` → `abix_str_utf8`（`&str` 零拷贝；`String` 复制为 owned 值）；
+- `String` / `&str` → `abix_str8`（`&str` 零拷贝；`String` 复制为 owned 值）；
 - `Vec<T>` → `abix_span_<T>`（`to_vec()`；使用 `native = "&[T]"` 可获得零拷贝 slice）；
 - `Option<T>` → `abix_optional_<T>`（wrapper 侧用 `MaybeUninit`，仅在判别为 `Some` 时读取值）。
 
@@ -157,7 +157,7 @@ returns = "owned"
 release = "auto"
 ```
 
-`create = "auto"` 生成 `fn(T) -> *mut T` 工厂（`Box::new`），`destroy = "auto"` 生成 `Box::from_raw` + drop，`release = "auto"` 复用匹配 `[[owned]]` 的 destroy 签名。owned `String`/`Vec` 返回值映射到 `abix_owned_str_utf8` / `abix_owned_span_<T>`：生成的值包含 borrowed view 和 `abix_owner_handle`，其 destroy trampoline 负责释放 Rust 分配。`Option<T>` 返回值是 value contract。`Vec<T>`/`Option<T>` 的元素可以是 primitive 或本地 `#[repr(C)]` record；owned `Vec<T>` marshal 要求 `T: Clone`。
+`create = "auto"` 生成 `fn(T) -> *mut T` 工厂（`Box::new`），`destroy = "auto"` 生成 `Box::from_raw` + drop，`release = "auto"` 复用匹配 `[[owned]]` 的 destroy 签名。owned `String`/`Vec` 返回值映射到 `abix_owned_str8` / `abix_owned_span_<T>`：生成的值包含 borrowed view 和 `abix_owner_handle`，其 destroy trampoline 负责释放 Rust 分配。`Option<T>` 返回值是 value contract。`Vec<T>`/`Option<T>` 的元素可以是 primitive 或本地 `#[repr(C)]` record；owned `Vec<T>` marshal 要求 `T: Clone`。
 
 ### 所有权与错误契约
 
@@ -284,7 +284,7 @@ assert_eq!(container_vec_sum(&[1, 2, 3]), 6);
 assert_eq!(container_points_sum(&[ContainerPoint { x: 1, y: 2 }]), 3);
 ```
 
-`&str` 转为 UTF-8 编码的 `abix_str_utf8`，`&[T]` 转为 `abix_span_<T>`；长度来自 Rust 切片，空切片传入零长度视图。`OwnedString*::as_str` 会先检查 ABI view 的 `encoding` 与 `reserved`，再验证 UTF-8，并返回 `OwnedStringViewError::{Encoding, Reserved, Utf8}`；这样即使其它编码的字节恰好是合法 UTF-8，也会被拒绝。源码中的 `&T` / `&mut T` record 参数同样保持 Rust 借用，`OwnerOf*::as_ref` / `as_mut` 可在不暴露 `object()` 的情况下借用 owner 载荷。返回借用视图或其它裸指针契约仍然保持 `unsafe`，因为签名无法证明其生命周期。
+`&str` 转为 UTF-8 编码的 `abix_str8`，`&[T]` 转为 `abix_span_<T>`；长度来自 Rust 切片，空切片传入零长度视图。`OwnedString*::as_str` 会先检查 ABI view 的 `encoding` 与 `reserved`，再验证 UTF-8，并返回 `OwnedStringViewError::{Encoding, Reserved, Utf8}`；这样即使其它编码的字节恰好是合法 UTF-8，也会被拒绝。源码中的 `&T` / `&mut T` record 参数同样保持 Rust 借用，`OwnerOf*::as_ref` / `as_mut` 可在不暴露 `object()` 的情况下借用 owner 载荷。返回借用视图或其它裸指针契约仍然保持 `unsafe`，因为签名无法证明其生命周期。
 
 Lease 用户获得经过校验的 `LeaseHost`，guard 不再直接接收裸指针：
 

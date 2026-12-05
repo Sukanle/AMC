@@ -196,6 +196,10 @@ void Emit::owner_views() {
             _o.print("using {} = ::abix_owner_handle;\n", raw_name);
             const std::string suffix = suffix_after(raw_name, "abix_owner_");
             std::string wrapper_suffix = cpp_name(suffix);
+            if (wrapper_suffix.size() == 2
+                && wrapper_suffix[0] == '_'
+                && std::isdigit(static_cast<unsigned char>(wrapper_suffix[1])))
+                wrapper_suffix.erase(0, 1);
             if (!wrapper_suffix.empty())
                 wrapper_suffix[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(wrapper_suffix[0])));
             const std::string wrapper = "OwnerOf" + wrapper_suffix;
@@ -268,10 +272,18 @@ void Emit::owner_views() {
                     raw_name, view_name, view_type->size, type->size, type->align);
             }
 
-            const std::string suffix = kind == amc::LoweringKind::OWNED_STRING
-                                         ? suffix_after(raw_name, "abix_owned_str_")
-                                         : suffix_after(raw_name, "abix_owned_span_");
+            std::string suffix;
+            if (kind == amc::LoweringKind::OWNED_STRING) {
+                suffix = raw_name.rfind("abix_owned_text_", 0) == 0 ? raw_name.substr(16)
+                                                                    : suffix_after(raw_name, "abix_owned_str");
+            } else {
+                suffix = suffix_after(raw_name, "abix_owned_span_");
+            }
             std::string wrapper_suffix = cpp_name(suffix);
+            if (wrapper_suffix.size() == 2
+                && wrapper_suffix[0] == '_'
+                && std::isdigit(static_cast<unsigned char>(wrapper_suffix[1])))
+                wrapper_suffix.erase(0, 1);
             if (!wrapper_suffix.empty())
                 wrapper_suffix[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(wrapper_suffix[0])));
             const std::string wrapper =

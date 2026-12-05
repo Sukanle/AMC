@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "SKL/ABIX/STD/Span.h"       // abix_span_i32 — the ABIX-STD borrowed span
-#include "SKL/ABIX/STD/String.h"     // abix_str_utf8 — the ABIX-STD string view
+#include "SKL/ABIX/STD/String.h"     // abix_str8 — the ABIX-STD string view
 #include "SKL/ABIX/STD/Optional.h"   // abix_optional_i32 — the ABIX-STD optional
 #include "SKL/ABIX/STD/Result.h"     // abix_result_i32 — the ABIX-STD result
 #include "SKL/ABIX/STD/Callback.h"   // abix_callback — the ABIX-STD callback
@@ -69,8 +69,8 @@ DEMO_API int64_t demo_sum(abix_span_i32 values);
 DEMO_API abix_view_rev_i32 demo_numbers_rev();
 
 // ABIX-STD string view (M3): a borrowed, read-only UTF-8 text view.
-DEMO_API abix_str_utf8 demo_greeting();
-DEMO_API int64_t demo_str_len(abix_str_utf8 text);
+DEMO_API abix_str8 demo_greeting();
+DEMO_API int64_t demo_str_len(abix_str8 text);
 
 // A vector-like container (M3): its layout is opaque; it is lowered to a
 // sequence view through the accessors below, so consumers never see the

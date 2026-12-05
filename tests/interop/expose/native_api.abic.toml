@@ -13,11 +13,11 @@ symbols = ["Corpus"]
 # frontend keeps refusing the STL type (ABI-SPEC §18 requires an explicit map).
 [[adapt]]
 native = "std::string"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[adapt]]
 native = "std::string_view"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[adapt]]
 native = "std::vector"

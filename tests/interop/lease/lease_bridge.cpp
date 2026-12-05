@@ -59,29 +59,31 @@ extern "C" LeaseBridge *lease_host_load(const char *module_path) {
     if (module_path == nullptr) return nullptr;
     auto *bridge = new (std::nothrow) LeaseBridge();
     if (bridge == nullptr) return nullptr;
-    if (!bridge->library.load(module_path)) {
+    skl::abix::dll::LoadOptions load_options;
+    load_options.mode = skl::abix::dll::LoadMode::automatic;
+    if (!bridge->library.load(module_path, load_options)) {
         delete bridge;
         return nullptr;
     }
     bridge->control.name = "lease-fixture";
     skl::abix::poly::bind_module_platform(bridge->control, bridge->library);
     if (host_state().modules.register_module(bridge->control) != ABIX_SUCCESS) {
-        bridge->library.unload();
+        (void)bridge->library.unload();
         delete bridge;
         return nullptr;
     }
-    bridge->create = reinterpret_cast<CreateFn>(bridge->library.resolve("lease_object_create"));
-    bridge->destroy = reinterpret_cast<DestroyFn>(bridge->library.resolve("lease_object_destroy"));
-    bridge->get = reinterpret_cast<GetFn>(bridge->library.resolve("lease_object_get"));
-    bridge->set = reinterpret_cast<SetFn>(bridge->library.resolve("lease_object_set"));
-    bridge->live = reinterpret_cast<LiveFn>(bridge->library.resolve("lease_object_live"));
+    bridge->create = reinterpret_cast<CreateFn>(bridge->library.find_symbol("lease_object_create"));
+    bridge->destroy = reinterpret_cast<DestroyFn>(bridge->library.find_symbol("lease_object_destroy"));
+    bridge->get = reinterpret_cast<GetFn>(bridge->library.find_symbol("lease_object_get"));
+    bridge->set = reinterpret_cast<SetFn>(bridge->library.find_symbol("lease_object_set"));
+    bridge->live = reinterpret_cast<LiveFn>(bridge->library.find_symbol("lease_object_live"));
     if (bridge->create == nullptr
         || bridge->destroy == nullptr
         || bridge->get == nullptr
         || bridge->set == nullptr
         || bridge->live == nullptr) {
         (void)host_state().modules.unregister_module(bridge->control.id);
-        bridge->library.unload();
+        (void)bridge->library.unload();
         delete bridge;
         return nullptr;
     }
@@ -129,7 +131,7 @@ extern "C" int32_t lease_host_unregister(LeaseBridge *bridge) {
 extern "C" int32_t lease_host_finish(LeaseBridge *bridge) {
     if (bridge == nullptr) return 1;
     if (host_state().modules.find_module(bridge->control.id) != nullptr) return 1;
-    bridge->library.unload();
+    (void)bridge->library.unload();
     delete bridge;
     return 0;
 }

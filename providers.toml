@@ -35,10 +35,11 @@ features = ["ownership", "error", "target", "semantics", "cargo", "edition"]
 [[provider]]
 language = "zig"
 executable = "amc-zig"
-roles = ["backend"]
+roles = ["frontend", "backend"]
 protocol = "jsonl-v1"
-# Backend-only: no Zig source frontend yet. [[owned]] handles emit
-# OwnerOf<Type>; build.zig integration is a snippet. The Rust-style source
-# frontend is planned for v0.5.0 and does not depend on zigc.
+# Experimental source frontend for the Zig FFI subset (extern struct / opaque /
+# enum / alias / extern fn / export fn) plus the Zig backend projection.
+# [[owned]] handles emit OwnerOf<Type>; build.zig integration is generated.
+# packed struct/union layout and comptime/generics are deferred.
 maturity = "experimental"
 features = ["target"]

@@ -88,7 +88,7 @@ def main():
         thunks_path = os.path.join(work, "container_thunks.rs")
         thunks = open(thunks_path, encoding="utf-8").read() if os.path.isfile(thunks_path) else ""
         check(
-            "pub struct abix_str_utf8" in thunks and "pub flags: u32" in thunks,
+            "pub struct abix_str8" in thunks and "pub flags: u32" in thunks,
             "StringView boundary struct is generated",
         )
         check(
@@ -122,7 +122,7 @@ def main():
             "Option return is marshalled into the Optional boundary",
         )
         check(
-            "pub struct abix_owned_str_utf8" in thunks
+            "pub struct abix_owned_str8" in thunks
             and "pub struct abix_owner_handle" in thunks
             and "__amc_owned_str_destroy" in thunks,
             "owned String return uses the ABIX-owned view",
@@ -138,14 +138,14 @@ def main():
         )
 
         for function, expected in (
-            ("container_string_len", "abix_str_utf8"),
+            ("container_string_len", "abix_str8"),
             ("container_vec_sum", "abix_span_i32"),
             ("container_option_value", "abix_optional_i32"),
-            ("container_str_view_len", "abix_str_utf8"),
+            ("container_str_view_len", "abix_str8"),
             ("container_slice_sum", "abix_span_i32"),
             ("container_points_sum", "abix_span_ContainerPoint"),
             ("container_option_point", "abix_optional_ContainerPoint"),
-            ("container_take_string", "abix_owned_str_utf8"),
+            ("container_take_string", "abix_owned_str8"),
             ("container_take_points", "abix_owned_span_ContainerPoint"),
         ):
             result = run([str(amc), "query", artifact, "--function", function, "--format", "json"])
@@ -156,7 +156,7 @@ def main():
 
         for function, expected in (
             ("container_option_make", "abix_optional_i32"),
-            ("container_owned_string", "abix_owned_str_utf8"),
+            ("container_owned_string", "abix_owned_str8"),
             ("container_owned_points", "abix_owned_span_ContainerPoint"),
             ("container_owned_numbers", "abix_owned_span_i32"),
         ):
@@ -170,7 +170,7 @@ def main():
         if check(result.returncode == 0, "owned view Rust projection generated", output(result)[-400:]):
             projection = open(os.path.join(gen, "amc_generated.rs"), encoding="utf-8").read()
             check(
-                "pub struct OwnedStringUtf8" in projection
+                "pub struct OwnedString8" in projection
                 and "pub struct OwnedSpanContainerPoint" in projection
                 and "pub fn from_handle" in projection
                 and "pub fn into_handle" in projection,
@@ -189,7 +189,7 @@ def main():
                 "safe borrowed view facade is generated",
             )
             check(
-                "impl Drop for OwnedStringUtf8" in projection and "owner.destroy" in projection,
+                "impl Drop for OwnedString8" in projection and "owner.destroy" in projection,
                 "owned view Drop calls the owner destroy",
             )
 
@@ -207,7 +207,7 @@ def main():
         if check(result.returncode == 0, "owned view C++ projection generated", output(result)[-400:]):
             header = open(cpp_header, encoding="utf-8").read()
             check(
-                "class OwnedStringUtf8" in header and "reinterpret_cast<void (*)(void *)>" in header,
+                "class OwnedString8" in header and "reinterpret_cast<void (*)(void *)>" in header,
                 "C++ owned string RAII wrapper is generated",
             )
             check(
@@ -232,7 +232,7 @@ def main():
 
 extern "C" {
 void amc_module_set_instance(uint64_t instance);
-::abix_owned_str_utf8 container_owned_string(int32_t value);
+::abix_owned_str8 container_owned_string(int32_t value);
 ::skl::amc::generated::abix_owned_span_ContainerPoint container_owned_points(int32_t value);
 ::abix_owned_span_i32 container_owned_numbers(int32_t value);
 }
@@ -240,7 +240,7 @@ void amc_module_set_instance(uint64_t instance);
 int main() {
     amc_module_set_instance(0x4321);
     {
-        auto string = ::skl::amc::generated::OwnedStringUtf8(container_owned_string(7));
+        auto string = ::skl::amc::generated::OwnedString8(container_owned_string(7));
         if (string.view().len != 1 || string.view().data[0] != '7') return 1;
         if (string.module_instance() != 0x4321) return 6;
     }
@@ -293,7 +293,7 @@ extern "C" {
 fn main() {
     unsafe {
         amc_module_set_instance(0x4321);
-        let string = OwnedStringUtf8::from_raw(container_owned_string(7)).expect("owned string");
+        let string = OwnedString8::from_raw(container_owned_string(7)).expect("owned string");
         assert_eq!(string.view().len, 1);
         assert_eq!(*string.view().data, b'7');
         assert_eq!(string.module_instance(), 0x4321);
@@ -399,7 +399,7 @@ fn main() {
                 zig_projection = os.path.join(zig_gen, "amc_generated.zig")
                 zig_text = open(zig_projection, encoding="utf-8").read()
                 check(
-                    "pub const OwnedStringUtf8" in zig_text
+                    "pub const OwnedString8" in zig_text
                     and "pub const OwnedSpanContainerPoint" in zig_text
                     and "pub const OwnedSpanI32" in zig_text,
                     "Zig owned view RAII wrappers are generated",
@@ -407,11 +407,11 @@ fn main() {
                 check(
                     "fn amc_owner_owned(" in zig_text
                     and "owner.destroy orelse unreachable" in zig_text
-                    and "pub fn deinit(self: *OwnedStringUtf8)" in zig_text,
+                    and "pub fn deinit(self: *OwnedString8)" in zig_text,
                     "Zig owned view deinit releases through the owner envelope",
                 )
                 check(
-                    "pub fn slice(self: *const OwnedStringUtf8)" in zig_text
+                    "pub fn slice(self: *const OwnedString8)" in zig_text
                     and "pub fn items(self: *const OwnedSpanI32)" in zig_text,
                     "Zig owned views expose borrowed slices",
                 )
@@ -427,7 +427,7 @@ extern fn amc_module_set_instance(instance: u64) void;
 pub fn main() !void {
     amc_module_set_instance(0x4321);
 
-    var owned = abi.OwnedStringUtf8.from_raw(abi.container_owned_string(7)) orelse
+    var owned = abi.OwnedString8.from_raw(abi.container_owned_string(7)) orelse
         return error.BadOwnedString;
     if (owned.module_instance() != 0x4321) return error.BadModuleInstance;
     const units = owned.slice();
@@ -449,23 +449,23 @@ pub fn main() !void {
 
     // Transfer back across the boundary: the callee takes ownership, so the
     // wrapper must not release the allocation afterwards.
-    var transfer = abi.OwnedStringUtf8.from_raw(abi.container_owned_string(11)) orelse
+    var transfer = abi.OwnedString8.from_raw(abi.container_owned_string(11)) orelse
         return error.BadTransfer;
     if (abi.container_take_string(transfer.into_raw()) != 2) return error.BadTakeString;
 
     // Negative: a borrowed owner envelope must not be adopted.
-    const borrowed = abi.abix_owned_str_utf8{
+    const borrowed = abi.abix_owned_str8{
         .view = .{ .data = null, .len = 0, .encoding = 0, .flags = 0 },
         .owner = .{ .object = null, .mode = 0, .flags = 0, .destroy = null, .module_instance = 0 },
     };
-    if (abi.OwnedStringUtf8.from_raw(borrowed) != null) return error.BorrowedAccepted;
+    if (abi.OwnedString8.from_raw(borrowed) != null) return error.BorrowedAccepted;
 
     // Negative: an owned mode without a destroy entry must not be adopted.
-    const missing = abi.abix_owned_str_utf8{
+    const missing = abi.abix_owned_str8{
         .view = .{ .data = null, .len = 0, .encoding = 0, .flags = 0 },
         .owner = .{ .object = @ptrFromInt(0x1000), .mode = 1, .flags = 0, .destroy = null, .module_instance = 0 },
     };
-    if (abi.OwnedStringUtf8.from_raw(missing) != null) return error.MissingDestroyAccepted;
+    if (abi.OwnedString8.from_raw(missing) != null) return error.MissingDestroyAccepted;
 
     std.debug.print("zig owned views: OK\\n", .{});
 }
@@ -692,7 +692,7 @@ output = "rust_container_no_adapt.abix"
         return_config = os.path.join(work, "return_adapt.abic.toml")
         with open(config, encoding="utf-8") as handle:
             text = handle.read()
-        text = text.replace('[[adapt]]\nnative = "String"\ntarget = "abix_owned_str_utf8"\n\n', "", 1)
+        text = text.replace('[[adapt]]\nnative = "String"\ntarget = "abix_owned_str8"\n\n', "", 1)
         text = text.replace(
             '[[rust.expose]]\nfunction = "container_string_len"\nas = "container_string_len"',
             '[[rust.expose]]\nfunction = "container_make_string"\nas = "container_make_string"\n\n'
@@ -724,7 +724,7 @@ symbols = ["ContainerApi"]
 
 [[adapt]]
 native = "String"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[contract]]
 function = "container_take_string"

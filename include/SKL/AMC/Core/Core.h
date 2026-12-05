@@ -585,7 +585,7 @@ constexpr uint16_t type_identity_encoding_version = 1;
 SKL_AMC_API Hash128 type_identity(std::string_view name, uint32_t string_encoding = string_encoding_absent);
 
 // ABIX-STD canonical typed-view name -> encoding. Returns false for
-// `abix_str8/16/32`, `abix_str_utf8`, non-text types and unknown names.
+// `abix_str8/16/32`, `abix_str8`, non-text types and unknown names.
 SKL_AMC_API bool abix_text_encoding(std::string_view name, uint32_t &encoding);
 
 // Set `type.id` from `type.name` and the ABIX-STD typed-view table, and set

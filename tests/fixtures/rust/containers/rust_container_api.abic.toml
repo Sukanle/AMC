@@ -9,15 +9,15 @@ symbols = ["ContainerApi"]
 
 [[adapt]]
 native = "String"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[adapt]]
 native = "String"
-target = "abix_owned_str_utf8"
+target = "abix_owned_str8"
 
 [[adapt]]
 native = "&str"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[adapt]]
 native = "Vec"

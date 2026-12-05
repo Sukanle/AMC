@@ -338,7 +338,7 @@ struct TextEncodingName {
 
 // Canonical ABIX-STD typed-view names. This is deliberately an exact table,
 // not a prefix match: only the names ABIX defines carry a type-level encoding.
-// `abix_str8/16/32` and `abix_str_utf8` are dynamic views and are absent.
+// `abix_str8/16/32` and `abix_str8` are dynamic views and are absent.
 constexpr TextEncodingName kTextEncodingNames[] = {
     {         "abix_text_utf8",  0},
     {      "abix_text_utf16le",  1},

@@ -6,7 +6,7 @@
 
 Zig consumes an artifact built from another language. Build a C++ or Rust provider first, then generate the Zig projection.
 
-> **Status: experimental (backend-only).** No Zig frontend yet; the generated `build.zig` exposes the module; `[[owned]]` handles emit `OwnerOf<Type>` RAII and an optional signature-check module. See [advanced topics](advanced.md#limits-and-notes).
+> **Status: experimental (backend-only).** The experimental Zig source frontend handles the FFI subset; the generated `build.zig` exposes the module; `[[owned]]` handles emit `OwnerOf<Type>` RAII and an optional signature-check module. See [advanced topics](advanced.md#limits-and-notes).
 
 ## Prerequisites
 

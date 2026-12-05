@@ -64,12 +64,12 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix /opt/amc
 ```
 
-ABIX and EPCD are fetched automatically. When `find_package(ABIX 0.4.2 ...)` or `find_package(EPCD 0.1 ...)` fails, CMake clones the missing dependency into the repository-local `dependencies/` directory and configures it as a subproject:
+ABIX and EPCD are fetched automatically. When `find_package(ABIX 0.5.0 ...)` or `find_package(EPCD 0.1 ...)` fails, CMake clones the missing dependency into the repository-local `dependencies/` directory and configures it as a subproject:
 
 ```bash
 cmake -S . -B build \
   -DCMAKE_PREFIX_PATH="/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus" \
-  -DAMC_ABIX_REF=v0.4.2
+  -DAMC_ABIX_REF=91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
@@ -80,7 +80,7 @@ All other dependencies — LLVM/Clang, fmt and toml++ — are expected to be ins
 
 Required packages:
 
-- `ABIX 0.4.2` runtime and MICS (fetched automatically when not installed)
+- `ABIX 0.5.0` runtime and MICS (fetched automatically when not installed)
 - EPCD 0.1 Core/Interface (fetched automatically when not installed)
 - LLVM and Clang (`clang-cpp`); providers link shared `libLLVM` when available (pass `-DAMC_LLVM_DYNAMIC=OFF` for the static fallback)
 - fmt 11.2 or newer

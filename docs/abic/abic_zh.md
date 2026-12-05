@@ -181,7 +181,7 @@ validation = "boundary"   # none | boundary | debug
 | `success`   | int        | 表示成功的状态值（默认 `0`）                                                                            |
 | `value`     | int        | 承载结果值的参数下标（返回值为结果时可省略）                                                            |
 
-错误契约使用 v2：`domain` 必填，并作为稳定错误身份记录；`condition` 把失败映射到冻结的 EPCD `GenericCondition`，使不同错误域之间仍可比较。消费者可以按数字保留未知状态，而不是折叠成通用失败。AMC 不再读取 v1 错误 schema；缺少 `domain` 的声明会在构建时失败并给出迁移诊断。它让后端把裸 C 状态码变成类型化结果；语言原生的异常/panic **不得**穿越 ABI 边界。`status = return_field` 时状态与结果值是返回记录的两个字段：`[[expose]]` 生成返回 `abix_result_*` 的 thunk 时会记录 `return_field` 及其状态/值字段下标，消费者因此得到类型化的 `Result`。见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §6.1。
+错误契约使用 v2：`domain` 必填，并作为稳定错误身份记录；`condition` 把失败映射到冻结的 EPCD `GenericCondition`，使不同错误域之间仍可比较。消费者可以按数字保留未知状态，而不是折叠成通用失败。AMC 不再读取 v1 错误 schema；缺少 `domain` 的声明会在构建时失败并给出迁移诊断。它让后端把裸 C 状态码变成类型化结果；语言原生的异常/panic **不得**穿越 ABI 边界。`status = return_field` 时状态与结果值是返回记录的两个字段：`[[expose]]` 生成返回 `abix_result_*` 的 thunk 时会记录 `return_field` 及其状态/值字段下标。源码前端返回 `abix_result_*` 记录时也会被同样识别，即使声明写的是 `status = "return"`，消费者因此得到类型化的 `Result`。见 [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §6.1。
 
 ### `[[error-set]]` — 命名错误码表
 
@@ -278,6 +278,17 @@ condition = "permission_denied"
 
 C++ 前端生成 `abix_<Type>_create/_destroy/_<method>` **thunk** 并登记为 ABI 实体，生产者与消费者都无需手写适配器。仅支持 public 成员，且只接受桥接能表达的表示：无法确定的参数/返回类型会被拒绝（`... needs a contract`）而不是猜测。签名里出现 ABIX-STD 边界类型（`abix_span_*`、`abix_str_*`、`abix_result_*`）时会自动记录对应契约；原生 STL 参数类型需要显式的 `[[adapt]]` 映射。`abix_result_*` 返回值会自动绑定错误边界（见 `[[error]]`）。
 
+### `[[zig.expose]]` — 显式 Zig ABI 函数
+
+| 字段       | 类型     | 说明                                     |
+| ---------- | -------- | ---------------------------------------- |
+| `function` | string   | ABI 函数名，由 `[[import]].symbols` 选择 |
+| `symbol`   | string   | native symbol；默认等于 `function`       |
+| `returns`  | string   | ABI 返回拼写；默认 `void`                |
+| `params`   | string[] | 按顺序的 ABI 参数拼写                    |
+
+Zig 源码前端只解析可证明的 FFI 子集。由 `comptime` 导出、或声明在未列入 `[[import]].files` 的 `@import` 模块中的函数无法从源码读取。`[[zig.expose]]` 用于写出它的具体 C 签名；每个拼写都必须在已解析的 layout/类型与 primitive 中解析，且函数名不能与已解析声明冲突。它是显式契约而非推断，函数仍需出现在 `[[import]].symbols` 中。该表不解析、不执行 Zig 代码。
+
 ### `[thunks]` — 生成 thunk 源
 
 | 字段     | 类型   | 说明                                      |
@@ -291,7 +302,7 @@ C++ 前端生成 `abix_<Type>_create/_destroy/_<method>` **thunk** 并登记为 
 | 字段       | 类型   | 说明                                                                                                                                                                                                             |
 | ---------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `native`   | string | 原生种类：`std::string`、`std::string_view`、`std::vector`、`std::span`、`String`、`&str`、`Vec`、`&[T]`、`Option` 或 `Box`                                                                                      |
-| `target`   | string | 参数被马歇尔到的 ABIX-STD 边界类型（如 `abix_str_utf8`、`abix_span_i32`、`abix_owner_<T>`、`abix_owned_str_utf8`、`abix_owned_span_<T>`）                                                                        |
+| `target`   | string | 参数被马歇尔到的 ABIX-STD 边界类型（如 `abix_str8`、`abix_span_i32`、`abix_owner_<T>`、`abix_owned_str8`、`abix_owned_span_<T>`）                                                                                |
 | `element`  | string | `std::vector`/`std::span` 的元素拼写（如 `int32_t`）；其它种类忽略                                                                                                                                               |
 | `encoding` | string | 可选 ABIX-STD 字符串编码（`utf8`、`utf16le`、...、`gbk`、`cp932`、`cp949`）。它把 `target` desugar 成 `abix_text_<enc>`，不是参数级注解。`bytes` 没有 typed view；`latin1`、`shift_jis`、`euc_kr` 因歧义被拒绝。 |
 

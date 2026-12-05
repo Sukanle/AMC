@@ -1,5 +1,18 @@
 # 变更记录
 
+## v0.5.0 — 2026-12-05
+
+### 破坏性变更
+
+- AMC 固定到 ABIX v0.5.0（在 ABIX tag 出现前使用提交 `91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868`）。loader 源码 API 变化：`Object::resolve` 改为 `Object::find_symbol`，`load` / `reload` / `unload` 返回 `Status`，`LoadOptions` 选择 `contract` / `raw` / `automatic`，旧 `RawFunction<FnPtr>` 改为 `RawPointer<FnPtr>`。AMC 的 loader 测试对没有 ABIX export table 的模块使用 `LoadMode::automatic`。
+- 移除过渡别名 `abix_str_utf8` / `abix_owned_str_utf8`。生成代码、夹具与文档改用 canonical `abix_str8` / `abix_owned_str8`；typed owned view 使用 `abix_owned_text_<enc>`。Rust/C++/Zig 的 owned-string 包装因此变成 `OwnedString8`（typed text 仍为 `OwnedStringUtf8`）。
+- AMC minor 版本升到 0.5：`SKL_AMC_ABI_VERSION` 为 `500000`，可选 artifact 共享库使用 `SOVERSION 0.5`。`.abix` wire format 仍为 `400000`，ABIX runtime soname 仍为 `2`。
+
+### 新增
+
+- Zig source frontend Z0–Z3。lexer/parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn` 并记录 source location；target-aware layout 计算 primitive/pointer/array/extern struct 的 size/align/offset；builder 生成 ABI 类型、pointee、C ABI 函数与签名 hash。`amc build` 现在通过 `amc-zig` 的 `FRONTEND` capability 接受 `[[import]] language = "zig"`。Z4 增加 packed struct bit 布局、packed union 与 extern union 的 size/align；packed 字段投影为精确字节 blob，tagged union 与 `comptime`/泛型/slice/optional value 仍 fail closed。
+- Zig source frontend Z5/Z6。同一 Zig 源码构建 native library 与 `.abix`，C++/Rust/Zig consumer 调用同一批函数、读取同一套 record 布局，并覆盖 `[[owned]]` widget 与 `[[error]]` result。非 ABI 项目声明（普通 `fn`/`struct`、`test`、`comptime`、全局变量、`@import`）会被跳过且不进入导出面；被选中或被引用时仍会带原因失败。`[[zig.expose]]` 为 `comptime @export` 或导入模块符号声明具体 C 签名。`amc-zig-project-test` 覆盖多文件项目与跳过/expose 策略；安装 `zig` 时，`amc-zig-oracle-test` 用 `zigc @sizeOf`/`@alignOf`/`@offsetOf`/`@bitOffsetOf` 对照布局。版本化子集契约见 `docs/lang/zig/subset*.md`。
+
 ## v0.4.3 — 2026-12-05
 
 ### 新增

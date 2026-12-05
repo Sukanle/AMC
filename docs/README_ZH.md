@@ -40,7 +40,7 @@ v0.4.0 与 ABIX v0.4 同步：进程级运行时 C ABI、CLE v2 结构化布局�
 | Semantic model 与身份系统                  | 完成                                                                                                          |
 | 模板声明 / 实例化 / `.semantic`            | 完成                                                                                                          |
 | ABI lowering 与 `.lowering`                | 完成                                                                                                          |
-| C++ / Rust / Zig 投影                      | C++ 与 Rust 完成；Zig 为实验性 backend-only（尚无 Zig 前端与 `build.zig` 集成）                               |
+| C++ / Rust / Zig 投影                      | C++ 与 Rust 完成；Zig 为实验性 backend + 源码前端（FFI 子集）                                                 |
 | Rust FFI surface                           | target-aware；probe 验证 `repr(C)` / array / alias / enum / packed / transparent / union 布局                 |
 | Rust adapter                               | `amc.rust.semantic/1` 已冻结；显式 `[[rust.expose]]` 与 ownership/error 交接可用；rustc helper 自 v0.4.0 提供 |
 | typed `Result`、命名错误集、exposed handle | 完成                                                                                                          |
@@ -55,7 +55,7 @@ v0.4.0 与 ABIX v0.4 同步：进程级运行时 C ABI、CLE v2 结构化布局�
 - Rust 默认投影内嵌 metadata parser，可独立编译；共享 `skl-abix-metadata` crate 在发布前是显式选项（`--rust-shared-metadata`）。
 - C++ 重载已端到端支持：前端记录 mangled symbol，call-shape 变体（`variadic` / `this` / calling convention）拥有独立的 `function_identity`，Rust/Zig 使用唯一名字并绑定记录的 linker symbol。
 - `repr(C, packed)` / union 的 backend emission 不属于 v0.5.0。AMC 只验证布局，不生成 packed/union 绑定。
-- Zig 仍是**实验性 backend-only** 投影：没有 Zig 前端与完整 `build.zig`/`build.zig.zon` 集成。`[[owned]]` handle 会生成 `OwnerOf<Type>` RAII，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 检查函数签名。完整的 Zig AST/工具链支持推迟到 v0.5.0 之后。
+- Zig 是**实验性**目标语言与源码语言。源码前端覆盖 FFI 子集（`extern struct`、`opaque`、enum、alias、`extern fn`、`export fn`）；`packed struct` bit 布局与 packed/extern union 以 opaque blob 支持；非 ABI 项目代码会被跳过，`[[zig.expose]]` 可显式声明 C 签名；tagged union、泛型与 `anytype` 暂时拒绝。`[[owned]]` handle 会生成 `OwnerOf<Type>` RAII，extern 显式声明 `callconv(.c)`，并可选用 `amc_signature_check.zig` 检查函数签名。
 - 32 位平台不支持，无限期延后。
 
 当前 P-core 基线与扩展性分析见[基准测试](bench/README_ZH.md)。发布说明见[变更记录](../CHANGELOG_ZH.md)。
@@ -112,13 +112,13 @@ AMC/
 
 ### 语言
 
-| 文档                                         | English                                | 描述                                        |
-| -------------------------------------------- | -------------------------------------- | ------------------------------------------- |
-| [lang/README_ZH.md](lang/README_ZH.md)       | [lang/README.md](lang/README.md)       | ABIX 投影模型                               |
-| [lang/migration_ZH.md](lang/migration_ZH.md) | [lang/migration.md](lang/migration.md) | 迁移成本：自有源码或 DLL 需要编写什么       |
-| [C++ 中文](lang/cpp/README_ZH.md)            | [C++](lang/cpp/README.md)              | C++ 前端/后端与编译期检查                   |
-| [Rust 中文](lang/rust/README_ZH.md)          | [Rust](lang/rust/README.md)            | Rust provider、`repr(C)`、所有权与 `Result` |
-| [Zig 中文](lang/zig/README_ZH.md)            | [Zig](lang/zig/README.md)              | Zig 后端投影与 `comptime` 检查              |
+| 文档                                         | English                                | 描述                                          |
+| -------------------------------------------- | -------------------------------------- | --------------------------------------------- |
+| [lang/README_ZH.md](lang/README_ZH.md)       | [lang/README.md](lang/README.md)       | ABIX 投影模型                                 |
+| [lang/migration_ZH.md](lang/migration_ZH.md) | [lang/migration.md](lang/migration.md) | 迁移成本：自有源码或 DLL 需要编写什么         |
+| [C++ 中文](lang/cpp/README_ZH.md)            | [C++](lang/cpp/README.md)              | C++ 前端/后端与编译期检查                     |
+| [Rust 中文](lang/rust/README_ZH.md)          | [Rust](lang/rust/README.md)            | Rust provider、`repr(C)`、所有权与 `Result`   |
+| [Zig 中文](lang/zig/README_ZH.md)            | [Zig](lang/zig/README.md)              | Zig 后端投影、源码 FFI 子集与 `comptime` 检查 |
 
 ### AI 与 Agent
 

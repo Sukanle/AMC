@@ -100,11 +100,9 @@ DEMO_API abix_view_rev_i32 demo_numbers_rev() {
     return abix_view_rev_i32{5, kNumbers};
 }
 
-DEMO_API abix_str_utf8 demo_greeting() {
-    return abix_str_utf8{"hello", 5, static_cast<uint32_t>(abix_std::Encoding::utf8), 0};
-}
+DEMO_API abix_str8 demo_greeting() { return abix_str8{"hello", 5, static_cast<uint32_t>(abix_std::Encoding::utf8), 0}; }
 
-DEMO_API int64_t demo_str_len(abix_str_utf8 text) { return static_cast<int64_t>(text.len); }
+DEMO_API int64_t demo_str_len(abix_str8 text) { return static_cast<int64_t>(text.len); }
 
 // A vector-like container: internal layout stays opaque; the view is built from
 // the accessors below. The returned data pointer is borrowed -- valid until the

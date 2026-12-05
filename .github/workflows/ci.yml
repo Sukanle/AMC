@@ -12,6 +12,11 @@ on:
           - windows
           - linux
           - all
+      parallel_work_threads:
+        description: "Build/test parallelism (empty = all available cores)"
+        required: false
+        default: ""
+        type: string
 
 run-name: "Cross-Platform CI (${{ inputs.platforms }}) on ${{ github.ref_name }}"
 
@@ -24,9 +29,9 @@ concurrency:
 
 env:
   CTEST_OUTPUT_ON_FAILURE: "1"
-  # AMC tracks the pinned ABIX v0.4.2 line. ABIX v0.5.0 has breaking loader/ABI
-  # changes; this workflow must not consume ABIX devel.
-  ABIX_REF: v0.4.2
+  # AMC devel tracks the ABIX v0.5.0 loader/API break. Pin the commit until the
+  # ABIX release tag exists, then switch this to v0.5.0.
+  ABIX_REF: 91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868
   # EPCD currently publishes only the main branch (no release tags).
   EPCD_REF: main
   # Minimum supported LLVM/Clang release. CI builds against the minimum while
@@ -44,6 +49,9 @@ env:
   WINDOWS_BENCHMARK_VERSION: "1.10.0-1"
   # Bump when the pinned dependency build flags or the toolchain ABI change.
   PINNED_CACHE_VERSION: "1"
+  # Empty means "use all available cores"; set the workflow_dispatch input to
+  # cap build and test parallelism.
+  PARALLEL_WORK_THREADS: ${{ inputs.parallel_work_threads }}
 
 jobs:
   linux:
@@ -58,7 +66,7 @@ jobs:
       CCACHE_MAXSIZE: 2G
     steps:
       - name: Checkout AMC
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -75,7 +83,7 @@ jobs:
             libclang-${LLVM_VERSION}-dev libclang-cpp${LLVM_VERSION}-dev libclang-common-${LLVM_VERSION}-dev
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-amc-ccache-llvm-${{ env.LLVM_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
@@ -84,7 +92,7 @@ jobs:
 
       - name: Cache pinned dependency builds
         id: pinned-deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/fmt
@@ -102,7 +110,7 @@ jobs:
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DFMT_TEST=OFF -DFMT_DOC=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fmt"
-          cmake --build fmt-build --target install --parallel 2
+          cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Build pinned toml++
         if: steps.pinned-deps.outputs.cache-hit != 'true'
@@ -113,7 +121,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tomlplusplus"
-          cmake --build tomlplusplus-build --target install --parallel 2
+          cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Build pinned Google Benchmark
         if: steps.pinned-deps.outputs.cache-hit != 'true'
@@ -124,10 +132,10 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBENCHMARK_ENABLE_TESTING=OFF -DBENCHMARK_ENABLE_GTEST_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/benchmark"
-          cmake --build benchmark-build --target install --parallel 2
+          cmake --build benchmark-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Cache Rust toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.rustup
@@ -141,19 +149,28 @@ jobs:
         with:
           components: rustc-dev
 
-      - name: Cache Zig toolchain
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/zig
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}
-
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2
+        uses: step-security/setup-zig@v2.2.2
         with:
           version: ${{ env.ZIG_VERSION }}
-          use-cache: true
-          use-tool-cache: true
-          cache-key: v${{ env.PINNED_CACHE_VERSION }}
+          # step-security/setup-zig is a drop-in fork of mlugg/setup-zig that
+          # already runs on node24 (upstream v2.2.1 still targets node20).
+          # Its own cache key contains the run id, so every run would write a
+          # new entry that no later run can restore; disable it and manage the
+          # build cache below with a stable key instead. The tool cache is also
+          # disabled: restoring it costs more than extracting the tarball that
+          # the action already caches across runs.
+          use-cache: false
+          use-tool-cache: false
+
+      - name: Cache Zig build cache
+        uses: actions/cache@v6
+        with:
+          path: .zig-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
 
       - name: Resolve ABIX revision
         id: abix-ref
@@ -186,10 +203,12 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Cache FetchContent dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dependencies
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+          # The clone content is determined by the resolved refs. Bump
+          # PINNED_CACHE_VERSION when the FetchContent configuration changes.
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-v${{ env.PINNED_CACHE_VERSION }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-
 
@@ -206,22 +225,26 @@ jobs:
             -DAMC_EPCD_REF="$EPCD_REF" \
             -DCMAKE_PREFIX_PATH="$LLVM_PREFIX;$RUNNER_TEMP/fmt;$RUNNER_TEMP/tomlplusplus;$RUNNER_TEMP/benchmark" \
             -DAMC_BUILD_BENCHMARKS=ON
-          cmake --build build --parallel 2
+          cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Test
         run: |
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --output-on-failure --timeout 180
+          ctest --test-dir build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}" --output-on-failure --timeout 180
 
       - name: ThreadSanitizer lease gate
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
-          python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs 2
+          python3 tools/run_tsan_lease.py --build-dir build-tsan --jobs "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: ABIX C-profile generated smoke
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           export CMAKE_PREFIX_PATH="/usr/lib/llvm-${LLVM_VERSION}:$RUNNER_TEMP/fmt:$RUNNER_TEMP/tomlplusplus:$RUNNER_TEMP/benchmark"
-          python3 tools/run_c_profile.py --build-dir build-cprofile --jobs 2
+          python3 tools/run_c_profile.py --build-dir build-cprofile --jobs "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Install and smoke
         run: |
@@ -243,7 +266,7 @@ jobs:
   #   timeout-minutes: 60
   #   steps:
   #     - name: Checkout AMC
-  #       uses: actions/checkout@v4
+  #       uses: actions/checkout@v7
   #
   #     - name: Install dependencies
   #       run: |
@@ -258,7 +281,7 @@ jobs:
   #           -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   #           -DFMT_TEST=OFF -DFMT_DOC=OFF \
   #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fmt"
-  #         cmake --build fmt-build --target install --parallel 2
+  #         cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Build pinned toml++
   #       run: |
@@ -268,7 +291,7 @@ jobs:
   #           -DCMAKE_BUILD_TYPE=Release \
   #           -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
   #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tomlplusplus"
-  #         cmake --build tomlplusplus-build --target install --parallel 2
+  #         cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Build pinned Google Benchmark
   #       run: |
@@ -278,18 +301,18 @@ jobs:
   #           -DCMAKE_BUILD_TYPE=Release \
   #           -DBENCHMARK_ENABLE_TESTING=OFF -DBENCHMARK_ENABLE_GTEST_TESTS=OFF \
   #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/benchmark"
-  #         cmake --build benchmark-build --target install --parallel 2
+  #         cmake --build benchmark-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Setup Rust
   #       uses: dtolnay/rust-toolchain@stable
   #
   #     - name: Setup Zig
-  #       uses: mlugg/setup-zig@v2
+  #       uses: step-security/setup-zig@v2.2.2
   #       with:
   #         version: ${{ env.ZIG_VERSION }}
   #
   #     - name: Cache FetchContent dependencies
-  #       uses: actions/cache@v4
+  #       uses: actions/cache@v6
   #       with:
   #         path: dependencies
   #         key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ env.ABIX_REF }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
@@ -306,7 +329,7 @@ jobs:
   #           -DAMC_EPCD_REF="$EPCD_REF" \
   #           -DAMC_BUILD_BENCHMARKS=ON \
   #           -DCMAKE_PREFIX_PATH="$PREFIXES"
-  #         cmake --build build --parallel 2
+  #         cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
   #
   #     - name: Test
   #       run: |
@@ -337,7 +360,7 @@ jobs:
         shell: msys2 {0}
     steps:
       - name: Checkout AMC
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
@@ -362,7 +385,7 @@ jobs:
             git
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-amc-ccache-ucrt64-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
@@ -371,7 +394,7 @@ jobs:
 
       - name: Cache pinned dependency builds
         id: pinned-deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/fmt
@@ -389,7 +412,7 @@ jobs:
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DFMT_TEST=OFF -DFMT_DOC=OFF \
             -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build fmt-build --target install --parallel 2
+          cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Build pinned toml++
         if: steps.pinned-deps.outputs.cache-hit != 'true'
@@ -401,21 +424,30 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
             -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build tomlplusplus-build --target install --parallel 2
-
-      - name: Cache Zig toolchain
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/zig
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}
+          cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2
+        uses: step-security/setup-zig@v2.2.2
         with:
           version: ${{ env.ZIG_VERSION }}
-          use-cache: true
-          use-tool-cache: true
-          cache-key: v${{ env.PINNED_CACHE_VERSION }}
+          # step-security/setup-zig is a drop-in fork of mlugg/setup-zig that
+          # already runs on node24 (upstream v2.2.1 still targets node20).
+          # Its own cache key contains the run id, so every run would write a
+          # new entry that no later run can restore; disable it and manage the
+          # build cache below with a stable key instead. The tool cache is also
+          # disabled: restoring it costs more than extracting the tarball that
+          # the action already caches across runs.
+          use-cache: false
+          use-tool-cache: false
+
+      - name: Cache Zig build cache
+        uses: actions/cache@v6
+        with:
+          path: .zig-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
+            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
 
       - name: Resolve ABIX revision
         id: abix-ref
@@ -448,10 +480,12 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Cache FetchContent dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dependencies
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+          # The clone content is determined by the resolved refs. Bump
+          # PINNED_CACHE_VERSION when the FetchContent configuration changes.
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-v${{ env.PINNED_CACHE_VERSION }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-
 
@@ -468,12 +502,12 @@ jobs:
             -DAMC_EPCD_REF="$EPCD_REF" \
             -DAMC_BUILD_BENCHMARKS=ON \
             -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
-          cmake --build build --parallel 2
+          cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
 
       - name: Test
         run: |
           ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --output-on-failure --timeout 180
+          ctest --test-dir build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}" --output-on-failure --timeout 180
 
       - name: Install and smoke
         run: |

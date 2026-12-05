@@ -28,6 +28,16 @@ def run(command: list[str], cwd: Path) -> int:
     return subprocess.call(command, cwd=str(cwd))
 
 
+def compiler_launcher_flags() -> list[str]:
+    ccache = shutil.which("ccache")
+    if not ccache:
+        return []
+    return [
+        f"-DCMAKE_C_COMPILER_LAUNCHER={ccache}",
+        f"-DCMAKE_CXX_COMPILER_LAUNCHER={ccache}",
+    ]
+
+
 def main() -> int:
     root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
@@ -50,6 +60,7 @@ def main() -> int:
         "-DAMC_BUILD_BENCHMARKS=OFF",
         "-DAMC_BUILD_AUE=OFF",
     ]
+    configure.extend(compiler_launcher_flags())
     if fresh and shutil.which("ninja"):
         configure[1:1] = ["-G", "Ninja"]
 

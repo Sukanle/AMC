@@ -5,8 +5,11 @@ name: Cache cleanup
 # until GitHub evicts it by LRU. Purge old caches on a schedule so CI storage
 # (and the minutes spent managing it) stays bounded.
 #
-# Only caches produced by the ci.yml dependency-cache steps are touched:
-# their keys contain "amc-deps-" or "amc-pinned-". Anything else is left alone.
+# Only caches produced by the ci.yml dependency and tooling steps are touched:
+# their keys contain "amc-deps-", "amc-pinned-", "amc-zig-cache-" or
+# "setup-zig-cache-v2-". Anything else is left alone.
+# `setup-zig-cache-v2-` entries are per-run keys written by setup-zig v2; the
+# workflow disables that cache, but stale entries from older runs may remain.
 
 on:
   schedule:
@@ -53,7 +56,7 @@ jobs:
           import subprocess
           from datetime import datetime, timedelta, timezone
 
-          KEY_MARKERS = ("amc-deps-", "amc-pinned-")
+          KEY_MARKERS = ("amc-deps-", "amc-pinned-", "amc-zig-cache-", "setup-zig-cache-v2-")
           max_age = timedelta(days=int(os.environ["MAX_AGE_DAYS"]))
           dry_run = os.environ.get("DRY_RUN", "false").lower() in {"1", "true", "yes"}
           now = datetime.now(timezone.utc)

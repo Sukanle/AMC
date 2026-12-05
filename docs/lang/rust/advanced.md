@@ -85,7 +85,7 @@ Rust containers must not cross the boundary raw. Declare a `[[adapt]]` mapping a
 ```toml
 [[adapt]]
 native = "String"
-target = "abix_str_utf8"
+target = "abix_str8"
 
 [[adapt]]
 native = "Vec"
@@ -107,7 +107,7 @@ output = "container_thunks.rs"
 
 AMC synthesizes the boundary record, emits the matching `#[repr(C)]` struct in the thunk source, and generates the marshalling code:
 
-- `String` / `&str` → `abix_str_utf8` (`&str` is zero-copy; `String` copies into an owned value);
+- `String` / `&str` → `abix_str8` (`&str` is zero-copy; `String` copies into an owned value);
 - `Vec<T>` → `abix_span_<T>` (`to_vec()`; use `native = "&[T]"` for a zero-copy slice);
 - `Option<T>` → `abix_optional_<T>` (the wrapper reads the value through `MaybeUninit` only when the discriminant is `Some`).
 
@@ -157,7 +157,7 @@ returns = "owned"
 release = "auto"
 ```
 
-`create = "auto"` emits a `fn(T) -> *mut T` factory (`Box::new`), and `destroy = "auto"` emits `Box::from_raw` plus drop. `release = "auto"` reuses the matching `[[owned]]` destroy signature. Owned `String`/`Vec` returns map to `abix_owned_str_utf8` / `abix_owned_span_<T>`: the generated value contains the borrowed view plus an `abix_owner_handle` whose destroy trampoline drops the Rust allocation. `Option<T>` returns are value contracts. `Vec<T>`/`Option<T>` elements may be primitives or local `#[repr(C)]` records; owned `Vec<T>` marshalling requires `T: Clone`.
+`create = "auto"` emits a `fn(T) -> *mut T` factory (`Box::new`), and `destroy = "auto"` emits `Box::from_raw` plus drop. `release = "auto"` reuses the matching `[[owned]]` destroy signature. Owned `String`/`Vec` returns map to `abix_owned_str8` / `abix_owned_span_<T>`: the generated value contains the borrowed view plus an `abix_owner_handle` whose destroy trampoline drops the Rust allocation. `Option<T>` returns are value contracts. `Vec<T>`/`Option<T>` elements may be primitives or local `#[repr(C)]` records; owned `Vec<T>` marshalling requires `T: Clone`.
 
 ### Ownership and error contracts
 
@@ -284,7 +284,7 @@ assert_eq!(container_vec_sum(&[1, 2, 3]), 6);
 assert_eq!(container_points_sum(&[ContainerPoint { x: 1, y: 2 }]), 3);
 ```
 
-`&str` becomes `abix_str_utf8` with UTF-8 encoding, and `&[T]` becomes `abix_span_<T>`; the length comes from the Rust slice and empty slices are passed as a zero-length view. `OwnedString*::as_str` checks the ABI view's `encoding` and `reserved` fields before validating UTF-8 and returns `OwnedStringViewError::{Encoding, Reserved, Utf8}`, so a differently encoded payload is rejected even when its bytes happen to be valid UTF-8. A source `&T` / `&mut T` record parameter also stays a Rust borrow, and `OwnerOf*::as_ref` / `as_mut` borrows the owned payload without exposing `object()`. A returned borrowed view and any raw pointer contract stay `unsafe`, because their lifetime is not proven by the signature.
+`&str` becomes `abix_str8` with UTF-8 encoding, and `&[T]` becomes `abix_span_<T>`; the length comes from the Rust slice and empty slices are passed as a zero-length view. `OwnedString*::as_str` checks the ABI view's `encoding` and `reserved` fields before validating UTF-8 and returns `OwnedStringViewError::{Encoding, Reserved, Utf8}`, so a differently encoded payload is rejected even when its bytes happen to be valid UTF-8. A source `&T` / `&mut T` record parameter also stays a Rust borrow, and `OwnerOf*::as_ref` / `as_mut` borrows the owned payload without exposing `object()`. A returned borrowed view and any raw pointer contract stay `unsafe`, because their lifetime is not proven by the signature.
 
 Lease users get a validated `LeaseHost`, so the guard no longer takes raw pointers:
 

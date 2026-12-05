@@ -154,7 +154,7 @@ int main() {
         check(skl::amc::abix_text_encoding("abix_owned_text_utf16le", encoding) && encoding == 1,
             "owned typed view name mapping");
         check(!skl::amc::abix_text_encoding("abix_str8", encoding), "dynamic width view has no encoding");
-        check(!skl::amc::abix_text_encoding("abix_str_utf8", encoding), "dynamic alias has no encoding");
+        check(!skl::amc::abix_text_encoding("abix_str8", encoding), "dynamic alias has no encoding");
         check(!skl::amc::abix_text_encoding("abix_text_bytes", encoding), "bytes is not a typed text view");
 
         skl::amc::ABIModule m;

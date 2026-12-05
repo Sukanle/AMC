@@ -465,14 +465,52 @@ bool resolve_errors(const toml::table &config, amc::ABIModule &module, const amc
             contract.error_set = found->id;
         }
         const std::string status = (*table)["status"].value_or(std::string("return"));
-        contract.status_source = status == "parameter" ? amc::StatusSource::PARAMETER : amc::StatusSource::RETURN_VALUE;
         contract.success_value = (*table)["success"].value_or(int64_t{0});
         const int64_t value = (*table)["value"].value_or(int64_t{-1});
         contract.value_parameter = value < 0 ? UINT32_MAX : static_cast<uint32_t>(value);
-        if (contract.value_parameter != UINT32_MAX
-            && contract.value_parameter >= module.functions[static_cast<size_t>(index)].params.size()) {
-            error = "[[error]] value parameter is out of range: " + function_name;
-            return false;
+        const amc::Function &function = module.functions[static_cast<size_t>(index)];
+        // An `abix_result_*` aggregate return carries status/value as fields.
+        // C++/Rust expose thunks already record this explicitly; accept the
+        // same convention from a source frontend (for example Zig) that returns
+        // a synthesized result record.
+        bool return_field = status == "return_field";
+        if (!return_field && (status == "return" || status.empty())) {
+            for (const auto &type : module.types)
+                if (type.id == function.return_type
+                    && type.kind == amc::TypeKind::RECORD
+                    && type.name.rfind("abix_result_", 0) == 0)
+                    return_field = true;
+        }
+        if (return_field) {
+            contract.status_source = amc::StatusSource::RETURN_FIELD;
+            const amc::Type *result = nullptr;
+            for (const auto &type : module.types)
+                if (type.id == function.return_type) result = &type;
+            if (result == nullptr || result->kind != amc::TypeKind::RECORD) {
+                error = "[[error]] return_field requires a record return: " + function_name;
+                return false;
+            }
+            int status_field = -1;
+            int value_field = -1;
+            for (uint32_t i = 0; i < result->field_count; ++i) {
+                const auto &field = module.fields[result->field_begin + i];
+                if (field.name == "status") status_field = static_cast<int>(i);
+                if (field.name == "value") value_field = static_cast<int>(i);
+            }
+            if (status_field < 0) {
+                error = "[[error]] return_field requires a status field: " + function_name;
+                return false;
+            }
+            contract.status_parameter = static_cast<uint32_t>(status_field);
+            if (value_field >= 0 && contract.value_parameter == UINT32_MAX)
+                contract.value_parameter = static_cast<uint32_t>(value_field);
+        } else {
+            contract.status_source =
+                status == "parameter" ? amc::StatusSource::PARAMETER : amc::StatusSource::RETURN_VALUE;
+            if (contract.value_parameter != UINT32_MAX && contract.value_parameter >= function.params.size()) {
+                error = "[[error]] value parameter is out of range: " + function_name;
+                return false;
+            }
         }
         auto_link_rust_error_set(semantic, function_name, contract, module);
         module.errors.push_back(contract);

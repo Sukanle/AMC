@@ -262,6 +262,22 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                 }
             }
         }
+        if (auto *zig = t["zig"].as_table()) {
+            if (auto *expose = (*zig)["expose"].as_array()) {
+                for (auto &&entry : *expose) {
+                    auto *table = entry.as_table();
+                    if (!table) continue;
+                    ZigExposeDecl decl;
+                    decl.function = (*table)["function"].value_or("");
+                    decl.symbol = (*table)["symbol"].value_or("");
+                    decl.returns = (*table)["returns"].value_or("");
+                    if (auto *params = (*table)["params"].as_array())
+                        for (auto &&value : *params)
+                            decl.params.push_back(value.value_or(""));
+                    if (!decl.function.empty()) c.zig_exposed.push_back(std::move(decl));
+                }
+            }
+        }
         if (auto *instantiations = t["instantiate"].as_array()) {
             for (auto &&entry : *instantiations) {
                 auto *table = entry.as_table();

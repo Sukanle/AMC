@@ -40,7 +40,7 @@ v0.4.0 syncs with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural 
 | Semantic model and identities                     | complete                                                                                                                            |
 | Template declarations / instances / `.semantic`   | complete                                                                                                                            |
 | ABI lowering and `.lowering`                      | complete                                                                                                                            |
-| C++ / Rust / Zig projections                      | C++ and Rust complete; Zig experimental backend-only (no Zig frontend or `build.zig` integration yet)                               |
+| C++ / Rust / Zig projections                      | C++ and Rust complete; Zig experimental backend + source frontend (FFI subset; packed structs/unions supported as blobs)            |
 | Rust FFI surface                                  | target-aware; probe-validated `repr(C)` / array / alias / enum / packed / transparent / union layout                                |
 | Rust adapter                                      | `amc.rust.semantic/1` frozen; explicit `[[rust.expose]]` and ownership/error handoff available; rustc helper available since v0.4.0 |
 | Typed `Result`, named error sets, exposed handles | complete                                                                                                                            |
@@ -55,7 +55,7 @@ v0.4.0 syncs with ABIX v0.4: the process-level runtime C ABI, CLE v2 structural 
 - The default Rust projection embeds the metadata parser and is standalone. The shared `skl-abix-metadata` crate is opt-in (`--rust-shared-metadata`) until it is published.
 - C++ overloads are supported end to end: the frontend records the mangled symbol, call-shape variants (`variadic` / `this` / calling convention) have a distinct `function_identity`, and Rust/Zig use unique names plus the recorded linker symbol.
 - `repr(C, packed)` / union backend emission is not part of v0.5.0. AMC validates the layout but does not emit packed/union bindings.
-- Zig remains a **backend-only experimental** projection: there is no Zig frontend and no full `build.zig`/`build.zig.zon` integration. `[[owned]]` handles emit `OwnerOf<Type>` RAII, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` checks signatures. Full Zig AST/toolchain support is deferred beyond v0.5.0.
+- Zig is an **experimental** target and source language. The source frontend covers the FFI subset (`extern struct`, `opaque`, enum, alias, `extern fn`, `export fn`); `packed struct` bit layout and packed/extern unions are supported as opaque blobs; non-ABI project code is skipped and `[[zig.expose]]` states an explicit C signature; tagged unions, generics and `anytype` are rejected. `[[owned]]` handles emit `OwnerOf<Type>` RAII, externs declare `callconv(.c)`, and an optional `amc_signature_check.zig` checks signatures.
 - 32-bit platforms are unsupported and deferred indefinitely.
 
 See [Benchmarks](bench/README.md) for the current P-core baseline and scaling analysis. Release notes are in [CHANGELOG.md](../CHANGELOG.md).
@@ -113,13 +113,13 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 
 ### Languages
 
-| Document                               | 中文                                         | Description                                      |
-| -------------------------------------- | -------------------------------------------- | ------------------------------------------------ |
-| [lang/README.md](lang/README.md)       | [lang/README_ZH.md](lang/README_ZH.md)       | the ABIX projection model                        |
-| [lang/migration.md](lang/migration.md) | [lang/migration_ZH.md](lang/migration_ZH.md) | migration cost: what you write for source or DLL |
-| [C++](lang/cpp/README.md)              | [C++ 中文](lang/cpp/README_ZH.md)            | C++ frontend/backend and compile-time checks     |
-| [Rust](lang/rust/README.md)            | [Rust 中文](lang/rust/README_ZH.md)          | Rust provider, `repr(C)`, ownership and `Result` |
-| [Zig](lang/zig/README.md)              | [Zig 中文](lang/zig/README_ZH.md)            | Zig backend projection and `comptime` checks     |
+| Document                               | 中文                                         | Description                                                     |
+| -------------------------------------- | -------------------------------------------- | --------------------------------------------------------------- |
+| [lang/README.md](lang/README.md)       | [lang/README_ZH.md](lang/README_ZH.md)       | the ABIX projection model                                       |
+| [lang/migration.md](lang/migration.md) | [lang/migration_ZH.md](lang/migration_ZH.md) | migration cost: what you write for source or DLL                |
+| [C++](lang/cpp/README.md)              | [C++ 中文](lang/cpp/README_ZH.md)            | C++ frontend/backend and compile-time checks                    |
+| [Rust](lang/rust/README.md)            | [Rust 中文](lang/rust/README_ZH.md)          | Rust provider, `repr(C)`, ownership and `Result`                |
+| [Zig](lang/zig/README.md)              | [Zig 中文](lang/zig/README_ZH.md)            | Zig backend projection, source FFI subset and `comptime` checks |
 
 ### AI and agents
 

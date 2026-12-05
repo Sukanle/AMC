@@ -182,7 +182,7 @@ Ownership is a **contract, not a layout fact**: it never participates in `TypeID
 | `success`   | int        | Status value that means success (default `0`)                                                                                                      |
 | `value`     | int        | Parameter index carrying the result value (omit when the return value is the result)                                                               |
 
-The error contract is v2: `domain` is mandatory and is recorded as the stable error identity, and `condition` maps the failure onto a frozen EPCD `GenericCondition` so unrelated domains remain comparable. A consumer can preserve an unknown status numerically instead of folding it into a generic failure. AMC no longer reads the v1 error schema; a declaration without `domain` fails the build with a migration diagnostic. It lets a backend turn a bare C status code into a typed result; a language-native exception/panic must not cross the ABI boundary. See [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §6.1. With `status = return_field` the status and value are fields of the returned record: when `[[expose]]` emits a thunk that returns `abix_result_*` it records `return_field` with the status and value field indices, so a consumer gets a typed `Result` for the exposed method.
+The error contract is v2: `domain` is mandatory and is recorded as the stable error identity, and `condition` maps the failure onto a frozen EPCD `GenericCondition` so unrelated domains remain comparable. A consumer can preserve an unknown status numerically instead of folding it into a generic failure. AMC no longer reads the v1 error schema; a declaration without `domain` fails the build with a migration diagnostic. It lets a backend turn a bare C status code into a typed result; a language-native exception/panic must not cross the ABI boundary. See [`ABI-SPEC.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/ABI-SPEC.md) §6.1. With `status = return_field` the status and value are fields of the returned record: when `[[expose]]` emits a thunk that returns `abix_result_*` it records `return_field` with the status and value field indices. A source frontend that returns an `abix_result_*` record is detected the same way even when the declaration writes `status = "return"`, so a consumer gets a typed `Result` for the exposed method.
 
 ### `[[error-set]]` — named error-code table
 
@@ -279,6 +279,17 @@ Exposes a non-contiguous container as an iterable range (length + indexed access
 
 The C++ frontend emits `abix_<Type>_create/_destroy/_<method>` **thunks** and records them as ABI entities, so neither the producer nor the consumer writes an adapter by hand. Only public members are supported, and only representations the bridge can express: a parameter or return type that is not a known, layout-safe type is rejected (`... needs a contract`) rather than guessed at. A signature that mentions an ABIX-STD boundary type (`abix_span_*`, `abix_str_*`, `abix_result_*`) records the matching contract automatically; a native STL parameter type needs an explicit `[[adapt]]` mapping. An `abix_result_*` return binds to the error boundary automatically (see `[[error]]`).
 
+### `[[zig.expose]]` — explicit Zig ABI function
+
+| Field      | Type     | Description                                         |
+| ---------- | -------- | --------------------------------------------------- |
+| `function` | string   | ABI function name, selected by `[[import]].symbols` |
+| `symbol`   | string   | Native symbol; defaults to `function`               |
+| `returns`  | string   | ABI return spelling; default `void`                 |
+| `params`   | string[] | ABI parameter spellings, in order                   |
+
+The Zig source frontend parses the provable FFI subset only. A function exported from `comptime`, or declared in an `@import`ed module that is not listed in `[[import]].files`, cannot be read from source. `[[zig.expose]]` states its concrete C signature; every spelling resolves against the parsed layout, types and primitives, and the name must not collide with a parsed declaration. It is an explicit contract, not inference, and the function still has to be listed in `[[import]].symbols`. The same table does not parse or execute Zig code.
+
 ### `[thunks]` — generated thunk source
 
 | Field    | Type   | Description                                                       |
@@ -292,7 +303,7 @@ Required when `[[expose]]` is present.
 | Field      | Type   | Description                                                                                                                                                                                                                                                                       |
 | ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `native`   | string | Native kind: `std::string`, `std::string_view`, `std::vector`, `std::span`, `String`, `&str`, `Vec`, `&[T]`, `Option` or `Box`                                                                                                                                                    |
-| `target`   | string | ABIX-STD boundary type the parameter is marshalled onto (e.g. `abix_str_utf8`, `abix_span_i32`, `abix_owner_<T>`, `abix_owned_str_utf8`, `abix_owned_span_<T>`)                                                                                                                   |
+| `target`   | string | ABIX-STD boundary type the parameter is marshalled onto (e.g. `abix_str8`, `abix_span_i32`, `abix_owner_<T>`, `abix_owned_str8`, `abix_owned_span_<T>`)                                                                                                                           |
 | `element`  | string | Element spelling for `std::vector`/`std::span` (e.g. `int32_t`); ignored otherwise                                                                                                                                                                                                |
 | `encoding` | string | Optional ABIX-STD encoding for a string adaptation (`utf8`, `utf16le`, ..., `gbk`, `cp932`, `cp949`). It desugars `target` into `abix_text_<enc>`; it is not a per-parameter annotation. `bytes` has no typed view; `latin1`, `shift_jis` and `euc_kr` are rejected as ambiguous. |
 

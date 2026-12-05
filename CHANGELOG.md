@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.0 — 2026-12-05
+
+### Breaking
+
+- AMC now pins ABIX v0.5.0 (`91b6fac8b43a92b91dbdd4f0f976fb2fd14e1868` until the ABIX tag exists). The loader source API changed: `Object::resolve` is now `Object::find_symbol`, `load` / `reload` / `unload` return `Status`, `LoadOptions` selects `contract` / `raw` / `automatic`, and the old `RawFunction<FnPtr>` is `RawPointer<FnPtr>`. AMC's loader-facing fixtures use `LoadMode::automatic` for modules without an ABIX export table.
+- The transitional `abix_str_utf8` / `abix_owned_str_utf8` aliases are gone. Generated code, fixtures and docs use the canonical `abix_str8` / `abix_owned_str8`; typed owned views use `abix_owned_text_<enc>`. Rust/C++/Zig owned-string wrappers therefore become `OwnedString8` (typed text remains `OwnedStringUtf8`).
+- The AMC minor version is now 0.5: `SKL_AMC_ABI_VERSION` is `500000` and the opt-in artifact shared libraries use `SOVERSION 0.5`. The `.abix` wire format remains `400000`, and the ABIX runtime soname remains `2`.
+
+### Added
+
+- Zig source frontend Z0–Z3. The lexer/parser discovers `extern struct`, `opaque`, `enum`, alias, `extern fn` and `export fn` declarations with source locations; the target-aware layout engine computes primitive/pointer/array/extern-struct size/align/offset; the builder produces ABI types, pointees, C ABI functions and signature hashes. `amc build` now accepts `[[import]] language = "zig"` through the `amc-zig` `FRONTEND` capability. Z4 adds packed struct bit layout, packed unions and extern union size/alignment; packed fields are projected as exact byte blobs, tagged unions and `comptime`/generics/slices/optional values fail closed.
+- Zig source frontend Z5/Z6. One Zig source builds a native library and `.abix`, then C++/Rust/Zig consumers call the same functions, read the same record layouts and exercise a declared `[[owned]]` widget and `[[error]]` result. Non-ABI project declarations (plain `fn`/`struct`, `test`, `comptime`, globals, `@import`) are skipped without entering the surface; selecting or referencing one still fails with its reason. `[[zig.expose]]` states the concrete C signature of a `comptime @export` or imported-module symbol. `amc-zig-project-test` covers a multi-file project and the skip/expose policy, and `amc-zig-oracle-test` compares layout with `zigc @sizeOf`/`@alignOf`/`@offsetOf`/`@bitOffsetOf` when `zig` is installed. The versioned subset contract is `docs/lang/zig/subset*.md`.
+
 ## v0.4.3 — 2026-12-05
 
 ### Added

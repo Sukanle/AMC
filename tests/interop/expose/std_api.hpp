@@ -20,7 +20,7 @@ public:
         return total;
     }
 
-    uint64_t text_length(abix_str_utf8 text) const { return text.len; }
+    uint64_t text_length(abix_str8 text) const { return text.len; }
 
     abix_result_i32 divide(int32_t a, int32_t b) const {
         abix_result_i32 result{};

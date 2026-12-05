@@ -35,7 +35,7 @@
 
 - `C_VISIBILITY_PRESET` / `CXX_VISIBILITY_PRESET` = `hidden`；
 - `VISIBILITY_INLINES_HIDDEN` = `ON`；
-- `VERSION` = `PROJECT_VERSION`（`0.4.0`），`SOVERSION` = `0.4`；
+- `VERSION` = `PROJECT_VERSION`（`0.5.0`），`SOVERSION` = `0.5`；
 - `SKL_AMC_SHARED` 通过导出目标传播给消费者，`SKL_AMC_EXPORTS` 仅库内可见；
 - 库的 `INSTALL_RPATH` 为 `$ORIGIN`，安装后可执行文件为 `$ORIGIN/../lib`。
 
@@ -53,7 +53,7 @@
 - 异常与 RTTI 模式（`-fno-exceptions` / `-fno-rtti` 会改变布局，也会改变跨边界使用的 personality 例程）；
 - 目标三元组，以及链接器看到的 C++ 运行时符号。
 
-ABI 数值无法发现这类不匹配：两个构建可以都报 `400000`，却对 `std::string` 的理解不同。`_GLIBCXX_USE_CXX11_ABI` 不一致通常会在链接期失败，因为它是修饰名的一部分；但这只是便利，不是保证——导出结构体里的 `std::string` 成员，或被编进消费者的 inline 函数，都可能静默跨过边界。
+ABI 数值无法发现这类不匹配：两个构建可以都报 `500000`，却对 `std::string` 的理解不同。`_GLIBCXX_USE_CXX11_ABI` 不一致通常会在链接期失败，因为它是修饰名的一部分；但这只是便利，不是保证——导出结构体里的 `std::string` 成员，或被编进消费者的 inline 函数，都可能静默跨过边界。
 
 规则：
 
@@ -72,9 +72,9 @@ ABI 数值无法发现这类不匹配：两个构建可以都报 `400000`，却�
 | `SKL_AMC_ABI_VERSION` | `include/SKL/AMC/Version.h`                   | C++ ABI 代数，运行时由 `skl_amc_abi_version()` 报告 |
 | `SOVERSION`           | `PROJECT_VERSION_MAJOR.PROJECT_VERSION_MINOR` | SONAME 后缀，例如 `libabix-format.so.0.5`           |
 
-1.0 之前，ABI 在**同一个 minor 版本内**稳定：`0.4.0` 与 `0.4.4` 兼容，`0.5.0` 可以不再兼容。这与 `AMCConfigVersion.cmake` 既有的 `SameMinorVersion` 一致。
+1.0 之前，ABI 在**同一个 minor 版本内**稳定：`0.5.0` 与 `0.5.4` 兼容，`0.6.0` 可以不再兼容。这与 `AMCConfigVersion.cmake` 既有的 `SameMinorVersion` 一致。
 
-该数值使用 `SKL/ABIX/Util/Version.h` 的打包规则（`major * 10'000'000 + minor * 100'000 + patch`），并把 patch 位固定为 0：整个 0.4 系列的 `SKL_AMC_ABI_VERSION` 都是 `400000`。有意的 ABI 变更提升 minor，会同时推进 ABI 数值与 `SOVERSION`。
+该数值使用 `SKL/ABIX/Util/Version.h` 的打包规则（`major * 10'000'000 + minor * 100'000 + patch`），并把 patch 位固定为 0：整个 0.5 系列的 `SKL_AMC_ABI_VERSION` 都是 `500000`。有意的 ABI 变更提升 minor，会同时推进 ABI 数值与 `SOVERSION`。
 
 自带一份头文件的消费者可以在启动时校验：
 

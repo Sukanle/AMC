@@ -829,14 +829,17 @@ std::string safe_wrapper_name(const Projector &p, amc::Hash128 id, bool borrowed
             prefix = "abix_owner_";
             wrapper_prefix = borrowed ? "BorrowedOwnerOf" : "OwnerOf";
         } else if (kind == amc::LoweringKind::OWNED_STRING) {
-            prefix = "abix_owned_str_";
+            prefix = raw_name.rfind("abix_owned_text_", 0) == 0 ? "abix_owned_text_" : "abix_owned_str";
             wrapper_prefix = "OwnedString";
         } else {
             prefix = "abix_owned_span_";
             wrapper_prefix = "OwnedSpan";
         }
         if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
-        return wrapper_prefix + pascal_ident(suffix);
+        std::string pascal = pascal_ident(suffix);
+        if (pascal.size() == 2 && pascal[0] == '_' && std::isdigit(static_cast<unsigned char>(pascal[1])))
+            pascal.erase(0, 1);
+        return wrapper_prefix + pascal;
     }
     return {};
 }
@@ -1012,10 +1015,18 @@ void emit_owner_views(Output &o, const Projector &p) {
             const amc::Field *owner = find_visible_field(p.m, type, "owner");
             if (!view || !owner) continue;
             std::string suffix = raw_name;
-            const std::string prefix = kind == amc::LoweringKind::OWNED_STRING ? "abix_owned_str_" : "abix_owned_span_";
+            const std::string prefix =
+                kind == amc::LoweringKind::OWNED_STRING
+                    ? (raw_name.rfind("abix_owned_text_", 0) == 0 ? "abix_owned_text_" : "abix_owned_str")
+                    : "abix_owned_span_";
             if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+            std::string wrapper_suffix = pascal_ident(suffix);
+            if (wrapper_suffix.size() == 2
+                && wrapper_suffix[0] == '_'
+                && std::isdigit(static_cast<unsigned char>(wrapper_suffix[1])))
+                wrapper_suffix.erase(0, 1);
             const std::string wrapper =
-                (kind == amc::LoweringKind::OWNED_STRING ? "OwnedString" : "OwnedSpan") + pascal_ident(suffix);
+                (kind == amc::LoweringKind::OWNED_STRING ? "OwnedString" : "OwnedSpan") + wrapper_suffix;
             const std::string view_type = p.field_type(view->type_id);
             o.print("#[must_use = \"owned views must be dropped or converted explicitly\"]\n");
             o.print("pub struct {} {{\n    raw: {},\n}}\n", wrapper, raw_name);
@@ -1041,7 +1052,7 @@ void emit_owner_views(Output &o, const Projector &p) {
                 flags = find_string_flags(p.m, view_type_record);
                 data = find_visible_field(p.m, view_type_record, "data");
                 length = find_visible_field(p.m, view_type_record, "len");
-                utf8_view = view_type_record.string_encoding == 0 || view_type_record.name == "abix_str_utf8";
+                utf8_view = view_type_record.string_encoding == 0 || view_type_record.name == "abix_str8";
             }
             if (data != nullptr && length != nullptr) {
                 const int data_index = p.index_of(data->type_id);
@@ -1555,7 +1566,7 @@ const amc::Field *find_string_flags(const amc::ABIModule &module, const amc::Typ
 }
 
 // ABIX-STD borrowed boundary types can be rebuilt from safe Rust borrows:
-// `&str` -> abix_str_utf8 and `&[T]` -> abix_span_<T>. Anything else keeps the
+// `&str` -> abix_str8 and `&[T]` -> abix_span_<T>. Anything else keeps the
 // raw unsafe contract.
 BorrowedView borrowed_view(const Projector &p, amc::Hash128 id) {
     BorrowedView view;
@@ -1564,8 +1575,8 @@ BorrowedView borrowed_view(const Projector &p, amc::Hash128 id) {
     const amc::Type &type = p.m.types[static_cast<size_t>(index)];
     if (type.kind != amc::TypeKind::RECORD) return view;
     const bool is_typed_text = type.string_encoding != amc::string_encoding_absent;
-    const bool is_legacy_utf8 = type.name == "abix_str_utf8";
-    const bool is_string = is_typed_text || is_legacy_utf8;
+    const bool is_dynamic_utf8 = type.name == "abix_str8";
+    const bool is_string = is_typed_text || is_dynamic_utf8;
     const bool is_slice = type.name.rfind("abix_span_", 0) == 0;
     if (!is_string && !is_slice) return view;
     const amc::Field *data = find_visible_field(p.m, type, "data");

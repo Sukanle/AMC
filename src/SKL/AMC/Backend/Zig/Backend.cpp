@@ -394,7 +394,7 @@ void emit_string_slice(Output &o, const Projector &p, const amc::Type &type) {
         const bool pinned = type.string_encoding != amc::string_encoding_absent;
         if (validation == 2) o.print("    if (@import(\"builtin\").mode == .Debug) {{\n");
         o.print("        if (value.{} > 12) @panic(\"unknown string encoding\");\n", zig_ident(encoding->name));
-        // A dynamic view (abix_str8/16/32 and the abix_str_utf8 alias) carries
+        // A dynamic view (abix_str8/16/32 and the abix_str8 alias) carries
         // its encoding at runtime; only a typed view pins the tag.
         if (pinned)
             o.print("        if (value.{} != {}) @panic(\"string encoding tag does not match the type\");\n",
@@ -819,8 +819,12 @@ void emit_owned_views(Output &o, const Projector &p, std::set<std::string> &wrap
         if (view.kind == amc::LoweringKind::OWNED_STRING) {
             if (raw_name.rfind("abix_owned_text_", 0) == 0)
                 wrapper = "OwnedText" + pascal_ident(strip_name_prefix(raw_name, "abix_owned_text_"));
-            else
-                wrapper = "OwnedString" + pascal_ident(strip_name_prefix(raw_name, "abix_owned_str_"));
+            else {
+                std::string suffix = pascal_ident(strip_name_prefix(raw_name, "abix_owned_str"));
+                if (suffix.size() == 2 && suffix[0] == '_' && std::isdigit(static_cast<unsigned char>(suffix[1])))
+                    suffix.erase(0, 1);
+                wrapper = "OwnedString" + suffix;
+            }
         } else {
             wrapper = "OwnedSpan" + pascal_ident(strip_name_prefix(raw_name, "abix_owned_span_"));
         }
