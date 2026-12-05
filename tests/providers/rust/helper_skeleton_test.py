@@ -174,7 +174,9 @@ def main():
         check(functions.get("rust_rect_area", {}).get("abi") == "C", "function ABI is C")
         check("rust_demo::RustRect" in functions.get("rust_rect_area", {}).get("parameters", [{}])[0].get("type", ""),
               "function parameter uses the record identity")
-        check(document.get("provenance", {}).get("source") == str(fixture), "provenance source")
+        expected_source = os.path.normcase(os.path.realpath(str(fixture)))
+        provenance_source = document.get("provenance", {}).get("source", "")
+        check(os.path.normcase(os.path.realpath(provenance_source)) == expected_source, "provenance source")
 
         # stdout mode is part of the helper contract.
         result = run([helper, "--crate-name", "stdout_demo", "--source", str(fixture)])
