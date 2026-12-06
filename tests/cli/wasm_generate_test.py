@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WASM v0.5.1 contract-sidecar test.
+"""WASM v0.5.x contract-sidecar test.
 
 Usage:
     wasm_generate_test.py <amc_bin_dir> [source_root]

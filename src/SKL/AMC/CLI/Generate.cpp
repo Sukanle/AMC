@@ -74,7 +74,7 @@ llvm::cl::opt<bool> generate_lua_ffi("lua-ffi",
     llvm::cl::desc("Emit a LuaJIT FFI binding module (ffi.cdef + loader) instead of the Aue contract"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<std::string> generate_wasm_guest("wasm-guest",
-    llvm::cl::desc("WASM guest SDK language (v0.5.1 supports rust)"), llvm::cl::value_desc("rust"),
+    llvm::cl::desc("WASM guest SDK language (v0.5.x supports rust)"), llvm::cl::value_desc("rust"),
     llvm::cl::init("rust"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<std::string> generate_wasm_runtime("wasm-runtime",
     llvm::cl::desc("Host runtime adapter (user = runtime-agnostic; wamr = reference adapter)"),
@@ -83,8 +83,7 @@ llvm::cl::opt<std::string> generate_wasm_runtime("wasm-runtime",
 llvm::cl::opt<bool> generate_wasm_contract_only("wasm-contract-only",
     llvm::cl::desc("Write only the .wasmcontract sidecar"), llvm::cl::cat(support::cli_category()),
     llvm::cl::sub(generate_group));
-llvm::cl::opt<bool> generate_wasm_no_bridge("wasm-no-bridge",
-    llvm::cl::desc("Do not generate the host bridge (v0.5.1 has no bridge yet)"),
+llvm::cl::opt<bool> generate_wasm_no_bridge("wasm-no-bridge", llvm::cl::desc("Do not generate the host bridge"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<bool> generate_wasm_strict("wasm-strict", llvm::cl::desc("Fail on non-WASM-safe entities (default)"),
     llvm::cl::init(true), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));

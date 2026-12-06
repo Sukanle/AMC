@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// WASM v0.5.1 gate: canonical body/id against the ABIX vectors, stable
+// WASM v0.5.x gate: canonical body/id against the ABIX vectors, stable
 // ordering, flat-POD offsets and the fail-closed classifier.
 #include "SKL/AMC/Backend/Wasm/Canonical.h"
 #include "SKL/AMC/Backend/Wasm/Classify.h"

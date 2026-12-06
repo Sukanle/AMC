@@ -63,7 +63,7 @@ struct WasmOutput {
 SKL_AMC_API bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, WasmContract &contract,
     diagnostics::DiagnosticList &diagnostics);
 
-// v0.5.1 entry point: validate the options, build the contract, render the
+// v0.5.x entry point: validate the options, build the contract, render the
 // sidecar and, unless `contract_only`, add the deferred guest/bridge warning.
 SKL_AMC_API bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutput &output,
     diagnostics::DiagnosticList &diagnostics, std::string &error);
