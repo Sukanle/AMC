@@ -109,11 +109,46 @@ SKL_AMC_API std::vector<uint8_t> canonical_contract_body(const WasmContract &con
 // is ABIX's `abix_wasm_contract_id`, so AMC cannot drift from the vectors.
 SKL_AMC_API Hash128 compute_wasm_contract_id(const WasmContract &contract);
 
+// ABIX v1 load gate (`abix_wasm_check_contract`). `expected` is the host
+// identity, `actual` the guest/sidecar declaration. Returns an empty string on
+// success, otherwise a `<diagnostic>: <detail>` message. The gate covers the
+// profile/contract versions, host feature support, the wasm64/pointer-width
+// agreement and `wasm_contract_id`.
+SKL_AMC_API std::string check_wasm_identity(const WasmContract &expected, const WasmContract &actual);
+
 // `abix.wasmcontract/1` JSON. Keys are emitted in schema order and the arrays
 // are stable-sorted, so two runs over the same contract are byte-identical.
 SKL_AMC_API std::string render_wasm_contract_json(const WasmContract &contract);
 
 // Schema hash128 spelling: `0x<lo 16>:0x<hi 16>` (lowercase, fixed width).
 SKL_AMC_API std::string hash128_contract_string(const Hash128 &value);
+
+// Stable-sort types/functions/interfaces/events. `build_wasm_contract` calls
+// this so guest/bridge generators see the canonical order (function index ==
+// import id) and the JSON/body renderers stay idempotent.
+SKL_AMC_API void sort_wasm_contract(WasmContract &contract);
+
+// Parse an `abix.wasmcontract/1` sidecar. The JSON is a tooling view; the
+// parser recomputes `wasm_contract_id` over the canonical body and rejects a
+// file whose id does not match. Unknown schema strings and malformed hashes
+// fail closed.
+SKL_AMC_API bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std::string &error);
+
+struct WasmContractChange {
+    std::string code;
+    std::string message;
+};
+
+struct WasmContractDiff {
+    bool identical = true;
+    std::vector<WasmContractChange> changes;
+};
+
+// Compare the WASM-safe contract only. `host_abi_id` / `host_image_id` are
+// provenance and are deliberately excluded, so an unrelated host ABI change
+// does not invalidate a guest.
+SKL_AMC_API WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContract &target);
+SKL_AMC_API std::string wasm_contract_diff_to_text(const WasmContractDiff &diff);
+SKL_AMC_API std::string wasm_contract_diff_to_json(const WasmContractDiff &diff);
 
 }   // namespace skl::amc::lang::wasm

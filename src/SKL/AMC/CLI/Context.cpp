@@ -19,7 +19,9 @@
 #include "SKL/AMC/Core/Adapter.h"
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Diagnostics/Error.h"
+#include "SKL/AMC/Compilation/WasmContext.h"
 #include "SKL/AMC/Query/Context.h"
+#include "SKL/AMC/Support/Json.h"
 #include "SKL/AMC/Util/Error.h"
 
 #include <llvm/Support/CommandLine.h>
@@ -28,6 +30,8 @@
 
 #include <filesystem>
 #include <string>
+
+#include <fmt/format.h>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -61,21 +65,29 @@ int cmd_context() {
         return fail(read_error_category(error), "read_abix", error, context_input);
 
     const bool include_names = !context_no_names;
-    const auto emit = [&](llvm::raw_ostream &out) {
-        if (context_format == "json")
-            amc::context_to_json(module, include_names, out);
-        else
-            amc::context_to_llm(module, include_names, out);
-    };
+    std::string document;
+    if (context_format == "json") {
+        const std::string base = amc::context_to_json(module, include_names);
+        amc::Json root;
+        std::string parse_error;
+        if (!amc::parse_json(base, root, parse_error))
+            return fail(
+                amc::ErrorCategory::INTERNAL, "context", "cannot parse the JSON context", context_input, parse_error);
+        root.set("wasm", amc::compilation::wasm_context_json(module, include_names));
+        document = root.dump() + "\n";
+    } else {
+        document = amc::context_to_llm(module, include_names);
+        document += amc::compilation::wasm_context_llm(module, include_names);
+    }
     if (context_output.empty()) {
-        emit(llvm::outs());
+        llvm::outs() << document;
         llvm::outs().flush();
         return 0;
     }
     std::error_code ec;
     llvm::raw_fd_ostream file(context_output, ec, llvm::sys::fs::OF_Text);
     if (ec) return fail(amc::ErrorCategory::IO, "context", "cannot write output", context_output, ec.message());
-    emit(file);
+    file << document;
     file.close();
     if (file.has_error())
         return fail(amc::ErrorCategory::IO, "context", "cannot write output", context_output, file.error().message());

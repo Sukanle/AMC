@@ -6,3 +6,8 @@
 # allowlist stays clean.
 #
 # A4: the CLI will call the Compilation API instead of reading IR directly.
+
+# A5: `amc context` is a Query facade but merges the Compilation-layer WASM
+# context. Split the command into Query rendering plus a Compilation
+# decorator before removing this entry.
+src/SKL/AMC/CLI/Context.cpp|Query|Compilation|A5|amc context merges the Compilation-layer WASM context

@@ -1,11 +1,22 @@
 # 变更记录
 
-## v0.5.1 — 2026-12-06（2026-12-07 重建）
+## v0.5.2 — 2026-12-06（2026-12-07 重建）
 
 ### 破坏性变更（2026-12-07 重建）
 
 - 基于重建后的 ABIX v0.6.0 tag（`3c5c35c`）重新构建。ABIX 把 WASM feature mask 与 `guest_pointer_bits` 纳入 `wasm_contract_id`，并在 `abix.wasmcontract/1` 中强制要求 `features`。`wasm_profile_version` / `wasm_contract_version` 仍为 `100000`，版本号相同不再代表契约兼容。
-- 原始 v0.5.1 生成的 sidecar 没有 `features`，使用旧前缀计算 id。这些产物属于 legacy：重建后的 v0.5.1 输出 feature-aware id，重建后的 v0.5.2 会 fail-closed 拒绝旧 sidecar。请用重建后的 v0.5.1/v0.5.2（2026-12-07）或更新版本重新生成。
+- 原始 v0.5.1 / v0.5.2（重建前）生成的产物没有 `features`，使用旧前缀计算 id，源码调用旧 4 参数 `abix_wasm_contract_id`。这些产物属于 legacy，重建后的 v0.5.2 会 fail-closed 拒绝。请用重建后的 v0.5.2（2026-12-07）或更新版本重新生成 contract、guest SDK 与 bridge；不要给旧 sidecar 手工补 `features`。
+
+### 新增（2026-12-07 重建）
+
+- WASM feature 身份贯穿整个投影：sidecar 中排序后的 `features`，bridge manifest 中的 `features` / `features_mask`，`amc context` 中的 `features` / `features_mask`，Rust guest SDK 中的 `WASM_FEATURES*` 常量，`--wasm-feature name`，`wasm_feature_changed` / `wasm_guest_pointer_bits_changed` 诊断，以及基于 ABIX `abix_wasm_check_contract` 的 load gate。
+
+### 新增
+
+- WASM 运行线（WAMC-05/06/08a）。`amc generate -l wasm` 现在写出 `guest/rust/amc_wasm.rs` + `Cargo.toml`、`bridge/amc_wasm_bridge.h/.cpp`、`bridge/amc_wasm_runtime.h/.md` 适配器契约与 `bridge/amc_wasm_manifest.json`。默认 `--wasm-runtime user` 保持 runtime-agnostic；`--wasm-runtime wamr` 才额外生成可选的 `bridge/amc_wasm_wamr.cpp` 参考演示。Rust guest 以 `wasm32-unknown-unknown` 构建，映射 canonical scalar/POD/string/span/handle 与 EPCD 错误，并通过单一通用 import 调用 bridge。runtime-agnostic bridge 核心实现带 generation 校验的 handle table、capability 门禁与带越界检查的 copy-in/copy-out。`--wasm-contract-only` 保留 v0.5.1 的只写契约模式；`--wasm-capability name` 写入 manifest。测试：`amc-wasm-guest-test`（Node 宿主冒烟）与 `amc-wasm-bridge-test`（生成 bridge + C++ 冒烟）。
+- WASM 契约门禁（WAMC-07/08b/09）。`amc verify --wasm-contract` 与 `amc diff *.wasmcontract.json` 只比较 WASM-safe 子集，宿主 ABI/package 变化不会误报；`amc diff --format json` 输出 `abix.wasmdiff/1`。`amc context` 增加 `wasm` 段，包含 contract id、safe functions/types 与被拒绝的诊断。新增 `docs/lang/wasm/*`、`docs/ai/wasm-context.md`、`examples/wasm/hello`、native-vs-guest 一致性与 bridge-core 计时。`amc-wasm-contract-test` 覆盖门禁。
+
+## v0.5.1 — 2026-12-06
 
 ### 破坏性变更（依赖）
 

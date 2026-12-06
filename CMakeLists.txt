@@ -752,7 +752,9 @@ add_library(
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Lua/Lua.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Canonical.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Classify.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Bridge.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Contract.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/RustGuest.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Wasm.cpp)
 target_link_libraries(libabix-tools PUBLIC libabix-metadata libabix-format)
 set_target_properties(libabix-tools PROPERTIES EXPORT_NAME tools OUTPUT_NAME abix-tools)
@@ -779,13 +781,15 @@ add_library(
     amc-compilation
     STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Config.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Provider.cpp
            ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Meta.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Build.cpp
-           ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Cache.cpp)
+           ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Cache.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/WasmContext.cpp
+)
 target_include_directories(amc-compilation PUBLIC ${AMC_INCLUDE_DIR})
 target_link_libraries(
     amc-compilation
     PUBLIC
         libabix-format
         libabix-metadata
+        libabix-tools
         amc-util
         amc-lang
         amc-pass
@@ -1329,6 +1333,19 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     # fail-closed classification.
     add_test(
         NAME amc-wasm-generate-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_generate_test.py
+                                            ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    # WASM v0.5.2 runtime line: Rust guest SDK builds for wasm32 and calls the
+    # bridge imports; the generated host bridge core enforces handles,
+    # capabilities and EPCD errors.
+    add_test(
+        NAME amc-wasm-guest-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_guest_test.py
+                                         ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-wasm-guest-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
+    add_test(
+        NAME amc-wasm-bridge-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_bridge_test.py
+                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(
+        NAME amc-wasm-contract-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_contract_test.py
                                             ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     # Architecture matrix: a target without a call-ABI classifier must not be
     # reported as compatible by `amc verify` unless the user opts into

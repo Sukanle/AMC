@@ -1,0 +1,12 @@
+[package]
+name = "wasm_diff"
+version = "1.0"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["safe_diff.hpp"]
+symbols = ["WasmPoint", "wasm_add", "wasm_make_point", "wasm_extra"]
+
+[[export]]
+output = "wasm_diff.abix"

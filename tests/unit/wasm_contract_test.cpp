@@ -13,11 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// WASM v0.5.1 gate: canonical body/id against the ABIX vectors, stable
+// WASM v0.5.x gate: canonical body/id against the ABIX vectors, stable
 // ordering, flat-POD offsets and the fail-closed classifier.
 #include "SKL/AMC/Backend/Wasm/Canonical.h"
 #include "SKL/AMC/Backend/Wasm/Classify.h"
 #include "SKL/AMC/Backend/Wasm/Contract.h"
+#include "SKL/AMC/Backend/Wasm/RustGuest.h"
 
 #include <fmt/base.h>
 
@@ -248,6 +249,60 @@ void test_feature_vectors() {
     }
 }
 
+void test_feature_diff() {
+    using namespace skl::amc::lang::wasm;
+    WasmContract lhs;
+    lhs.profile_version = kProfileVersion;
+    lhs.contract_version = kContractVersion;
+    lhs.features = {"copy-in-out"};
+    lhs.guest_pointer_bits = 32;
+    WasmContract rhs = lhs;
+    rhs.features = {"copy-in-out", "shared-memory"};
+    const WasmContractDiff diff = diff_wasm_contracts(lhs, rhs);
+    check(!diff.identical, "feature change is a contract change");
+    bool found = false;
+    for (const auto &change : diff.changes)
+        if (change.code == "wasm_feature_changed") found = true;
+    check(found, "feature change reports wasm_feature_changed");
+}
+
+void test_load_gate() {
+    using namespace skl::amc::lang::wasm;
+    WasmContract host;
+    host.profile_version = kProfileVersion;
+    host.contract_version = kContractVersion;
+    host.features = {"copy-in-out"};
+    host.guest_pointer_bits = 32;
+    host.contract_id = compute_wasm_contract_id(host);
+
+    check(check_wasm_identity(host, host).empty(), "the load gate accepts an identical identity");
+
+    WasmContract legacy = host;
+    legacy.contract_id = skl::amc::Hash128{0x0cfa9fe2f83f9f20ULL, 0x7ac68e909199c140ULL};
+    const std::string legacy_error = check_wasm_identity(host, legacy);
+    check(legacy_error.find("wasm.contract.mismatch") != std::string::npos, "legacy id reports a contract mismatch");
+    check(legacy_error.find("pre-feature id") != std::string::npos, "legacy id names the ABIX 0.6.0 change");
+
+    WasmContract unsupported = host;
+    unsupported.features = {"copy-in-out", "shared-memory"};
+    unsupported.contract_id = compute_wasm_contract_id(unsupported);
+    check(check_wasm_identity(host, unsupported).find("wasm.unsupported.feature") != std::string::npos,
+        "an unsupported guest feature is rejected");
+
+    WasmContract wasm64 = host;
+    wasm64.features = {"copy-in-out", "wasm64"};
+    wasm64.guest_pointer_bits = 32;
+    wasm64.contract_id = compute_wasm_contract_id(wasm64);
+    check(check_wasm_identity(host, wasm64).find("wasm.unsupported.feature") != std::string::npos,
+        "wasm64 with a 32-bit guest is rejected");
+
+    WasmContract future = host;
+    future.profile_version = 200'000;
+    future.contract_id = compute_wasm_contract_id(future);
+    check(check_wasm_identity(host, future).find("wasm.mismatch.profile_version") != std::string::npos,
+        "an unknown profile is rejected");
+}
+
 void test_event_contract() {
     using namespace skl::amc::lang::wasm;
     WasmContract contract;
@@ -355,6 +410,34 @@ void test_canonical_sizes_and_offsets() {
     check(fixed == 20, "i32+string fixed part is 4 + 16");
     check(canonical_type(strings.module, span).kind == CanonicalKind::SPAN, "span classifies as SPAN");
     check(canonical_type(strings.module, span).size == 8, "span canonical size is 8");
+}
+
+void test_guest_codegen() {
+    using namespace skl::amc::lang::wasm;
+    TestModule m;
+    m.module.pointer_bits = 64;
+    const skl::amc::Hash128 i32 = int32_id(m);
+    const skl::amc::Hash128 text = m.string_type("abix_str8", skl::amc::string_encoding_absent);
+    const skl::amc::Hash128 span = m.span_type(
+        "abix_span_i32", i32, m.primitive("u32", skl::amc::primitive_abi(4, skl::amc::PrimitiveABIKind::AMC_UINT)));
+    m.export_function(m.function("strlen", {text}, i32));
+    m.export_function(m.function("sum", {span}, i32));
+
+    ClassifyOptions options;
+    WasmContract contract;
+    skl::amc::diagnostics::DiagnosticList diagnostics;
+    check(classify_wasm_contract(m.module, options, contract, diagnostics), "string/span module classifies");
+
+    RustGuestOptions guest_options;
+    RustGuestFiles files;
+    std::string error;
+    check(generate_rust_guest(m.module, contract, guest_options, files, error), "guest codegen succeeds");
+    check(files.lib_rs.find("put_string") != std::string::npos, "guest emits the string encoder");
+    check(files.lib_rs.find("put_span") != std::string::npos, "guest emits the span encoder");
+    check(files.lib_rs.find("read_span") != std::string::npos, "guest emits the span decoder");
+    check(files.lib_rs.find("pub fn strlen(arg0: &str)") != std::string::npos, "guest string parameter is &str");
+    check(files.lib_rs.find("pub fn sum(arg0: &[i32])") != std::string::npos, "guest span parameter is &[i32]");
+    check(files.cargo_toml.find("amc_wasm.rs") != std::string::npos, "cargo manifest points at amc_wasm.rs");
 }
 
 void expect_failure(TestModule &module, const char *code, const char *message) {
@@ -610,9 +693,12 @@ int main() {
     test_empty_contract();
     test_one_function_vector();
     test_feature_vectors();
+    test_feature_diff();
+    test_load_gate();
     test_event_contract();
     test_ordering_is_stable();
     test_canonical_sizes_and_offsets();
+    test_guest_codegen();
     test_classifier_safe();
     test_classifier_rejections();
 

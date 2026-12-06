@@ -23,6 +23,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace skl::amc::lang::wasm {
 
@@ -35,7 +36,7 @@ struct WasmOptions {
     bool contract_only = false;
     bool emit_bridge = true;
     std::string guest = "rust";
-    std::string runtime = "wamr";
+    std::string runtime = "user";
     // Host provenance. `host_abi_id` defaults to `abi_hash(module)`; the image
     // id comes from `<artifact>.meta` when it exists.
     std::optional<Hash128> host_abi_id;
@@ -45,11 +46,20 @@ struct WasmOptions {
     // generators.
     std::vector<std::string> features{"copy-in-out"};
     uint32_t guest_pointer_bits = 32;
+    std::vector<std::string> capabilities;
 };
 
 struct WasmOutput {
     WasmContract contract;
     std::string contract_json;
+    std::string guest_rust;              // guest/rust/amc_wasm.rs
+    std::string guest_cargo;             // guest/rust/Cargo.toml
+    std::string bridge_header;           // bridge/amc_wasm_bridge.h
+    std::string bridge_source;           // bridge/amc_wasm_bridge.cpp
+    std::string bridge_runtime_header;   // bridge/amc_wasm_runtime.h
+    std::string bridge_runtime_readme;   // bridge/amc_wasm_runtime.md
+    std::string bridge_wamr;             // bridge/amc_wasm_wamr.cpp (wamr only)
+    std::string bridge_manifest;         // bridge/amc_wasm_manifest.json
 };
 
 // Build the contract, including `host_abi_id`/`host_image_id` and the computed
@@ -58,7 +68,7 @@ struct WasmOutput {
 SKL_AMC_API bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, WasmContract &contract,
     diagnostics::DiagnosticList &diagnostics);
 
-// v0.5.1 entry point: validate the options, build the contract, render the
+// v0.5.x entry point: validate the options, build the contract, render the
 // sidecar and, unless `contract_only`, add the deferred guest/bridge warning.
 SKL_AMC_API bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutput &output,
     diagnostics::DiagnosticList &diagnostics, std::string &error);

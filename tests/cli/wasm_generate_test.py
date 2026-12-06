@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WASM v0.5.1 contract-sidecar test.
+"""WASM v0.5.x contract-sidecar test.
 
 Usage:
     wasm_generate_test.py <amc_bin_dir> [source_root]
@@ -86,6 +86,13 @@ def main() -> int:
             "two runs are byte-identical",
         )
 
+        out3 = work / "out3"
+        run(["generate", abix, "-l", "wasm", "-o", out3])
+        check((out3 / "wasm_safe.wasmcontract.json").is_file(), "default generate writes the contract")
+        check((out3 / "guest" / "rust" / "amc_wasm.rs").is_file(), "default generate writes the guest SDK")
+        check((out3 / "bridge" / "amc_wasm_bridge.h").is_file(), "default generate writes the bridge")
+        check(not (out / "guest").exists(), "--wasm-contract-only omits the guest")
+
         out_features = work / "out-features"
         run(
             [
@@ -126,11 +133,6 @@ def main() -> int:
         )
         check(proc.returncode != 0, "an unknown feature fails closed")
         check("unknown WASM feature" in proc.stderr, "unknown feature diagnostic")
-
-        out3 = work / "out3"
-        proc = run(["generate", abix, "-l", "wasm", "-o", out3])
-        check("v0.5.2" in proc.stderr, "default generate warns that guest/bridge are deferred")
-        check((out3 / "wasm_safe.wasmcontract.json").is_file(), "default generate still writes the contract")
 
         proc = run(["generate", abix, "-l", "wasm", "--wasm-profile", "999", "-o", work / "bad"], expect=None)
         check(proc.returncode != 0, "unknown profile version fails")

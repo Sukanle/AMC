@@ -17,6 +17,8 @@
 #include "SKL/AMC/Support/CommandLine.h"
 #include "SKL/AMC/CLI/Support.h"
 #include "SKL/AMC/Support/Process.h"
+#include "SKL/AMC/Backend/Wasm/Canonical.h"
+#include "SKL/AMC/Backend/Wasm/Contract.h"
 #include "SKL/AMC/Core/Adapter.h"
 #include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Diagnostics/Error.h"
@@ -33,6 +35,7 @@
 #include <filesystem>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <llvm/Support/CommandLine.h>
@@ -62,6 +65,9 @@ llvm::cl::opt<std::string> verify_format("format", llvm::cl::desc("Output format
 llvm::cl::opt<bool> verify_allow_unsupported_call_abi("allow-unsupported-call-abi",
     llvm::cl::desc("Do not fail when a target has no call-ABI classifier (layout-only verification)"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(verify_subcommand));
+llvm::cl::opt<bool> verify_wasm_contract("wasm-contract",
+    llvm::cl::desc("Verify two .wasmcontract.json sidecars (WASM-safe subset)"), llvm::cl::cat(support::cli_category()),
+    llvm::cl::sub(verify_subcommand));
 
 // A missing classifier is not evidence of compatibility. Keep this in the CLI
 // rather than the shared artifact-layer library: it is a verification policy,
@@ -79,6 +85,57 @@ void report_unsupported_call_abi(
         fmt::format("no call-ABI classifier for arch {}; call compatibility is unverified", arch)});
 }
 
+bool is_wasm_contract_path(const std::string &path) {
+    constexpr std::string_view suffix = ".wasmcontract.json";
+    return path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool read_wasm_contract(const std::string &path, amc::lang::wasm::WasmContract &contract, std::string &error) {
+    auto text = amc::support::read_text_file(path);
+    if (!text) {
+        error = text.getError().message();
+        return false;
+    }
+    return amc::lang::wasm::parse_wasm_contract_json(*text, contract, error);
+}
+
+int verify_wasm_contracts(const std::vector<std::string> &paths, const std::string &format) {
+    if (paths.size() != 2) return usage_error("verify --wasm-contract expects two .wasmcontract.json files");
+    if (format != "text" && format != "json")
+        return usage_error("verify --wasm-contract supports --format text or json");
+
+    amc::lang::wasm::WasmContract expected, actual;
+    std::string error;
+    if (!read_wasm_contract(paths[0], expected, error))
+        return fail(amc::ErrorCategory::FORMAT, "read_wasm_contract", error, paths[0]);
+    if (!read_wasm_contract(paths[1], actual, error))
+        return fail(amc::ErrorCategory::FORMAT, "read_wasm_contract", error, paths[1]);
+
+    if (expected.profile_version != amc::lang::wasm::kProfileVersion
+        || actual.profile_version != amc::lang::wasm::kProfileVersion) {
+        fmt::print(stderr, "wasm.mismatch.profile_version: expected {} and {}, got {} and {}\n",
+            amc::lang::wasm::kProfileVersion, amc::lang::wasm::kProfileVersion, expected.profile_version,
+            actual.profile_version);
+        return 1;
+    }
+    if (expected.contract_version != amc::lang::wasm::kContractVersion
+        || actual.contract_version != amc::lang::wasm::kContractVersion) {
+        fmt::print(stderr, "wasm.mismatch.contract_version: expected {} and {}, got {} and {}\n",
+            amc::lang::wasm::kContractVersion, amc::lang::wasm::kContractVersion, expected.contract_version,
+            actual.contract_version);
+        return 1;
+    }
+
+    const auto diff = amc::lang::wasm::diff_wasm_contracts(expected, actual);
+    fmt::print("{}", format == "json" ? amc::lang::wasm::wasm_contract_diff_to_json(diff)
+                                      : amc::lang::wasm::wasm_contract_diff_to_text(diff));
+    if (!(expected.contract_id == actual.contract_id))
+        fmt::print(stderr, "wasm.mismatch.contract_id: {} != {}\n",
+            amc::lang::wasm::hash128_contract_string(expected.contract_id),
+            amc::lang::wasm::hash128_contract_string(actual.contract_id));
+    return diff.identical ? 0 : 1;
+}
+
 }   // namespace
 
 int cmd_verify(const fs::path &provider) {
@@ -92,6 +149,12 @@ int cmd_verify(const fs::path &provider) {
         const bool json_output = format == "json";
         const bool diagnostics = format == "diagnostics";
         const bool diagnostics_json = format == "diagnostics-json";
+
+        const bool wasm_contract = verify_wasm_contract.getValue()
+                                || (positionals.size() == 2
+                                    && is_wasm_contract_path(positionals[0])
+                                    && is_wasm_contract_path(positionals[1]));
+        if (wasm_contract) return verify_wasm_contracts(positionals, format);
 
         if (!positionals.empty()) {
             // Two-file form: amc verify <contract.abix> <implementation.abix>
