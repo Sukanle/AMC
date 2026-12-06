@@ -781,13 +781,15 @@ add_library(
     amc-compilation
     STATIC ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Config.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Provider.cpp
            ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Meta.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Build.cpp
-           ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Cache.cpp)
+           ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/Cache.cpp ${AMC_SOURCE_DIR}/src/SKL/AMC/Compilation/WasmContext.cpp
+)
 target_include_directories(amc-compilation PUBLIC ${AMC_INCLUDE_DIR})
 target_link_libraries(
     amc-compilation
     PUBLIC
         libabix-format
         libabix-metadata
+        libabix-tools
         amc-util
         amc-lang
         amc-pass
@@ -1342,6 +1344,9 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
     add_test(
         NAME amc-wasm-bridge-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_bridge_test.py
                                           ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(
+        NAME amc-wasm-contract-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_contract_test.py
+                                            ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     # Architecture matrix: a target without a call-ABI classifier must not be
     # reported as compatible by `amc verify` unless the user opts into
     # layout-only verification.

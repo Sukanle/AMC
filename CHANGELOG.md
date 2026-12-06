@@ -5,6 +5,7 @@
 ### Added
 
 - WASM runtime line (WAMC-05/06/08a). `amc generate -l wasm` now emits `guest/rust/amc_wasm.rs` + `Cargo.toml`, `bridge/amc_wasm_bridge.h/.cpp`, the `bridge/amc_wasm_runtime.h/.md` adapter contract and `bridge/amc_wasm_manifest.json`. The default `--wasm-runtime user` keeps AMC runtime-agnostic; `--wasm-runtime wamr` additionally emits the optional `bridge/amc_wasm_wamr.cpp` reference demo. The Rust guest builds for `wasm32-unknown-unknown`, maps canonical scalars/POD/string/span/handle and EPCD errors, and calls the bridge through one generic import. The runtime-agnostic bridge core implements the handle table with generation checks, capability gating and bounds-checked copy-in/copy-out. `--wasm-contract-only` keeps the v0.5.1 contract-only output; `--wasm-capability name` seeds the manifest. Tests: `amc-wasm-guest-test` (Node host smoke) and `amc-wasm-bridge-test` (generated bridge + C++ smoke).
+- WASM contract gate (WAMC-07/08b/09). `amc verify --wasm-contract` and `amc diff *.wasmcontract.json` compare only the WASM-safe subset, so host ABI/package changes are not reported; `amc diff --format json` emits `abix.wasmdiff/1`. `amc context` adds a `wasm` section with the contract id, safe functions/types and rejected diagnostics. Added `docs/lang/wasm/*`, `docs/ai/wasm-context.md`, `examples/wasm/hello`, native-vs-guest conformance and bridge-core timing. `amc-wasm-contract-test` covers the gate.
 
 ## v0.5.1 — 2026-12-06
 

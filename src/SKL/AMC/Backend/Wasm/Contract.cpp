@@ -20,7 +20,9 @@
 #include "SKL/AMC/Support/Json.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <map>
 #include <string_view>
 #include <tuple>
 
@@ -220,6 +222,382 @@ std::string render_wasm_contract_json(const WasmContract &contract) {
     }
     root.set("events", std::move(events));
 
+    return root.dump_pretty(2) + "\n";
+}
+
+
+namespace {
+
+bool parse_hash_text(std::string_view text, Hash128 &value) {
+    const size_t colon = text.find(':');
+    if (colon == std::string_view::npos) return false;
+    const auto strip = [](std::string_view part) {
+        if (part.size() >= 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X')) part.remove_prefix(2);
+        return part;
+    };
+    const std::string_view low_text = strip(text.substr(0, colon));
+    const std::string_view high_text = strip(text.substr(colon + 1));
+    if (low_text.empty() || high_text.empty() || low_text.size() > 16 || high_text.size() > 16) return false;
+    const auto parse_part = [](std::string_view part, uint64_t &out) {
+        out = 0;
+        for (const char c : part) {
+            int digit = -1;
+            if (c >= '0' && c <= '9')
+                digit = c - '0';
+            else if (c >= 'a' && c <= 'f')
+                digit = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F')
+                digit = c - 'A' + 10;
+            if (digit < 0) return false;
+            out = (out << 4) | static_cast<uint64_t>(digit);
+        }
+        return true;
+    };
+    uint64_t low = 0, high = 0;
+    if (!parse_part(low_text, low) || !parse_part(high_text, high)) return false;
+    value = Hash128{low, high};
+    return true;
+}
+
+bool read_u32(const amc::Json &object, const char *key, uint32_t &out, std::string &error) {
+    const amc::Json *field = object.find(key);
+    if (field == nullptr || field->type() != amc::Json::Type::NUMBER) {
+        error = fmt::format("missing or non-numeric '{}'", key);
+        return false;
+    }
+    const double number = field->as_number();
+    if (number < 0 || number > 4294967295.0 || std::floor(number) != number) {
+        error = fmt::format("'{}' is not a u32", key);
+        return false;
+    }
+    out = static_cast<uint32_t>(number);
+    return true;
+}
+
+bool read_text(const amc::Json &object, const char *key, std::string &out, std::string &error) {
+    const amc::Json *field = object.find(key);
+    if (field == nullptr || field->type() != amc::Json::Type::STRING) {
+        error = fmt::format("missing or non-string '{}'", key);
+        return false;
+    }
+    out = field->as_string();
+    return true;
+}
+
+bool read_hash(const amc::Json &object, const char *key, Hash128 &out, std::string &error) {
+    std::string text;
+    if (!read_text(object, key, text, error)) return false;
+    if (!parse_hash_text(text, out)) {
+        error = fmt::format("'{}' is not a lo:hi hash128", key);
+        return false;
+    }
+    return true;
+}
+
+bool read_hash_array(const amc::Json &object, const char *key, std::vector<Hash128> &out, std::string &error) {
+    const amc::Json *field = object.find(key);
+    if (field == nullptr || !field->is_array()) {
+        error = fmt::format("'{}' must be an array", key);
+        return false;
+    }
+    for (const auto &item : field->items()) {
+        if (item.type() != amc::Json::Type::STRING) {
+            error = fmt::format("'{}' contains a non-string hash", key);
+            return false;
+        }
+        Hash128 value;
+        if (!parse_hash_text(item.as_string(), value)) {
+            error = fmt::format("'{}' contains a malformed hash", key);
+            return false;
+        }
+        out.push_back(value);
+    }
+    return true;
+}
+
+bool parse_type(const amc::Json &item, WasmType &type, std::string &error) {
+    if (!read_hash(item, "type_id", type.type_id, error)
+        || !read_u32(item, "canonical_size", type.canonical_size, error))
+        return false;
+    const amc::Json *fields = item.find("fields");
+    if (fields == nullptr || !fields->is_array()) {
+        error = "type.fields must be an array";
+        return false;
+    }
+    for (const auto &field_json : fields->items()) {
+        WasmField field;
+        if (!read_text(field_json, "name", field.name, error)
+            || !read_hash(field_json, "type_id", field.type_id, error)
+            || !read_u32(field_json, "canonical_offset", field.canonical_offset, error))
+            return false;
+        type.fields.push_back(std::move(field));
+    }
+    return true;
+}
+
+struct HashKeyLess {
+    bool operator()(Hash128 lhs, Hash128 rhs) const { return std::tie(lhs.lo, lhs.hi) < std::tie(rhs.lo, rhs.hi); }
+};
+
+bool types_equal(const WasmType &lhs, const WasmType &rhs) {
+    if (lhs.canonical_size != rhs.canonical_size || lhs.fields.size() != rhs.fields.size()) return false;
+    for (size_t i = 0; i < lhs.fields.size(); ++i)
+        if (!(lhs.fields[i].type_id == rhs.fields[i].type_id)
+            || lhs.fields[i].name != rhs.fields[i].name
+            || lhs.fields[i].canonical_offset != rhs.fields[i].canonical_offset)
+            return false;
+    return true;
+}
+
+bool functions_equal(const WasmFunction &lhs, const WasmFunction &rhs) {
+    return lhs.name == rhs.name
+        && (lhs.signature == rhs.signature)
+        && (lhs.return_type == rhs.return_type)
+        && lhs.parameters == rhs.parameters;
+}
+
+bool methods_equal(const WasmMethod &lhs, const WasmMethod &rhs) {
+    return lhs.slot == rhs.slot && lhs.name == rhs.name && (lhs.signature == rhs.signature);
+}
+
+bool interfaces_equal(const WasmInterface &lhs, const WasmInterface &rhs) {
+    if (lhs.version != rhs.version || lhs.methods.size() != rhs.methods.size()) return false;
+    for (size_t i = 0; i < lhs.methods.size(); ++i)
+        if (!methods_equal(lhs.methods[i], rhs.methods[i])) return false;
+    return true;
+}
+
+bool events_equal(const WasmEvent &lhs, const WasmEvent &rhs) {
+    return lhs.event_id == rhs.event_id
+        && lhs.name == rhs.name
+        && (lhs.payload_type == rhs.payload_type)
+        && lhs.entry == rhs.entry;
+}
+
+void add_change(WasmContractDiff &diff, std::string code, std::string message) {
+    diff.identical = false;
+    diff.changes.push_back({std::move(code), std::move(message)});
+}
+
+}   // namespace
+
+bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std::string &error) {
+    error.clear();
+    amc::Json root;
+    std::string parse_error;
+    if (!amc::parse_json(text, root, parse_error)) {
+        error = "invalid JSON: " + parse_error;
+        return false;
+    }
+    if (!root.is_object()) {
+        error = "the .wasmcontract root must be an object";
+        return false;
+    }
+
+    std::string schema;
+    if (!read_text(root, "schema", schema, error)) return false;
+    if (schema != "abix.wasmcontract/1") {
+        error = "unknown .wasmcontract schema: " + schema;
+        return false;
+    }
+    if (!read_u32(root, "wasm_profile_version", contract.profile_version, error)
+        || !read_u32(root, "wasm_contract_version", contract.contract_version, error))
+        return false;
+    uint32_t guest_pointer_bits = 0;
+    if (!read_u32(root, "guest_pointer_bits", guest_pointer_bits, error)) return false;
+    if (guest_pointer_bits != kGuestPointerBits) {
+        error = fmt::format("guest_pointer_bits is {}; expected {}", guest_pointer_bits, kGuestPointerBits);
+        return false;
+    }
+    if (!read_hash(root, "host_abi_id", contract.host_abi_id, error)
+        || !read_hash(root, "host_image_id", contract.host_image_id, error)
+        || !read_hash(root, "wasm_contract_id", contract.contract_id, error))
+        return false;
+
+    const amc::Json *types = root.find("types");
+    if (types == nullptr || !types->is_array()) {
+        error = "'types' must be an array";
+        return false;
+    }
+    for (const auto &item : types->items()) {
+        WasmType type;
+        if (!parse_type(item, type, error)) return false;
+        contract.types.push_back(std::move(type));
+    }
+
+    const amc::Json *functions = root.find("functions");
+    if (functions == nullptr || !functions->is_array()) {
+        error = "'functions' must be an array";
+        return false;
+    }
+    for (const auto &item : functions->items()) {
+        WasmFunction function;
+        if (!read_text(item, "name", function.name, error)
+            || !read_hash(item, "signature", function.signature, error)
+            || !read_hash_array(item, "parameters", function.parameters, error)
+            || !read_hash(item, "return_type", function.return_type, error))
+            return false;
+        contract.functions.push_back(std::move(function));
+    }
+
+    const amc::Json *interfaces = root.find("interfaces");
+    if (interfaces == nullptr || !interfaces->is_array()) {
+        error = "'interfaces' must be an array";
+        return false;
+    }
+    for (const auto &item : interfaces->items()) {
+        WasmInterface interface;
+        if (!read_hash(item, "id", interface.id, error) || !read_u32(item, "version", interface.version, error))
+            return false;
+        const amc::Json *methods = item.find("methods");
+        if (methods == nullptr || !methods->is_array()) {
+            error = "interface.methods must be an array";
+            return false;
+        }
+        for (const auto &method_json : methods->items()) {
+            WasmMethod method;
+            if (!read_u32(method_json, "slot", method.slot, error)
+                || !read_text(method_json, "name", method.name, error)
+                || !read_hash(method_json, "signature", method.signature, error))
+                return false;
+            interface.methods.push_back(std::move(method));
+        }
+        contract.interfaces.push_back(std::move(interface));
+    }
+
+    const amc::Json *events = root.find("events");
+    if (events == nullptr || !events->is_array()) {
+        error = "'events' must be an array";
+        return false;
+    }
+    for (const auto &item : events->items()) {
+        WasmEvent event;
+        if (!read_u32(item, "event_id", event.event_id, error)
+            || !read_text(item, "name", event.name, error)
+            || !read_hash(item, "payload_type", event.payload_type, error)
+            || !read_text(item, "entry", event.entry, error))
+            return false;
+        contract.events.push_back(std::move(event));
+    }
+
+    const Hash128 computed = compute_wasm_contract_id(contract);
+    if (!(computed == contract.contract_id)) {
+        error = fmt::format("wasm_contract_id {} does not match the canonical body {}",
+            hash128_contract_string(contract.contract_id), hash128_contract_string(computed));
+        return false;
+    }
+    return true;
+}
+
+WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContract &target) {
+    WasmContract lhs = source;
+    WasmContract rhs = target;
+    sort_wasm_contract(lhs);
+    sort_wasm_contract(rhs);
+
+    WasmContractDiff diff;
+    if (lhs.profile_version != rhs.profile_version)
+        add_change(
+            diff, "wasm_profile_version_changed", fmt::format("{} -> {}", lhs.profile_version, rhs.profile_version));
+    if (lhs.contract_version != rhs.contract_version)
+        add_change(
+            diff, "wasm_contract_version_changed", fmt::format("{} -> {}", lhs.contract_version, rhs.contract_version));
+    if (!(lhs.contract_id == rhs.contract_id))
+        add_change(diff, "wasm_contract_id_changed",
+            fmt::format(
+                "{} -> {}", hash128_contract_string(lhs.contract_id), hash128_contract_string(rhs.contract_id)));
+
+    std::map<Hash128, const WasmType *, HashKeyLess> lhs_types, rhs_types;
+    for (const auto &type : lhs.types)
+        lhs_types.emplace(type.type_id, &type);
+    for (const auto &type : rhs.types)
+        rhs_types.emplace(type.type_id, &type);
+    for (const auto &entry : lhs_types) {
+        const auto found = rhs_types.find(entry.first);
+        if (found == rhs_types.end())
+            add_change(diff, "wasm_type_removed", hash128_contract_string(entry.first));
+        else if (!types_equal(*entry.second, *found->second))
+            add_change(diff, "wasm_type_changed", hash128_contract_string(entry.first));
+    }
+    for (const auto &entry : rhs_types)
+        if (lhs_types.find(entry.first) == lhs_types.end())
+            add_change(diff, "wasm_type_added", hash128_contract_string(entry.first));
+
+    std::map<std::string, const WasmFunction *> lhs_functions, rhs_functions;
+    for (const auto &function : lhs.functions)
+        lhs_functions.emplace(function.name, &function);
+    for (const auto &function : rhs.functions)
+        rhs_functions.emplace(function.name, &function);
+    for (const auto &entry : lhs_functions) {
+        const auto found = rhs_functions.find(entry.first);
+        if (found == rhs_functions.end())
+            add_change(diff, "wasm_function_removed", entry.first);
+        else if (!functions_equal(*entry.second, *found->second))
+            add_change(diff, "wasm_function_changed", entry.first);
+    }
+    for (const auto &entry : rhs_functions)
+        if (lhs_functions.find(entry.first) == lhs_functions.end())
+            add_change(diff, "wasm_function_added", entry.first);
+
+    using InterfaceKey = std::tuple<uint64_t, uint64_t, uint32_t>;
+    std::map<InterfaceKey, const WasmInterface *> lhs_interfaces, rhs_interfaces;
+    for (const auto &interface : lhs.interfaces)
+        lhs_interfaces.emplace(std::make_tuple(interface.id.lo, interface.id.hi, interface.version), &interface);
+    for (const auto &interface : rhs.interfaces)
+        rhs_interfaces.emplace(std::make_tuple(interface.id.lo, interface.id.hi, interface.version), &interface);
+    const auto interface_name = [](const WasmInterface &interface) {
+        return fmt::format("{} v{}", hash128_contract_string(interface.id), interface.version);
+    };
+    for (const auto &entry : lhs_interfaces) {
+        const auto found = rhs_interfaces.find(entry.first);
+        if (found == rhs_interfaces.end())
+            add_change(diff, "wasm_interface_removed", interface_name(*entry.second));
+        else if (!interfaces_equal(*entry.second, *found->second))
+            add_change(diff, "wasm_interface_changed", interface_name(*entry.second));
+    }
+    for (const auto &entry : rhs_interfaces)
+        if (lhs_interfaces.find(entry.first) == lhs_interfaces.end())
+            add_change(diff, "wasm_interface_added", interface_name(*entry.second));
+
+    std::map<uint32_t, const WasmEvent *> lhs_events, rhs_events;
+    for (const auto &event : lhs.events)
+        lhs_events.emplace(event.event_id, &event);
+    for (const auto &event : rhs.events)
+        rhs_events.emplace(event.event_id, &event);
+    for (const auto &entry : lhs_events) {
+        const auto found = rhs_events.find(entry.first);
+        if (found == rhs_events.end())
+            add_change(diff, "wasm_event_removed", entry.second->name);
+        else if (!events_equal(*entry.second, *found->second))
+            add_change(diff, "wasm_event_changed", entry.second->name);
+    }
+    for (const auto &entry : rhs_events)
+        if (lhs_events.find(entry.first) == lhs_events.end()) add_change(diff, "wasm_event_added", entry.second->name);
+
+    if (!diff.changes.empty())
+        diff.changes.insert(diff.changes.begin(), {"wasm_contract_changed", "WASM-safe contract differs"});
+    return diff;
+}
+
+std::string wasm_contract_diff_to_text(const WasmContractDiff &diff) {
+    std::string output = diff.identical ? "wasm_contract: identical\n" : "wasm_contract: changed\n";
+    for (const auto &change : diff.changes)
+        output += fmt::format("  {}: {}\n", change.code, change.message);
+    return output;
+}
+
+std::string wasm_contract_diff_to_json(const WasmContractDiff &diff) {
+    amc::Json root = amc::Json::object();
+    root.set("schema", "abix.wasmdiff/1");
+    root.set("consistent", amc::Json(diff.identical));
+    amc::Json changes = amc::Json::array();
+    for (const auto &change : diff.changes) {
+        amc::Json item = amc::Json::object();
+        item.set("code", change.code);
+        item.set("message", change.message);
+        changes.push_back(std::move(item));
+    }
+    root.set("changes", std::move(changes));
     return root.dump_pretty(2) + "\n";
 }
 

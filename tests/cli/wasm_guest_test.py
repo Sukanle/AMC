@@ -115,6 +115,16 @@ pub extern "C" fn amc_smoke() -> i32 {
             proc = run([node, source_root / "tests" / "wasm" / "guest_smoke.js", wasm])
             check("guest smoke: ok" in proc.stdout, "guest calls host imports and decodes results")
 
+        # Native counterpart: same semantic table, plain C++ implementation.
+        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        if compiler is None:
+            print("  [SKIP] native conformance (no C++ compiler)")
+        else:
+            native = work / ("native_conformance.exe" if sys.platform == "win32" else "native_conformance")
+            run([compiler, "-std=c++17", source_root / "tests" / "wasm" / "native_conformance.cpp", "-o", native])
+            proc = run([native], expect=0)
+            check(proc.returncode == 0, "native C++ result/error identity matches the guest")
+
         # Borrowed text: build the string fixture and compile the generated
         # `&str` wrapper. The include roots come from the test environment or
         # the repository dependency checkout.

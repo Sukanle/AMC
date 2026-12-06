@@ -97,4 +97,27 @@ SKL_AMC_API std::string hash128_contract_string(const Hash128 &value);
 // import id) and the JSON/body renderers stay idempotent.
 SKL_AMC_API void sort_wasm_contract(WasmContract &contract);
 
+// Parse an `abix.wasmcontract/1` sidecar. The JSON is a tooling view; the
+// parser recomputes `wasm_contract_id` over the canonical body and rejects a
+// file whose id does not match. Unknown schema strings and malformed hashes
+// fail closed.
+SKL_AMC_API bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std::string &error);
+
+struct WasmContractChange {
+    std::string code;
+    std::string message;
+};
+
+struct WasmContractDiff {
+    bool identical = true;
+    std::vector<WasmContractChange> changes;
+};
+
+// Compare the WASM-safe contract only. `host_abi_id` / `host_image_id` are
+// provenance and are deliberately excluded, so an unrelated host ABI change
+// does not invalidate a guest.
+SKL_AMC_API WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContract &target);
+SKL_AMC_API std::string wasm_contract_diff_to_text(const WasmContractDiff &diff);
+SKL_AMC_API std::string wasm_contract_diff_to_json(const WasmContractDiff &diff);
+
 }   // namespace skl::amc::lang::wasm

@@ -1,0 +1,12 @@
+[package]
+name = "hello_wasm"
+version = "0.1"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["hello.hpp"]
+symbols = ["HelloPoint", "hello_add", "hello_make_point"]
+
+[[export]]
+output = "hello_wasm.abix"

@@ -5,6 +5,7 @@
 #include "amc_wasm_bridge.h"
 #include "amc_wasm_runtime.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -158,6 +159,15 @@ int main() {
         std::printf("bridge smoke: %d failure(s)\n", failures);
         return 1;
     }
-    std::printf("bridge smoke: ok\n");
+
+    constexpr int iterations = 100'000;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < iterations; ++i) {
+        memory.set_i32(64, 2);
+        memory.set_i32(68, 3);
+        (void)abi.call(amc_wasm::kFuncWASM_ADD, 64, 8, 128, 64, 200, 256);
+    }
+    const auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+    std::printf("bridge smoke: ok (%.3f us/call, %d iterations)\n", elapsed / iterations, iterations);
     return 0;
 }
