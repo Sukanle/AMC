@@ -57,11 +57,11 @@ bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutp
     diagnostics::DiagnosticList &diagnostics, std::string &error) {
     error.clear();
     if (options.guest != "rust") {
-        error = fmt::format("wasm guest '{}' is not supported in v0.5.1; expected rust", options.guest);
+        error = fmt::format("wasm guest '{}' is not supported; expected rust", options.guest);
         return false;
     }
-    if (options.runtime != "wamr") {
-        error = fmt::format("wasm runtime '{}' is not supported in v0.5.1; expected wamr", options.runtime);
+    if (options.runtime != "user" && options.runtime != "wamr") {
+        error = fmt::format("wasm runtime '{}' is not supported; expected user or wamr", options.runtime);
         return false;
     }
     if (!build_wasm_contract(module, options, output.contract, diagnostics)) {
@@ -91,6 +91,8 @@ bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutp
             }
             output.bridge_header = std::move(bridge_files.header);
             output.bridge_source = std::move(bridge_files.source);
+            output.bridge_runtime_header = std::move(bridge_files.runtime_header);
+            output.bridge_runtime_readme = std::move(bridge_files.runtime_readme);
             output.bridge_wamr = std::move(bridge_files.wamr_adapter);
             output.bridge_manifest = std::move(bridge_files.manifest);
         }

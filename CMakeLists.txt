@@ -68,7 +68,6 @@ option(AMC_INSTALL "Generate AMC install rules" ON)
 option(AMC_INSTALL_PRIVATE_HEADERS "Install AMC private implementation headers" OFF)
 option(AMC_ENABLE_LLDB_PLUGIN "Build the optional LLDB plugin" ON)
 option(AMC_BUILD_AUE "Build the optional Aue Lua conformance prototype" ON)
-option(AMC_WASM_RUNTIME_WAMR "Enable the generated WAMR bridge adapter (requires WAMR at build time)" OFF)
 option(AMC_BUILD_RUST_HELPER "Build the optional amc-rustc-helper with Cargo" OFF)
 option(AMC_TSAN "Instrument the lease concurrency gate with ThreadSanitizer" OFF)
 # The artifact layer (`abix-format`/`abi`/`metadata`/`tools`, `amc-platform`,
@@ -756,12 +755,8 @@ add_library(
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Bridge.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Contract.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/RustGuest.cpp
-    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Wasm.cpp
-    ${AMC_SOURCE_DIR}/src/SKL/AMC/Support/WasmRuntime.cpp)
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Wasm.cpp)
 target_link_libraries(libabix-tools PUBLIC libabix-metadata libabix-format)
-if(AMC_WASM_RUNTIME_WAMR)
-    target_compile_definitions(libabix-tools PRIVATE AMC_WASM_RUNTIME_WAMR=1)
-endif()
 set_target_properties(libabix-tools PROPERTIES EXPORT_NAME tools OUTPUT_NAME abix-tools)
 amc_configure_artifact_target(libabix-tools)
 

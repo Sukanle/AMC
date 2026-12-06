@@ -62,17 +62,26 @@ def main() -> int:
         bridge_dir = out / "bridge"
         check((bridge_dir / "amc_wasm_bridge.h").is_file(), "bridge header is written")
         check((bridge_dir / "amc_wasm_bridge.cpp").is_file(), "bridge source is written")
-        check((bridge_dir / "amc_wasm_wamr.cpp").is_file(), "WAMR adapter is written")
+        check((bridge_dir / "amc_wasm_runtime.h").is_file(), "runtime adapter header is written")
+        check((bridge_dir / "amc_wasm_runtime.md").is_file(), "runtime adapter readme is written")
+        check(not (bridge_dir / "amc_wasm_wamr.cpp").exists(), "default runtime does not emit WAMR")
         check((bridge_dir / "amc_wasm_manifest.json").is_file(), "manifest is written")
 
         manifest = json.loads((bridge_dir / "amc_wasm_manifest.json").read_text())
         check(manifest["schema"] == "amc.wasm.bridge/1", "manifest schema")
-        check(manifest["runtime"] == "wamr", "manifest runtime")
+        check(manifest["runtime"] == "user", "manifest records the runtime-agnostic mode")
         check(
             [function["name"] for function in manifest["functions"]] == ["wasm_add", "wasm_make_point"],
             "manifest function ids",
         )
         check(manifest["capabilities"] == ["world.read"], "manifest capabilities")
+
+        wamr_out = work / "wamr_out"
+        run([amc, "generate", abix, "-l", "wasm", "--wasm-runtime", "wamr", "-o", wamr_out])
+        wamr_bridge = wamr_out / "bridge"
+        check((wamr_bridge / "amc_wasm_wamr.cpp").is_file(), "WAMR reference adapter is emitted on request")
+        wamr_manifest = json.loads((wamr_bridge / "amc_wasm_manifest.json").read_text())
+        check(wamr_manifest["runtime"] == "wamr", "manifest records the WAMR reference runtime")
 
         binary = work / ("bridge_smoke.exe" if sys.platform == "win32" else "bridge_smoke")
         run(

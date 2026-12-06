@@ -25,15 +25,20 @@
 namespace skl::amc::lang::wasm {
 
 struct BridgeOptions {
-    std::string runtime = "wamr";
+    // `user` keeps the bridge runtime-agnostic and emits the adapter contract
+    // only; `wamr` additionally emits the reference WAMR adapter. AMC never
+    // links or vendors a runtime.
+    std::string runtime = "user";
     std::vector<std::string> capabilities;
 };
 
 struct BridgeFiles {
-    std::string header;         // bridge/amc_wasm_bridge.h
-    std::string source;         // bridge/amc_wasm_bridge.cpp
-    std::string wamr_adapter;   // bridge/amc_wasm_wamr.cpp (guarded)
-    std::string manifest;       // bridge/amc_wasm_manifest.json
+    std::string header;           // bridge/amc_wasm_bridge.h
+    std::string source;           // bridge/amc_wasm_bridge.cpp
+    std::string runtime_header;   // bridge/amc_wasm_runtime.h
+    std::string runtime_readme;   // bridge/amc_wasm_runtime.md
+    std::string wamr_adapter;     // bridge/amc_wasm_wamr.cpp (wamr only)
+    std::string manifest;         // bridge/amc_wasm_manifest.json
 };
 
 // Emit the runtime-agnostic host bridge core: canonical region I/O, function

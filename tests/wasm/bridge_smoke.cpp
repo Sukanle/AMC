@@ -3,6 +3,7 @@
 // Compiled by tests/cli/wasm_bridge_test.py against the generated
 // `amc_wasm_bridge.h` / `amc_wasm_bridge.cpp` for tests/fixtures/wasm/safe.
 #include "amc_wasm_bridge.h"
+#include "amc_wasm_runtime.h"
 
 #include <cstdint>
 #include <cstdio>
