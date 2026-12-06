@@ -147,6 +147,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustc-dev
+          targets: wasm32-unknown-unknown
 
       - name: Setup Zig
         uses: step-security/setup-zig@v2.2.2
