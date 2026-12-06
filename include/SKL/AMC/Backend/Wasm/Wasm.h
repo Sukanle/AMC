@@ -1,0 +1,61 @@
+/*
+ * Copyright 2026 Sukanle(https://github.com/Sukanle)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#pragma once
+
+#include "SKL/AMC/Backend/Wasm/Classify.h"
+#include "SKL/AMC/Backend/Wasm/Contract.h"
+#include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Diagnostics/Diagnostics.h"
+#include "SKL/AMC/Export.h"
+
+#include <optional>
+#include <string>
+
+namespace skl::amc::lang::wasm {
+
+// v0.5.x generation options. Guest/bridge products arrive in v0.5.2; this
+// version writes only the `.wasmcontract` sidecar.
+struct WasmOptions {
+    uint32_t profile_version = kProfileVersion;
+    uint32_t contract_version = kContractVersion;
+    bool strict = true;
+    bool contract_only = false;
+    bool emit_bridge = true;
+    std::string guest = "rust";
+    std::string runtime = "wamr";
+    // Host provenance. `host_abi_id` defaults to `abi_hash(module)`; the image
+    // id comes from `<artifact>.meta` when it exists.
+    std::optional<Hash128> host_abi_id;
+    std::optional<Hash128> host_image_id;
+};
+
+struct WasmOutput {
+    WasmContract contract;
+    std::string contract_json;
+};
+
+// Build the contract, including `host_abi_id`/`host_image_id` and the computed
+// `wasm_contract_id`. Unknown profile/contract versions and unsafe entities are
+// errors in strict mode.
+SKL_AMC_API bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, WasmContract &contract,
+    diagnostics::DiagnosticList &diagnostics);
+
+// v0.5.1 entry point: validate the options, build the contract, render the
+// sidecar and, unless `contract_only`, add the deferred guest/bridge warning.
+SKL_AMC_API bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutput &output,
+    diagnostics::DiagnosticList &diagnostics, std::string &error);
+
+}   // namespace skl::amc::lang::wasm

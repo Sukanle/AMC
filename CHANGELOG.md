@@ -4,10 +4,11 @@
 
 ### Breaking (dependency)
 
-- AMC now pins ABIX v0.6.0 (`d9b3a928b58e4a520ef4d1e2f600a024b679fa56` until the ABIX tag exists). The C ABI headers moved under `SKL/ABIX/CABI/`; the runtime ABI is `0.3.0`, the owner/lease ABI is `0.2.0`, the lease API is `0.1.0`, the discovery entry is `abix_module_query`, and `abix_str8/16/32` are the canonical C records. Rebuild consumers and generated hosts against the same ABIX revision; providers exporting only `abix_module_query_v1` are rejected.
+- AMC now pins ABIX v0.6.0. The C ABI headers moved under `SKL/ABIX/CABI/`; the runtime ABI is `0.3.0`, the owner/lease ABI is `0.2.0`, the lease API is `0.1.0`, the discovery entry is `abix_module_query`, and `abix_str8/16/32` are the canonical C records. Rebuild consumers and generated hosts against the same ABIX revision; providers exporting only `abix_module_query_v1` are rejected.
 
 ### Added
 
+- WASM contract projection, v0.5.1 contract line (WAMC-01..04). `amc generate -l wasm` adds `Language::Wasm`, a WASM-safe classifier, and the `abix.wasmcontract/1` sidecar with a canonical `wasm_contract_id` computed by ABIX. The command writes the contract by default and warns that guest/bridge generation is scheduled for v0.5.2; `--wasm-contract-only` is silent. `host_abi_id` / `host_image_id` come from the artifact and its `.abix.meta`; `wasm_profile_version` and `wasm_contract_version` are packed `100000`.
 - `[[contract-type]]` accepts `string-view` and `sequence-view` for types that already are canonical ABIX records (for example `abix_str8`), with the same `element`/`mutable` facts as `[[instantiate]]`.
 
 ### Fixed

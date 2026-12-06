@@ -16,10 +16,13 @@
 #include "SKL/AMC/CLI/Support.h"
 #include "SKL/AMC/Artifact/Metadata.h"
 #include "SKL/AMC/Backend/Lua/Lua.h"
+#include "SKL/AMC/Backend/Wasm/Wasm.h"
 #include "SKL/AMC/Compilation/Config.h"
+#include "SKL/AMC/Compilation/Meta.h"
 #include "SKL/AMC/Compilation/Provider.h"
 #include "SKL/AMC/Core/Adapter.h"
 #include "SKL/AMC/Core/Core.h"
+#include "SKL/AMC/Diagnostics/Diagnostics.h"
 #include "SKL/AMC/Diagnostics/Error.h"
 #include "SKL/AMC/IR/CallAbi.h"
 #include "SKL/AMC/Support/CommandLine.h"
@@ -51,7 +54,8 @@ llvm::cl::SubCommandGroup generate_group{&generate_subcommand, &backend_subcomma
 llvm::cl::opt<std::string> generate_input(llvm::cl::Positional, llvm::cl::desc("<file.abix>"), llvm::cl::Required,
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<std::string> generate_language("l", llvm::cl::desc("Projection language"),
-    llvm::cl::value_desc("cpp|lua|rust|zig"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+    llvm::cl::value_desc("cpp|lua|rust|zig|wasm"), llvm::cl::cat(support::cli_category()),
+    llvm::cl::sub(generate_group));
 llvm::cl::opt<std::string> generate_output("o", llvm::cl::desc("Output directory or file"),
     llvm::cl::value_desc("path"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<bool> generate_rust_shared_metadata("rust-shared-metadata",
@@ -69,6 +73,26 @@ llvm::cl::opt<bool> generate_rust_no_metadata("rust-no-metadata",
 llvm::cl::opt<bool> generate_lua_ffi("lua-ffi",
     llvm::cl::desc("Emit a LuaJIT FFI binding module (ffi.cdef + loader) instead of the Aue contract"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<std::string> generate_wasm_guest("wasm-guest",
+    llvm::cl::desc("WASM guest SDK language (v0.5.1 supports rust)"), llvm::cl::value_desc("rust"),
+    llvm::cl::init("rust"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<std::string> generate_wasm_runtime("wasm-runtime",
+    llvm::cl::desc("WASM host runtime (v0.5.1 supports wamr)"), llvm::cl::value_desc("wamr"), llvm::cl::init("wamr"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_wasm_contract_only("wasm-contract-only",
+    llvm::cl::desc("Write only the .wasmcontract sidecar"), llvm::cl::cat(support::cli_category()),
+    llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_wasm_no_bridge("wasm-no-bridge",
+    llvm::cl::desc("Do not generate the host bridge (v0.5.1 has no bridge yet)"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_wasm_strict("wasm-strict", llvm::cl::desc("Fail on non-WASM-safe entities (default)"),
+    llvm::cl::init(true), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<bool> generate_wasm_no_strict("wasm-no-strict",
+    llvm::cl::desc("Skip non-WASM-safe entities with a warning instead of failing"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::opt<std::string> generate_wasm_profile("wasm-profile", llvm::cl::desc("Packed WASM profile version (100000)"),
+    llvm::cl::value_desc("packed"), llvm::cl::init(""), llvm::cl::cat(support::cli_category()),
+    llvm::cl::sub(generate_group));
 
 llvm::cl::SubCommand frontend_subcommand("frontend", "Run one language frontend");
 llvm::cl::opt<std::string> frontend_language("l", llvm::cl::desc("Source language"),
@@ -174,6 +198,86 @@ int generate_zig(const fs::path &provider, const fs::path &input, const fs::path
     return generate_provider(Language::ZIG, provider, input, output, backend);
 }
 
+std::string wasm_diagnostics_text(const amc::diagnostics::DiagnosticList &diagnostics) {
+    std::string output;
+    for (const auto &diagnostic : diagnostics) {
+        if (!diagnostic.file.empty()) {
+            output += diagnostic.file;
+            if (diagnostic.line != 0) {
+                output += fmt::format(":{}", diagnostic.line);
+                if (diagnostic.column != 0) output += fmt::format(":{}", diagnostic.column);
+            }
+            output += ": ";
+        } else {
+            output += "backend: ";
+        }
+        output += amc::diagnostics::severity_name(diagnostic.severity);
+        output += ": ";
+        if (!diagnostic.code.empty()) {
+            output += diagnostic.code;
+            output += ": ";
+        }
+        output += diagnostic.message;
+        output += '\n';
+    }
+    return output;
+}
+
+int generate_wasm(const fs::path &, const fs::path &input, const fs::path &output, bool backend) {
+    if (backend) return usage_error("wasm is a built-in backend; use generate -l wasm");
+    amc::ABIModule module;
+    std::string error;
+    if (!amc::load_module_source(input.string(), module, error))
+        return fail(read_error_category(error), "read_abix", error, input.string());
+
+    amc::lang::wasm::WasmOptions options;
+    options.strict = generate_wasm_strict.getValue() && !generate_wasm_no_strict.getValue();
+    options.contract_only = generate_wasm_contract_only.getValue();
+    options.emit_bridge = !generate_wasm_no_bridge.getValue();
+    options.guest = generate_wasm_guest.getValue();
+    options.runtime = generate_wasm_runtime.getValue();
+    if (options.guest != "rust") return usage_error("--wasm-guest in v0.5.1 accepts only rust");
+    if (options.runtime != "wamr") return usage_error("--wasm-runtime in v0.5.1 accepts only wamr");
+    if (!generate_wasm_profile.getValue().empty()) {
+        uint32_t profile = 0;
+        if (llvm::StringRef(generate_wasm_profile.getValue()).getAsInteger(10, profile))
+            return usage_error("--wasm-profile expects a packed decimal version such as 100000");
+        options.profile_version = profile;
+    }
+
+    // The `.abix.meta` sidecar is optional provenance. A malformed sidecar is a
+    // warning, not a generation failure: the contract only needs host_abi_id.
+    amc::Hash128 meta_abi{}, meta_image{};
+    std::string meta_error;
+    if (amc::compilation::read_abix_meta_identity(input, meta_abi, meta_image, meta_error))
+        options.host_image_id = meta_image;
+    else if (!meta_error.empty())
+        fmt::print(stderr, "wasm: ignoring {}: {}\n", input.string() + ".meta", meta_error);
+
+    amc::lang::wasm::WasmOutput wasm_output;
+    amc::diagnostics::DiagnosticList diagnostics;
+    if (!amc::lang::wasm::generate_wasm(module, options, wasm_output, diagnostics, error)) {
+        if (!diagnostics.empty()) fmt::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
+        return fail(amc::ErrorCategory::VALIDATION, "generate_wasm", error, input.string());
+    }
+    if (!diagnostics.empty()) fmt::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
+
+    fs::path destination = output;
+    if (destination.extension() != ".json") {
+        const std::string stem = input.stem().string();
+        destination /= stem + ".wasmcontract.json";
+    }
+    if (!destination.parent_path().empty()) {
+        if (auto err = amc::support::make_directories(destination.parent_path().string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create output directory", destination.string(),
+                amc::support::error_message(std::move(err)));
+    }
+    if (auto err = amc::support::write_text_file(destination.string(), wasm_output.contract_json))
+        return fail(amc::ErrorCategory::IO, "generate", "cannot write output", destination.string(),
+            amc::support::error_message(std::move(err)));
+    return 0;
+}
+
 struct LanguageHandler {
     Language language;
     GenerateHandler run;
@@ -184,6 +288,7 @@ const LanguageHandler kLanguageHandlers[] = {
     { Language::CPP,  generate_cpp},
     {Language::RUST, generate_rust},
     { Language::ZIG,  generate_zig},
+    {Language::WASM, generate_wasm},
 };
 
 }   // namespace
@@ -192,12 +297,12 @@ int cmd_generate(bool backend, const fs::path &provider) {
     const fs::path input = generate_input.getValue();
     const fs::path output = generate_output.getValue();
     if (generate_language.empty() || output.empty())
-        return usage_error("generate expects -l cpp|lua|rust|zig -o <directory|file>");
+        return usage_error("generate expects -l cpp|lua|rust|zig|wasm -o <directory|file>");
 
     const Language language = support::language_from(generate_language);
     for (const LanguageHandler &handler : kLanguageHandlers)
         if (handler.language == language) return handler.run(provider, input, output, backend);
-    return usage_error("generate expects -l cpp|lua|rust|zig -o <directory|file>");
+    return usage_error("generate expects -l cpp|lua|rust|zig|wasm -o <directory|file>");
 }
 
 int cmd_frontend(const fs::path &provider) {
@@ -208,6 +313,7 @@ int cmd_frontend(const fs::path &provider) {
     if (language.empty()
         || language_kind == Language::UNKNOWN
         || language_kind == Language::LUA
+        || language_kind == Language::WASM
         || config_path.empty()
         || output_path.empty())
         return usage_error("frontend expects -l cpp|rust|zig -c <config> -o <output>");

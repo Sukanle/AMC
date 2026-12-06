@@ -92,9 +92,9 @@ else()
 endif()
 # ABIX v0.6.0 breaking boundary: CABI header paths, packed runtime/owner-lease
 # ABI versions, the `abix_module_query` discovery symbol and the lease API
-# version. AMC devel pins the v0.6.0 devel commit until the ABIX release tag
-# exists; pass the tag once published.
-set(AMC_ABIX_REF "d9b3a928b58e4a520ef4d1e2f600a024b679fa56"
+# version. AMC devel pins the released ABIX v0.6.0 tag; pass a different
+# tag/commit only for a deliberately pinned experiment.
+set(AMC_ABIX_REF "v0.6.0"
     CACHE STRING "ABIX git revision used when FetchContent downloads ABIX (tag, branch or commit)")
 # Forward the ABIX runtime synchronization profile when AMC fetches ABIX.
 # `c` removes std::mutex / std::condition_variable / std::unordered_map from the
@@ -745,8 +745,15 @@ target_link_libraries(libabix-metadata PUBLIC libabix-abi libabix-format amc-pla
 set_target_properties(libabix-metadata PROPERTIES EXPORT_NAME metadata OUTPUT_NAME abix-metadata)
 amc_configure_artifact_target(libabix-metadata)
 
-add_library(libabix-tools ${AMC_ARTIFACT_LIB_TYPE} ${AMC_SOURCE_DIR}/src/SKL/AMC/Core/Adapter.cpp
-            ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Lua/Lua.cpp)
+add_library(
+    libabix-tools
+    ${AMC_ARTIFACT_LIB_TYPE}
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Core/Adapter.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Lua/Lua.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Canonical.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Classify.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Contract.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Wasm.cpp)
 target_link_libraries(libabix-tools PUBLIC libabix-metadata libabix-format)
 set_target_properties(libabix-tools PROPERTIES EXPORT_NAME tools OUTPUT_NAME abix-tools)
 amc_configure_artifact_target(libabix-tools)
@@ -1007,6 +1014,14 @@ if(AMC_BUILD_TESTS)
     target_link_libraries(amc-version-test PRIVATE amc-core fmt::fmt)
     set_target_properties(amc-version-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME amc-version-test COMMAND amc-version-test)
+
+    # WASM contract gate: canonical body/id against the ABIX vectors, stable
+    # ordering, flat-POD offsets and the fail-closed classifier.
+    add_executable(amc-wasm-test ${AMC_SOURCE_DIR}/tests/unit/wasm_contract_test.cpp)
+    target_include_directories(amc-wasm-test PRIVATE ${AMC_INCLUDE_DIR})
+    target_link_libraries(amc-wasm-test PRIVATE amc-core fmt::fmt)
+    set_target_properties(amc-wasm-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_test(NAME amc-wasm-test COMMAND amc-wasm-test)
 
     # Host lifecycle gate: a busy unregister must also cover a running pin hook,
     # not just a non-zero lease count.
@@ -1298,6 +1313,11 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-generation-determinism-test
         COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/generation_determinism_test.py
                 ${CMAKE_BINARY_DIR}/bin)
+    # WASM contract sidecar: CLI output shape, determinism, host identity and
+    # fail-closed classification.
+    add_test(
+        NAME amc-wasm-generate-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_generate_test.py
+                                            ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     # Architecture matrix: a target without a call-ABI classifier must not be
     # reported as compatible by `amc verify` unless the user opts into
     # layout-only verification.

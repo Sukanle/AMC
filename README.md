@@ -69,7 +69,7 @@ ABIX and EPCD are fetched automatically. When `find_package(ABIX 0.6.0 ...)` or 
 ```bash
 cmake -S . -B build \
   -DCMAKE_PREFIX_PATH="/path/to/llvm;/path/to/fmt;/path/to/tomlplusplus" \
-  -DAMC_ABIX_REF=d9b3a928b58e4a520ef4d1e2f600a024b679fa56
+  -DAMC_ABIX_REF=v0.6.0
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
