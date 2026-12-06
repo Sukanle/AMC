@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.1 — unreleased
+## v0.5.1 — 2026-12-06
 
 ### Breaking (dependency)
 
