@@ -8,7 +8,7 @@
 
 | 层                | 位置                                    | 状态       |
 | ----------------- | --------------------------------------- | ---------- |
-| ABIX lease C ABI  | `SKL/ABIX/Interface/OwnerLeaseABI.h`    | ABIX v0.4  |
+| ABIX lease C ABI  | `SKL/ABIX/CABI/OwnerLease.h`            | ABIX v0.4  |
 | Host 运行时       | `SKL/AMC/Support/LeaseRegistry.h`       | AMC v0.4.0 |
 | 生成的 C++ guard  | C++ 投影中的 `LeaseGuard<OwnerOf*>`     | AMC v0.4.0 |
 | 生成的 Rust guard | `amc_generated.rs` 中的 `LeaseGuard<O>` | AMC v0.4.0 |
@@ -188,7 +188,7 @@ let guard = LeaseGuard::<OwnerOfWidget>::acquire(api, registry, module, || {
 
 ## 声明与元数据
 
-C++ guard 直接使用 ABIX 的 `OwnerLeaseABI.h`。Rust 投影会生成一份 `#[repr(C)] abix_lease_api` 声明，但其 size、对齐、字段 offset 和状态值在 ABIX 包或 checkout 提供 `ABIX_LEASE_API_JSON` 时来自该元数据；缺失时回退到 v1 值。[ABI 元数据与共享声明](abi-metadata_zh.md) 描述了这套单一事实来源模型。
+C++ guard 直接使用 ABIX 的 `CABI/OwnerLease.h`。Rust 投影会生成一份 `#[repr(C)] abix_lease_api` 声明，但其 size、对齐、字段 offset 和状态值在 ABIX 包或 checkout 提供 `ABIX_LEASE_API_JSON` 时来自该元数据；缺失时回退到 ABIX 0.6.0 值。[ABI 元数据与共享声明](abi-metadata_zh.md) 描述了这套单一事实来源模型。
 
 ## 测试
 
@@ -207,5 +207,5 @@ python3 tools/run_tsan_lease.py
 
 ## 边界
 
-- `Support/LeaseRegistry` 依赖 ABIX `Lease.h` / `OwnerLeaseABI.h`；不依赖 frontend、backend 或 CLI 命令。
+- `Support/LeaseRegistry` 依赖 ABIX `Lease.h` / `CABI/OwnerLease.h`；不依赖 frontend、backend 或 CLI 命令。
 - 生成的 guard 只依赖 ABIX C ABI，不依赖 AMC 的 runtime 类型，因此 consumer 可以换用其他 Host 实现。

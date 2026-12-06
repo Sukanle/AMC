@@ -5,7 +5,7 @@
 // directly; they never see `ModuleControl` or `ModuleLease` layouts.
 #pragma once
 
-#include "SKL/ABIX/Interface/OwnerLeaseABI.h"
+#include "SKL/ABIX/CABI/OwnerLease.h"
 
 #include <stdint.h>
 

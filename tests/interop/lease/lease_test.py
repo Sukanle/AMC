@@ -167,7 +167,7 @@ def main():
         # The format runtime references the split ABIX runtime state libraries.
         runtime_link = []
         runtime_lib_dir = build_dir / "lib"
-        runtime_names = ("abix-runtime-rcu", "abix-runtime-pool")
+        runtime_names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-search")
         for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
             if all(
                 (runtime_lib_dir / ("lib" + name + suffix if suffix != ".lib" else name + suffix)).is_file()

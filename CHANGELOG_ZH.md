@@ -1,5 +1,25 @@
 # 变更记录
 
+## v0.5.1 — 2026-12-06（2026-12-07 重建）
+
+### 破坏性变更（2026-12-07 重建）
+
+- 基于重建后的 ABIX v0.6.0 tag（`3c5c35c`）重新构建。ABIX 把 WASM feature mask 与 `guest_pointer_bits` 纳入 `wasm_contract_id`，并在 `abix.wasmcontract/1` 中强制要求 `features`。`wasm_profile_version` / `wasm_contract_version` 仍为 `100000`，版本号相同不再代表契约兼容。
+- 原始 v0.5.1 生成的 sidecar 没有 `features`，使用旧前缀计算 id。这些产物属于 legacy：重建后的 v0.5.1 输出 feature-aware id，重建后的 v0.5.2 会 fail-closed 拒绝旧 sidecar。请用重建后的 v0.5.1/v0.5.2（2026-12-07）或更新版本重新生成。
+
+### 破坏性变更（依赖）
+
+- AMC 固定到 ABIX v0.6.0。C ABI 头迁移到 `SKL/ABIX/CABI/`；runtime ABI 为 `0.3.0`，owner/lease ABI 为 `0.2.0`，lease API 为 `0.1.0`，发现入口为 `abix_module_query`，`abix_str8/16/32` 改为 canonical C 记录。消费者与生成宿主必须针对同一 ABIX 版本重新构建；只导出 `abix_module_query_v1` 的 provider 会被拒绝。
+
+### 新增
+
+- WASM 合约投影，v0.5.1 契约线（WAMC-01..04）。`amc generate -l wasm` 增加 `Language::Wasm`、WASM-safe classifier 与 `abix.wasmcontract/1` sidecar，`wasm_contract_id` 由 ABIX 的 canonical body/hash 计算。命令默认写契约并提示 guest/bridge 在 v0.5.2 生成；`--wasm-contract-only` 静默。`host_abi_id` / `host_image_id` 来自 artifact 与其 `.abix.meta`；`wasm_profile_version` 与 `wasm_contract_version` 为 packed `100000`。
+- `[[contract-type]]` 支持 `string-view` / `sequence-view`，用于已经是 canonical ABIX 记录的类型（例如 `abix_str8`），`element` / `mutable` 语义与 `[[instantiate]]` 一致。
+
+### 修复
+
+- 生成的 C++ 改用 `SKL/ABIX/CABI/OwnerLease.h` 与 `SKL/ABIX/CABI/STD/OwnedString.h`；lease 参考夹具链接拆分后的 `abix-runtime-search`，并断言 packed lease API 版本。
+
 ## v0.5.0 — 2026-12-05
 
 ### 破坏性变更

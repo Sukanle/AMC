@@ -81,7 +81,7 @@ def env_for(work, *extra):
 def abix_runtime_link(bin_dir: Path) -> list:
     """Link the split ABIX runtime state libraries for manual fixtures."""
     lib_dir = bin_dir.parent / "lib"
-    names = ("abix-runtime-rcu", "abix-runtime-pool")
+    names = ("abix-runtime-rcu", "abix-runtime-pool", "abix-runtime-search")
     for suffix in (".so", ".dylib", ".dll.a", ".a", ".lib"):
         if all((lib_dir / (("lib" + n + suffix) if suffix != ".lib" else (n + suffix))).is_file() for n in names):
             args = ["-L" + str(lib_dir)] + ["-l" + n for n in names]

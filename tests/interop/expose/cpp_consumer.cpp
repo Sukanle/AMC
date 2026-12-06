@@ -16,7 +16,7 @@
 // C++ consumer that drives the exposed type through the ABIX registry bus.
 //
 // It loads the producing module, discovers the interface through the fixed
-// `abix_module_query_v1` entry, resolves the method bindings once, and calls
+// `abix_module_query` entry, resolves the method bindings once, and calls
 // them through the cached pointers. An object handle holds a module lease, so
 // the module cannot be retired while the object is alive.
 #include "SKL/ABIX/DLL/Object.h"

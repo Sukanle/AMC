@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""WASM v0.5.1 contract-sidecar test.
+
+Usage:
+    wasm_generate_test.py <amc_bin_dir> [source_root]
+
+Covers:
+  * `amc generate -l wasm --wasm-contract-only` output shape and schema;
+  * `wasm_profile_version` / `wasm_contract_version` = 100000;
+  * byte-identical runs and sorted entities;
+  * `host_abi_id` / `host_image_id` wording and hash spelling;
+  * default generation warning vs. `--wasm-contract-only`;
+  * unknown profile rejection;
+  * fail-closed classification with `file:line:column`;
+  * the ABIX fixture when a source checkout is present.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("usage: wasm_generate_test.py <amc_bin_dir> [source_root]", file=sys.stderr)
+        return 2
+
+    bin_dir = Path(sys.argv[1]).resolve()
+    source_root = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else bin_dir.parent.parent
+    amc = bin_dir / ("amc.exe" if sys.platform == "win32" else "amc")
+    if not amc.is_file():
+        print(f"amc binary not found: {amc}", file=sys.stderr)
+        return 2
+
+    fixtures = source_root / "tests" / "fixtures" / "wasm"
+    work = Path(tempfile.mkdtemp(prefix="amc-wasm-"))
+    failures: list[str] = []
+
+    def check(condition: bool, message: str) -> None:
+        if condition:
+            print(f"  [PASS] {message}")
+        else:
+            failures.append(message)
+            print(f"  [FAIL] {message}")
+
+    def run(arguments: list[object], expect: int | None = 0) -> subprocess.CompletedProcess:
+        proc = subprocess.run([str(amc), *[str(arg) for arg in arguments]], cwd=work, capture_output=True, text=True)
+        if expect is not None and proc.returncode != expect:
+            print(proc.stdout)
+            print(proc.stderr)
+            raise SystemExit(f"command failed ({proc.returncode}): {arguments}")
+        return proc
+
+    try:
+        run(["build", "-c", fixtures / "safe.abic.toml", "-B", work])
+        abix = next(work.rglob("wasm_safe.abix"))
+
+        out = work / "out"
+        run(["generate", abix, "-l", "wasm", "--wasm-contract-only", "-o", out])
+        contract_path = out / "wasm_safe.wasmcontract.json"
+        check(contract_path.is_file(), "writes <stem>.wasmcontract.json")
+        data = json.loads(contract_path.read_text())
+        check(data["schema"] == "abix.wasmcontract/1", "schema is abix.wasmcontract/1")
+        check(data["wasm_profile_version"] == 100000, "profile version is packed 100000")
+        check(data["wasm_contract_version"] == 100000, "contract version is packed 100000")
+        check(data["features"] == ["copy-in-out"], "features defaults to copy-in-out")
+        check(data["guest_pointer_bits"] == 32, "guest pointer bits is 32")
+        check(len(data["types"]) == 1 and data["types"][0]["canonical_size"] == 8, "flat POD type is packed")
+        check(
+            [function["name"] for function in data["functions"]] == ["wasm_add", "wasm_make_point"],
+            "functions are sorted by name",
+        )
+        check(data["interfaces"] == [] and data["events"] == [], "no interfaces or events")
+        for key in ("host_abi_id", "host_image_id", "wasm_contract_id"):
+            check(re.fullmatch(r"0x[0-9a-f]{16}:0x[0-9a-f]{16}", data[key]) is not None, f"{key} uses lo:hi spelling")
+        check(data["host_image_id"] != "0x0000000000000000:0x0000000000000000", "host_image_id comes from .abix.meta")
+
+        out2 = work / "out2"
+        run(["generate", abix, "-l", "wasm", "--wasm-contract-only", "-o", out2])
+        check(
+            contract_path.read_bytes() == (out2 / "wasm_safe.wasmcontract.json").read_bytes(),
+            "two runs are byte-identical",
+        )
+
+        out_features = work / "out-features"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "copy-in-out",
+                "-o",
+                out_features,
+            ]
+        )
+        feature_contract = json.loads((out_features / "wasm_safe.wasmcontract.json").read_text())
+        check(feature_contract["features"] == ["copy-in-out"], "--wasm-feature keeps the canonical feature set")
+
+        proc = run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "shared-memory",
+                "-o",
+                work / "bad-f",
+            ],
+            expect=None,
+        )
+        check(proc.returncode != 0, "an unimplemented feature fails closed")
+        check("wasm.unsupported.feature" in proc.stderr, "unimplemented feature diagnostic id")
+
+        proc = run(
+            ["generate", abix, "-l", "wasm", "--wasm-contract-only", "--wasm-feature", "bogus", "-o", work / "bad-f2"],
+            expect=None,
+        )
+        check(proc.returncode != 0, "an unknown feature fails closed")
+        check("unknown WASM feature" in proc.stderr, "unknown feature diagnostic")
+
+        out3 = work / "out3"
+        proc = run(["generate", abix, "-l", "wasm", "-o", out3])
+        check("v0.5.2" in proc.stderr, "default generate warns that guest/bridge are deferred")
+        check((out3 / "wasm_safe.wasmcontract.json").is_file(), "default generate still writes the contract")
+
+        proc = run(["generate", abix, "-l", "wasm", "--wasm-profile", "999", "-o", work / "bad"], expect=None)
+        check(proc.returncode != 0, "unknown profile version fails")
+        check("wasm.mismatch.profile_version" in proc.stderr + proc.stdout, "unknown profile diagnostic id")
+
+        proc = run(["generate", abix, "-l", "wasm", "--wasm-guest", "c", "-o", work / "bad-c"], expect=None)
+        check(proc.returncode != 0, "unsupported guest fails closed")
+        proc = run(["generate", abix, "-l", "wasm", "--wasm-runtime", "wasmtime", "-o", work / "bad-r"], expect=None)
+        check(proc.returncode != 0, "unsupported runtime fails closed")
+
+        run(["build", "-c", fixtures / "unsafe.abic.toml", "-B", work])
+        unsafe_abix = next(work.rglob("wasm_unsafe.abix"))
+        proc = run(["generate", unsafe_abix, "-l", "wasm", "--wasm-contract-only", "-o", work / "bad2"], expect=None)
+        check(proc.returncode != 0, "unsafe module fails in strict mode")
+        check("wasm.unsupported.pointer" in proc.stderr, "host pointer diagnostic id")
+        check(re.search(r"unsafe\.hpp:\d+:\d+", proc.stderr) is not None, "diagnostic carries file:line:column")
+
+        proc = run(
+            ["generate", unsafe_abix, "-l", "wasm", "--wasm-contract-only", "--wasm-no-strict", "-o", work / "lenient"],
+            expect=0,
+        )
+        check("wasm.unsupported.pointer" in proc.stderr, "non-strict emits a warning")
+        lenient = json.loads((work / "lenient" / "wasm_unsafe.wasmcontract.json").read_text())
+        check(lenient["functions"] == [], "non-strict skips the unsafe function")
+
+        abix_fixture = source_root / "dependencies" / "ABIX" / "test" / "wasm" / "fixtures" / "abix_wasm_fixture.abix"
+        if abix_fixture.is_file():
+            out4 = work / "out4"
+            run(["generate", abix_fixture, "-l", "wasm", "--wasm-contract-only", "-o", out4])
+            data4 = json.loads((out4 / "abix_wasm_fixture.wasmcontract.json").read_text())
+            check(
+                [function["name"] for function in data4["functions"]] == ["abix_wasm_add", "abix_wasm_make_point"],
+                "ABIX fixture functions classify",
+            )
+            check(
+                len(data4["types"]) == 1 and data4["types"][0]["canonical_size"] == 8, "ABIX fixture record classifies"
+            )
+            check(data4["host_abi_id"] == "0x63c346191a96c3a9:0x547f888792e52108", "ABIX fixture host_abi_id is lo:hi")
+            check(
+                data4["host_image_id"] == "0x281c99cdc73e4301:0xf8f892fa9e71a205", "ABIX fixture host_image_id is lo:hi"
+            )
+        else:
+            print("  [SKIP] ABIX fixture is not present")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    if failures:
+        print(f"amc-wasm-generate-test: {len(failures)} failure(s)")
+        return 1
+    print("amc-wasm-generate-test: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

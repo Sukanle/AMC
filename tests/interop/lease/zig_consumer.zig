@@ -17,6 +17,8 @@ const AbixLeaseApi = extern struct {
 const ABIX_SUCCESS: c_int = 0;
 const ABIX_ERROR_BUSY: c_int = 4;
 const ABIX_ERROR_UNLOADING: c_int = 5;
+// ABIX 0.6.0 packs the lease API version as 0.1.0.
+const ABIX_LEASE_API_VERSION: u32 = 100000;
 
 extern fn lease_host_api() *const AbixLeaseApi;
 extern fn lease_host_registry() ?*anyopaque;
@@ -51,7 +53,7 @@ const OwnedSession = struct {
 
     fn acquire(bridge: ?*anyopaque) !OwnedSession {
         const api = lease_host_api();
-        if (api.abi_version != 1) return error.BadApiVersion;
+        if (api.abi_version != ABIX_LEASE_API_VERSION) return error.BadApiVersion;
         if (api.struct_size != @sizeOf(AbixLeaseApi)) return error.BadStructSize;
         const registry = lease_host_registry() orelse return error.RegistryUnavailable;
         const module = lease_host_module(bridge);

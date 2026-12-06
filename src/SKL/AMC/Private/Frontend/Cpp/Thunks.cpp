@@ -355,7 +355,7 @@ bool ThunkEmitter::run(std::string &error) {
         source += "\n";
     }
     source += "\n";
-    // Interface manifest glue (discovered through `abix_module_query_v1`).
+    // Interface manifest glue (discovered through `abix_module_query`).
     std::string manifest;
     std::vector<std::string> interface_names;
 

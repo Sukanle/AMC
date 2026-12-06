@@ -15,6 +15,7 @@ enum class Language {
     LUA,
     RUST,
     ZIG,
+    WASM,
 };
 
 enum class Capability {
@@ -42,6 +43,7 @@ SKL_RFS_ENUM_VALUE(skl::amc::support::Language::CPP, "cpp")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::LUA, "lua")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::RUST, "rust")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::ZIG, "zig")
+SKL_RFS_ENUM_VALUE(skl::amc::support::Language::WASM, "wasm")
 SKL_RFS_ENUM()
 
 SKL_RFS_ENUM(skl::amc::support::Capability)

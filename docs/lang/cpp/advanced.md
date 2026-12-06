@@ -14,7 +14,7 @@ The C++ interface layer is header-only and lives in [`SKL/ABIX/Interface/`](http
 - `Proxy.h`: `UniqueInterfaceProxy<Traits>`; a generated or hand-written proxy gives `shape.area()`.
 - `Catalog.h` / `Ref.h`: in-process registration and one-time resolution.
 - `Module.h` / `ModuleCatalog.h` / `Lease.h` / `Discovery.h`: dynamic module manifests and leases.
-- `Owner.h` / `OwnerLeaseABI.h`: cross-module ownership and the canonical owner/lease C ABI.
+- `Owner.h` / `CABI/OwnerLease.h`: cross-module ownership and the canonical owner/lease C ABI.
 - `Declaration.h`: declaration sugar (`SKL_ABIX_INTERFACE_DECLARE`) and version packing helpers.
 
 A provider keeps its classes, virtual functions and layout. The adapter is the only bridge, and the interface never feeds `TypeID` / `LayoutHash` / `ABIHash`.

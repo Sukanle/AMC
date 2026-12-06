@@ -8,9 +8,9 @@
 
 | Item                                           | Status                  |
 | ---------------------------------------------- | ----------------------- |
-| Owner handle layout (`ABIX_OWNER_HANDLE_JSON`) | available in ABIX v0.4  |
-| Lease C ABI (`OwnerLeaseABI.h`)                | available in ABIX v0.4  |
-| Lease API metadata (`ABIX_LEASE_API_JSON`)     | available in ABIX v0.4  |
+| Owner handle layout (`ABIX_OWNER_HANDLE_JSON`) | available in ABIX v0.6  |
+| Lease C ABI (`CABI/OwnerLease.h`)              | available in ABIX v0.6  |
+| Lease API metadata (`ABIX_LEASE_API_JSON`)     | available in ABIX v0.6  |
 | Generated lease declarations (Rust/C++)        | available in AMC v0.4.0 |
 
 ## The duplicate-declaration problem
@@ -29,7 +29,7 @@ Every copy can drift. A field insertion, a changed `struct_size`, or a new statu
 ABIX owns the C ABI headers and publishes the layout as machine-readable metadata. AMC reads that metadata and generates the language declarations from it.
 
 ```text
-ABIX OwnerLeaseABI.h                   (authoritative C ABI)
+ABIX CABI/OwnerLease.h                   (authoritative C ABI)
         │
         ├── ABIX_OWNER_HANDLE_JSON    (v0.4.0)
         └── ABIX_LEASE_API_JSON       (v0.4.0)
@@ -64,13 +64,13 @@ const _: () = assert!(core::mem::offset_of!(abix_lease_api, acquire) == ...);
 
 ## What is implemented
 
-1. ABIX v0.4.0 publishes `cmake/lease_api.json`, installed as `ABIX_LEASE_API_JSON`.
+1. ABIX v0.6.0 publishes `cmake/lease_api.json`, installed as `ABIX_LEASE_API_JSON`.
 2. The file records `abi_version`, `struct_size`, `align`, field offsets and the stable `abix_status` values.
 3. AMC CMake reads the JSON and defines the lease layout/version facts for `amc-rust`.
-4. The Rust projection uses those facts for its constants and compile-time size/offset assertions; C++ uses `OwnerLeaseABI.h` directly.
+4. The Rust projection uses those facts for its constants and compile-time size/offset assertions; C++ uses `CABI/OwnerLease.h` directly.
 5. The generated `LeaseGuard` consumes the shared declaration.
 
-The JSON is additive metadata. It does not change the lease ABI, `abi_version`, or the `struct_size` rules. Owner/lease ABI v2 is a hard cut: consumers rebuild against `OwnerLeaseABI.h`; there is no `LeaseABI.h` compatibility header.
+The JSON is additive metadata. It does not change the lease ABI, `abi_version`, or the `struct_size` rules. Owner/lease ABI 0.2.0 is a hard cut: consumers rebuild against `CABI/OwnerLease.h`; there is no `LeaseABI.h` compatibility header.
 
 ## Remaining optional work
 

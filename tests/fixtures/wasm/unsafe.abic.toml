@@ -1,0 +1,12 @@
+[package]
+name = "wasm_unsafe"
+version = "1.0"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["unsafe.hpp"]
+symbols = ["WasmNode", "wasm_bad"]
+
+[[export]]
+output = "wasm_unsafe.abix"

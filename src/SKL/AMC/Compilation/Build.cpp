@@ -1363,11 +1363,25 @@ int build_command(const fs::path &provider) {
                         error = "[[contract-type]] references an unknown type: " + type_name;
                         return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
                     }
+                    const std::string element_name = (*table)["element"].value_or(std::string{});
+                    amc::Hash128 element_id{};
+                    if (!element_name.empty()) {
+                        element_id = amc::find_type_id_by_spelling(full, element_name);
+                        if (element_id == amc::Hash128{}) {
+                            error = "[[contract-type]] element type not found: " + element_name;
+                            return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
+                        }
+                    }
+                    const bool mutable_view = (*table)["mutable"].value_or(false);
                     amc::LoweringResult result;
                     if (contract == "callback" || contract == "abix-std.callback")
                         result = amc::evaluate_callback(full, source);
                     else if (contract == "opaque" || contract == "abix-std.opaque")
                         result = amc::evaluate_opaque(full, source);
+                    else if (contract == "string-view" || contract == "abix-std.string-view")
+                        result = amc::evaluate_string_view(full, source, element_id, element_name, mutable_view);
+                    else if (contract == "sequence-view" || contract == "abix-std.sequence-view")
+                        result = amc::evaluate_sequence_view(full, source, element_id, element_name, mutable_view);
                     else {
                         error = "unsupported ABIX-STD contract: " + contract;
                         return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());

@@ -16,6 +16,8 @@ struct AbixLeaseApi {
     release: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u64)>,
 }
 
+const ABIX_LEASE_API_VERSION: u32 = 100000;
+
 extern "C" {
     fn lease_host_api() -> *const AbixLeaseApi;
     fn lease_host_destroy(bridge: *mut c_void, object: *mut c_void) -> i32;
@@ -43,7 +45,7 @@ pub unsafe extern "C" fn rust_takeover_adopt(
     if api.is_null() {
         return 2;
     }
-    if (*api).abi_version != 1 {
+    if (*api).abi_version != ABIX_LEASE_API_VERSION {
         return 3;
     }
     let release = match (*api).release {

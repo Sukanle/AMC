@@ -40,10 +40,10 @@
 #include <llvm/Support/raw_ostream.h>
 
 // Lease API layout facts come from ABIX_LEASE_API_JSON (see
-// docs/architecture/abi-metadata.md). The defaults preserve the v1 layout for
-// build systems that do not define the CMake facts.
+// docs/architecture/abi-metadata.md). The defaults are the ABIX 0.6.0 values
+// for build systems that do not define the CMake facts.
 #ifndef AMC_ABIX_LEASE_API_VERSION
-#  define AMC_ABIX_LEASE_API_VERSION 1
+#  define AMC_ABIX_LEASE_API_VERSION 100'000
 #endif
 #ifndef AMC_ABIX_LEASE_API_SIZE
 #  define AMC_ABIX_LEASE_API_SIZE 48
@@ -1142,7 +1142,7 @@ void emit_lease_guard(Output &o, const Projector &p) {
 
     std::string source = R"rust(
 // ABIX lease C ABI v1. The layout and status facts are generated from
-// ABIX_LEASE_API_JSON / OwnerLeaseABI.h; the declaration itself is projected once
+// ABIX_LEASE_API_JSON / CABI/OwnerLease.h; the declaration itself is projected once
 // into the language binding.
 #[allow(non_camel_case_types)]
 pub mod amc_lease {
