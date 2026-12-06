@@ -23,12 +23,19 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string_view>
 #include <tuple>
 
 #include <fmt/format.h>
 
 namespace skl::amc::lang::wasm {
+
+static_assert(kWasmFeatureCopyInOut == ABIX_WASM_FEATURE_COPY_IN_OUT, "WASM feature bits drifted from ABIX");
+static_assert(kWasmFeatureSharedMemory == ABIX_WASM_FEATURE_SHARED_MEMORY, "WASM feature bits drifted from ABIX");
+static_assert(kWasmFeatureAsyncEvents == ABIX_WASM_FEATURE_ASYNC_EVENTS, "WASM feature bits drifted from ABIX");
+static_assert(kWasmFeatureNestedRecords == ABIX_WASM_FEATURE_NESTED_RECORDS, "WASM feature bits drifted from ABIX");
+static_assert(kWasmFeatureWasm64 == ABIX_WASM_FEATURE_WASM64, "WASM feature bits drifted from ABIX");
 
 namespace {
 
@@ -44,6 +51,8 @@ bool less_bytes(std::string_view lhs, std::string_view rhs) {
 bool less_hash(Hash128 lhs, Hash128 rhs) { return std::tie(lhs.lo, lhs.hi) < std::tie(rhs.lo, rhs.hi); }
 
 void sort_contract(WasmContract &contract) {
+    std::sort(contract.features.begin(), contract.features.end(),
+        [](const std::string &lhs, const std::string &rhs) { return wasm_feature_mask(lhs) < wasm_feature_mask(rhs); });
     std::sort(contract.types.begin(), contract.types.end(),
         [](const WasmType &lhs, const WasmType &rhs) { return less_hash(lhs.type_id, rhs.type_id); });
     std::sort(contract.functions.begin(), contract.functions.end(),
@@ -85,6 +94,62 @@ amc::Json hash_json(Hash128 value) { return amc::Json(hash128_contract_string(va
 amc::Json uint_json(uint32_t value) { return amc::Json(static_cast<unsigned>(value)); }
 
 }   // namespace
+
+uint32_t wasm_feature_mask(std::string_view name) {
+    if (name == "copy-in-out") return kWasmFeatureCopyInOut;
+    if (name == "shared-memory") return kWasmFeatureSharedMemory;
+    if (name == "async-events") return kWasmFeatureAsyncEvents;
+    if (name == "nested-records") return kWasmFeatureNestedRecords;
+    if (name == "wasm64") return kWasmFeatureWasm64;
+    return 0;
+}
+
+const char *wasm_feature_name(uint32_t bit) {
+    switch (bit) {
+        case kWasmFeatureCopyInOut:     return "copy-in-out";
+        case kWasmFeatureSharedMemory:  return "shared-memory";
+        case kWasmFeatureAsyncEvents:   return "async-events";
+        case kWasmFeatureNestedRecords: return "nested-records";
+        case kWasmFeatureWasm64:        return "wasm64";
+        default:                        return nullptr;
+    }
+}
+
+uint32_t wasm_features_mask(const std::vector<std::string> &features) {
+    uint32_t mask = 0;
+    for (const std::string &feature : features)
+        mask |= wasm_feature_mask(feature);
+    return mask;
+}
+
+bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask, std::string &error) {
+    error.clear();
+    mask = 0;
+    std::set<uint32_t> seen;
+    std::vector<std::string> normalized;
+    normalized.reserve(features.size());
+    for (const std::string &feature : features) {
+        const uint32_t bit = wasm_feature_mask(feature);
+        if (bit == 0) {
+            error = "unknown WASM feature: " + feature;
+            return false;
+        }
+        if (!seen.insert(bit).second) {
+            error = "duplicate WASM feature: " + feature;
+            return false;
+        }
+        mask |= bit;
+        normalized.push_back(feature);
+    }
+    if (normalized.empty()) {
+        error = "WASM features must not be empty";
+        return false;
+    }
+    std::sort(normalized.begin(), normalized.end(),
+        [](const std::string &lhs, const std::string &rhs) { return wasm_feature_mask(lhs) < wasm_feature_mask(rhs); });
+    features = std::move(normalized);
+    return true;
+}
 
 void sort_wasm_contract(WasmContract &contract) { sort_contract(contract); }
 
@@ -143,9 +208,62 @@ std::vector<uint8_t> canonical_contract_body(const WasmContract &contract) {
 
 Hash128 compute_wasm_contract_id(const WasmContract &contract) {
     const std::vector<uint8_t> body = canonical_contract_body(contract);
-    const abix_wasm_hash128 id =
-        abix_wasm_contract_id(contract.profile_version, contract.contract_version, body.data(), body.size());
+    const abix_wasm_hash128 id = abix_wasm_contract_id(contract.profile_version, contract.contract_version,
+        wasm_features_mask(contract.features), contract.guest_pointer_bits, body.data(), body.size());
     return Hash128{id.lo, id.hi};
+}
+
+namespace {
+
+abix_wasm_identity to_abix_identity(const WasmContract &contract) {
+    abix_wasm_identity identity{};
+    identity.profile_version = contract.profile_version;
+    identity.contract_version = contract.contract_version;
+    identity.features = wasm_features_mask(contract.features);
+    identity.guest_pointer_bits = contract.guest_pointer_bits;
+    identity.contract_id = abix_wasm_hash128{contract.contract_id.lo, contract.contract_id.hi};
+    return identity;
+}
+
+const char *wasm_status_diagnostic(abix_wasm_status status) {
+    switch (status) {
+        case ABIX_WASM_OK:                   return "";
+        case ABIX_WASM_UNSUPPORTED_PROFILE:  return "wasm.mismatch.profile_version";
+        case ABIX_WASM_UNSUPPORTED_CONTRACT: return "wasm.mismatch.contract_version";
+        case ABIX_WASM_CONTRACT_MISMATCH:    return "wasm.contract.mismatch";
+        case ABIX_WASM_UNSUPPORTED_FEATURE:  return "wasm.unsupported.feature";
+        case ABIX_WASM_INVALID_ARGUMENT:     return "wasm.invalid.identity";
+        default:                             return "wasm.invalid.identity";
+    }
+}
+
+}   // namespace
+
+std::string check_wasm_identity(const WasmContract &expected, const WasmContract &actual) {
+    const abix_wasm_status status = abix_wasm_check_contract(to_abix_identity(expected), to_abix_identity(actual));
+    if (status == ABIX_WASM_OK) return {};
+
+    const char *code = wasm_status_diagnostic(status);
+    if (status == ABIX_WASM_CONTRACT_MISMATCH) {
+        return fmt::format(
+            "{}: wasm_contract_id {} does not match the canonical body {}; "
+            "a legacy AMC 0.5.x sidecar used the pre-feature id and must be regenerated with the rebuilt AMC 0.5.2 "
+            "(2026-12-07) or newer",
+            code, hash128_contract_string(actual.contract_id), hash128_contract_string(expected.contract_id));
+    }
+    if (status == ABIX_WASM_UNSUPPORTED_FEATURE) {
+        return fmt::format("{}: features {:#x}, guest_pointer_bits {}", code, wasm_features_mask(actual.features),
+            actual.guest_pointer_bits);
+    }
+    if (status == ABIX_WASM_UNSUPPORTED_PROFILE) {
+        return fmt::format("{}: profile {} is not supported (this build expects {})", code, actual.profile_version,
+            ABIX_WASM_PROFILE_VERSION);
+    }
+    if (status == ABIX_WASM_UNSUPPORTED_CONTRACT) {
+        return fmt::format("{}: contract {} is not supported (this build expects {})", code, actual.contract_version,
+            ABIX_WASM_CONTRACT_VERSION);
+    }
+    return fmt::format("{}: abix_wasm_check_contract rejected the identity", code);
 }
 
 std::string render_wasm_contract_json(const WasmContract &contract) {
@@ -156,10 +274,14 @@ std::string render_wasm_contract_json(const WasmContract &contract) {
     root.set("schema", "abix.wasmcontract/1");
     root.set("wasm_profile_version", uint_json(sorted.profile_version));
     root.set("wasm_contract_version", uint_json(sorted.contract_version));
+    amc::Json features = amc::Json::array();
+    for (const std::string &feature : sorted.features)
+        features.push_back(amc::Json(feature));
+    root.set("features", std::move(features));
     root.set("host_abi_id", hash_json(sorted.host_abi_id));
     root.set("host_image_id", hash_json(sorted.host_image_id));
     root.set("wasm_contract_id", hash_json(sorted.contract_id));
-    root.set("guest_pointer_bits", uint_json(kGuestPointerBits));
+    root.set("guest_pointer_bits", uint_json(sorted.guest_pointer_bits));
 
     amc::Json types = amc::Json::array();
     for (const WasmType &type : sorted.types) {
@@ -403,10 +525,45 @@ bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std
     if (!read_u32(root, "wasm_profile_version", contract.profile_version, error)
         || !read_u32(root, "wasm_contract_version", contract.contract_version, error))
         return false;
+    const amc::Json *features = root.find("features");
+    if (features == nullptr || !features->is_array() || features->items().empty()) {
+        error =
+            "wasm.legacy.contract: legacy .wasmcontract without 'features': sidecars generated before the "
+            "2026-12-07 ABIX 0.6.0 rebuild cannot be loaded; regenerate the contract with the rebuilt AMC 0.5.2 "
+            "or newer";
+        return false;
+    }
+    std::vector<std::string> feature_names;
+    for (const auto &item : features->items()) {
+        if (item.type() != amc::Json::Type::STRING) {
+            error = "wasm.invalid.features: 'features' must contain strings";
+            return false;
+        }
+        feature_names.push_back(item.as_string());
+    }
+    uint32_t feature_mask = 0;
+    const std::vector<std::string> declared_features = feature_names;
+    std::string feature_error;
+    if (!normalize_wasm_features(feature_names, feature_mask, feature_error)) {
+        error = "wasm.unsupported.feature: " + feature_error;
+        return false;
+    }
+    if (feature_names != declared_features) {
+        error = "wasm.invalid.features: 'features' must be sorted in canonical feature-bit order";
+        return false;
+    }
+    contract.features = std::move(feature_names);
+
     uint32_t guest_pointer_bits = 0;
     if (!read_u32(root, "guest_pointer_bits", guest_pointer_bits, error)) return false;
-    if (guest_pointer_bits != kGuestPointerBits) {
-        error = fmt::format("guest_pointer_bits is {}; expected {}", guest_pointer_bits, kGuestPointerBits);
+    if (guest_pointer_bits != 32 && guest_pointer_bits != 64) {
+        error = fmt::format("guest_pointer_bits is {}; expected 32 or 64", guest_pointer_bits);
+        return false;
+    }
+    contract.guest_pointer_bits = guest_pointer_bits;
+    const bool wants_64 = (feature_mask & kWasmFeatureWasm64) != 0;
+    if (wants_64 != (guest_pointer_bits == 64)) {
+        error = "the wasm64 feature must agree with guest_pointer_bits == 64";
         return false;
     }
     if (!read_hash(root, "host_abi_id", contract.host_abi_id, error)
@@ -480,10 +637,26 @@ bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std
         contract.events.push_back(std::move(event));
     }
 
-    const Hash128 computed = compute_wasm_contract_id(contract);
-    if (!(computed == contract.contract_id)) {
-        error = fmt::format("wasm_contract_id {} does not match the canonical body {}",
-            hash128_contract_string(contract.contract_id), hash128_contract_string(computed));
+    for (const char *key : {"shared_spans", "tasks"}) {
+        const amc::Json *optional = root.find(key);
+        if (optional != nullptr && optional->is_array() && !optional->items().empty()) {
+            const char *feature = std::string_view(key) == "tasks" ? "async-events" : "shared-memory";
+            error = fmt::format(
+                "wasm.unsupported.feature: '{}' requires the {} generator, which this AMC build does not provide", key,
+                feature);
+            return false;
+        }
+    }
+
+    // The sidecar is self-describing: build the expected identity from its own
+    // profile/features/pointer width with the id recomputed over the canonical
+    // body, so the ABIX gate only accepts a consistent file. A host loading a
+    // guest supplies its own identity to `check_wasm_identity` instead.
+    WasmContract expected = contract;
+    expected.contract_id = compute_wasm_contract_id(contract);
+    const std::string identity_error = check_wasm_identity(expected, contract);
+    if (!identity_error.empty()) {
+        error = identity_error;
         return false;
     }
     return true;
@@ -502,6 +675,13 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
     if (lhs.contract_version != rhs.contract_version)
         add_change(
             diff, "wasm_contract_version_changed", fmt::format("{} -> {}", lhs.contract_version, rhs.contract_version));
+    const uint32_t lhs_mask = wasm_features_mask(lhs.features);
+    const uint32_t rhs_mask = wasm_features_mask(rhs.features);
+    if (lhs_mask != rhs_mask)
+        add_change(diff, "wasm_feature_changed", fmt::format("{:#x} -> {:#x}", lhs_mask, rhs_mask));
+    if (lhs.guest_pointer_bits != rhs.guest_pointer_bits)
+        add_change(diff, "wasm_guest_pointer_bits_changed",
+            fmt::format("{} -> {}", lhs.guest_pointer_bits, rhs.guest_pointer_bits));
     if (!(lhs.contract_id == rhs.contract_id))
         add_change(diff, "wasm_contract_id_changed",
             fmt::format(

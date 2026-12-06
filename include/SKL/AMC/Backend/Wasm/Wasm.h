@@ -41,6 +41,11 @@ struct WasmOptions {
     // id comes from `<artifact>.meta` when it exists.
     std::optional<Hash128> host_abi_id;
     std::optional<Hash128> host_image_id;
+    // ABIX WASM v1 feature names. The default is the base copy-in-out
+    // profile; the other features are reserved for the WAMC-12/13/14
+    // generators.
+    std::vector<std::string> features{"copy-in-out"};
+    uint32_t guest_pointer_bits = 32;
     std::vector<std::string> capabilities;
 };
 

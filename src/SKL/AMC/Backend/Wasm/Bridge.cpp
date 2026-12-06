@@ -417,7 +417,12 @@ std::string bridge_manifest(const WasmContract &contract, const BridgeOptions &o
     root.set("wasm_contract_id", hash128_contract_string(contract.contract_id));
     root.set("wasm_profile_version", amc::Json(static_cast<unsigned>(contract.profile_version)));
     root.set("wasm_contract_version", amc::Json(static_cast<unsigned>(contract.contract_version)));
-    root.set("guest_pointer_bits", amc::Json(static_cast<unsigned>(kGuestPointerBits)));
+    amc::Json features = amc::Json::array();
+    for (const std::string &feature : contract.features)
+        features.push_back(amc::Json(feature));
+    root.set("features", std::move(features));
+    root.set("features_mask", amc::Json(static_cast<unsigned>(wasm_features_mask(contract.features))));
+    root.set("guest_pointer_bits", amc::Json(static_cast<unsigned>(contract.guest_pointer_bits)));
     root.set("runtime", options.runtime);
 
     amc::Json functions = amc::Json::array();

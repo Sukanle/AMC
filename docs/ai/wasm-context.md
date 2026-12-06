@@ -13,7 +13,7 @@ The document ends with:
 ```text
 ## WASM projection
 wasm_contract_id: 0x...:0x...
-profile: 100000 contract: 100000 guest_pointer_bits: 32
+profile: 100000 contract: 100000 guest_pointer_bits: 32 features: copy-in-out
 safe functions:
   - hello_add
   - hello_make_point
@@ -35,6 +35,8 @@ amc context --format json fixture.abix
     "wasm_contract_id": "0x...:0x...",
     "wasm_profile_version": 100000,
     "wasm_contract_version": 100000,
+    "features": ["copy-in-out"],
+    "features_mask": 1,
     "guest_pointer_bits": 32,
     "types": ["HelloPoint"],
     "functions": [{ "name": "hello_add", "signature": "0x...:0x..." }],
@@ -50,7 +52,8 @@ amc context --format json fixture.abix
 ## Prompt guidance
 
 - The WASM-safe subset is a **projection**, not a 32-bit target. Do not suggest changing `target.pointer_bits` or adding a `wasm32` target.
-- Use `wasm_contract_id` as the load gate; host ABI, package name and unrelated types are excluded.
+- Use `wasm_contract_id` as the load gate; host ABI, package name and unrelated types are excluded. The id covers the profile/contract versions, the feature mask, `guest_pointer_bits` and the canonical body, so equal `100000` versions are not enough.
+- Pre-rebuild AMC 0.5.x sidecars and guests predate the feature mask. Regenerate them with the rebuilt v0.5.2 (2026-12-07) or newer; never patch `features` into a legacy sidecar or relax the load gate.
 - Runtime selection is the host's job. AMC does not bundle WAMR/wasmtime.
 - Do not claim native plugins are sandboxed; only the embedded runtime can enforce sandboxing.
 - Business errors use the EPCD `(domain, value)` identity, not `abix_status`.

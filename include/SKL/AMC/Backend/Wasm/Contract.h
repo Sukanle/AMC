@@ -20,9 +20,23 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace skl::amc::lang::wasm {
+
+// ABIX WASM v1 feature bits. The mask and `guest_pointer_bits` are part of
+// `wasm_contract_id`; the sidecar carries the sorted feature names.
+inline constexpr uint32_t kWasmFeatureCopyInOut = 1u << 0;
+inline constexpr uint32_t kWasmFeatureSharedMemory = 1u << 1;
+inline constexpr uint32_t kWasmFeatureAsyncEvents = 1u << 2;
+inline constexpr uint32_t kWasmFeatureNestedRecords = 1u << 3;
+inline constexpr uint32_t kWasmFeatureWasm64 = 1u << 4;
+inline constexpr uint32_t kWasmFeaturesAll = kWasmFeatureCopyInOut
+                                           | kWasmFeatureSharedMemory
+                                           | kWasmFeatureAsyncEvents
+                                           | kWasmFeatureNestedRecords
+                                           | kWasmFeatureWasm64;
 
 // In-memory projection of `abix.wasmcontract/1`. The JSON is a tooling view;
 // `wasm_contract_id` is computed over the canonical big-endian body, so
@@ -68,6 +82,10 @@ struct WasmEvent {
 struct WasmContract {
     uint32_t profile_version = 0;
     uint32_t contract_version = 0;
+    // Sorted, unique feature names; `copy-in-out` is the base feature.
+    // `wasm64` must agree with `guest_pointer_bits == 64`.
+    std::vector<std::string> features{"copy-in-out"};
+    uint32_t guest_pointer_bits = 32;
     Hash128 host_abi_id{};
     Hash128 host_image_id{};
     Hash128 contract_id{};
@@ -77,6 +95,12 @@ struct WasmContract {
     std::vector<WasmEvent> events;
 };
 
+// Feature-name/mask mapping. Unknown names return 0; `normalize` rejects them.
+SKL_AMC_API uint32_t wasm_feature_mask(std::string_view name);
+SKL_AMC_API const char *wasm_feature_name(uint32_t bit);
+SKL_AMC_API uint32_t wasm_features_mask(const std::vector<std::string> &features);
+SKL_AMC_API bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask, std::string &error);
+
 // Canonical body from `docs/abix/wasm-contract.md` §2: big-endian integers,
 // length-prefixed UTF-8, entities stable-sorted.
 SKL_AMC_API std::vector<uint8_t> canonical_contract_body(const WasmContract &contract);
@@ -84,6 +108,13 @@ SKL_AMC_API std::vector<uint8_t> canonical_contract_body(const WasmContract &con
 // Domain-separated `wasm_contract_id` over the canonical body. The hash engine
 // is ABIX's `abix_wasm_contract_id`, so AMC cannot drift from the vectors.
 SKL_AMC_API Hash128 compute_wasm_contract_id(const WasmContract &contract);
+
+// ABIX v1 load gate (`abix_wasm_check_contract`). `expected` is the host
+// identity, `actual` the guest/sidecar declaration. Returns an empty string on
+// success, otherwise a `<diagnostic>: <detail>` message. The gate covers the
+// profile/contract versions, host feature support, the wasm64/pointer-width
+// agreement and `wasm_contract_id`.
+SKL_AMC_API std::string check_wasm_identity(const WasmContract &expected, const WasmContract &actual);
 
 // `abix.wasmcontract/1` JSON. Keys are emitted in schema order and the arrays
 // are stable-sorted, so two runs over the same contract are byte-identical.

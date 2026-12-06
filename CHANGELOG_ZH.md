@@ -1,6 +1,15 @@
 # 变更记录
 
-## v0.5.2 — 2026-12-06
+## v0.5.2 — 2026-12-06（2026-12-07 重建）
+
+### 破坏性变更（2026-12-07 重建）
+
+- 基于重建后的 ABIX v0.6.0 tag（`3c5c35c`）重新构建。ABIX 把 WASM feature mask 与 `guest_pointer_bits` 纳入 `wasm_contract_id`，并在 `abix.wasmcontract/1` 中强制要求 `features`。`wasm_profile_version` / `wasm_contract_version` 仍为 `100000`，版本号相同不再代表契约兼容。
+- 原始 v0.5.1 / v0.5.2（重建前）生成的产物没有 `features`，使用旧前缀计算 id，源码调用旧 4 参数 `abix_wasm_contract_id`。这些产物属于 legacy，重建后的 v0.5.2 会 fail-closed 拒绝。请用重建后的 v0.5.2（2026-12-07）或更新版本重新生成 contract、guest SDK 与 bridge；不要给旧 sidecar 手工补 `features`。
+
+### 新增（2026-12-07 重建）
+
+- WASM feature 身份贯穿整个投影：sidecar 中排序后的 `features`，bridge manifest 中的 `features` / `features_mask`，`amc context` 中的 `features` / `features_mask`，Rust guest SDK 中的 `WASM_FEATURES*` 常量，`--wasm-feature name`，`wasm_feature_changed` / `wasm_guest_pointer_bits_changed` 诊断，以及基于 ABIX `abix_wasm_check_contract` 的 load gate。
 
 ### 新增
 

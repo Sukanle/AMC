@@ -96,6 +96,9 @@ llvm::cl::opt<std::string> generate_wasm_profile("wasm-profile", llvm::cl::desc(
 llvm::cl::list<std::string> generate_wasm_capability("wasm-capability",
     llvm::cl::desc("Capability declared by the WASM mod manifest (repeatable)"), llvm::cl::value_desc("name"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::list<std::string> generate_wasm_feature("wasm-feature",
+    llvm::cl::desc("ABIX WASM feature for the generated contract (repeatable; this build emits copy-in-out only)"),
+    llvm::cl::value_desc("name"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 
 llvm::cl::SubCommand frontend_subcommand("frontend", "Run one language frontend");
 llvm::cl::opt<std::string> frontend_language("l", llvm::cl::desc("Source language"),
@@ -240,6 +243,8 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     options.guest = generate_wasm_guest.getValue();
     options.runtime = generate_wasm_runtime.getValue();
     options.capabilities.assign(generate_wasm_capability.begin(), generate_wasm_capability.end());
+    if (!generate_wasm_feature.empty())
+        options.features.assign(generate_wasm_feature.begin(), generate_wasm_feature.end());
     if (options.guest != "rust") return usage_error("--wasm-guest accepts only rust");
     if (options.runtime != "user" && options.runtime != "wamr")
         return usage_error("--wasm-runtime accepts only user or wamr");

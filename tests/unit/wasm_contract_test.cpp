@@ -189,8 +189,8 @@ void test_empty_contract() {
         "empty contract body is all zero");
 
     const skl::amc::Hash128 id = skl::amc::lang::wasm::compute_wasm_contract_id(contract);
-    check(id.lo == 0x0cfa9fe2f83f9f20ULL, "empty contract id.lo matches the ABIX vector");
-    check(id.hi == 0x7ac68e909199c140ULL, "empty contract id.hi matches the ABIX vector");
+    check(id.lo == 0x43e082fdee4e3fe3ULL, "empty contract id.lo matches the ABIX feature vector");
+    check(id.hi == 0xec4cb122b68ced31ULL, "empty contract id.hi matches the ABIX feature vector");
 }
 
 void test_one_function_vector() {
@@ -216,8 +216,91 @@ void test_one_function_vector() {
     check(hex(canonical_contract_body(contract)) == expected, "one-function body matches the ABIX vector");
 
     const skl::amc::Hash128 id = compute_wasm_contract_id(contract);
-    check(id.lo == 0xd9423ba9c01c8a64ULL, "one-function id.lo matches the ABIX vector");
-    check(id.hi == 0x33e9e73b3a754663ULL, "one-function id.hi matches the ABIX vector");
+    check(id.lo == 0x028d80c004739011ULL, "one-function id.lo matches the ABIX feature vector");
+    check(id.hi == 0xe257ee970e10e190ULL, "one-function id.hi matches the ABIX feature vector");
+}
+
+void test_feature_vectors() {
+    using namespace skl::amc::lang::wasm;
+    struct Case {
+        const char *name;
+        std::vector<std::string> features;
+        uint32_t pointer_bits;
+        uint64_t lo;
+        uint64_t hi;
+    };
+    const Case cases[] = {
+        { "copy_in_out_wasm32",                                                              {"copy-in-out"}, 32,0x43e082fdee4e3fe3ULL, 0xec4cb122b68ced31ULL        },
+        {   "no_wasm64_wasm32",           {"copy-in-out", "shared-memory", "async-events", "nested-records"}, 32,
+         0x7e7a8129dbfbf88dULL, 0x29273d46ab274e47ULL},
+        {"all_features_wasm32", {"copy-in-out", "shared-memory", "async-events", "nested-records", "wasm64"}, 32,
+         0x606aa7b40a130dfdULL, 0x1acba3d54fc53597ULL},
+        {"all_features_wasm64", {"copy-in-out", "shared-memory", "async-events", "nested-records", "wasm64"}, 64,
+         0x858228a66f0c3f9dULL, 0xd3a0b5299b4a2bb7ULL},
+    };
+    for (const Case &test : cases) {
+        WasmContract contract;
+        contract.profile_version = kProfileVersion;
+        contract.contract_version = kContractVersion;
+        contract.features = test.features;
+        contract.guest_pointer_bits = test.pointer_bits;
+        const auto id = compute_wasm_contract_id(contract);
+        check(id.lo == test.lo && id.hi == test.hi, test.name);
+    }
+}
+
+void test_feature_diff() {
+    using namespace skl::amc::lang::wasm;
+    WasmContract lhs;
+    lhs.profile_version = kProfileVersion;
+    lhs.contract_version = kContractVersion;
+    lhs.features = {"copy-in-out"};
+    lhs.guest_pointer_bits = 32;
+    WasmContract rhs = lhs;
+    rhs.features = {"copy-in-out", "shared-memory"};
+    const WasmContractDiff diff = diff_wasm_contracts(lhs, rhs);
+    check(!diff.identical, "feature change is a contract change");
+    bool found = false;
+    for (const auto &change : diff.changes)
+        if (change.code == "wasm_feature_changed") found = true;
+    check(found, "feature change reports wasm_feature_changed");
+}
+
+void test_load_gate() {
+    using namespace skl::amc::lang::wasm;
+    WasmContract host;
+    host.profile_version = kProfileVersion;
+    host.contract_version = kContractVersion;
+    host.features = {"copy-in-out"};
+    host.guest_pointer_bits = 32;
+    host.contract_id = compute_wasm_contract_id(host);
+
+    check(check_wasm_identity(host, host).empty(), "the load gate accepts an identical identity");
+
+    WasmContract legacy = host;
+    legacy.contract_id = skl::amc::Hash128{0x0cfa9fe2f83f9f20ULL, 0x7ac68e909199c140ULL};
+    const std::string legacy_error = check_wasm_identity(host, legacy);
+    check(legacy_error.find("wasm.contract.mismatch") != std::string::npos, "legacy id reports a contract mismatch");
+    check(legacy_error.find("pre-feature id") != std::string::npos, "legacy id names the ABIX 0.6.0 change");
+
+    WasmContract unsupported = host;
+    unsupported.features = {"copy-in-out", "shared-memory"};
+    unsupported.contract_id = compute_wasm_contract_id(unsupported);
+    check(check_wasm_identity(host, unsupported).find("wasm.unsupported.feature") != std::string::npos,
+        "an unsupported guest feature is rejected");
+
+    WasmContract wasm64 = host;
+    wasm64.features = {"copy-in-out", "wasm64"};
+    wasm64.guest_pointer_bits = 32;
+    wasm64.contract_id = compute_wasm_contract_id(wasm64);
+    check(check_wasm_identity(host, wasm64).find("wasm.unsupported.feature") != std::string::npos,
+        "wasm64 with a 32-bit guest is rejected");
+
+    WasmContract future = host;
+    future.profile_version = 200'000;
+    future.contract_id = compute_wasm_contract_id(future);
+    check(check_wasm_identity(host, future).find("wasm.mismatch.profile_version") != std::string::npos,
+        "an unknown profile is rejected");
 }
 
 void test_event_contract() {
@@ -609,6 +692,9 @@ void test_classifier_rejections() {
 int main() {
     test_empty_contract();
     test_one_function_vector();
+    test_feature_vectors();
+    test_feature_diff();
+    test_load_gate();
     test_event_contract();
     test_ordering_is_stable();
     test_canonical_sizes_and_offsets();

@@ -296,6 +296,14 @@ bool generate_rust_guest(const ABIModule &module, const WasmContract &contract, 
         "pub const WASM_CONTRACT_ID: &str = {};\n", rust_string(hash128_contract_string(contract.contract_id)));
     code += fmt::format("pub const WASM_PROFILE_VERSION: u32 = {};\n", contract.profile_version);
     code += fmt::format("pub const WASM_CONTRACT_VERSION: u32 = {};\n\n", contract.contract_version);
+    code += fmt::format("pub const WASM_FEATURES_MASK: u32 = {};\n", wasm_features_mask(contract.features));
+    code += fmt::format("pub const WASM_GUEST_POINTER_BITS: u32 = {};\n", contract.guest_pointer_bits);
+    code += "pub const WASM_FEATURES: &[&str] = &[";
+    for (size_t i = 0; i < contract.features.size(); ++i) {
+        if (i != 0) code += ", ";
+        code += rust_string(contract.features[i]);
+    }
+    code += "];\n\n";
 
     code += R"RUST(#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmcError {

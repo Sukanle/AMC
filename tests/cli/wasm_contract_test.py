@@ -97,6 +97,35 @@ def main() -> int:
         check(proc.returncode != 0, "tampered contract id is rejected")
         check("does not match the canonical body" in proc.stderr, "tampered id diagnostic")
 
+        legacy = work / "legacy.wasmcontract.json"
+        legacy_document = json.loads(a.read_text())
+        legacy_document.pop("features", None)
+        legacy.write_text(json.dumps(legacy_document))
+        proc = run([amc, "diff", legacy, a], expect=None)
+        check(proc.returncode != 0, "legacy sidecar without features is rejected")
+        check("legacy .wasmcontract without 'features'" in proc.stderr, "legacy feature diagnostic")
+        check("regenerate" in proc.stderr, "legacy diagnostic requests regeneration")
+
+        # A v0.5.1/v0.5.2 sidecar has no features and an id computed without the
+        # feature/pointer prefix. Patching features back in must still fail
+        # closed on the old id instead of silently accepting it.
+        legacy_old_id = work / "legacy_old_id.wasmcontract.json"
+        legacy_document = json.loads(a.read_text())
+        legacy_document["wasm_contract_id"] = "0x0cfa9fe2f83f9f20:0x7ac68e909199c140"
+        legacy_old_id.write_text(json.dumps(legacy_document))
+        proc = run([amc, "verify", "--wasm-contract", legacy_old_id, a], expect=None)
+        check(proc.returncode == 1, "legacy contract id is rejected by the load gate")
+        check("wasm.contract.mismatch" in proc.stderr, "legacy contract id diagnostic")
+        check("pre-feature id" in proc.stderr, "legacy contract id names the ABIX 0.6.0 change")
+
+        unsorted = work / "unsorted.wasmcontract.json"
+        unsorted_document = json.loads(a.read_text())
+        unsorted_document["features"] = ["shared-memory", "copy-in-out"]
+        unsorted.write_text(json.dumps(unsorted_document))
+        proc = run([amc, "diff", unsorted, a], expect=None)
+        check(proc.returncode != 0, "unsorted features are rejected")
+        check("canonical feature-bit order" in proc.stderr, "unsorted feature diagnostic")
+
         context = run([amc, "context", "--format", "json", work / "wasm_safe.abix"])
         context_json = json.loads(context.stdout)
         check("wasm" in context_json, "context carries a wasm section")

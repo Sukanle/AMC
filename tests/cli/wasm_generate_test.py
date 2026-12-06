@@ -67,6 +67,7 @@ def main() -> int:
         check(data["schema"] == "abix.wasmcontract/1", "schema is abix.wasmcontract/1")
         check(data["wasm_profile_version"] == 100000, "profile version is packed 100000")
         check(data["wasm_contract_version"] == 100000, "contract version is packed 100000")
+        check(data["features"] == ["copy-in-out"], "features defaults to copy-in-out")
         check(data["guest_pointer_bits"] == 32, "guest pointer bits is 32")
         check(len(data["types"]) == 1 and data["types"][0]["canonical_size"] == 8, "flat POD type is packed")
         check(
@@ -91,6 +92,47 @@ def main() -> int:
         check((out3 / "guest" / "rust" / "amc_wasm.rs").is_file(), "default generate writes the guest SDK")
         check((out3 / "bridge" / "amc_wasm_bridge.h").is_file(), "default generate writes the bridge")
         check(not (out / "guest").exists(), "--wasm-contract-only omits the guest")
+
+        out_features = work / "out-features"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "copy-in-out",
+                "-o",
+                out_features,
+            ]
+        )
+        feature_contract = json.loads((out_features / "wasm_safe.wasmcontract.json").read_text())
+        check(feature_contract["features"] == ["copy-in-out"], "--wasm-feature keeps the canonical feature set")
+
+        proc = run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "shared-memory",
+                "-o",
+                work / "bad-f",
+            ],
+            expect=None,
+        )
+        check(proc.returncode != 0, "an unimplemented feature fails closed")
+        check("wasm.unsupported.feature" in proc.stderr, "unimplemented feature diagnostic id")
+
+        proc = run(
+            ["generate", abix, "-l", "wasm", "--wasm-contract-only", "--wasm-feature", "bogus", "-o", work / "bad-f2"],
+            expect=None,
+        )
+        check(proc.returncode != 0, "an unknown feature fails closed")
+        check("unknown WASM feature" in proc.stderr, "unknown feature diagnostic")
 
         proc = run(["generate", abix, "-l", "wasm", "--wasm-profile", "999", "-o", work / "bad"], expect=None)
         check(proc.returncode != 0, "unknown profile version fails")

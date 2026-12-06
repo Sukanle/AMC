@@ -23,6 +23,7 @@
 #include <string>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 namespace skl::amc::compilation {
 namespace {
@@ -47,7 +48,12 @@ Json wasm_context_json(const ABIModule &module, bool include_names) {
     wasm.set("wasm_contract_id", lang::wasm::hash128_contract_string(contract.contract_id));
     wasm.set("wasm_profile_version", Json(static_cast<unsigned>(contract.profile_version)));
     wasm.set("wasm_contract_version", Json(static_cast<unsigned>(contract.contract_version)));
-    wasm.set("guest_pointer_bits", Json(static_cast<unsigned>(lang::wasm::kGuestPointerBits)));
+    Json features = Json::array();
+    for (const std::string &feature : contract.features)
+        features.push_back(Json(feature));
+    wasm.set("features", std::move(features));
+    wasm.set("features_mask", Json(static_cast<unsigned>(lang::wasm::wasm_features_mask(contract.features))));
+    wasm.set("guest_pointer_bits", Json(static_cast<unsigned>(contract.guest_pointer_bits)));
 
     Json types = Json::array();
     for (const auto &type : contract.types)
@@ -106,8 +112,8 @@ std::string wasm_context_llm(const ABIModule &module, bool include_names) {
 
     std::string out = "\n## WASM projection\n";
     out += fmt::format("wasm_contract_id: {}\n", lang::wasm::hash128_contract_string(contract.contract_id));
-    out += fmt::format("profile: {} contract: {} guest_pointer_bits: {}\n", contract.profile_version,
-        contract.contract_version, lang::wasm::kGuestPointerBits);
+    out += fmt::format("profile: {} contract: {} guest_pointer_bits: {} features: {}\n", contract.profile_version,
+        contract.contract_version, contract.guest_pointer_bits, fmt::join(contract.features, ","));
 
     out += "safe functions:\n";
     if (contract.functions.empty()) out += "  (none)\n";
