@@ -92,4 +92,9 @@ SKL_AMC_API std::string render_wasm_contract_json(const WasmContract &contract);
 // Schema hash128 spelling: `0x<lo 16>:0x<hi 16>` (lowercase, fixed width).
 SKL_AMC_API std::string hash128_contract_string(const Hash128 &value);
 
+// Stable-sort types/functions/interfaces/events. `build_wasm_contract` calls
+// this so guest/bridge generators see the canonical order (function index ==
+// import id) and the JSON/body renderers stay idempotent.
+SKL_AMC_API void sort_wasm_contract(WasmContract &contract);
+
 }   // namespace skl::amc::lang::wasm

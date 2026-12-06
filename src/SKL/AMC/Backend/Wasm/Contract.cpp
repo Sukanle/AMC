@@ -84,6 +84,8 @@ amc::Json uint_json(uint32_t value) { return amc::Json(static_cast<unsigned>(val
 
 }   // namespace
 
+void sort_wasm_contract(WasmContract &contract) { sort_contract(contract); }
+
 std::string hash128_contract_string(const Hash128 &value) {
     return fmt::format("0x{:016x}:0x{:016x}", value.lo, value.hi);
 }

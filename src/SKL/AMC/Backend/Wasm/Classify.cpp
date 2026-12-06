@@ -131,6 +131,17 @@ bool Analyzer::run() {
             if (symbol.kind == SymbolKind::TYPE) {
                 if (symbol.target_index >= m_module.types.size()) continue;
                 const Type &type = m_module.types[symbol.target_index];
+                // The symbol table also lists component types (primitive,
+                // pointer, array) reachable from a signature. They are not
+                // standalone exported values; the function/interface signature
+                // check rejects an unsafe use. Only value-shaped type symbols
+                // are classified here.
+                const bool value_type = type.kind == TypeKind::RECORD
+                                     || type.kind == TypeKind::ENUM
+                                     || (type.flags & type_opaque) != 0
+                                     || is_string_view(type)
+                                     || is_span_view(type);
+                if (!value_type) continue;
                 const Analysis analysis = analyze(type.id, ValuePosition::PARAMETER);
                 if (!analysis.ok()) report(analysis, type.id);
             } else if (symbol.kind == SymbolKind::FUNC) {

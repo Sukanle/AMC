@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.2 — unreleased
+
+### Added
+
+- WASM runtime line (WAMC-05/06/08a). `amc generate -l wasm` now emits `guest/rust/amc_wasm.rs` + `Cargo.toml`, `bridge/amc_wasm_bridge.h/.cpp`, the optional `bridge/amc_wasm_wamr.cpp` adapter and `bridge/amc_wasm_manifest.json`. The Rust guest builds for `wasm32-unknown-unknown`, maps canonical scalars/POD/string/span/handle and EPCD errors, and calls the bridge through one generic import. The runtime-agnostic bridge core implements the handle table with generation checks, capability gating and bounds-checked copy-in/copy-out. `--wasm-contract-only` keeps the v0.5.1 contract-only output; `--wasm-capability name` seeds the manifest. Tests: `amc-wasm-guest-test` (Node host smoke) and `amc-wasm-bridge-test` (generated bridge + C++ smoke).
+
 ## v0.5.1 — 2026-12-06
 
 ### Breaking (dependency)

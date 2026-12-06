@@ -23,6 +23,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace skl::amc::lang::wasm {
 
@@ -40,11 +41,18 @@ struct WasmOptions {
     // id comes from `<artifact>.meta` when it exists.
     std::optional<Hash128> host_abi_id;
     std::optional<Hash128> host_image_id;
+    std::vector<std::string> capabilities;
 };
 
 struct WasmOutput {
     WasmContract contract;
     std::string contract_json;
+    std::string guest_rust;        // guest/rust/amc_wasm.rs
+    std::string guest_cargo;       // guest/rust/Cargo.toml
+    std::string bridge_header;     // bridge/amc_wasm_bridge.h
+    std::string bridge_source;     // bridge/amc_wasm_bridge.cpp
+    std::string bridge_wamr;       // bridge/amc_wasm_wamr.cpp
+    std::string bridge_manifest;   // bridge/amc_wasm_manifest.json
 };
 
 // Build the contract, including `host_abi_id`/`host_image_id` and the computed

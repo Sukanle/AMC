@@ -1,5 +1,11 @@
 # 变更记录
 
+## v0.5.2 — 未发布
+
+### 新增
+
+- WASM 运行线（WAMC-05/06/08a）。`amc generate -l wasm` 现在写出 `guest/rust/amc_wasm.rs` + `Cargo.toml`、`bridge/amc_wasm_bridge.h/.cpp`、可选的 `bridge/amc_wasm_wamr.cpp` 适配器与 `bridge/amc_wasm_manifest.json`。Rust guest 以 `wasm32-unknown-unknown` 构建，映射 canonical scalar/POD/string/span/handle 与 EPCD 错误，并通过单一通用 import 调用 bridge。runtime-agnostic bridge 核心实现带 generation 校验的 handle table、capability 门禁与带越界检查的 copy-in/copy-out。`--wasm-contract-only` 保留 v0.5.1 的只写契约模式；`--wasm-capability name` 写入 manifest。测试：`amc-wasm-guest-test`（Node 宿主冒烟）与 `amc-wasm-bridge-test`（生成 bridge + C++ 冒烟）。
+
 ## v0.5.1 — 2026-12-06
 
 ### 破坏性变更（依赖）

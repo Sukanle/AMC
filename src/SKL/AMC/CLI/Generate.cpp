@@ -93,6 +93,9 @@ llvm::cl::opt<bool> generate_wasm_no_strict("wasm-no-strict",
 llvm::cl::opt<std::string> generate_wasm_profile("wasm-profile", llvm::cl::desc("Packed WASM profile version (100000)"),
     llvm::cl::value_desc("packed"), llvm::cl::init(""), llvm::cl::cat(support::cli_category()),
     llvm::cl::sub(generate_group));
+llvm::cl::list<std::string> generate_wasm_capability("wasm-capability",
+    llvm::cl::desc("Capability declared by the WASM mod manifest (repeatable)"), llvm::cl::value_desc("name"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 
 llvm::cl::SubCommand frontend_subcommand("frontend", "Run one language frontend");
 llvm::cl::opt<std::string> frontend_language("l", llvm::cl::desc("Source language"),
@@ -236,6 +239,7 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     options.emit_bridge = !generate_wasm_no_bridge.getValue();
     options.guest = generate_wasm_guest.getValue();
     options.runtime = generate_wasm_runtime.getValue();
+    options.capabilities.assign(generate_wasm_capability.begin(), generate_wasm_capability.end());
     if (options.guest != "rust") return usage_error("--wasm-guest in v0.5.1 accepts only rust");
     if (options.runtime != "wamr") return usage_error("--wasm-runtime in v0.5.1 accepts only wamr");
     if (!generate_wasm_profile.getValue().empty()) {
@@ -263,9 +267,13 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     if (!diagnostics.empty()) fmt::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
 
     fs::path destination = output;
-    if (destination.extension() != ".json") {
-        const std::string stem = input.stem().string();
-        destination /= stem + ".wasmcontract.json";
+    fs::path output_dir;
+    if (destination.extension() == ".json") {
+        output_dir = destination.parent_path();
+        if (output_dir.empty()) output_dir = ".";
+    } else {
+        output_dir = destination;
+        destination /= input.stem().string() + ".wasmcontract.json";
     }
     if (!destination.parent_path().empty()) {
         if (auto err = amc::support::make_directories(destination.parent_path().string()))
@@ -275,6 +283,37 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     if (auto err = amc::support::write_text_file(destination.string(), wasm_output.contract_json))
         return fail(amc::ErrorCategory::IO, "generate", "cannot write output", destination.string(),
             amc::support::error_message(std::move(err)));
+
+    if (!wasm_output.guest_rust.empty()) {
+        const fs::path guest_dir = output_dir / "guest" / "rust";
+        if (auto err = amc::support::make_directories(guest_dir.string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create guest directory", guest_dir.string(),
+                amc::support::error_message(std::move(err)));
+        if (auto err = amc::support::write_text_file((guest_dir / "amc_wasm.rs").string(), wasm_output.guest_rust))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write guest SDK",
+                (guest_dir / "amc_wasm.rs").string(), amc::support::error_message(std::move(err)));
+        if (auto err = amc::support::write_text_file((guest_dir / "Cargo.toml").string(), wasm_output.guest_cargo))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write guest manifest",
+                (guest_dir / "Cargo.toml").string(), amc::support::error_message(std::move(err)));
+    }
+
+    if (!wasm_output.bridge_header.empty()) {
+        const fs::path bridge_dir = output_dir / "bridge";
+        if (auto err = amc::support::make_directories(bridge_dir.string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create bridge directory", bridge_dir.string(),
+                amc::support::error_message(std::move(err)));
+        const auto write_bridge = [&](const char *name, const std::string &text) {
+            const fs::path path = bridge_dir / name;
+            if (auto err = amc::support::write_text_file(path.string(), text))
+                return fail(amc::ErrorCategory::IO, "generate", "cannot write bridge file", path.string(),
+                    amc::support::error_message(std::move(err)));
+            return 0;
+        };
+        if (const int rc = write_bridge("amc_wasm_bridge.h", wasm_output.bridge_header); rc != 0) return rc;
+        if (const int rc = write_bridge("amc_wasm_bridge.cpp", wasm_output.bridge_source); rc != 0) return rc;
+        if (const int rc = write_bridge("amc_wasm_wamr.cpp", wasm_output.bridge_wamr); rc != 0) return rc;
+        if (const int rc = write_bridge("amc_wasm_manifest.json", wasm_output.bridge_manifest); rc != 0) return rc;
+    }
     return 0;
 }
 

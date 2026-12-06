@@ -18,6 +18,7 @@
 #include "SKL/AMC/Backend/Wasm/Canonical.h"
 #include "SKL/AMC/Backend/Wasm/Classify.h"
 #include "SKL/AMC/Backend/Wasm/Contract.h"
+#include "SKL/AMC/Backend/Wasm/RustGuest.h"
 
 #include <fmt/base.h>
 
@@ -328,6 +329,34 @@ void test_canonical_sizes_and_offsets() {
     check(canonical_type(strings.module, span).size == 8, "span canonical size is 8");
 }
 
+void test_guest_codegen() {
+    using namespace skl::amc::lang::wasm;
+    TestModule m;
+    m.module.pointer_bits = 64;
+    const skl::amc::Hash128 i32 = int32_id(m);
+    const skl::amc::Hash128 text = m.string_type("abix_str8", skl::amc::string_encoding_absent);
+    const skl::amc::Hash128 span = m.span_type(
+        "abix_span_i32", i32, m.primitive("u32", skl::amc::primitive_abi(4, skl::amc::PrimitiveABIKind::AMC_UINT)));
+    m.export_function(m.function("strlen", {text}, i32));
+    m.export_function(m.function("sum", {span}, i32));
+
+    ClassifyOptions options;
+    WasmContract contract;
+    skl::amc::diagnostics::DiagnosticList diagnostics;
+    check(classify_wasm_contract(m.module, options, contract, diagnostics), "string/span module classifies");
+
+    RustGuestOptions guest_options;
+    RustGuestFiles files;
+    std::string error;
+    check(generate_rust_guest(m.module, contract, guest_options, files, error), "guest codegen succeeds");
+    check(files.lib_rs.find("put_string") != std::string::npos, "guest emits the string encoder");
+    check(files.lib_rs.find("put_span") != std::string::npos, "guest emits the span encoder");
+    check(files.lib_rs.find("read_span") != std::string::npos, "guest emits the span decoder");
+    check(files.lib_rs.find("pub fn strlen(arg0: &str)") != std::string::npos, "guest string parameter is &str");
+    check(files.lib_rs.find("pub fn sum(arg0: &[i32])") != std::string::npos, "guest span parameter is &[i32]");
+    check(files.cargo_toml.find("amc_wasm.rs") != std::string::npos, "cargo manifest points at amc_wasm.rs");
+}
+
 void expect_failure(TestModule &module, const char *code, const char *message) {
     skl::amc::lang::wasm::ClassifyOptions options;
     skl::amc::lang::wasm::WasmContract contract;
@@ -583,6 +612,7 @@ int main() {
     test_event_contract();
     test_ordering_is_stable();
     test_canonical_sizes_and_offsets();
+    test_guest_codegen();
     test_classifier_safe();
     test_classifier_rejections();
 
