@@ -1147,12 +1147,24 @@ if(AMC_INSTALL)
         if(AMC_ABIX_FETCHED)
             # The fetched ABIX subproject produces the process-level runtime as
             # shared libraries in the build tree. Without them the installed
-            # tools cannot start, in either build mode.
+            # tools cannot start, in either build mode. `abix-binary` became a
+            # separate NEEDED library in ABIX 0.6.0.
             install(
                 DIRECTORY "${CMAKE_BINARY_DIR}/lib/"
                 DESTINATION ${CMAKE_INSTALL_LIBDIR}
                 FILES_MATCHING
-                PATTERN "libabix-runtime-*")
+                PATTERN "libabix-runtime-*"
+                PATTERN "libabix-binary*"
+                PATTERN "libabix-interface-abi*")
+            if(WIN32)
+                # On Windows the shared libraries live next to the tools, not in
+                # lib/ (only the import libraries are there).
+                install(
+                    DIRECTORY "${CMAKE_BINARY_DIR}/bin/"
+                    DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    FILES_MATCHING
+                    PATTERN "libabix-*.dll")
+            endif()
         endif()
     else()
         install(
