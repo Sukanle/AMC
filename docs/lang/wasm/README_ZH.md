@@ -224,13 +224,13 @@ profile || contract || features(u32be) || guest_pointer_bits(u32be) || body
 
 - canonical offset/length 仍为 `u32`；canonical region 仍受 `UINT32_MAX` 限制；
 - bridge 的 `Memory` 接口仍使用 `u32` offset，因此 wasm64 运行时必须把 guest region 映射到该地址空间，或提供等价的 offset 映射；
-- 生成的 SDK 为实验性：C SDK 可用 `clang --target=wasm64-unknown-unknown` 编译；Rust `wasm64-unknown-unknown` 取决于已安装工具链；AS/TS 仍是宿主侧/ 类型化 helper；
+- 生成的 SDK 为实验性：C SDK 可用 `clang --target=wasm64-unknown-unknown` 编译；Rust `wasm64-unknown-unknown` 取决于已安装工具链；AS/TS 仍是宿主侧/类型化 helper；
 - `amc generate` 会输出 `wasm.wasm64.experimental`，且绝不会默认选择 wasm64。
 
 ## 评估报告（WAMC-16/17）
 
 - [Python / JavaScript guest 路径](python-js-paths_zh.md)：Pyodide、MicroPython、RustPython、QuickJS、Javy 与 sidecar 对比；这是评估，不代表官方 Python/JS guest 支持。
-- [Component Model / WIT 对齐](component-model-wit_zh.md)：canonical ABI 对比、 adapter 方案，以及为什么 WIT 不是 v0.6.0 的 wire format。
+- [Component Model / WIT 对齐](component-model-wit_zh.md)：canonical ABI 对比、adapter 方案，以及为什么 WIT 不是 v0.6.0 的 wire format。
 
 这两份报告的中文版本已补齐；其余 WASM 文档也保持 `_ZH` / `_zh` 版本。
 
