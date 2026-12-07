@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v0.6.0
+
+### Added
+
+- WAMC-10: C and AssemblyScript guest SDKs. `--wasm-guest` is repeatable (`rust`, `c`, `assemblyscript`, `typescript`, `all`). The C SDK is freestanding (`<stdint.h>`/`<stdbool.h>` only, fixed static buffers) and compiles with Clang `--target=wasm32`. The AssemblyScript SDK emits typed record classes, canonical codecs and the same `on_event` entry. Both use the same `.wasmcontract` identity, function ids and EPCD errors as the Rust SDK.
+- WAMC-11: TypeScript declarations plus an ESM JavaScript helper. `guest/typescript/amc_wasm.d.ts` describes the records, function signatures and `AmcResult<T>`; `amc_wasm.js` provides the canonical codec and a transport-agnostic `createAmcWasm(transport)` facade. It is a host-side/AI helper, not a JavaScript guest runtime.
+
 ## v0.5.2 — 2026-12-06 (rebuilt 2026-12-07)
 
 ### Breaking (2026-12-07 rebuild)

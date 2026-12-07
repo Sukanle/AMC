@@ -12,8 +12,17 @@ WASM is an **ABIX contract profile**, not an ABIX target and not a 32-bit AMC ta
 ## Commands
 
 ```bash
-# contract + Rust guest + runtime-agnostic bridge
+# contract + Rust guest + runtime-agnostic bridge (default)
 amc generate fixture.abix -l wasm -o out/wasm
+
+# C guest SDK
+amc generate fixture.abix -l wasm --wasm-guest c -o out/wasm
+
+# AssemblyScript and TypeScript helper
+amc generate fixture.abix -l wasm --wasm-guest assemblyscript --wasm-guest typescript -o out/wasm
+
+# every guest SDK
+amc generate fixture.abix -l wasm --wasm-guest all -o out/wasm
 
 # only the sidecar
 amc generate fixture.abix -l wasm --wasm-contract-only -o out/wasm
@@ -32,6 +41,14 @@ out/wasm/
   fixture.wasmcontract.json
   guest/rust/amc_wasm.rs
   guest/rust/Cargo.toml
+  guest/c/amc_wasm.h
+  guest/c/amc_wasm.c
+  guest/assemblyscript/amc_wasm.ts
+  guest/assemblyscript/asconfig.json
+  guest/assemblyscript/package.json
+  guest/typescript/amc_wasm.d.ts
+  guest/typescript/amc_wasm.js
+  guest/typescript/package.json
   bridge/amc_wasm_bridge.h
   bridge/amc_wasm_bridge.cpp
   bridge/amc_wasm_runtime.h
@@ -46,6 +63,31 @@ The guest crate builds with:
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo build --manifest-path out/wasm/guest/rust/Cargo.toml --target wasm32-unknown-unknown
+```
+
+## Guest SDKs
+
+`--wasm-guest` is repeatable and defaults to `rust`. `all` selects `rust`, `c`, `assemblyscript` and `typescript`. Every SDK is generated from the same `.wasmcontract`, so the contract id, feature mask and function ids are identical.
+
+| Guest          | Files                                                               | Purpose                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust           | `guest/rust/amc_wasm.rs`, `Cargo.toml`                              | Full guest SDK; builds for `wasm32-unknown-unknown`.                                                                                          |
+| C              | `guest/c/amc_wasm.h`, `amc_wasm.c`                                  | Freestanding C guest SDK for Clang `--target=wasm32`; no libc, fixed static input/output buffers (64 KiB by default).                         |
+| AssemblyScript | `guest/assemblyscript/amc_wasm.ts`, `asconfig.json`, `package.json` | Typed AssemblyScript guest; `asc` compiles it to wasm32.                                                                                      |
+| TypeScript/JS  | `guest/typescript/amc_wasm.d.ts`, `amc_wasm.js`, `package.json`     | Typed host-side/AI helper plus an ESM codec. It is **not** a JavaScript guest runtime; pass a `transport.call(funcId, input)` implementation. |
+
+The C SDK exports a weak default `on_event`; override it in your guest. It uses `AMC_WASM_BUFFER_SIZE` (default `64 * 1024`) for the canonical input/output region and never calls `malloc`.
+
+The TypeScript helper is transport-agnostic:
+
+```js
+import { createAmcWasm } from "./guest/typescript/amc_wasm.js";
+const api = createAmcWasm({
+  call(funcId, input) {
+    /* your host bridge */
+  },
+});
+const result = api.wasm_add(2, 3);
 ```
 
 ## Safe subset (v0.5.x)
@@ -146,3 +188,6 @@ Regenerate the contract, guest SDK and bridge with the rebuilt v0.5.2 (2026-12-0
 - Union detection is a field-offset overlap heuristic.
 - String/span returns are rejected in v1; copy-out is a v0.6.0 extension.
 - The WAMR demo is not built by AMC and is not covered by the default CI.
+- The C guest SDK uses fixed static buffers and no allocator; large payloads need a larger `AMC_WASM_BUFFER_SIZE`.
+- The TypeScript helper is a host-side codec/typed facade, not a JavaScript guest runtime.
+- AssemblyScript compilation requires the `asc` toolchain; the default CI skips the compile step when it is absent.

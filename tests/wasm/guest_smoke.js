@@ -8,8 +8,9 @@
 const fs = require("fs");
 
 const path = process.argv[2];
+const exportName = process.argv[3] || "amc_smoke";
 if (!path) {
-  console.error("usage: guest_smoke.js <guest.wasm>");
+  console.error("usage: guest_smoke.js <guest.wasm> [export-name]");
   process.exit(2);
 }
 
@@ -51,12 +52,22 @@ WebAssembly.instantiate(bytes, {
       const name = Buffer.from(view.buffer, ptr, len).toString("utf8");
       return name === "world.read" ? 0 : 1;
     },
+    abort(messagePtr, fileNamePtr, line, column) {
+      const view = new DataView(instance.exports.memory.buffer);
+      const read = (ptr) => {
+        if (ptr === 0) return "<unknown>";
+        const bytes = new Uint8Array(view.buffer, ptr);
+        const end = bytes.indexOf(0);
+        return Buffer.from(bytes.subarray(0, end < 0 ? bytes.length : end)).toString("utf8");
+      };
+      throw new Error(`wasm abort: ${read(messagePtr)} (${read(fileNamePtr)}:${line}:${column})`);
+    },
   },
 }).then(({ instance: wasmInstance }) => {
   instance = wasmInstance;
-  const failures = instance.exports.amc_smoke();
+  const failures = instance.exports[exportName]();
   if (failures !== 0) {
-    console.error(`amc_smoke failed with bitmask ${failures}`);
+    console.error(`${exportName} failed with bitmask ${failures}`);
     process.exit(1);
   }
   if (instance.exports.on_event(1, 0, 0) !== 0) {

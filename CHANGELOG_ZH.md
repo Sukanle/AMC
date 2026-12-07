@@ -1,5 +1,12 @@
 # 变更记录
 
+## 未发布 — v0.6.0
+
+### 新增
+
+- WAMC-10：C / AssemblyScript guest SDK。`--wasm-guest` 可重复（`rust`、`c`、`assemblyscript`、`typescript`、`all`）。C SDK 为 freestanding（仅 `<stdint.h>`/`<stdbool.h>`，固定静态缓冲），可用 Clang `--target=wasm32` 编译；AssemblyScript SDK 生成类型化 record class、canonical codec 与同一个 `on_event` 入口。两者与 Rust SDK 共享 `.wasmcontract` 身份、function id 与 EPCD 错误。
+- WAMC-11：TypeScript 声明 + ESM JavaScript helper。`guest/typescript/amc_wasm.d.ts` 描述 record、函数签名与 `AmcResult<T>`；`amc_wasm.js` 提供 canonical codec 与 transport-agnostic 的 `createAmcWasm(transport)` facade。它是宿主侧/AI helper，不是 JavaScript guest runtime。
+
 ## v0.5.2 — 2026-12-06（2026-12-07 重建）
 
 ### 破坏性变更（2026-12-07 重建）

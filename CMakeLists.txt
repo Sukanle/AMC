@@ -755,6 +755,9 @@ add_library(
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Bridge.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Contract.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/RustGuest.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/CGuest.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/AssemblyScriptGuest.cpp
+    ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/TypeScriptGuest.cpp
     ${AMC_SOURCE_DIR}/src/SKL/AMC/Backend/Wasm/Wasm.cpp)
 target_link_libraries(libabix-tools PUBLIC libabix-metadata libabix-format)
 set_target_properties(libabix-tools PROPERTIES EXPORT_NAME tools OUTPUT_NAME abix-tools)
@@ -1341,6 +1344,18 @@ if(AMC_BUILD_TESTS AND AMC_PYTHON_EXECUTABLE)
         NAME amc-wasm-guest-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_guest_test.py
                                          ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     set_tests_properties(amc-wasm-guest-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
+    add_test(
+        NAME amc-wasm-c-guest-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_c_guest_test.py
+                                           ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    set_tests_properties(amc-wasm-c-guest-test PROPERTIES ENVIRONMENT "${_amc_test_env}")
+    add_test(
+        NAME amc-wasm-assemblyscript-guest-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_assemblyscript_guest_test.py
+                ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
+    add_test(
+        NAME amc-wasm-typescript-guest-test
+        COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_typescript_guest_test.py
+                ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})
     add_test(
         NAME amc-wasm-bridge-test COMMAND ${AMC_PYTHON_EXECUTABLE} ${AMC_SOURCE_DIR}/tests/cli/wasm_bridge_test.py
                                           ${CMAKE_BINARY_DIR}/bin ${AMC_SOURCE_DIR})

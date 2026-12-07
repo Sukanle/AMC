@@ -92,6 +92,8 @@ def main() -> int:
         check((out3 / "guest" / "rust" / "amc_wasm.rs").is_file(), "default generate writes the guest SDK")
         check((out3 / "bridge" / "amc_wasm_bridge.h").is_file(), "default generate writes the bridge")
         check(not (out / "guest").exists(), "--wasm-contract-only omits the guest")
+        check(not (out3 / "guest" / "c").exists(), "default guest selection stays Rust-only")
+        check(not (out3 / "guest" / "typescript").exists(), "default guest selection does not emit TypeScript")
 
         out_features = work / "out-features"
         run(
@@ -138,8 +140,24 @@ def main() -> int:
         check(proc.returncode != 0, "unknown profile version fails")
         check("wasm.mismatch.profile_version" in proc.stderr + proc.stdout, "unknown profile diagnostic id")
 
-        proc = run(["generate", abix, "-l", "wasm", "--wasm-guest", "c", "-o", work / "bad-c"], expect=None)
-        check(proc.returncode != 0, "unsupported guest fails closed")
+        c_out = work / "guest-c"
+        run(["generate", abix, "-l", "wasm", "--wasm-guest", "c", "-o", c_out])
+        check((c_out / "guest" / "c" / "amc_wasm.h").is_file(), "C guest SDK is emitted on request")
+        check((c_out / "guest" / "c" / "amc_wasm.c").is_file(), "C guest source is emitted on request")
+
+        all_out = work / "guest-all"
+        run(["generate", abix, "-l", "wasm", "--wasm-guest", "all", "-o", all_out])
+        for name, file in (
+            ("rust", "amc_wasm.rs"),
+            ("c", "amc_wasm.h"),
+            ("assemblyscript", "amc_wasm.ts"),
+            ("typescript", "amc_wasm.d.ts"),
+        ):
+            check((all_out / "guest" / name / file).is_file(), f"--wasm-guest all emits the {name} SDK")
+
+        proc = run(["generate", abix, "-l", "wasm", "--wasm-guest", "bogus", "-o", work / "bad-c"], expect=None)
+        check(proc.returncode != 0, "unknown guest fails closed")
+        check("wasm guest" in proc.stderr, "unknown guest diagnostic")
         proc = run(["generate", abix, "-l", "wasm", "--wasm-runtime", "wasmtime", "-o", work / "bad-r"], expect=None)
         check(proc.returncode != 0, "unsupported runtime fails closed")
 

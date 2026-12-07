@@ -35,7 +35,9 @@ struct WasmOptions {
     bool strict = true;
     bool contract_only = false;
     bool emit_bridge = true;
-    std::string guest = "rust";
+    // Guest SDKs to emit. `all` is expanded by `generate_wasm`. The default
+    // keeps the historical Rust-only output.
+    std::vector<std::string> guests{"rust"};
     std::string runtime = "user";
     // Host provenance. `host_abi_id` defaults to `abi_hash(module)`; the image
     // id comes from `<artifact>.meta` when it exists.
@@ -54,6 +56,14 @@ struct WasmOutput {
     std::string contract_json;
     std::string guest_rust;              // guest/rust/amc_wasm.rs
     std::string guest_cargo;             // guest/rust/Cargo.toml
+    std::string guest_c_header;          // guest/c/amc_wasm.h
+    std::string guest_c_source;          // guest/c/amc_wasm.c
+    std::string guest_as_source;         // guest/assemblyscript/amc_wasm.ts
+    std::string guest_as_config;         // guest/assemblyscript/asconfig.json
+    std::string guest_as_package;        // guest/assemblyscript/package.json
+    std::string guest_ts_types;          // guest/typescript/amc_wasm.d.ts
+    std::string guest_ts_runtime;        // guest/typescript/amc_wasm.js
+    std::string guest_ts_package;        // guest/typescript/package.json
     std::string bridge_header;           // bridge/amc_wasm_bridge.h
     std::string bridge_source;           // bridge/amc_wasm_bridge.cpp
     std::string bridge_runtime_header;   // bridge/amc_wasm_runtime.h

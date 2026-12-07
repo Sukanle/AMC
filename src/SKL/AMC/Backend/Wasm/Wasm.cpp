@@ -15,11 +15,16 @@
  */
 #include "SKL/AMC/Backend/Wasm/Wasm.h"
 
+#include "SKL/AMC/Backend/Wasm/AssemblyScriptGuest.h"
+#include "SKL/AMC/Backend/Wasm/Bridge.h"
+#include "SKL/AMC/Backend/Wasm/CGuest.h"
 #include "SKL/AMC/Backend/Wasm/Canonical.h"
 #include "SKL/AMC/Backend/Wasm/Classify.h"
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Backend/Wasm/Bridge.h"
 #include "SKL/AMC/Backend/Wasm/RustGuest.h"
+#include "SKL/AMC/Backend/Wasm/TypeScriptGuest.h"
+
+#include <algorithm>
 
 #include <fmt/format.h>
 
@@ -82,17 +87,44 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
     return true;
 }
 
+namespace {
+
+bool select_guests(const std::vector<std::string> &requested, std::vector<std::string> &selected, std::string &error) {
+    selected.clear();
+    for (const std::string &guest : requested) {
+        if (guest == "all") {
+            for (const char *name : {"rust", "c", "assemblyscript", "typescript"})
+                if (std::find(selected.begin(), selected.end(), name) == selected.end()) selected.push_back(name);
+            continue;
+        }
+        if (guest != "rust" && guest != "c" && guest != "assemblyscript" && guest != "typescript") {
+            error = fmt::format(
+                "wasm guest '{}' is not supported; expected rust, c, assemblyscript, typescript or all", guest);
+            return false;
+        }
+        if (std::find(selected.begin(), selected.end(), guest) == selected.end()) selected.push_back(guest);
+    }
+    if (selected.empty()) selected.push_back("rust");
+    // Stable output order, independent of the order in which the user passed
+    // --wasm-guest.
+    std::vector<std::string> ordered;
+    for (const char *name : {"rust", "c", "assemblyscript", "typescript"})
+        if (std::find(selected.begin(), selected.end(), name) != selected.end()) ordered.push_back(name);
+    selected = std::move(ordered);
+    return true;
+}
+
+}   // namespace
+
 bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutput &output,
     diagnostics::DiagnosticList &diagnostics, std::string &error) {
     error.clear();
-    if (options.guest != "rust") {
-        error = fmt::format("wasm guest '{}' is not supported; expected rust", options.guest);
-        return false;
-    }
     if (options.runtime != "user" && options.runtime != "wamr") {
         error = fmt::format("wasm runtime '{}' is not supported; expected user or wamr", options.runtime);
         return false;
     }
+    std::vector<std::string> guests;
+    if (!select_guests(options.guests, guests, error)) return false;
     if (!build_wasm_contract(module, options, output.contract, diagnostics)) {
         if (error.empty()) error = "WASM contract generation failed";
         return false;
@@ -100,14 +132,47 @@ bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutp
     output.contract_json = render_wasm_contract_json(output.contract);
 
     if (!options.contract_only) {
-        RustGuestOptions guest_options;
-        RustGuestFiles guest_files;
-        if (!generate_rust_guest(module, output.contract, guest_options, guest_files, error)) {
-            if (error.empty()) error = "WASM guest SDK generation failed";
-            return false;
+        for (const std::string &guest : guests) {
+            if (guest == "rust") {
+                RustGuestOptions guest_options;
+                RustGuestFiles guest_files;
+                if (!generate_rust_guest(module, output.contract, guest_options, guest_files, error)) {
+                    if (error.empty()) error = "WASM guest SDK generation failed";
+                    return false;
+                }
+                output.guest_rust = std::move(guest_files.lib_rs);
+                output.guest_cargo = std::move(guest_files.cargo_toml);
+            } else if (guest == "c") {
+                CGuestOptions guest_options;
+                CGuestFiles guest_files;
+                if (!generate_c_guest(module, output.contract, guest_options, guest_files, error)) {
+                    if (error.empty()) error = "WASM C guest SDK generation failed";
+                    return false;
+                }
+                output.guest_c_header = std::move(guest_files.header);
+                output.guest_c_source = std::move(guest_files.source);
+            } else if (guest == "assemblyscript") {
+                AssemblyScriptGuestOptions guest_options;
+                AssemblyScriptGuestFiles guest_files;
+                if (!generate_assemblyscript_guest(module, output.contract, guest_options, guest_files, error)) {
+                    if (error.empty()) error = "WASM AssemblyScript guest SDK generation failed";
+                    return false;
+                }
+                output.guest_as_source = std::move(guest_files.source);
+                output.guest_as_config = std::move(guest_files.asconfig);
+                output.guest_as_package = std::move(guest_files.package_json);
+            } else if (guest == "typescript") {
+                TypeScriptGuestOptions guest_options;
+                TypeScriptGuestFiles guest_files;
+                if (!generate_typescript_guest(module, output.contract, guest_options, guest_files, error)) {
+                    if (error.empty()) error = "WASM TypeScript guest SDK generation failed";
+                    return false;
+                }
+                output.guest_ts_types = std::move(guest_files.types);
+                output.guest_ts_runtime = std::move(guest_files.runtime);
+                output.guest_ts_package = std::move(guest_files.package_json);
+            }
         }
-        output.guest_rust = std::move(guest_files.lib_rs);
-        output.guest_cargo = std::move(guest_files.cargo_toml);
 
         if (options.emit_bridge) {
             BridgeOptions bridge_options;

@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""TypeScript/JavaScript helper smoke (WAMC-11).
+
+Usage:
+    wasm_typescript_guest_test.py <amc_bin_dir> [source_root]
+
+Generates the `.d.ts` + ESM JavaScript helper, checks the typed surface, and
+runs the helper under Node with a fake transport. Skips when Node is missing.
+"""
+
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("usage: wasm_typescript_guest_test.py <amc_bin_dir> [source_root]", file=sys.stderr)
+        return 2
+
+    bin_dir = Path(sys.argv[1]).resolve()
+    source_root = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else bin_dir.parent.parent
+    amc = bin_dir / ("amc.exe" if sys.platform == "win32" else "amc")
+    if not amc.is_file():
+        print(f"amc binary not found: {amc}", file=sys.stderr)
+        return 2
+
+    node = shutil.which("node")
+    if node is None:
+        print("  [SKIP] node is not installed")
+        return 0
+
+    fixtures = source_root / "tests" / "fixtures" / "wasm"
+    work = Path(tempfile.mkdtemp(prefix="amc-wasm-ts-"))
+    failures: list[str] = []
+
+    def check(condition: bool, message: str) -> None:
+        if condition:
+            print(f"  [PASS] {message}")
+        else:
+            failures.append(message)
+            print(f"  [FAIL] {message}")
+
+    def run(arguments: list[object], cwd: Path = work, expect: int | None = 0) -> subprocess.CompletedProcess:
+        proc = subprocess.run([str(argument) for argument in arguments], cwd=cwd, capture_output=True, text=True)
+        if expect is not None and proc.returncode != expect:
+            print(proc.stdout)
+            print(proc.stderr)
+            raise SystemExit(f"command failed ({proc.returncode}): {arguments}")
+        return proc
+
+    try:
+        run([amc, "build", "-c", fixtures / "safe.abic.toml", "-B", work])
+        abix = next(work.rglob("wasm_safe.abix"))
+        out = work / "out"
+        run([amc, "generate", abix, "-l", "wasm", "--wasm-guest", "typescript", "-o", out])
+
+        guest_dir = out / "guest" / "typescript"
+        types = guest_dir / "amc_wasm.d.ts"
+        runtime = guest_dir / "amc_wasm.js"
+        check(types.is_file(), "TypeScript declarations are written")
+        check(runtime.is_file(), "JavaScript runtime helper is written")
+        check((guest_dir / "package.json").is_file(), "TypeScript package manifest is written")
+        text = types.read_text()
+        check("export interface AmcWasm" in text, "declarations expose the typed facade")
+        check("export interface WasmPoint" in text, "declarations expose record interfaces")
+        check("wasm_add(" in text and "wasm_make_point(" in text, "declarations expose typed functions")
+        check("AmcResult<" in text, "declarations carry the result type")
+
+        proc = run([node, source_root / "tests" / "wasm" / "ts_guest_smoke.mjs", runtime])
+        check("ts guest smoke: ok" in proc.stdout, "JavaScript helper encodes/decodes and maps EPCD errors")
+
+        # Span and void wrappers from the same generator.
+        spans_work = work / "spans"
+        run([amc, "build", "-c", fixtures / "safe_spans.abic.toml", "-B", spans_work])
+        spans_abix = next(spans_work.rglob("wasm_spans.abix"))
+        spans_out = work / "spans-out"
+        run([amc, "generate", spans_abix, "-l", "wasm", "--wasm-guest", "typescript", "-o", spans_out])
+        spans_runtime = spans_out / "guest" / "typescript" / "amc_wasm.js"
+        proc = run([node, source_root / "tests" / "wasm" / "ts_span_smoke.mjs", spans_runtime])
+        check("ts span smoke: ok" in proc.stdout, "JavaScript helper encodes spans and void calls")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    if failures:
+        print(f"amc-wasm-typescript-guest-test: {len(failures)} failure(s)")
+        return 1
+    print("amc-wasm-typescript-guest-test: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
