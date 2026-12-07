@@ -41,6 +41,7 @@ out/wasm/
   fixture.wasmcontract.json
   guest/rust/amc_wasm.rs
   guest/rust/Cargo.toml
+  # selected by --wasm-guest c / assemblyscript / typescript / all:
   guest/c/amc_wasm.h
   guest/c/amc_wasm.c
   guest/assemblyscript/amc_wasm.ts
@@ -67,7 +68,7 @@ cargo build --manifest-path out/wasm/guest/rust/Cargo.toml --target wasm32-unkno
 
 ## Guest SDKs
 
-`--wasm-guest` is repeatable and defaults to `rust`. `all` selects `rust`, `c`, `assemblyscript` and `typescript`. Every SDK is generated from the same `.wasmcontract`, so the contract id, feature mask and function ids are identical.
+`--wasm-guest` is repeatable and defaults to `rust`; only the selected guest directories are written. `all` selects `rust`, `c`, `assemblyscript` and `typescript`. Every SDK is generated from the same `.wasmcontract`, so the contract id, feature mask and function ids are identical.
 
 | Guest          | Files                                                               | Purpose                                                                                                                                       |
 | -------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

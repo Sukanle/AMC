@@ -10,7 +10,7 @@ amc generate hello_wasm.abix -l wasm -o out
 
 # contract sidecar: out/hello_wasm.wasmcontract.json
 # guest:             out/guest/rust/amc_wasm.rs, Cargo.toml
-#                    out/guest/c/amc_wasm.h/.c
+# when selected:     out/guest/c/amc_wasm.h/.c
 #                    out/guest/assemblyscript/amc_wasm.ts, asconfig.json, package.json
 #                    out/guest/typescript/amc_wasm.d.ts, amc_wasm.js, package.json
 # bridge:            out/bridge/amc_wasm_bridge.h/.cpp,
