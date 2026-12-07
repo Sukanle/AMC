@@ -1,7 +1,7 @@
 # Zig source subset
 
 <p align="center">
-  <a href="subset_ZH.md">中文</a> · English
+  <a href="subset_zh.md">中文</a> · English
 </p>
 
 The `zig` frontend is a **source ABI reader**, not a Zig compiler. It parses the provable FFI subset and writes an ABIX artifact; everything else is either skipped as non-ABI project code or reported with a `file:line:column` diagnostic. This page is the versioned contract for that subset.

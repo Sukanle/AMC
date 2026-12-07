@@ -6,7 +6,7 @@
 
 Zig 消费由其他语言构建的 artifact。先构建 C++ 或 Rust provider，再生成 Zig 投影。
 
-> **状态：实验性（backend-only）。** 实验性 Zig 源码前端覆盖 FFI 子集；生成的 `build.zig` 暴露 module；`[[owned]]` handle 会生成 `OwnerOf<Type>` RAII，并可选用函数签名检查模块。见[高级特性](advanced_ZH.md#限制与说明)。
+> **状态：实验性（backend-only）。** 实验性 Zig 源码前端覆盖 FFI 子集；生成的 `build.zig` 暴露 module；`[[owned]]` handle 会生成 `OwnerOf<Type>` RAII，并可选用函数签名检查模块。见[高级特性](advanced_zh.md#限制与说明)。
 
 ## 前置条件
 
@@ -44,5 +44,5 @@ pub fn main() void {
 
 ## 下一步
 
-- [高级特性：布局检查与限制](advanced_ZH.md)
+- [高级特性：布局检查与限制](advanced_zh.md)
 - [Zig 概览](README_ZH.md)

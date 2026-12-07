@@ -1,7 +1,7 @@
 # Zig quick start
 
 <p align="center">
-  <a href="quickstart_ZH.md">中文</a> · English
+  <a href="quickstart_zh.md">中文</a> · English
 </p>
 
 Zig consumes an artifact built from another language. Build a C++ or Rust provider first, then generate the Zig projection.

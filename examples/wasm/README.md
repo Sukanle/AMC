@@ -1,5 +1,9 @@
 # WASM projection example
 
+<p align="center">
+  <a href="README_ZH.md">中文</a> · English
+</p>
+
 Build the fixture, generate the contract/guest/bridge, and inspect the artifacts. AMC does not bundle a runtime; the host embeds one.
 
 ```bash
@@ -38,9 +42,9 @@ amc generate hello_wasm.abix -l wasm --wasm-feature async-events -o out-async
 # both keep the base copy-in-out feature
 ```
 
-See [`docs/lang/wasm/README.md`](../../../docs/lang/wasm/README.md#guest-sdks) for the C, AssemblyScript and TypeScript helper contracts, and the async/shared-memory sections.
+See [`docs/lang/wasm/README.md`](../../docs/lang/wasm/README.md#guest-sdks) for the C, AssemblyScript and TypeScript helper contracts, and the async/shared-memory sections.
 
-The host implements `RuntimeAdapter` (see [`docs/lang/wasm/runtime-adapter.md`](../../../docs/lang/wasm/runtime-adapter.md)) and embeds WAMR, wasmtime, wasm3 or its own runtime. The WAMR reference demo is optional:
+The host implements `RuntimeAdapter` (see [`docs/lang/wasm/runtime-adapter.md`](../../docs/lang/wasm/runtime-adapter.md)) and embeds WAMR, wasmtime, wasm3 or its own runtime. The WAMR reference demo is optional:
 
 ```bash
 amc generate hello_wasm.abix -l wasm --wasm-runtime wamr -o out-wamr

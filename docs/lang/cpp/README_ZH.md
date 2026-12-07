@@ -38,11 +38,11 @@ symbols = ["DemoVec2", "demo_add", "demo_div"]
 
 `amc generate -l cpp` 会生成 `amc_generated.hpp` 与 `amc_abi_check.hpp`。前者包含布局兼容类型、ABI 常量、所有权/错误 helper 与接口契约；后者在编译期断言 `sizeof`、`alignof` 与逐字段 `offsetof`。
 
-接口/proxy 输出、检查细节与实现布局见[高级特性](advanced_ZH.md)。
+接口/proxy 输出、检查细节与实现布局见[高级特性](advanced_zh.md)。
 
 ## 下一步
 
-- [快速开始](quickstart_ZH.md)
-- [高级特性：接口、实现与限制](advanced_ZH.md)
+- [快速开始](quickstart_zh.md)
+- [高级特性：接口、实现与限制](advanced_zh.md)
 - [`.abic.toml` 参考](../../abic/abic_zh.md)
-- [用户迁移成本预览](../migration_ZH.md)
+- [用户迁移成本预览](../migration_zh.md)

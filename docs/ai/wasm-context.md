@@ -1,5 +1,9 @@
 # WASM context for AI tools
 
+<p align="center">
+  <a href="wasm-context_zh.md">中文</a> · English
+</p>
+
 `amc context` and `amc context --format json` include a `wasm` section computed by the same WASM-safe classifier used by `amc generate -l wasm`.
 
 ## LLM outline

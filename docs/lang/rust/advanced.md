@@ -1,7 +1,7 @@
 # Rust advanced topics
 
 <p align="center">
-  <a href="advanced_ZH.md">中文</a> · English
+  <a href="advanced_zh.md">中文</a> · English
 </p>
 
 Frontend contracts, generated wrappers, the safe facade and current limits.
@@ -219,7 +219,7 @@ amc generate build/package.abix -l rust -o gen/
 - `const _: () = assert!(core::mem::size_of::<T>() == ...)` / `align_of` / `offset_of!` checks;
 - an optional metadata-region module for run-time inspection.
 
-The default projection embeds the ABIX metadata parser, so a generated file copied to another project stays self-contained and compiles with plain `rustc`. `--rust-shared-metadata` opts into the local `tools/skl-abix-metadata` crate instead, removing roughly 900 lines of parser from every artifact; that crate is a local, unpublished experiment, so it is not the default until it is published. `--rust-no-metadata` goes further and omits both the metadata-region byte array and the reader, leaving only the type declarations, raw externs and wrappers — use it for a committed binding file that never needs runtime reflection. The zlib [killer demo](../amc/killer-demo.md) uses the shared path by default and keeps all three projections for comparison. `--rust-embedded-metadata` names the standalone default explicitly. `--rust-module` omits crate-level inner attributes so the generated file can be included from a Cargo `build.rs` / `OUT_DIR` directory.
+The default projection embeds the ABIX metadata parser, so a generated file copied to another project stays self-contained and compiles with plain `rustc`. `--rust-shared-metadata` opts into the local `tools/skl-abix-metadata` crate instead, removing roughly 900 lines of parser from every artifact; that crate is a local, unpublished experiment, so it is not the default until it is published. `--rust-no-metadata` goes further and omits both the metadata-region byte array and the reader, leaving only the type declarations, raw externs and wrappers — use it for a committed binding file that never needs runtime reflection. The zlib [killer demo](../../amc/killer-demo.md) uses the shared path by default and keeps all three projections for comparison. `--rust-embedded-metadata` names the standalone default explicitly. `--rust-module` omits crate-level inner attributes so the generated file can be included from a Cargo `build.rs` / `OUT_DIR` directory.
 
 Rust already has a module system, so the generated file does not add another package namespace. Import each projection as its own module (`#[path = "gen/a.rs"] mod a;`) and use `a::Foo` / `b::Foo`; do not `include!` two generated files into the same module. `--rust-module` is the supported form when the file is included from a build script or `OUT_DIR`.
 
