@@ -4,7 +4,7 @@ Status: evaluation report for v0.6.0. This is **not** a promise of an official P
 
 ## Scope
 
-AMC already generates a runtime-agnostic host bridge and a Rust/C/ AssemblyScript guest SDK. This report evaluates the two remaining language families that users commonly ask for:
+AMC already generates a runtime-agnostic host bridge and a Rust/C/AssemblyScript guest SDK. This report evaluates the two remaining language families that users commonly ask for:
 
 - Python through a WASM runtime (Pyodide, MicroPython, RustPython, ...);
 - JavaScript through a WASM runtime (QuickJS, Javy, ...), or a native sidecar.
