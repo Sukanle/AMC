@@ -227,6 +227,13 @@ Limits and status:
 - the generated SDKs are experimental. The C SDK builds with `clang --target=wasm64-unknown-unknown`; Rust `wasm64-unknown-unknown` support depends on the installed toolchain; AS/TS remain host-side/typed helpers;
 - `amc generate` emits `wasm.wasm64.experimental` and never selects wasm64 by default.
 
+## Evaluation reports (WAMC-16/17)
+
+- [Python and JavaScript guest paths](python-js-paths.md) — Pyodide, MicroPython, RustPython, QuickJS, Javy and sidecar comparison. This is an evaluation, not official Python/JS guest support.
+- [Component Model and WIT alignment](component-model-wit.md) — canonical ABI comparison, adapter options and why WIT is not the v0.6.0 wire format.
+
+Chinese translations for these two reports are pending; the other WASM guides have `_ZH` / `_zh` versions.
+
 ## Limitations
 
 - `amc generate` emits `copy-in-out`, `shared-memory`, `async-events`, `nested-records` and the experimental `wasm64`; wasm64 is never enabled by default.

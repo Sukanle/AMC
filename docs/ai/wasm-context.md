@@ -62,5 +62,6 @@ amc context --format json fixture.abix
 - `--wasm-guest` selects `rust` (default), `c`, `assemblyscript`, `typescript` or `all`; the TypeScript helper is host-side, not a JavaScript guest runtime.
 - `--wasm-feature` can add `shared-memory`, `async-events`, `nested-records` and `wasm64`; all change `wasm_contract_id`. Shared spans need `Memory::data` for zero-copy; async events use the bridge task queue and the `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries.
 - Do not claim native plugins are sandboxed; only the embedded runtime can enforce sandboxing.
+- Python/JS and Component Model/WIT are evaluation reports, not supported guest runtimes or the wire format. See `docs/lang/wasm/python-js-paths.md` and `docs/lang/wasm/component-model-wit.md`.
 - Business errors use the EPCD `(domain, value)` identity, not `abix_status`.
 - String/span returns are outside v0.5.x; use parameters or handles.

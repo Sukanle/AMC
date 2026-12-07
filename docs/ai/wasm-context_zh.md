@@ -62,5 +62,6 @@ amc context --format json fixture.abix
 - `--wasm-guest` 可选择 `rust`（默认值）、`c`、`assemblyscript`、`typescript` 或 `all`；对应的 TypeScript 辅助工具位于宿主端，而非 JavaScript guest 运行时中。
 - `--wasm-feature` 可以添加 `shared-memory`、`async-events`、`nested-records` 和 `wasm64`，它们都会改变 `wasm_contract_id` 的值。若要实现零拷贝，shared span 需要 `Memory::data`；异步事件则通过 bridge 的任务队列以及 `abix_wasm_on_event_ex` / `on_async` / `on_cancel` 这些条目来处理。
 - 请勿声称原生插件处于沙箱环境中；唯有内置的运行时才能实现沙箱隔离。
+- Python/JS 与 Component Model/WIT 目前只是评估报告，不是受支持的 guest 运行时或 wire format。见 `docs/lang/wasm/python-js-paths.md` 与 `docs/lang/wasm/component-model-wit.md`。
 - 业务错误应使用 EPCD `(domain, value)` 身份标识，而非 `abix_status`。
 - 字符串/span 类型的返回值在 v0.5.x 版本中尚未支持，应通过参数或 handle 来传递数据。

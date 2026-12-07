@@ -13,6 +13,8 @@
 
 - WAMC-15：wasm64 评估。`--wasm-feature wasm64` 将 `guest_pointer_bits` 设为 `64`，并把 feature 纳入 `wasm_contract_id`；它不是 ABIX target，`target.pointer_bits` 仍为 `64`。canonical offset/length 仍为 `u32`，region 仍受 `UINT32_MAX` 限制。C SDK 可用 `wasm64-unknown-unknown` 编译；Rust target 取决于工具链；生成时输出 `wasm.wasm64.experimental`。
 
+- WAMC-16/17：Python/JS 与 Component Model/WIT 评估报告。`docs/lang/wasm/python-js-paths.md` 对比 Pyodide、MicroPython、RustPython、QuickJS、Javy 与 sidecar 路径；`docs/lang/wasm/component-model-wit.md` 对比 AMC canonical ABI 与 WIT，并建议保留 `wasm_contract_id` 门禁、把 WIT 作为未来的 adapter 投影。
+
 ## v0.5.2 — 2026-12-06（2026-12-07 重建）
 
 ### 破坏性变更（2026-12-07 重建）

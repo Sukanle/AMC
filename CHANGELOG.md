@@ -13,6 +13,8 @@
 
 - WAMC-15: wasm64 evaluation. `--wasm-feature wasm64` sets `guest_pointer_bits = 64` and adds the feature to `wasm_contract_id`; it is not an ABIX target and `target.pointer_bits` stays `64`. Canonical offsets/lengths remain `u32` and regions stay `UINT32_MAX`-bounded. The C SDK builds for `wasm64-unknown-unknown`; Rust target availability depends on the toolchain; generation emits `wasm.wasm64.experimental`.
 
+- WAMC-16/17: Python/JS and Component Model/WIT evaluation reports. `docs/lang/wasm/python-js-paths.md` compares Pyodide, MicroPython, RustPython, QuickJS, Javy and sidecar paths; `docs/lang/wasm/component-model-wit.md` compares the AMC canonical ABI with WIT and recommends keeping `wasm_contract_id` as the gate with WIT as a future adapter projection.
+
 ## v0.5.2 — 2026-12-06 (rebuilt 2026-12-07)
 
 ### Breaking (2026-12-07 rebuild)
