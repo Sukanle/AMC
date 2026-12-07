@@ -193,8 +193,12 @@ void concurrent_acquire_unregister(HostLeaseRegistry &host, const abix_lease_api
     // Retry unregister until it succeeds. BUSY means the worker still holds a
     // lease; the module stays draining and rejects new acquires in the meantime.
     abix_status status = ABIX_ERROR_BUSY;
-    for (int attempt = 0; attempt < 100'000 && status == ABIX_ERROR_BUSY; ++attempt)
+    for (int attempt = 0; attempt < 100'000 && status == ABIX_ERROR_BUSY; ++attempt) {
         status = host.unregister_module(control.id);
+        // Let the acquire worker run; a busy-spin can starve it on a loaded
+        // CI runner and turn a bounded retry into a spurious failure.
+        if (status == ABIX_ERROR_BUSY) std::this_thread::yield();
+    }
     check(status == ABIX_SUCCESS, "unregister eventually succeeds under acquire race");
     stop.store(true, std::memory_order_relaxed);
     worker.join();
