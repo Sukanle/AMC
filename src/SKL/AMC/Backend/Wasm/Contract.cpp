@@ -344,6 +344,12 @@ std::string render_wasm_contract_json(const WasmContract &contract) {
     }
     root.set("events", std::move(events));
 
+    // Optional feature descriptors. AMC has no source-level buffer/task
+    // inventory yet, so the arrays are present but empty; the feature mask is
+    // what enters `wasm_contract_id`.
+    if (wasm_has_feature(sorted, kWasmFeatureSharedMemory)) root.set("shared_spans", amc::Json::array());
+    if (wasm_has_feature(sorted, kWasmFeatureAsyncEvents)) root.set("tasks", amc::Json::array());
+
     return root.dump_pretty(2) + "\n";
 }
 
@@ -546,6 +552,10 @@ bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std
     std::string feature_error;
     if (!normalize_wasm_features(feature_names, feature_mask, feature_error)) {
         error = "wasm.unsupported.feature: " + feature_error;
+        return false;
+    }
+    if ((feature_mask & kWasmFeatureCopyInOut) == 0) {
+        error = "wasm.invalid.features: 'features' must include the base copy-in-out feature";
         return false;
     }
     if (feature_names != declared_features) {

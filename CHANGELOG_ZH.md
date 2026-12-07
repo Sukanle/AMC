@@ -6,6 +6,8 @@
 
 - WAMC-10：C / AssemblyScript guest SDK。`--wasm-guest` 可重复（`rust`、`c`、`assemblyscript`、`typescript`、`all`）。C SDK 为 freestanding（仅 `<stdint.h>`/`<stdbool.h>`，固定静态缓冲），可用 Clang `--target=wasm32` 编译；AssemblyScript SDK 生成类型化 record class、canonical codec 与同一个 `on_event` 入口。两者与 Rust SDK 共享 `.wasmcontract` 身份、function id 与 EPCD 错误。
 - WAMC-11：TypeScript 声明 + ESM JavaScript helper。`guest/typescript/amc_wasm.d.ts` 描述 record、函数签名与 `AmcResult<T>`；`amc_wasm.js` 提供 canonical codec 与 transport-agnostic 的 `createAmcWasm(transport)` facade。它是宿主侧/AI helper，不是 JavaScript guest runtime。
+- WAMC-12：异步事件与 bridge 任务队列。`--wasm-feature async-events` 选择该 feature；guest 保留 `on_event`，新增 `abix_wasm_on_event_ex` / `on_async` / `on_cancel`。生成的 bridge 提供 `submit_event` / `poll_event` / `cancel_task` / `expire_tasks`，带超时隔离与取消。
+- WAMC-13：共享内存。`--wasm-feature shared-memory` 选择该 feature；`abix_wasm_shared_span` 是 16 字节 record（offset/len/flags/generation）。bridge 提供 `create_shared` / `validate_shared` / `shared_data` / `release_shared`；`Memory::data` 提供零拷贝视图，运行时无法暴露指针时 shared span fail-closed。
 
 ## v0.5.2 — 2026-12-06（2026-12-07 重建）
 

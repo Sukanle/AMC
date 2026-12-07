@@ -64,7 +64,23 @@ def main() -> int:
         run([amc, "build", "-c", fixtures / "safe.abic.toml", "-B", work])
         abix = next(work.rglob("wasm_safe.abix"))
         out = work / "out"
-        run([amc, "generate", abix, "-l", "wasm", "--wasm-guest", "c", "-o", out])
+        run(
+            [
+                amc,
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "c",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                out,
+            ]
+        )
 
         guest_dir = out / "guest" / "c"
         check((guest_dir / "amc_wasm.h").is_file(), "C guest header is written")
@@ -163,6 +179,61 @@ def main() -> int:
             ]
         )
         check(spans_wasm.is_file(), "C span/void wrappers build for wasm32")
+
+        # Shared-span descriptor as a typed record.
+        shared_work = work / "shared"
+        run([amc, "build", "-c", fixtures / "safe_shared.abic.toml", "-B", shared_work])
+        shared_abix = next(shared_work.rglob("wasm_shared.abix"))
+        shared_out = work / "shared-out"
+        run(
+            [
+                amc,
+                "generate",
+                shared_abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "c",
+                "--wasm-feature",
+                "shared-memory",
+                "-o",
+                shared_out,
+            ]
+        )
+        shared_dir = shared_out / "guest" / "c"
+        shared_smoke = shared_dir / "shared_smoke.c"
+        shared_smoke.write_text(
+            '#include "amc_wasm.h"\n\n'
+            '__attribute__((export_name("amc_c_shared_smoke")))\n'
+            "int32_t amc_c_shared_smoke(void) {\n"
+            "    amc_wasm_shared_span span = {0, 4, AMC_WASM_SHARED_SPAN_FLAG_SHARED, 1};\n"
+            "    int32_t sum = 0;\n"
+            "    amc_wasm_status status = wasm_shared_sum(span, &sum);\n"
+            "    return status.code == 0 && sum == 4 ? 0 : 1;\n"
+            "}\n"
+        )
+        shared_wasm = work / "c_shared_guest.wasm"
+        run(
+            [
+                clang,
+                "--target=wasm32-unknown-unknown",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-function",
+                "-nostdlib",
+                "-Wl,--no-entry",
+                "-Wl,--export=on_event",
+                "-Wl,--export=amc_c_shared_smoke",
+                f"-I{shared_dir}",
+                shared_dir / "amc_wasm.c",
+                shared_smoke,
+                "-o",
+                shared_wasm,
+            ]
+        )
+        check(shared_wasm.is_file(), "C shared-span record builds for wasm32")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

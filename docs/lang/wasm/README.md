@@ -101,7 +101,9 @@ Allowed:
 - flat scalar POD records;
 - opaque handles (`u64`);
 - interfaces (one receiver handle + scalar/POD signatures);
-- one synchronous `on_event` export.
+- one synchronous `on_event` export;
+- `async-events`: `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries plus the bridge task queue;
+- `shared-memory`: `abix_wasm_shared_span` descriptor and the bridge shared-buffer table.
 
 Rejected:
 
@@ -112,7 +114,7 @@ Rejected:
 - owned views, nested records;
 - non-UTF-8 strings;
 - exceptions/panic/RTTI across the boundary;
-- asynchronous events and shared memory (v0.6.0).
+- nested records, fixed arrays, optional fields and wasm64 (WAMC-14/15).
 
 ## Bridge and runtime
 
@@ -123,11 +125,46 @@ Rejected:
 - handle table `u64 = (generation << 32) | slot`;
 - capability mask and required-capability gate;
 - EPCD `{domain, value, reserved}` error mapping;
-- bounds checks for offsets, lengths and output capacity.
+- bounds checks for offsets, lengths and output capacity;
+- async task queue (`submit_event` / `poll_event` / `cancel_task` / `expire_tasks`) for `async-events`;
+- shared-buffer generations (`create_shared` / `validate_shared` / `shared_data` / `release_shared`) for `shared-memory`.
 
 AMC does **not** embed, vendor or sandbox a WebAssembly runtime. The host implements the generated `bridge/amc_wasm_runtime.h` (`RuntimeAdapter`) and embeds WAMR, wasmtime, wasm3 or its own runtime. See [runtime-adapter.md](runtime-adapter.md).
 
 The optional `--wasm-runtime wamr` output is a **reference demo**, not a dependency. The published runtime remains the host's choice.
+
+## Async events (WAMC-12)
+
+Select with `--wasm-feature async-events`. The guest keeps the synchronous `on_event` and additionally exports `abix_wasm_on_event_ex`, `abix_wasm_on_async` and `abix_wasm_on_cancel`; the generated defaults return `0` until the guest overrides them.
+
+The bridge owns a main-thread task queue:
+
+```cpp
+const uint64_t task = bridge.submit_event(event_id, payload, payload_len, timeout_ms, now_ms);
+amc_wasm::Event event;
+std::vector<uint8_t> payload;
+if (bridge.poll_event(event, payload, now_ms)) { /* invoke the guest entry */ }
+bridge.cancel_task(task);
+bridge.expire_tasks(now_ms);
+```
+
+`timeout_ms == 0` means no timeout. `expire_tasks` marks overdue tasks failed so they are not delivered; cancellation is checked before delivery. The host decides which thread drains the queue and how to surface task failures.
+
+## Shared memory (WAMC-13)
+
+Select with `--wasm-feature shared-memory`. A shared span is the 16-byte `abix_wasm_shared_span` descriptor (`offset`, `len`, `flags`, `generation`). The bridge owns a generation table:
+
+```cpp
+const uint32_t generation = bridge.create_shared(offset, len);
+amc_wasm::SharedSpan span{offset, len, amc_wasm::kSharedSpanFlagShared, generation};
+uint32_t len = 0;
+const uint8_t* view = bridge.shared_data(memory, span, len); // no copy
+bridge.release_shared(generation);
+```
+
+`Memory::data(ptr, len)` is the optional zero-copy view. A runtime that cannot expose a stable guest-memory pointer returns `nullptr`; shared spans then fail closed. The bridge rejects stale generations, mismatched offsets/lengths, out-of-bounds regions and `flags != shared`. Release the generation before the guest buffer is reused or unloaded.
+
+The sidecar advertises the feature and emits empty `shared_spans` / `tasks` arrays; AMC has no source-level buffer/task inventory yet. Typed shared-span parameters use a flat `abix_wasm_shared_span` record, so the element type stays fixed by the function contract.
 
 ## Verify and diff
 
@@ -143,14 +180,14 @@ amc diff --format json host.wasmcontract.json guest.wasmcontract.json
 
 ## Version facts
 
-| Fact                    | Value                                                            |
-| ----------------------- | ---------------------------------------------------------------- |
-| `wasm_profile_version`  | `100000` (ABIX 0.1.0 packed)                                     |
-| `wasm_contract_version` | `100000`                                                         |
-| `features`              | `["copy-in-out"]` by default; sorted, part of `wasm_contract_id` |
-| `guest_pointer_bits`    | `32`                                                             |
-| `.abix` format          | `400000`                                                         |
-| `target.pointer_bits`   | `64`                                                             |
+| Fact                    | Value                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `wasm_profile_version`  | `100000` (ABIX 0.1.0 packed)                                                                                 |
+| `wasm_contract_version` | `100000`                                                                                                     |
+| `features`              | `["copy-in-out"]` by default; selectable `shared-memory`, `async-events`; sorted, part of `wasm_contract_id` |
+| `guest_pointer_bits`    | `32`                                                                                                         |
+| `.abix` format          | `400000`                                                                                                     |
+| `target.pointer_bits`   | `64`                                                                                                         |
 
 ## ABIX 0.6.0 contract identity
 
@@ -183,7 +220,9 @@ Regenerate the contract, guest SDK and bridge with the rebuilt v0.5.2 (2026-12-0
 
 ## Limitations
 
-- The rebuilt v0.5.2 parses and validates all five v1 feature names, but `amc generate` still emits `copy-in-out` only. `--wasm-feature shared-memory`, `async-events`, `nested-records` and `wasm64` fail closed until the corresponding v0.6.0 generators land.
+- `amc generate` emits `copy-in-out`, `shared-memory` and `async-events`; `nested-records` and `wasm64` still fail closed until WAMC-14/15.
+- The generated async event entries are default stubs; guests must override them. The sidecar `shared_spans` / `tasks` arrays are empty because AMC has no source-level inventory yet.
+- Shared spans require the runtime adapter to implement `Memory::data`; without it, shared spans fail closed instead of copying.
 - Old `.abix` files without a PLATFORM section report `pointer_bits = 0`; the classifier treats that as a 64-bit host and emits `wasm.target.pointer_bits_unknown`.
 - `size_t` is ABI-equal to `u64`, so it cannot be distinguished from `.abix` alone.
 - Union detection is a field-offset overlap heuristic.

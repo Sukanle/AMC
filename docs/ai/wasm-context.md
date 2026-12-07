@@ -56,6 +56,7 @@ amc context --format json fixture.abix
 - Pre-rebuild AMC 0.5.x sidecars and guests predate the feature mask. Regenerate them with the rebuilt v0.5.2 (2026-12-07) or newer; never patch `features` into a legacy sidecar or relax the load gate.
 - Runtime selection is the host's job. AMC does not bundle WAMR/wasmtime.
 - `--wasm-guest` selects `rust` (default), `c`, `assemblyscript`, `typescript` or `all`; the TypeScript helper is host-side, not a JavaScript guest runtime.
+- `--wasm-feature` can add `shared-memory` and `async-events`; both change `wasm_contract_id`. Shared spans need `Memory::data` for zero-copy; async events use the bridge task queue and the `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries.
 - Do not claim native plugins are sandboxed; only the embedded runtime can enforce sandboxing.
 - Business errors use the EPCD `(domain, value)` identity, not `abix_status`.
 - String/span returns are outside v0.5.x; use parameters or handles.

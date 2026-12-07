@@ -73,7 +73,21 @@ def main() -> int:
         run([amc, "build", "-c", fixtures / "safe.abic.toml", "-B", work])
         abix = next(work.rglob("wasm_safe.abix"))
         out = work / "out"
-        run([amc, "generate", abix, "-l", "wasm", "-o", out])
+        run(
+            [
+                amc,
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                out,
+            ]
+        )
 
         guest_dir = out / "guest" / "rust"
         check((guest_dir / "amc_wasm.rs").is_file(), "guest SDK is written")

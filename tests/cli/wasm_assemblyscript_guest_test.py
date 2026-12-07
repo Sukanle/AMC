@@ -51,7 +51,23 @@ def main() -> int:
         run([amc, "build", "-c", fixtures / "safe.abic.toml", "-B", work])
         abix = next(work.rglob("wasm_safe.abix"))
         out = work / "out"
-        run([amc, "generate", abix, "-l", "wasm", "--wasm-guest", "assemblyscript", "-o", out])
+        run(
+            [
+                amc,
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "assemblyscript",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                out,
+            ]
+        )
 
         guest_dir = out / "guest" / "assemblyscript"
         source = guest_dir / "amc_wasm.ts"
@@ -63,6 +79,8 @@ def main() -> int:
         check("export class WasmPoint" in text, "AssemblyScript defines record classes")
         check("export function wasm_add(" in text, "AssemblyScript defines typed wrappers")
         check("export function on_event(" in text, "AssemblyScript exports the event entry")
+        check("export function abix_wasm_on_event_ex(" in text, "AssemblyScript exports the async event entry")
+        check("export class AmcWasmSharedSpan" in text, "AssemblyScript defines the shared-span type")
 
         asc = shutil.which("asc")
         if asc is None:

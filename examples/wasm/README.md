@@ -30,7 +30,15 @@ amc generate hello_wasm.abix -l wasm --wasm-guest typescript -o out-ts
 amc generate hello_wasm.abix -l wasm --wasm-guest all -o out-all
 ```
 
-See [`docs/lang/wasm/README.md`](../../../docs/lang/wasm/README.md#guest-sdks) for the C, AssemblyScript and TypeScript helper contracts.
+Optional runtime features:
+
+```bash
+amc generate hello_wasm.abix -l wasm --wasm-feature shared-memory -o out-shared
+amc generate hello_wasm.abix -l wasm --wasm-feature async-events -o out-async
+# both keep the base copy-in-out feature
+```
+
+See [`docs/lang/wasm/README.md`](../../../docs/lang/wasm/README.md#guest-sdks) for the C, AssemblyScript and TypeScript helper contracts, and the async/shared-memory sections.
 
 The host implements `RuntimeAdapter` (see [`docs/lang/wasm/runtime-adapter.md`](../../../docs/lang/wasm/runtime-adapter.md)) and embeds WAMR, wasmtime, wasm3 or its own runtime. The WAMR reference demo is optional:
 

@@ -99,6 +99,9 @@ struct WasmContract {
 SKL_AMC_API uint32_t wasm_feature_mask(std::string_view name);
 SKL_AMC_API const char *wasm_feature_name(uint32_t bit);
 SKL_AMC_API uint32_t wasm_features_mask(const std::vector<std::string> &features);
+inline bool wasm_has_feature(const WasmContract &contract, uint32_t feature) {
+    return (wasm_features_mask(contract.features) & feature) != 0;
+}
 SKL_AMC_API bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask, std::string &error);
 
 // Canonical body from `docs/abix/wasm-contract.md` §2: big-endian integers,

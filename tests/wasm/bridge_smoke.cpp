@@ -33,6 +33,11 @@ public:
         return write(ptr, reinterpret_cast<const uint8_t *>(&value), 4);
     }
 
+    const uint8_t *data(uint32_t ptr, uint32_t len) override {
+        if (static_cast<uint64_t>(ptr) + len > bytes.size()) return nullptr;
+        return bytes.data() + ptr;
+    }
+
     int32_t get_i32(uint32_t ptr) const {
         int32_t value = 0;
         std::memcpy(&value, bytes.data() + ptr, 4);
@@ -147,6 +152,42 @@ int main() {
     const uint64_t released = bridge.create_handle(1, 1);
     check(abi.release(released) == 0, "release import");
     check(abi.release(released) == amc_wasm::kInvalidHandle, "release import is stale");
+
+    // WAMC-13: shared buffer generations and zero-copy views.
+    const uint32_t generation = bridge.create_shared(1'024, 16);
+    check(generation != 0, "shared generation is non-zero");
+    amc_wasm::SharedSpan shared{1'024, 16, amc_wasm::kSharedSpanFlagShared, generation};
+    uint32_t shared_len = 0;
+    check(bridge.validate_shared(shared, shared_len) && shared_len == 16, "shared span validates");
+    const uint8_t *shared_view = bridge.shared_data(memory, shared, shared_len);
+    check(shared_view == memory.bytes.data() + 1'024, "shared span returns a zero-copy view");
+    memory.bytes[1'024] = 42;
+    check(shared_view != nullptr && shared_view[0] == 42, "shared view observes guest memory");
+    check(!bridge.validate_shared({1'024, 15, amc_wasm::kSharedSpanFlagShared, generation}, shared_len),
+        "shared length mismatch is rejected");
+    check(!bridge.validate_shared({1'024, 16, 0, generation}, shared_len), "copy flags are not shared");
+    check(!bridge.validate_shared({1'024, 16, amc_wasm::kSharedSpanFlagShared, generation + 100}, shared_len),
+        "stale shared generation is rejected");
+    check(bridge.release_shared(generation), "shared release");
+    check(!bridge.validate_shared(shared, shared_len), "released shared span is rejected");
+
+    // WAMC-12: async queue, ordering, cancellation and timeout isolation.
+    const uint8_t event_payload[] = {1, 2, 3};
+    const uint64_t first_task = bridge.submit_event(7, event_payload, sizeof(event_payload), 100, 1'000);
+    check(first_task != 0, "async event is queued");
+    amc_wasm::Event event;
+    std::vector<uint8_t> event_copy;
+    check(bridge.poll_event(event, event_copy, 1'000) && event.event_id == 7, "async event is polled");
+    check(event_copy.size() == sizeof(event_payload) && event_copy[2] == 3, "async payload is preserved");
+    check(!bridge.poll_event(event, event_copy, 1'000), "empty async queue");
+
+    const uint64_t timed = bridge.submit_event(8, nullptr, 0, 10, 1'000);
+    check(timed != 0 && bridge.expire_tasks(1'011) == 1, "async timeout expires the task");
+    check(!bridge.poll_event(event, event_copy, 1'011), "expired task is not delivered");
+
+    const uint64_t cancelled = bridge.submit_event(9, nullptr, 0, 0, 1'000);
+    check(cancelled != 0 && bridge.cancel_task(cancelled), "async task cancel");
+    check(!bridge.poll_event(event, event_copy, 1'000), "cancelled task is not delivered");
 
     const char allowed[] = "world.read";
     memory.write(512, reinterpret_cast<const uint8_t *>(allowed), sizeof(allowed) - 1);

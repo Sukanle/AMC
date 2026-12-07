@@ -66,9 +66,30 @@ def main() -> int:
         a2 = work / "a2" / "wasm_safe_renamed.wasmcontract.json"
         b = work / "b" / "wasm_diff.wasmcontract.json"
 
+        featured_out = work / "a-featured"
+        run(
+            [
+                amc,
+                "generate",
+                work / "wasm_safe.abix",
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "shared-memory",
+                "-o",
+                featured_out,
+            ]
+        )
+        featured = featured_out / "wasm_safe.wasmcontract.json"
+
         proc = run([amc, "diff", a, a2])
         check("wasm_contract: identical" in proc.stdout, "unrelated host package change is identical")
         check(proc.returncode == 0, "identical contract diff exits 0")
+
+        proc = run([amc, "diff", a, featured], expect=None)
+        check(proc.returncode == 1, "feature change diff exits 1")
+        check("wasm_feature_changed" in proc.stdout, "feature change reports wasm_feature_changed")
 
         proc = run([amc, "diff", a, b], expect=None)
         check(proc.returncode == 1, "changed contract diff exits 1")

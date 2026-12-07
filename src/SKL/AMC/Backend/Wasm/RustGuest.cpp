@@ -305,6 +305,61 @@ bool generate_rust_guest(const ABIModule &module, const WasmContract &contract, 
     }
     code += "];\n\n";
 
+    if (wasm_has_feature(contract, kWasmFeatureSharedMemory)) {
+        code += R"RUST(pub const AMC_WASM_SHARED_SPAN_FLAG_SHARED: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmSharedSpan {
+    pub offset: u32,
+    pub len: u32,
+    pub flags: u32,
+    pub generation: u32,
+}
+
+impl AmcWasmSharedSpan {
+    pub fn shared(offset: u32, len: u32, generation: u32) -> Self {
+        Self { offset, len, flags: AMC_WASM_SHARED_SPAN_FLAG_SHARED, generation }
+    }
+}
+
+)RUST";
+    }
+
+    if (wasm_has_feature(contract, kWasmFeatureAsyncEvents)) {
+        code += R"RUST(#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmAsyncToken {
+    pub id: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmAsyncCompletion {
+    pub token: AmcWasmAsyncToken,
+    pub state: u32,
+    pub status: u32,
+    pub payload_offset: u32,
+    pub payload_len: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmEventEx {
+    pub event_id: u32,
+    pub flags: u32,
+    pub task_id: u64,
+    pub state: u32,
+    pub timeout_ms: u32,
+    pub payload_offset: u32,
+    pub payload_len: u32,
+}
+
+)RUST";
+    }
+
     code += R"RUST(#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmcError {
     pub domain: u64,
@@ -526,6 +581,28 @@ pub extern "C" fn on_event(event_id: u32, payload_ptr: u32, payload_len: u32) ->
     0
 }
 )RUST";
+
+    if (wasm_has_feature(contract, kWasmFeatureAsyncEvents)) {
+        code += R"RUST(
+#[no_mangle]
+pub extern "C" fn abix_wasm_on_event_ex(event_ptr: u32) -> i32 {
+    let _ = event_ptr;
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn abix_wasm_on_async(completion_ptr: u32) -> i32 {
+    let _ = completion_ptr;
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn abix_wasm_on_cancel(task_id: u64) -> i32 {
+    let _ = task_id;
+    0
+}
+)RUST";
+    }
     return true;
 }
 

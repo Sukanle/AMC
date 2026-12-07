@@ -6,6 +6,8 @@
 
 - WAMC-10: C and AssemblyScript guest SDKs. `--wasm-guest` is repeatable (`rust`, `c`, `assemblyscript`, `typescript`, `all`). The C SDK is freestanding (`<stdint.h>`/`<stdbool.h>` only, fixed static buffers) and compiles with Clang `--target=wasm32`. The AssemblyScript SDK emits typed record classes, canonical codecs and the same `on_event` entry. Both use the same `.wasmcontract` identity, function ids and EPCD errors as the Rust SDK.
 - WAMC-11: TypeScript declarations plus an ESM JavaScript helper. `guest/typescript/amc_wasm.d.ts` describes the records, function signatures and `AmcResult<T>`; `amc_wasm.js` provides the canonical codec and a transport-agnostic `createAmcWasm(transport)` facade. It is a host-side/AI helper, not a JavaScript guest runtime.
+- WAMC-12: async events and the bridge task queue. `--wasm-feature async-events` selects the feature; the guest keeps `on_event` and gains `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries. The generated bridge exposes `submit_event` / `poll_event` / `cancel_task` / `expire_tasks` with timeout isolation and cancellation.
+- WAMC-13: shared memory. `--wasm-feature shared-memory` selects the feature; `abix_wasm_shared_span` is a 16-byte record with an offset/len/flags/generation descriptor. The bridge owns `create_shared` / `validate_shared` / `shared_data` / `release_shared`; `Memory::data` provides the zero-copy view and shared spans fail closed when the runtime cannot expose one.
 
 ## v0.5.2 — 2026-12-06 (rebuilt 2026-12-07)
 

@@ -532,6 +532,80 @@ function call(funcId: u32, input: Uint8Array): CallResult {
     for (uint32_t index = 0; index < contract.functions.size(); ++index)
         emit_function(module, contract.functions[index], index, code);
 
+    if (wasm_has_feature(contract, kWasmFeatureSharedMemory)) {
+        code += R"AS(export const AMC_WASM_SHARED_SPAN_FLAG_SHARED: u32 = 1;
+
+export class AmcWasmSharedSpan {
+  offset: u32;
+  len: u32;
+  flags: u32;
+  generation: u32;
+
+  constructor(offset: u32 = 0, len: u32 = 0, flags: u32 = 0, generation: u32 = 0) {
+    this.offset = offset;
+    this.len = len;
+    this.flags = flags;
+    this.generation = generation;
+  }
+}
+
+)AS";
+    }
+
+    if (wasm_has_feature(contract, kWasmFeatureAsyncEvents)) {
+        code += R"AS(export class AmcWasmAsyncToken {
+  id: u64;
+  flags: u32;
+  reserved: u32;
+
+  constructor(id: u64 = 0, flags: u32 = 0, reserved: u32 = 0) {
+    this.id = id;
+    this.flags = flags;
+    this.reserved = reserved;
+  }
+}
+
+export class AmcWasmAsyncCompletion {
+  token: AmcWasmAsyncToken;
+  state: u32;
+  status: u32;
+  payload_offset: u32;
+  payload_len: u32;
+
+  constructor(token: AmcWasmAsyncToken = new AmcWasmAsyncToken(), state: u32 = 0, status: u32 = 0,
+      payload_offset: u32 = 0, payload_len: u32 = 0) {
+    this.token = token;
+    this.state = state;
+    this.status = status;
+    this.payload_offset = payload_offset;
+    this.payload_len = payload_len;
+  }
+}
+
+export class AmcWasmEventEx {
+  event_id: u32;
+  flags: u32;
+  task_id: u64;
+  state: u32;
+  timeout_ms: u32;
+  payload_offset: u32;
+  payload_len: u32;
+
+  constructor(event_id: u32 = 0, flags: u32 = 0, task_id: u64 = 0, state: u32 = 0, timeout_ms: u32 = 0,
+      payload_offset: u32 = 0, payload_len: u32 = 0) {
+    this.event_id = event_id;
+    this.flags = flags;
+    this.task_id = task_id;
+    this.state = state;
+    this.timeout_ms = timeout_ms;
+    this.payload_offset = payload_offset;
+    this.payload_len = payload_len;
+  }
+}
+
+)AS";
+    }
+
     code += R"AS(export function release_handle(handle: u64): AmcResult<bool> {
   let status = amc_wasm_release(handle);
   if (status == 0) return new AmcResult<bool>(true, true, new AmcError());
@@ -544,6 +618,18 @@ export function has_capability(name: string): bool {
 }
 
 export function on_event(event_id: u32, payload_ptr: u32, payload_len: u32): i32 {
+  return 0;
+}
+
+export function abix_wasm_on_event_ex(event_ptr: u32): i32 {
+  return 0;
+}
+
+export function abix_wasm_on_async(completion_ptr: u32): i32 {
+  return 0;
+}
+
+export function abix_wasm_on_cancel(task_id: u64): i32 {
   return 0;
 }
 )AS";

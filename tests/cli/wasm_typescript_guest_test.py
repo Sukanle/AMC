@@ -55,7 +55,23 @@ def main() -> int:
         run([amc, "build", "-c", fixtures / "safe.abic.toml", "-B", work])
         abix = next(work.rglob("wasm_safe.abix"))
         out = work / "out"
-        run([amc, "generate", abix, "-l", "wasm", "--wasm-guest", "typescript", "-o", out])
+        run(
+            [
+                amc,
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "typescript",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                out,
+            ]
+        )
 
         guest_dir = out / "guest" / "typescript"
         types = guest_dir / "amc_wasm.d.ts"
@@ -68,6 +84,8 @@ def main() -> int:
         check("export interface WasmPoint" in text, "declarations expose record interfaces")
         check("wasm_add(" in text and "wasm_make_point(" in text, "declarations expose typed functions")
         check("AmcResult<" in text, "declarations carry the result type")
+        check("AmcWasmEventEx" in text, "declarations carry async event types")
+        check("AmcWasmSharedSpan" in text, "declarations carry the shared-span type")
 
         proc = run([node, source_root / "tests" / "wasm" / "ts_guest_smoke.mjs", runtime])
         check("ts guest smoke: ok" in proc.stdout, "JavaScript helper encodes/decodes and maps EPCD errors")
@@ -81,6 +99,30 @@ def main() -> int:
         spans_runtime = spans_out / "guest" / "typescript" / "amc_wasm.js"
         proc = run([node, source_root / "tests" / "wasm" / "ts_span_smoke.mjs", spans_runtime])
         check("ts span smoke: ok" in proc.stdout, "JavaScript helper encodes spans and void calls")
+
+        # Shared-span descriptor as a typed record.
+        shared_work = work / "shared"
+        run([amc, "build", "-c", fixtures / "safe_shared.abic.toml", "-B", shared_work])
+        shared_abix = next(shared_work.rglob("wasm_shared.abix"))
+        shared_out = work / "shared-out"
+        run(
+            [
+                amc,
+                "generate",
+                shared_abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "typescript",
+                "--wasm-feature",
+                "shared-memory",
+                "-o",
+                shared_out,
+            ]
+        )
+        shared_runtime = shared_out / "guest" / "typescript" / "amc_wasm.js"
+        proc = run([node, source_root / "tests" / "wasm" / "ts_shared_smoke.mjs", shared_runtime])
+        check("ts shared smoke: ok" in proc.stdout, "JavaScript helper encodes shared-span records")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

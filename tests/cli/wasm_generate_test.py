@@ -112,7 +112,8 @@ def main() -> int:
         feature_contract = json.loads((out_features / "wasm_safe.wasmcontract.json").read_text())
         check(feature_contract["features"] == ["copy-in-out"], "--wasm-feature keeps the canonical feature set")
 
-        proc = run(
+        shared_out = work / "feature-shared"
+        run(
             [
                 "generate",
                 abix,
@@ -121,6 +122,66 @@ def main() -> int:
                 "--wasm-contract-only",
                 "--wasm-feature",
                 "shared-memory",
+                "-o",
+                shared_out,
+            ]
+        )
+        shared_contract = json.loads((shared_out / "wasm_safe.wasmcontract.json").read_text())
+        check(shared_contract["features"] == ["copy-in-out", "shared-memory"], "shared-memory feature is selected")
+        check(shared_contract.get("shared_spans") == [], "shared-memory sidecar carries the shared_spans array")
+        check(
+            shared_contract["wasm_contract_id"] != data["wasm_contract_id"], "feature selection changes the contract id"
+        )
+
+        async_out = work / "feature-async"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                async_out,
+            ]
+        )
+        async_contract = json.loads((async_out / "wasm_safe.wasmcontract.json").read_text())
+        check(async_contract["features"] == ["copy-in-out", "async-events"], "async-events feature is selected")
+        check(async_contract.get("tasks") == [], "async-events sidecar carries the tasks array")
+
+        both_out = work / "feature-both"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                both_out,
+            ]
+        )
+        both_contract = json.loads((both_out / "wasm_safe.wasmcontract.json").read_text())
+        check(
+            both_contract["features"] == ["copy-in-out", "shared-memory", "async-events"],
+            "combined features are sorted and keep the base feature",
+        )
+
+        proc = run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "nested-records",
                 "-o",
                 work / "bad-f",
             ],

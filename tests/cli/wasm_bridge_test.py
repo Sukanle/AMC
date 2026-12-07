@@ -57,7 +57,23 @@ def main() -> int:
         run([amc, "build", "-c", fixtures / "safe.abic.toml", "-B", work])
         abix = next(work.rglob("wasm_safe.abix"))
         out = work / "out"
-        run([amc, "generate", abix, "-l", "wasm", "--wasm-capability", "world.read", "-o", out])
+        run(
+            [
+                amc,
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-capability",
+                "world.read",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                out,
+            ]
+        )
 
         bridge_dir = out / "bridge"
         check((bridge_dir / "amc_wasm_bridge.h").is_file(), "bridge header is written")
@@ -70,8 +86,11 @@ def main() -> int:
         manifest = json.loads((bridge_dir / "amc_wasm_manifest.json").read_text())
         check(manifest["schema"] == "amc.wasm.bridge/1", "manifest schema")
         check(manifest["runtime"] == "user", "manifest records the runtime-agnostic mode")
-        check(manifest["features"] == ["copy-in-out"], "manifest carries the sorted feature set")
-        check(manifest["features_mask"] == 1, "manifest carries the feature mask")
+        check(
+            manifest["features"] == ["copy-in-out", "shared-memory", "async-events"],
+            "manifest carries the sorted feature set",
+        )
+        check(manifest["features_mask"] == 7, "manifest carries the feature mask")
         check(manifest["guest_pointer_bits"] == 32, "manifest carries the guest pointer width")
         check(
             [function["name"] for function in manifest["functions"]] == ["wasm_add", "wasm_make_point"],

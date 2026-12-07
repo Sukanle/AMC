@@ -1,0 +1,12 @@
+[package]
+name = "wasm_shared"
+version = "1.0"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["safe_shared.hpp"]
+symbols = ["abix_wasm_shared_span", "wasm_shared_sum"]
+
+[[export]]
+output = "wasm_shared.abix"

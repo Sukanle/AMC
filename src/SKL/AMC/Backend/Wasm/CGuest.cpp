@@ -128,8 +128,12 @@ Shape shape_of(const ABIModule &module, Hash128 id) {
             shape.element_name = scalar_name(canonical_type(module, canonical.element).kind);
             if (shape.element_name.empty()) shape.element_name = "record";
             break;
-        case CanonicalKind::RECORD: shape.c_type = "amc_wasm_" + record_name(module, id); break;
-        default:                    break;
+        case CanonicalKind::RECORD:
+            shape.c_type = find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span"
+                             ? "amc_wasm_shared_span"
+                             : "amc_wasm_" + record_name(module, id);
+            break;
+        default: break;
     }
     return shape;
 }
@@ -146,8 +150,11 @@ std::string put_function(const ABIModule &module, Hash128 id) {
         case CanonicalKind::HANDLE: return "amc_wasm_put_u64";
         case CanonicalKind::STRING: return "amc_wasm_put_string";
         case CanonicalKind::SPAN:   return "amc_wasm_put_" + shape.c_type;
-        case CanonicalKind::RECORD: return "amc_wasm_put_" + record_name(module, id);
-        default:                    return {};
+        case CanonicalKind::RECORD:
+            return find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span"
+                     ? "amc_wasm_put_shared_span"
+                     : "amc_wasm_put_" + record_name(module, id);
+        default: return {};
     }
 }
 
@@ -161,8 +168,11 @@ std::string read_function(const ABIModule &module, Hash128 id) {
         case CanonicalKind::F32:    return "amc_wasm_read_f32";
         case CanonicalKind::F64:    return "amc_wasm_read_f64";
         case CanonicalKind::HANDLE: return "amc_wasm_read_u64";
-        case CanonicalKind::RECORD: return "amc_wasm_read_" + record_name(module, id);
-        default:                    return {};
+        case CanonicalKind::RECORD:
+            return find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span"
+                     ? "amc_wasm_read_shared_span"
+                     : "amc_wasm_read_" + record_name(module, id);
+        default: return {};
     }
 }
 
@@ -175,7 +185,10 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
             code += fmt::format("    amc_wasm_put_{}(&writer, {});\n", shape.c_type, value);
             break;
         case CanonicalKind::RECORD:
-            code += fmt::format("    amc_wasm_put_{}(&writer, &{});\n", record_name(module, id), value);
+            if (find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span")
+                code += fmt::format("    amc_wasm_put_shared_span(&writer, {});\n", value);
+            else
+                code += fmt::format("    amc_wasm_put_{}(&writer, &{});\n", record_name(module, id), value);
             break;
         default: code += fmt::format("    {}(&writer, {});\n", put_function(module, id), value); break;
     }
@@ -185,7 +198,10 @@ void emit_read(const ABIModule &module, Hash128 id, const std::string &out, std:
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
         case CanonicalKind::RECORD:
-            code += fmt::format("    amc_wasm_read_{}(&reader, {});\n", record_name(module, id), out);
+            if (find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span")
+                code += fmt::format("    amc_wasm_read_shared_span(&reader, {});\n", out);
+            else
+                code += fmt::format("    amc_wasm_read_{}(&reader, {});\n", record_name(module, id), out);
             break;
         case CanonicalKind::STRING:
         case CanonicalKind::SPAN:   code += "    /* v1 rejects borrowed string/span returns. */\n"; break;
@@ -246,6 +262,39 @@ typedef struct amc_wasm_str {
     uint32_t len;
 } amc_wasm_str;
 
+#define AMC_WASM_SHARED_SPAN_FLAG_SHARED 1u
+
+typedef struct amc_wasm_shared_span {
+    uint32_t offset;
+    uint32_t len;
+    uint32_t flags;
+    uint32_t generation;
+} amc_wasm_shared_span;
+
+typedef struct amc_wasm_async_token {
+    uint64_t id;
+    uint32_t flags;
+    uint32_t reserved;
+} amc_wasm_async_token;
+
+typedef struct amc_wasm_async_completion {
+    amc_wasm_async_token token;
+    uint32_t state;
+    uint32_t status;
+    uint32_t payload_offset;
+    uint32_t payload_len;
+} amc_wasm_async_completion;
+
+typedef struct amc_wasm_event_ex {
+    uint32_t event_id;
+    uint32_t flags;
+    uint64_t task_id;
+    uint32_t state;
+    uint32_t timeout_ms;
+    uint32_t payload_offset;
+    uint32_t payload_len;
+} amc_wasm_event_ex;
+
 )C";
 
     for (const auto &span : collect_spans(module, contract)) {
@@ -255,7 +304,7 @@ typedef struct amc_wasm_str {
 
     for (const WasmType &type : contract.types) {
         const Type *abi_type = find_type(module, type.type_id);
-        if (abi_type == nullptr) continue;
+        if (abi_type == nullptr || abi_type->name == "abix_wasm_shared_span") continue;
         code += fmt::format("typedef struct amc_wasm_{} {{\n", c_ident(abi_type->name));
         for (const WasmField &field : type.fields) {
             const Shape shape = shape_of(module, field.type_id);
@@ -292,13 +341,16 @@ typedef struct amc_wasm_str {
     }
     code += "\namc_wasm_status amc_wasm_release_handle(uint64_t handle);\n";
     code += "int32_t amc_wasm_has_capability(const char *name, uint32_t len);\n";
-    code += "int32_t on_event(uint32_t event_id, uint32_t payload_ptr, uint32_t payload_len);\n\n";
+    code += "int32_t on_event(uint32_t event_id, uint32_t payload_ptr, uint32_t payload_len);\n";
+    code += "int32_t abix_wasm_on_event_ex(uint32_t event_ptr);\n";
+    code += "int32_t abix_wasm_on_async(uint32_t completion_ptr);\n";
+    code += "int32_t abix_wasm_on_cancel(uint64_t task_id);\n\n";
     code += "#ifdef __cplusplus\n}\n#endif\n\n#endif /* AMC_WASM_GUEST_H */\n";
 }
 
 void emit_record_codec(const ABIModule &module, const WasmType &type, std::string &code) {
     const Type *abi_type = find_type(module, type.type_id);
-    if (abi_type == nullptr) return;
+    if (abi_type == nullptr || abi_type->name == "abix_wasm_shared_span") return;
     const std::string name = c_ident(abi_type->name);
     code += fmt::format(
         "static inline void amc_wasm_put_{}(amc_wasm_writer *writer, const amc_wasm_{} *value) {{\n", name, name);
@@ -486,6 +538,13 @@ static inline void amc_wasm_put_string(amc_wasm_writer *writer, amc_wasm_str val
     if (value.len != 0) amc_wasm_put_bytes(writer, value.data, value.len);
 }
 
+static inline void amc_wasm_put_shared_span(amc_wasm_writer *writer, amc_wasm_shared_span value) {
+    amc_wasm_put_u32(writer, value.offset);
+    amc_wasm_put_u32(writer, value.len);
+    amc_wasm_put_u32(writer, value.flags);
+    amc_wasm_put_u32(writer, value.generation);
+}
+
 static inline const uint8_t *amc_wasm_take(amc_wasm_reader *reader, uint32_t len) {
     if (reader->failed || len > reader->len - reader->pos) {
         reader->failed = 1;
@@ -530,6 +589,13 @@ static inline double amc_wasm_read_f64(amc_wasm_reader *reader) {
 
 static inline bool amc_wasm_read_bool(amc_wasm_reader *reader) {
     return amc_wasm_read_i32(reader) != 0;
+}
+
+static inline void amc_wasm_read_shared_span(amc_wasm_reader *reader, amc_wasm_shared_span *out) {
+    out->offset = amc_wasm_read_u32(reader);
+    out->len = amc_wasm_read_u32(reader);
+    out->flags = amc_wasm_read_u32(reader);
+    out->generation = amc_wasm_read_u32(reader);
 }
 
 static inline amc_wasm_status amc_wasm_local_error(int32_t code) {
@@ -611,6 +677,30 @@ int32_t on_event(uint32_t event_id, uint32_t payload_ptr, uint32_t payload_len) 
     (void)event_id;
     (void)payload_ptr;
     (void)payload_len;
+    return 0;
+}
+
+#if defined(__wasm__)
+__attribute__((weak))
+#endif
+int32_t abix_wasm_on_event_ex(uint32_t event_ptr) {
+    (void)event_ptr;
+    return 0;
+}
+
+#if defined(__wasm__)
+__attribute__((weak))
+#endif
+int32_t abix_wasm_on_async(uint32_t completion_ptr) {
+    (void)completion_ptr;
+    return 0;
+}
+
+#if defined(__wasm__)
+__attribute__((weak))
+#endif
+int32_t abix_wasm_on_cancel(uint64_t task_id) {
+    (void)task_id;
     return 0;
 }
 )C";

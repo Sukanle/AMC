@@ -21,7 +21,7 @@ The host must:
 3. invoke the guest `on_event` export;
 4. unload and invalidate handles.
 
-`Memory` exposes `read(ptr, len)`, `write(ptr, data, len)` and `write_u32(ptr, value)`. Every offset/length is validated by the host runtime; the bridge also bounds-checks the canonical region and output capacity.
+`Memory` exposes `read(ptr, len)`, `write(ptr, data, len)` and `write_u32(ptr, value)`. For `shared-memory`, it also exposes an optional `data(ptr, len)` zero-copy view; returning `nullptr` makes shared spans fail closed. Every offset/length is validated by the host runtime; the bridge also bounds-checks the canonical region and output capacity.
 
 ## Load gate
 
@@ -51,6 +51,12 @@ The generated `Bridge` owns:
 - dispatch by `func_id = sorted contract function index`.
 
 The host provides `HostApi { void* user; Dispatch dispatch; }` where `Dispatch` writes the canonical output region or an EPCD error.
+
+## Async events and shared memory
+
+With `async-events`, the bridge owns `submit_event` / `poll_event` / `cancel_task` / `expire_tasks`. The host decides which thread drains the queue and invokes the guest's `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries. `timeout_ms == 0` means no timeout; overdue tasks are marked failed and never delivered.
+
+With `shared-memory`, the bridge owns `create_shared` / `validate_shared` / `shared_data` / `release_shared`. `shared_data` returns a pointer from `Memory::data`; the bridge does not copy the span. Reject stale generations, mismatched offsets/lengths and `flags != kSharedSpanFlagShared`. Release the generation before the guest reuses or unloads the buffer.
 
 ## WAMR reference
 

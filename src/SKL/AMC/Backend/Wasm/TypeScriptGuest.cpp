@@ -195,6 +195,21 @@ void emit_types(
     code += "export class AmcError extends Error {\n  readonly domain: bigint;\n  readonly value: number;\n";
     code += "  constructor(domain?: bigint, value?: number);\n}\n\n";
     code += "export type AmcResult<T> = { ok: true; value: T } | { ok: false; error: AmcError };\n\n";
+    if (wasm_has_feature(contract, kWasmFeatureSharedMemory)) {
+        code += "export const AMC_WASM_SHARED_SPAN_FLAG_SHARED: number;\n";
+        code +=
+            "export interface AmcWasmSharedSpan {\n  offset: number;\n  len: number;\n  flags: number;\n  generation: "
+            "number;\n}\n\n";
+    }
+    if (wasm_has_feature(contract, kWasmFeatureAsyncEvents)) {
+        code += "export interface AmcWasmAsyncToken {\n  id: bigint;\n  flags: number;\n  reserved: number;\n}\n\n";
+        code +=
+            "export interface AmcWasmAsyncCompletion {\n  token: AmcWasmAsyncToken;\n  state: number;\n  status: "
+            "number;\n  payload_offset: number;\n  payload_len: number;\n}\n\n";
+        code +=
+            "export interface AmcWasmEventEx {\n  event_id: number;\n  flags: number;\n  task_id: bigint;\n  state: "
+            "number;\n  timeout_ms: number;\n  payload_offset: number;\n  payload_len: number;\n}\n\n";
+    }
     for (const WasmType &type : contract.types) {
         const Type *abi_type = find_type(module, type.type_id);
         if (abi_type == nullptr) continue;
@@ -236,6 +251,11 @@ void emit_runtime(
         code += js_string(contract.features[i]);
     }
     code += "];\n\n";
+    if (wasm_has_feature(contract, kWasmFeatureSharedMemory)) {
+        code += "export const AMC_WASM_SHARED_SPAN_FLAG_SHARED = 1;\n\n";
+        code += "export function sharedSpan(offset, len, generation) {\n";
+        code += "  return { offset, len, flags: AMC_WASM_SHARED_SPAN_FLAG_SHARED, generation };\n}\n\n";
+    }
     code += R"JS(const AMC_WASM_BUFFER_SIZE = 64 * 1024;
 const textEncoder = new TextEncoder();
 
