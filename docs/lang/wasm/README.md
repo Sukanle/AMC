@@ -107,7 +107,8 @@ Allowed:
 - interfaces (one receiver handle + scalar/POD signatures);
 - one synchronous `on_event` export;
 - `async-events`: `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries plus the bridge task queue;
-- `shared-memory`: `abix_wasm_shared_span` descriptor and the bridge shared-buffer table.
+- `shared-memory`: `abix_wasm_shared_span` descriptor and the bridge shared-buffer table;
+- `nested-records`: nested POD records, fixed arrays and `abix_optional<T>` fields.
 
 Rejected:
 
@@ -115,10 +116,21 @@ Rejected:
 - STL types and allocators;
 - union, bitfield, vtable, function pointers;
 - string/span returns (v1 copies in, not out);
-- owned views, nested records;
+- owned views;
 - non-UTF-8 strings;
 - exceptions/panic/RTTI across the boundary;
-- nested records, fixed arrays, optional fields and wasm64 (WAMC-14/15).
+- pointers, strings and spans inside a record;
+- wasm64 (WAMC-15).
+
+## Record shapes (WAMC-14)
+
+Select with `--wasm-feature nested-records`. The feature is part of `wasm_contract_id` and adds three additive shapes; flat POD records keep their encoding.
+
+- **Nested POD record**: fields are encoded inline in declaration order. The nested record is its own `types[]` entry; the parent field references its `type_id`.
+- **Fixed array**: `T[N]` encodes exactly `N` elements with no header, packed in element order. `canonical_size = N * canonical_size(T)`.
+- **Optional**: `abix_optional<T>` encodes a `u32 discriminant` (`0 = None`, `1 = Some`), a required-zero `u32 reserved`, then the value. The value starts at canonical offset 8; `canonical_size = 8 + canonical_size(T)`. A consumer rejects a discriminant other than 0/1 or a non-zero reserved word.
+
+Arrays and optionals are represented in the sidecar by synthetic `fields` (the array indices `[0]`... or `discriminant`/`reserved`/`value`), so the existing `type_id`/`canonical_size`/`fields` schema stays valid. A record may contain nested records, arrays and optionals; an array/optional element is a scalar or a POD record, not another dynamic shape. Pointers, strings and spans remain rejected inside records.
 
 ## Bridge and runtime
 
@@ -184,14 +196,14 @@ amc diff --format json host.wasmcontract.json guest.wasmcontract.json
 
 ## Version facts
 
-| Fact                    | Value                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `wasm_profile_version`  | `100000` (ABIX 0.1.0 packed)                                                                                 |
-| `wasm_contract_version` | `100000`                                                                                                     |
-| `features`              | `["copy-in-out"]` by default; selectable `shared-memory`, `async-events`; sorted, part of `wasm_contract_id` |
-| `guest_pointer_bits`    | `32`                                                                                                         |
-| `.abix` format          | `400000`                                                                                                     |
-| `target.pointer_bits`   | `64`                                                                                                         |
+| Fact                    | Value                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `wasm_profile_version`  | `100000` (ABIX 0.1.0 packed)                                                                                                   |
+| `wasm_contract_version` | `100000`                                                                                                                       |
+| `features`              | `["copy-in-out"]` by default; selectable `shared-memory`, `async-events`, `nested-records`; sorted, part of `wasm_contract_id` |
+| `guest_pointer_bits`    | `32`                                                                                                                           |
+| `.abix` format          | `400000`                                                                                                                       |
+| `target.pointer_bits`   | `64`                                                                                                                           |
 
 ## ABIX 0.6.0 contract identity
 
@@ -205,7 +217,8 @@ The sidecar therefore has a mandatory sorted `features` array, and the load gate
 
 ## Limitations
 
-- `amc generate` emits `copy-in-out`, `shared-memory` and `async-events`; `nested-records` and `wasm64` still fail closed until WAMC-14/15.
+- `amc generate` emits `copy-in-out`, `shared-memory`, `async-events` and `nested-records`; `wasm64` still fails closed until WAMC-15.
+- The AS/TS helpers currently represent fixed arrays and optionals as synthetic record classes (`int_3_`, `abix_optional_i32`); Rust uses `[T; N]` / `Option<T>` and C uses generated structs.
 - The generated async event entries are default stubs; guests must override them. The sidecar `shared_spans` / `tasks` arrays are empty because AMC has no source-level inventory yet.
 - Shared spans require the runtime adapter to implement `Memory::data`; without it, shared spans fail closed instead of copying.
 - Old `.abix` files without a PLATFORM section report `pointer_bits = 0`; the classifier treats that as a 64-bit host and emits `wasm.target.pointer_bits_unknown`.

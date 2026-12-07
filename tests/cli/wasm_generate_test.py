@@ -173,7 +173,8 @@ def main() -> int:
             "combined features are sorted and keep the base feature",
         )
 
-        proc = run(
+        nested_out = work / "feature-nested"
+        run(
             [
                 "generate",
                 abix,
@@ -183,12 +184,37 @@ def main() -> int:
                 "--wasm-feature",
                 "nested-records",
                 "-o",
-                work / "bad-f",
-            ],
-            expect=None,
+                nested_out,
+            ]
         )
-        check(proc.returncode != 0, "an unimplemented feature fails closed")
-        check("wasm.unsupported.feature" in proc.stderr, "unimplemented feature diagnostic id")
+        nested_contract = json.loads((nested_out / "wasm_safe.wasmcontract.json").read_text())
+        check(nested_contract["features"] == ["copy-in-out", "nested-records"], "nested-records feature is selected")
+
+        records_work = work / "records"
+        run(["build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
+        records_abix = next(records_work.rglob("wasm_records.abix"))
+        records_out = work / "records-out"
+        run(
+            [
+                "generate",
+                records_abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                records_out,
+            ]
+        )
+        records_contract = json.loads((records_out / "wasm_records.wasmcontract.json").read_text())
+        sizes = {entry["canonical_size"] for entry in records_contract["types"]}
+        check({8, 12, 32}.issubset(sizes), "nested record, array and optional canonical sizes")
+        outer = next(entry for entry in records_contract["types"] if entry["canonical_size"] == 32)
+        check(
+            [field["name"] for field in outer["fields"]] == ["inner", "values", "maybe"],
+            "nested record fields keep declaration order",
+        )
 
         proc = run(
             ["generate", abix, "-l", "wasm", "--wasm-contract-only", "--wasm-feature", "bogus", "-o", work / "bad-f2"],

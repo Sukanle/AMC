@@ -123,6 +123,30 @@ def main() -> int:
         shared_runtime = shared_out / "guest" / "typescript" / "amc_wasm.js"
         proc = run([node, source_root / "tests" / "wasm" / "ts_shared_smoke.mjs", shared_runtime])
         check("ts shared smoke: ok" in proc.stdout, "JavaScript helper encodes shared-span records")
+
+        # Nested records, fixed arrays and optional fields.
+        records_work = work / "records"
+        run([amc, "build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
+        records_abix = next(records_work.rglob("wasm_records.abix"))
+        records_out = work / "records-out"
+        run(
+            [
+                amc,
+                "generate",
+                records_abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "typescript",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                records_out,
+            ]
+        )
+        records_runtime = records_out / "guest" / "typescript" / "amc_wasm.js"
+        proc = run([node, source_root / "tests" / "wasm" / "ts_records_smoke.mjs", records_runtime])
+        check("ts records smoke: ok" in proc.stdout, "JavaScript helper encodes nested records and arrays")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

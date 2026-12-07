@@ -146,6 +146,8 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
                 case CanonicalKind::F64:    code += "        w.f64(value);\n"; break;
                 case CanonicalKind::HANDLE: code += "        w.u64(value);\n"; break;
                 case CanonicalKind::RECORD:
+                case CanonicalKind::ARRAY:
+                case CanonicalKind::OPTIONAL:
                     code += fmt::format("        write_{}(w, value);\n", record_name(module, shape.element));
                     break;
                 default: break;
@@ -153,6 +155,8 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
             code += "      });\n";
             break;
         case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL:
             code += fmt::format("      write_{}(w, {});\n", record_name(module, id), value);
             break;
         case CanonicalKind::VOID: break;
@@ -171,6 +175,8 @@ void emit_read(const ABIModule &module, Hash128 id, const std::string &out, std:
         case CanonicalKind::F64:    code += fmt::format("    const {} = r.f64();\n", out); break;
         case CanonicalKind::HANDLE: code += fmt::format("    const {} = r.u64();\n", out); break;
         case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL:
             code += fmt::format("    const {} = read_{}(r);\n", out, record_name(module, id));
             break;
         default: break;
@@ -394,6 +400,8 @@ class Reader {
                 case CanonicalKind::F64:    code += fmt::format("    {}: r.f64(),\n", js_ident(field.name)); break;
                 case CanonicalKind::HANDLE: code += fmt::format("    {}: r.u64(),\n", js_ident(field.name)); break;
                 case CanonicalKind::RECORD:
+                case CanonicalKind::ARRAY:
+                case CanonicalKind::OPTIONAL:
                     code +=
                         fmt::format("    {}: read_{}(r),\n", js_ident(field.name), record_name(module, field.type_id));
                     break;

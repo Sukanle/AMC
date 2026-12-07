@@ -1,0 +1,12 @@
+[package]
+name = "wasm_records"
+version = "1.0"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["safe_records.hpp"]
+symbols = ["Inner", "Outer", "wasm_outer_sum"]
+
+[[export]]
+output = "wasm_records.abix"

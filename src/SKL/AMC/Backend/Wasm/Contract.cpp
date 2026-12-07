@@ -468,7 +468,12 @@ struct HashKeyLess {
 };
 
 bool types_equal(const WasmType &lhs, const WasmType &rhs) {
-    if (lhs.canonical_size != rhs.canonical_size || lhs.fields.size() != rhs.fields.size()) return false;
+    if (lhs.kind != rhs.kind
+        || lhs.canonical_size != rhs.canonical_size
+        || lhs.element_count != rhs.element_count
+        || !(lhs.element_type == rhs.element_type)
+        || lhs.fields.size() != rhs.fields.size())
+        return false;
     for (size_t i = 0; i < lhs.fields.size(); ++i)
         if (!(lhs.fields[i].type_id == rhs.fields[i].type_id)
             || lhs.fields[i].name != rhs.fields[i].name

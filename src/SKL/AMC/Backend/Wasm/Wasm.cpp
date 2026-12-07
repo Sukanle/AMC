@@ -49,6 +49,8 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
     classify.profile_version = options.profile_version;
     classify.contract_version = options.contract_version;
     classify.strict = options.strict;
+    classify.nested_records =
+        (options.features.size() != 0 && wasm_features_mask(options.features) & kWasmFeatureNestedRecords) != 0;
     if (!classify_wasm_contract(module, classify, contract, diagnostics)) return false;
 
     std::vector<std::string> features = options.features;
@@ -75,12 +77,13 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
             "the wasm64 feature must agree with guest_pointer_bits == 64");
         return false;
     }
-    // WAMC-12/13 add the shared-memory and async-events generators. Nested
-    // records and wasm64 remain WAMC-14/15 work.
-    constexpr uint32_t kGeneratedFeatures = kWasmFeatureCopyInOut | kWasmFeatureSharedMemory | kWasmFeatureAsyncEvents;
+    // WAMC-12/13 add shared-memory and async-events; WAMC-14 adds nested
+    // records, fixed arrays and optional fields. wasm64 remains WAMC-15 work.
+    constexpr uint32_t kGeneratedFeatures =
+        kWasmFeatureCopyInOut | kWasmFeatureSharedMemory | kWasmFeatureAsyncEvents | kWasmFeatureNestedRecords;
     if ((feature_mask & ~kGeneratedFeatures) != 0) {
         diagnostics::add_error(diagnostics, "wasm.unsupported.feature", "backend",
-            "this AMC build generates copy-in-out, shared-memory and async-events only");
+            "this AMC build generates copy-in-out, shared-memory, async-events and nested-records only");
         return false;
     }
     contract.features = std::move(features);

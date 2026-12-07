@@ -107,7 +107,8 @@ const result = api.wasm_add(2, 3);
 - 接口（一个接收者 handle 加上标量/POD 签名）；
 - 一个同步的 `on_event` 导出；
 - `async-events`： `abix_wasm_on_event_ex` / `on_async` / `on_cancel` 条目以及 bridge 任务队列；
-- `shared-memory`： `abix_wasm_shared_span` 描述符以及 bridge 共享缓冲区表。
+- `shared-memory`： `abix_wasm_shared_span` 描述符以及 bridge 共享缓冲区表；
+- `nested-records`：嵌套 POD record、固定数组与 `abix_optional<T>` 字段。
 
 禁止的内容：
 
@@ -118,7 +119,18 @@ const result = api.wasm_add(2, 3);
 - owned view；
 - 非 UTF-8 字符串；
 - 跨边界传递的异常/panic/RTTI；
-- 嵌套记录、固定数组、可选字段以及 wasm64（WAMC-14/15）。
+- record 内的指针、字符串与 span；
+- wasm64（WAMC-15）。
+
+## 记录形状（WAMC-14）
+
+通过 `--wasm-feature nested-records` 选择。该 feature 属于 `wasm_contract_id`，新增三种可叠加形状；flat POD record 的编码不变。
+
+- **嵌套 POD record**：字段按声明顺序内联编码。嵌套 record 拥有自己的 `types[]` 条目；父字段引用其 `type_id`。
+- **固定数组**：`T[N]` 编码为恰好 `N` 个元素，无 header，按元素顺序 packed。`canonical_size = N * canonical_size(T)`。
+- **Optional**：`abix_optional<T>` 编码为 `u32 discriminant`（`0 = None`，`1 = Some`）、必须为 0 的 `u32 reserved`，随后是 value。value 从 canonical offset 8 开始；`canonical_size = 8 + canonical_size(T)`。消费方必须拒绝 0/1 之外的 discriminant 或非 0 的 reserved。
+
+数组与 optional 在 sidecar 中用合成 `fields` 表示（数组下标 `[0]`...， optional 的 `discriminant`/`reserved`/`value`），因此现有 `type_id`/`canonical_size`/`fields` schema 仍然有效。record 可以包含嵌套 record、数组和 optional；数组/optional 的元素只能是标量或 POD record，不能是另一种动态形状。record 内的指针、字符串和 span 仍然拒绝。
 
 ## Bridge 与运行时
 
@@ -184,14 +196,14 @@ amc diff --format json host.wasmcontract.json guest.wasmcontract.json
 
 ## 版本相关信息
 
-| 信息项                  | 值                                                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `wasm_profile_version`  | `100000`（ABIX 0.1.0 packed 版本）                                                                           |
-| `wasm_contract_version` | `100000`                                                                                                     |
-| `features`              | 默认为 `["copy-in-out"]`；也可选择 `shared-memory`、`async-events`；已排序，属于 `wasm_contract_id` 的一部分 |
-| `guest_pointer_bits`    | `32`                                                                                                         |
-| `.abix` 格式            | `400000`                                                                                                     |
-| `target.pointer_bits`   | `64`                                                                                                         |
+| 信息项                  | 值                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `wasm_profile_version`  | `100000`（ABIX 0.1.0 packed 版本）                                                                                             |
+| `wasm_contract_version` | `100000`                                                                                                                       |
+| `features`              | 默认为 `["copy-in-out"]`；也可选择 `shared-memory`、`async-events`、`nested-records`；已排序，属于 `wasm_contract_id` 的一部分 |
+| `guest_pointer_bits`    | `32`                                                                                                                           |
+| `.abix` 格式            | `400000`                                                                                                                       |
+| `target.pointer_bits`   | `64`                                                                                                                           |
 
 ## ABIX 0.6.0 contract 身份
 
@@ -205,7 +217,8 @@ profile || contract || features(u32be) || guest_pointer_bits(u32be) || body
 
 ## 局限性
 
-- `amc generate` 会生成 `copy-in-out`、`shared-memory` 和 `async-events`；而 `nested-records` 与 `wasm64` 在 WAMC-14/15 发布之前仍会处于 fail-closed 状态。
+- `amc generate` 会生成 `copy-in-out`、`shared-memory`、`async-events` 和 `nested-records`；`wasm64` 在 WAMC-15 之前仍 fail-closed。
+- AS/TS helper 目前把固定数组与 optional 表示为合成 record class（`int_3_`、`abix_optional_i32`）；Rust 使用 `[T; N]` / `Option<T>`，C 使用生成的结构体。
 - 生成的异步事件条目均为默认的占位内容，guest 程序必须对其进行重写。由于 AMC 目前尚无源级 manifest，sidecar 中的 `shared_spans` / `tasks` 数组为空。
 - shared span 需要运行时适配器实现 `Memory::data`；若无该功能，shared span 会直接进入 fail-closed 状态，而无法实现数据复制。
 - 缺少 PLATFORM 部分的旧版 `.abix` 文件会报告 `pointer_bits = 0`；分类器会将其视为 64 位宿主，并生成 `wasm.target.pointer_bits_unknown`。

@@ -39,7 +39,8 @@ amc generate hello_wasm.abix -l wasm --wasm-guest all -o out-all
 ```bash
 amc generate hello_wasm.abix -l wasm --wasm-feature shared-memory -o out-shared
 amc generate hello_wasm.abix -l wasm --wasm-feature async-events -o out-async
-# both keep the base copy-in-out feature
+amc generate hello_wasm.abix -l wasm --wasm-feature nested-records -o out-records
+# all keep the base copy-in-out feature
 ```
 
 有关 C、AssemblyScript 与 TypeScript helper 的契约，以及异步事件和共享内存相关内容，请参阅 [`docs/lang/wasm/README_ZH.md`](../../docs/lang/wasm/README_ZH.md#guest-sdk)。

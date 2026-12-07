@@ -47,10 +47,19 @@ struct WasmField {
     uint32_t canonical_offset = 0;
 };
 
+enum class WasmTypeKind : uint32_t {
+    RECORD = 0,
+    ARRAY = 1,
+    OPTIONAL = 2,
+};
+
 struct WasmType {
     Hash128 type_id{};
+    WasmTypeKind kind = WasmTypeKind::RECORD;
+    Hash128 element_type{};       // array/optional element TypeID
+    uint32_t element_count = 0;   // fixed-array count
     uint32_t canonical_size = 0;
-    std::vector<WasmField> fields;   // declaration order
+    std::vector<WasmField> fields;   // declaration order; synthetic for array/optional
 };
 
 struct WasmFunction {

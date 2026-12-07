@@ -181,6 +181,45 @@ pub extern "C" fn amc_smoke() -> i32 {
             run([cargo, "build", "--target", "wasm32-unknown-unknown", "--quiet"], cwd=string_smoke)
             string_wasm = string_smoke / "target" / "wasm32-unknown-unknown" / "debug" / "amc_wasm_strings.wasm"
             check(string_wasm.is_file(), "string SDK builds for wasm32-unknown-unknown")
+        # Nested records, fixed arrays and optional fields.
+        records_work = work / "records"
+        run([amc, "build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
+        records_abix = next(records_work.rglob("wasm_records.abix"))
+        records_out = work / "records_out"
+        run(
+            [
+                amc,
+                "generate",
+                records_abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "rust",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                records_out,
+            ]
+        )
+        records_guest = records_out / "guest" / "rust" / "amc_wasm.rs"
+        check(records_guest.is_file(), "nested-record Rust guest SDK is written")
+        if records_guest.is_file():
+            records_smoke = work / "records_smoke"
+            records_smoke.mkdir()
+            (records_smoke / "Cargo.toml").write_text(
+                "[package]\n"
+                'name = "amc_wasm_records"\n'
+                'version = "0.1.0"\n'
+                'edition = "2021"\n\n'
+                "[lib]\n"
+                'path = "amc_wasm.rs"\n'
+                'crate-type = ["cdylib"]\n'
+            )
+            shutil.copy(records_guest, records_smoke / "amc_wasm.rs")
+            run([cargo, "build", "--target", "wasm32-unknown-unknown", "--quiet"], cwd=records_smoke)
+            records_wasm = records_smoke / "target" / "wasm32-unknown-unknown" / "debug" / "amc_wasm_records.wasm"
+            check(records_wasm.is_file(), "nested-record Rust guest builds for wasm32")
+
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

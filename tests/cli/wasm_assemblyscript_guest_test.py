@@ -82,6 +82,31 @@ def main() -> int:
         check("export function abix_wasm_on_event_ex(" in text, "AssemblyScript exports the async event entry")
         check("export class AmcWasmSharedSpan" in text, "AssemblyScript defines the shared-span type")
 
+        records_work = work / "records"
+        run([amc, "build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
+        records_abix = next(records_work.rglob("wasm_records.abix"))
+        records_out = work / "records-out"
+        run(
+            [
+                amc,
+                "generate",
+                records_abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "assemblyscript",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                records_out,
+            ]
+        )
+        records_source = records_out / "guest" / "assemblyscript" / "amc_wasm.ts"
+        records_text = records_source.read_text()
+        check("export class Outer" in records_text, "AssemblyScript defines nested record classes")
+        check("export class int_3_" in records_text, "AssemblyScript defines fixed-array classes")
+        check("abix_optional_i32" in records_text, "AssemblyScript defines optional classes")
+
         asc = shutil.which("asc")
         if asc is None:
             print("  [SKIP] asc is not installed; compile/run step skipped")
@@ -106,6 +131,10 @@ def main() -> int:
             wasm = work / "as_guest.wasm"
             run([asc, smoke_source, "--outFile", wasm, "--optimize"])
             check(wasm.is_file(), "AssemblyScript guest builds for wasm32")
+            records_wasm = work / "as_records.wasm"
+            run([asc, records_source, "--outFile", records_wasm, "--optimize"])
+            check(records_wasm.is_file(), "AssemblyScript nested-record guest builds for wasm32")
+
             node = shutil.which("node")
             if node is None:
                 print("  [SKIP] node is not installed; runtime smoke skipped")

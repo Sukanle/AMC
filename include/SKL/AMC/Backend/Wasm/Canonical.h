@@ -44,6 +44,8 @@ enum class CanonicalKind : uint32_t {
     STRING,
     SPAN,
     RECORD,
+    ARRAY,
+    OPTIONAL,
     HANDLE,
     ERROR,
     INTERFACE,
@@ -54,7 +56,8 @@ enum class CanonicalKind : uint32_t {
 struct CanonicalType {
     CanonicalKind kind = CanonicalKind::UNSUPPORTED;
     uint32_t size = 0;
-    Hash128 element{};   // span element TypeID; zero otherwise
+    Hash128 element{};    // span/array/optional element TypeID; zero otherwise
+    uint32_t count = 0;   // fixed-array element count; zero otherwise
 };
 
 // ABIX-STD borrowed/owned view spellings. These are contract facts carried by

@@ -234,6 +234,48 @@ def main() -> int:
             ]
         )
         check(shared_wasm.is_file(), "C shared-span record builds for wasm32")
+
+        # Nested records, fixed arrays and optional fields.
+        records_work = work / "records"
+        run([amc, "build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
+        records_abix = next(records_work.rglob("wasm_records.abix"))
+        records_out = work / "records-out"
+        run(
+            [
+                amc,
+                "generate",
+                records_abix,
+                "-l",
+                "wasm",
+                "--wasm-guest",
+                "c",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                records_out,
+            ]
+        )
+        records_dir = records_out / "guest" / "c"
+        records_wasm = work / "c_records_guest.wasm"
+        run(
+            [
+                clang,
+                "--target=wasm32-unknown-unknown",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-function",
+                "-nostdlib",
+                "-Wl,--no-entry",
+                "-Wl,--export=on_event",
+                f"-I{records_dir}",
+                records_dir / "amc_wasm.c",
+                "-o",
+                records_wasm,
+            ]
+        )
+        check(records_wasm.is_file(), "C nested-record/array/optional SDK builds for wasm32")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

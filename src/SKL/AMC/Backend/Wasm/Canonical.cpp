@@ -114,6 +114,8 @@ uint32_t canonical_kind_size(CanonicalKind kind) {
         case CanonicalKind::F64:         return 8;
         case CanonicalKind::SPAN:
         case CanonicalKind::HANDLE:      return 8;
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL:    return 0;
         case CanonicalKind::STRING:
         case CanonicalKind::ERROR:       return 16;
         case CanonicalKind::INTERFACE:   return 24;
@@ -158,8 +160,11 @@ bool canonical_record(const ABIModule &module, const Type &type, uint32_t &size,
             return false;
         }
         const CanonicalType canonical = canonical_type_of(module, *field_type);
-        if (!is_scalar_kind(canonical.kind)) {
-            error = fmt::format("record '{}' field '{}' is not a flat scalar", type.name, field.name);
+        if (!is_scalar_kind(canonical.kind)
+            && canonical.kind != CanonicalKind::RECORD
+            && canonical.kind != CanonicalKind::ARRAY
+            && canonical.kind != CanonicalKind::OPTIONAL) {
+            error = fmt::format("record '{}' field '{}' is not a POD value", type.name, field.name);
             return false;
         }
         offset += canonical.size;
@@ -214,10 +219,31 @@ CanonicalType canonical_type_of(const ABIModule &module, const Type &type) {
 
     if ((type.flags & type_opaque) != 0) return {CanonicalKind::HANDLE, 8, {}};
 
+    if (type.kind == TypeKind::RECORD
+        && (type.name.rfind("abix_optional_", 0) == 0 || type.name.find("abix_optional<") != std::string::npos)) {
+        const Field *value = find_field(module, type, "value");
+        if (value == nullptr) return {};
+        const Type *value_type = find_type(module, value->type_id);
+        if (value_type == nullptr) return {};
+        const CanonicalType element = canonical_type_of(module, *value_type);
+        if (element.kind == CanonicalKind::UNSUPPORTED || element.kind == CanonicalKind::VOID) return {};
+        const uint64_t size = 8u + element.size;
+        if (size > UINT32_MAX) return {};
+        return {CanonicalKind::OPTIONAL, static_cast<uint32_t>(size), value->type_id, 1};
+    }
+
     switch (type.kind) {
         case TypeKind::PRIMITIVE: return canonical_primitive(type.primitive_abi);
         case TypeKind::ENUM:      return {CanonicalKind::ENUM, 4, {}};
-        case TypeKind::RECORD:    {
+        case TypeKind::ARRAY:     {
+            if (type.array_count == 0 || type.element_type == Hash128{}) return {};
+            const CanonicalType element = canonical_type(module, type.element_type);
+            if (element.kind == CanonicalKind::UNSUPPORTED || element.kind == CanonicalKind::VOID) return {};
+            const uint64_t size = static_cast<uint64_t>(element.size) * type.array_count;
+            if (size > UINT32_MAX) return {};
+            return {CanonicalKind::ARRAY, static_cast<uint32_t>(size), type.element_type, type.array_count};
+        }
+        case TypeKind::RECORD: {
             uint32_t size = 0;
             std::string error;
             if (!canonical_record(module, type, size, error)) return {};

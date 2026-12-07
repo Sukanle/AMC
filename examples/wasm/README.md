@@ -39,7 +39,8 @@ Optional runtime features:
 ```bash
 amc generate hello_wasm.abix -l wasm --wasm-feature shared-memory -o out-shared
 amc generate hello_wasm.abix -l wasm --wasm-feature async-events -o out-async
-# both keep the base copy-in-out feature
+amc generate hello_wasm.abix -l wasm --wasm-feature nested-records -o out-records
+# all keep the base copy-in-out feature
 ```
 
 See [`docs/lang/wasm/README.md`](../../docs/lang/wasm/README.md#guest-sdks) for the C, AssemblyScript and TypeScript helper contracts, and the async/shared-memory sections.

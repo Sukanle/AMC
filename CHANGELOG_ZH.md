@@ -9,6 +9,8 @@
 - WAMC-12：异步事件与 bridge 任务队列。`--wasm-feature async-events` 选择该 feature；guest 保留 `on_event`，新增 `abix_wasm_on_event_ex` / `on_async` / `on_cancel`。生成的 bridge 提供 `submit_event` / `poll_event` / `cancel_task` / `expire_tasks`，带超时隔离与取消。
 - WAMC-13：共享内存。`--wasm-feature shared-memory` 选择该 feature；`abix_wasm_shared_span` 是 16 字节 record（offset/len/flags/generation）。bridge 提供 `create_shared` / `validate_shared` / `shared_data` / `release_shared`；`Memory::data` 提供零拷贝视图，运行时无法暴露指针时 shared span fail-closed。
 
+- WAMC-14：嵌套 record、固定数组与 optional 字段。`--wasm-feature nested-records` 选择该 feature。嵌套 POD record 内联编码；`T[N]` 编码为 N 个 packed 元素且无 header；`abix_optional<T>` 编码为 `u32` discriminant、必须为 0 的 reserved，以及 offset 8 处的 value。sidecar 通过合成字段保持现有 `type_id`/`canonical_size`/`fields` schema；record 内的指针、字符串与 span 仍拒绝。
+
 ## v0.5.2 — 2026-12-06（2026-12-07 重建）
 
 ### 破坏性变更（2026-12-07 重建）

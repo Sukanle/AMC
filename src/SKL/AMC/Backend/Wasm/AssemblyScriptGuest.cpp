@@ -130,8 +130,10 @@ Shape shape_of(const ABIModule &module, Hash128 id) {
             shape.as_type = "Array<" + shape.element_type + ">";
             break;
         }
-        case CanonicalKind::RECORD: shape.as_type = record_name(module, id); break;
-        default:                    break;
+        case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL: shape.as_type = record_name(module, id); break;
+        default:                      break;
     }
     return shape;
 }
@@ -151,23 +153,27 @@ std::string put_method(const ABIModule &module, Hash128 id) {
         case CanonicalKind::STRING: return "string";
         case CanonicalKind::SPAN:
             return "span_" + (shape.element_type.empty() ? std::string("value") : shape.element_type);
-        case CanonicalKind::RECORD: return "record_" + record_name(module, id);
-        default:                    return {};
+        case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL: return "record_" + record_name(module, id);
+        default:                      return {};
     }
 }
 
 std::string read_method(const ABIModule &module, Hash128 id) {
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
-        case CanonicalKind::BOOL:   return "bool";
+        case CanonicalKind::BOOL:     return "bool";
         case CanonicalKind::I32:
-        case CanonicalKind::ENUM:   return "i32";
-        case CanonicalKind::I64:    return "i64";
-        case CanonicalKind::F32:    return "f32";
-        case CanonicalKind::F64:    return "f64";
-        case CanonicalKind::HANDLE: return "u64";
-        case CanonicalKind::RECORD: return "record_" + record_name(module, id);
-        default:                    return {};
+        case CanonicalKind::ENUM:     return "i32";
+        case CanonicalKind::I64:      return "i64";
+        case CanonicalKind::F32:      return "f32";
+        case CanonicalKind::F64:      return "f64";
+        case CanonicalKind::HANDLE:   return "u64";
+        case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL: return "record_" + record_name(module, id);
+        default:                      return {};
     }
 }
 
@@ -175,7 +181,11 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
         case CanonicalKind::SPAN:   code += fmt::format("    put_{}(w, {});\n", put_method(module, id), value); break;
-        case CanonicalKind::RECORD: code += fmt::format("    put_{}(w, {});\n", record_name(module, id), value); break;
+        case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL:
+            code += fmt::format("    put_{}(w, {});\n", record_name(module, id), value);
+            break;
         case CanonicalKind::STRING: code += fmt::format("    w.string({});\n", value); break;
         case CanonicalKind::VOID:   break;
         default:                    code += fmt::format("    w.{}({});\n", put_method(module, id), value); break;
@@ -186,6 +196,8 @@ void emit_read(const ABIModule &module, Hash128 id, const std::string &out, std:
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
         case CanonicalKind::RECORD:
+        case CanonicalKind::ARRAY:
+        case CanonicalKind::OPTIONAL:
             code += fmt::format("    let {} = read_{}(r);\n", out, record_name(module, id));
             break;
         case CanonicalKind::STRING:
@@ -207,13 +219,17 @@ void emit_record(const ABIModule &module, const WasmType &type, std::string &cod
     code += fmt::format("\n  constructor(");
     for (size_t i = 0; i < type.fields.size(); ++i) {
         if (i != 0) code += ", ";
-        code +=
-            fmt::format("{}: {} = {}", as_ident(type.fields[i].name), shape_of(module, type.fields[i].type_id).as_type,
-                shape_of(module, type.fields[i].type_id).kind == CanonicalKind::BOOL ? "false"
-                : shape_of(module, type.fields[i].type_id).kind == CanonicalKind::F32
-                        || shape_of(module, type.fields[i].type_id).kind == CanonicalKind::F64
-                    ? "0.0"
-                    : "0");
+        const Shape field_shape = shape_of(module, type.fields[i].type_id);
+        std::string default_value = "0";
+        if (field_shape.kind == CanonicalKind::BOOL)
+            default_value = "false";
+        else if (field_shape.kind == CanonicalKind::F32 || field_shape.kind == CanonicalKind::F64)
+            default_value = "0.0";
+        else if (field_shape.kind == CanonicalKind::RECORD
+                 || field_shape.kind == CanonicalKind::ARRAY
+                 || field_shape.kind == CanonicalKind::OPTIONAL)
+            default_value = "new " + field_shape.as_type + "()";
+        code += fmt::format("{}: {} = {}", as_ident(type.fields[i].name), field_shape.as_type, default_value);
     }
     code += ") {\n";
     for (const WasmField &field : type.fields)
