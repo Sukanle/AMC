@@ -229,10 +229,10 @@ profile || contract || features(u32be) || guest_pointer_bits(u32be) || body
 
 ## 评估报告（WAMC-16/17）
 
-- [Python / JavaScript guest 路径](python-js-paths.md)：Pyodide、MicroPython、 RustPython、QuickJS、Javy 与 sidecar 对比；这是评估，不代表官方 Python/JS guest 支持。
-- [Component Model / WIT 对齐](component-model-wit.md)：canonical ABI 对比、 adapter 方案，以及为什么 WIT 不是 v0.6.0 的 wire format。
+- [Python / JavaScript guest 路径](python-js-paths_zh.md)：Pyodide、MicroPython、RustPython、QuickJS、Javy 与 sidecar 对比；这是评估，不代表官方 Python/JS guest 支持。
+- [Component Model / WIT 对齐](component-model-wit_zh.md)：canonical ABI 对比、 adapter 方案，以及为什么 WIT 不是 v0.6.0 的 wire format。
 
-这两份报告的中文翻译暂缓；其余 WASM 文档已有 `_ZH` / `_zh` 版本。
+这两份报告的中文版本已补齐；其余 WASM 文档也保持 `_ZH` / `_zh` 版本。
 
 ## 局限性
 

@@ -1,5 +1,9 @@
 # Component Model and WIT alignment (WAMC-17)
 
+<p align="center">
+  <a href="component-model-wit_zh.md">中文</a> · English
+</p>
+
 Status: evaluation report for v0.6.0. AMC does **not** adopt the WASM Component Model or WIT as its wire format yet.
 
 ## Scope

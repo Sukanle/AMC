@@ -232,7 +232,7 @@ Limits and status:
 - [Python and JavaScript guest paths](python-js-paths.md) — Pyodide, MicroPython, RustPython, QuickJS, Javy and sidecar comparison. This is an evaluation, not official Python/JS guest support.
 - [Component Model and WIT alignment](component-model-wit.md) — canonical ABI comparison, adapter options and why WIT is not the v0.6.0 wire format.
 
-Chinese translations for these two reports are pending; the other WASM guides have `_ZH` / `_zh` versions.
+Chinese versions: [`python-js-paths_zh.md`](python-js-paths_zh.md) and [`component-model-wit_zh.md`](component-model-wit_zh.md).
 
 ## Limitations
 

@@ -1,5 +1,9 @@
 # Python and JavaScript guest paths (WAMC-16)
 
+<p align="center">
+  <a href="python-js-paths_zh.md">中文</a> · English
+</p>
+
 Status: evaluation report for v0.6.0. This is **not** a promise of an official Python or JavaScript guest runtime.
 
 ## Scope
