@@ -1,5 +1,9 @@
 # L3 Adaptation Examples
 
+<p align="center">
+  <a href="l3-adaptation_zh.md">中文</a> · English
+</p>
+
 L3 is the explicit adaptation layer: the producer/library owns semantics that cannot be inferred from a plain C ABI. AMC records those rules as contracts and the generated bindings expose them without guessing.
 
 ## Patterns

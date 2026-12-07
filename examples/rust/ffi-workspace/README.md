@@ -1,5 +1,9 @@
 # Rust FFI workspace example
 
+<p align="center">
+  <a href="README_ZH.md">中文</a> · English
+</p>
+
 A real Cargo workspace that uses AMC end to end:
 
 ```text
