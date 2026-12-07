@@ -296,6 +296,12 @@ void test_load_gate() {
     check(check_wasm_identity(host, wasm64).find("wasm.unsupported.feature") != std::string::npos,
         "wasm64 with a 32-bit guest is rejected");
 
+    WasmContract host64 = host;
+    host64.features = {"copy-in-out", "wasm64"};
+    host64.guest_pointer_bits = 64;
+    host64.contract_id = compute_wasm_contract_id(host64);
+    check(check_wasm_identity(host64, host64).empty(), "the load gate accepts wasm64 with 64-bit pointers");
+
     WasmContract future = host;
     future.profile_version = 200'000;
     future.contract_id = compute_wasm_contract_id(future);

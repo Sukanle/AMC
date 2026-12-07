@@ -216,6 +216,27 @@ def main() -> int:
             "nested record fields keep declaration order",
         )
 
+        wasm64_out = work / "feature-wasm64"
+        proc = run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "wasm64",
+                "-o",
+                wasm64_out,
+            ],
+            expect=None,
+        )
+        wasm64_contract = json.loads((wasm64_out / "wasm_safe.wasmcontract.json").read_text())
+        check(wasm64_contract["features"] == ["copy-in-out", "wasm64"], "wasm64 feature is selected")
+        check(wasm64_contract["guest_pointer_bits"] == 64, "wasm64 sets guest_pointer_bits to 64")
+        check(wasm64_contract["wasm_contract_id"] != data["wasm_contract_id"], "wasm64 changes the contract id")
+        check("wasm.wasm64.experimental" in proc.stderr, "wasm64 emits the experimental warning")
+
         proc = run(
             ["generate", abix, "-l", "wasm", "--wasm-contract-only", "--wasm-feature", "bogus", "-o", work / "bad-f2"],
             expect=None,

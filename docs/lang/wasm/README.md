@@ -108,7 +108,8 @@ Allowed:
 - one synchronous `on_event` export;
 - `async-events`: `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries plus the bridge task queue;
 - `shared-memory`: `abix_wasm_shared_span` descriptor and the bridge shared-buffer table;
-- `nested-records`: nested POD records, fixed arrays and `abix_optional<T>` fields.
+- `nested-records`: nested POD records, fixed arrays and `abix_optional<T>` fields;
+- `wasm64`: the experimental 64-bit guest pointer width (WAMC-15).
 
 Rejected:
 
@@ -120,7 +121,7 @@ Rejected:
 - non-UTF-8 strings;
 - exceptions/panic/RTTI across the boundary;
 - pointers, strings and spans inside a record;
-- wasm64 (WAMC-15).
+- wasm64 without `--wasm-feature wasm64`.
 
 ## Record shapes (WAMC-14)
 
@@ -196,14 +197,14 @@ amc diff --format json host.wasmcontract.json guest.wasmcontract.json
 
 ## Version facts
 
-| Fact                    | Value                                                                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `wasm_profile_version`  | `100000` (ABIX 0.1.0 packed)                                                                                                   |
-| `wasm_contract_version` | `100000`                                                                                                                       |
-| `features`              | `["copy-in-out"]` by default; selectable `shared-memory`, `async-events`, `nested-records`; sorted, part of `wasm_contract_id` |
-| `guest_pointer_bits`    | `32`                                                                                                                           |
-| `.abix` format          | `400000`                                                                                                                       |
-| `target.pointer_bits`   | `64`                                                                                                                           |
+| Fact                    | Value                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `wasm_profile_version`  | `100000` (ABIX 0.1.0 packed)                                                                                                             |
+| `wasm_contract_version` | `100000`                                                                                                                                 |
+| `features`              | `["copy-in-out"]` by default; selectable `shared-memory`, `async-events`, `nested-records`, `wasm64`; sorted, part of `wasm_contract_id` |
+| `guest_pointer_bits`    | `32`                                                                                                                                     |
+| `.abix` format          | `400000`                                                                                                                                 |
+| `target.pointer_bits`   | `64`                                                                                                                                     |
 
 ## ABIX 0.6.0 contract identity
 
@@ -215,9 +216,20 @@ profile || contract || features(u32be) || guest_pointer_bits(u32be) || body
 
 The sidecar therefore has a mandatory sorted `features` array, and the load gate is `abix_wasm_check_contract` over the full identity. `wasm_profile_version` and `wasm_contract_version` stay `100000`; equal version numbers alone never prove compatibility.
 
+## wasm64 evaluation (WAMC-15)
+
+Select with `--wasm-feature wasm64`. This is a **guest feature**, not an ABIX target: `guest_pointer_bits` becomes `64`, the feature bit enters `wasm_contract_id`, and `target.pointer_bits` in the host artifact stays `64`.
+
+Limits and status:
+
+- canonical offsets/lengths remain `u32`; a canonical region is still bounded by `UINT32_MAX`;
+- the host bridge `Memory` interface still uses `u32` offsets, so a wasm64 runtime must map the guest region into that address space or provide an equivalent offset mapping;
+- the generated SDKs are experimental. The C SDK builds with `clang --target=wasm64-unknown-unknown`; Rust `wasm64-unknown-unknown` support depends on the installed toolchain; AS/TS remain host-side/typed helpers;
+- `amc generate` emits `wasm.wasm64.experimental` and never selects wasm64 by default.
+
 ## Limitations
 
-- `amc generate` emits `copy-in-out`, `shared-memory`, `async-events` and `nested-records`; `wasm64` still fails closed until WAMC-15.
+- `amc generate` emits `copy-in-out`, `shared-memory`, `async-events`, `nested-records` and the experimental `wasm64`; wasm64 is never enabled by default.
 - The AS/TS helpers currently represent fixed arrays and optionals as synthetic record classes (`int_3_`, `abix_optional_i32`); Rust uses `[T; N]` / `Option<T>` and C uses generated structs.
 - The generated async event entries are default stubs; guests must override them. The sidecar `shared_spans` / `tasks` arrays are empty because AMC has no source-level inventory yet.
 - Shared spans require the runtime adapter to implement `Memory::data`; without it, shared spans fail closed instead of copying.

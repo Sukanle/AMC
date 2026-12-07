@@ -11,6 +11,8 @@
 
 - WAMC-14：嵌套 record、固定数组与 optional 字段。`--wasm-feature nested-records` 选择该 feature。嵌套 POD record 内联编码；`T[N]` 编码为 N 个 packed 元素且无 header；`abix_optional<T>` 编码为 `u32` discriminant、必须为 0 的 reserved，以及 offset 8 处的 value。sidecar 通过合成字段保持现有 `type_id`/`canonical_size`/`fields` schema；record 内的指针、字符串与 span 仍拒绝。
 
+- WAMC-15：wasm64 评估。`--wasm-feature wasm64` 将 `guest_pointer_bits` 设为 `64`，并把 feature 纳入 `wasm_contract_id`；它不是 ABIX target，`target.pointer_bits` 仍为 `64`。canonical offset/length 仍为 `u32`，region 仍受 `UINT32_MAX` 限制。C SDK 可用 `wasm64-unknown-unknown` 编译；Rust target 取决于工具链；生成时输出 `wasm.wasm64.experimental`。
+
 ## v0.5.2 — 2026-12-06（2026-12-07 重建）
 
 ### 破坏性变更（2026-12-07 重建）

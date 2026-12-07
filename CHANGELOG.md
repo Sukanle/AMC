@@ -11,6 +11,8 @@
 
 - WAMC-14: nested records, fixed arrays and optional fields. `--wasm-feature nested-records` selects the feature. Nested POD records encode inline, `T[N]` encodes N packed elements with no header, and `abix_optional<T>` encodes a `u32` discriminant, a required-zero reserved word and the value at offset 8. The sidecar keeps its existing `type_id`/`canonical_size`/`fields` schema via synthetic fields; pointers, strings and spans inside records stay rejected.
 
+- WAMC-15: wasm64 evaluation. `--wasm-feature wasm64` sets `guest_pointer_bits = 64` and adds the feature to `wasm_contract_id`; it is not an ABIX target and `target.pointer_bits` stays `64`. Canonical offsets/lengths remain `u32` and regions stay `UINT32_MAX`-bounded. The C SDK builds for `wasm64-unknown-unknown`; Rust target availability depends on the toolchain; generation emits `wasm.wasm64.experimental`.
+
 ## v0.5.2 — 2026-12-06 (rebuilt 2026-12-07)
 
 ### Breaking (2026-12-07 rebuild)

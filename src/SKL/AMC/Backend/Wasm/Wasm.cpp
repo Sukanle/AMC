@@ -72,22 +72,38 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
         return false;
     }
     const bool wants_64 = (feature_mask & kWasmFeatureWasm64) != 0;
-    if (wants_64 != (options.guest_pointer_bits == 64)) {
+    if (!wants_64 && options.guest_pointer_bits == 64) {
         diagnostics::add_error(diagnostics, "wasm.unsupported.feature", "backend",
-            "the wasm64 feature must agree with guest_pointer_bits == 64");
+            "guest_pointer_bits = 64 requires --wasm-feature wasm64");
         return false;
     }
+    // `wasm64` is a feature, not a target: selecting it makes the guest pointer
+    // width 64 while the host artifact keeps target.pointer_bits = 64.
+    const uint32_t guest_pointer_bits = wants_64 ? 64u : options.guest_pointer_bits;
     // WAMC-12/13 add shared-memory and async-events; WAMC-14 adds nested
-    // records, fixed arrays and optional fields. wasm64 remains WAMC-15 work.
-    constexpr uint32_t kGeneratedFeatures =
-        kWasmFeatureCopyInOut | kWasmFeatureSharedMemory | kWasmFeatureAsyncEvents | kWasmFeatureNestedRecords;
+    // records, fixed arrays and optional fields; WAMC-15 evaluates wasm64.
+    constexpr uint32_t kGeneratedFeatures = kWasmFeatureCopyInOut
+                                          | kWasmFeatureSharedMemory
+                                          | kWasmFeatureAsyncEvents
+                                          | kWasmFeatureNestedRecords
+                                          | kWasmFeatureWasm64;
     if ((feature_mask & ~kGeneratedFeatures) != 0) {
         diagnostics::add_error(diagnostics, "wasm.unsupported.feature", "backend",
-            "this AMC build generates copy-in-out, shared-memory, async-events and nested-records only");
+            "this AMC build generates copy-in-out, shared-memory, async-events, nested-records and wasm64 only");
         return false;
     }
     contract.features = std::move(features);
-    contract.guest_pointer_bits = options.guest_pointer_bits;
+    contract.guest_pointer_bits = guest_pointer_bits;
+    if (wants_64) {
+        diagnostics::Diagnostic warning;
+        warning.severity = diagnostics::Severity::WARNING;
+        warning.code = "wasm.wasm64.experimental";
+        warning.stage = "backend";
+        warning.message =
+            "wasm64 is experimental: canonical regions stay u32-bounded and the host runtime must support 64-bit "
+            "guest pointers";
+        diagnostics.push_back(std::move(warning));
+    }
 
     // A shared-span descriptor is only legal when the contract advertises the
     // shared-memory feature. Otherwise the same flat record would silently

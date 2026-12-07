@@ -40,6 +40,7 @@ amc generate hello_wasm.abix -l wasm --wasm-guest all -o out-all
 amc generate hello_wasm.abix -l wasm --wasm-feature shared-memory -o out-shared
 amc generate hello_wasm.abix -l wasm --wasm-feature async-events -o out-async
 amc generate hello_wasm.abix -l wasm --wasm-feature nested-records -o out-records
+amc generate hello_wasm.abix -l wasm --wasm-feature wasm64 -o out-wasm64
 # all keep the base copy-in-out feature
 ```
 

@@ -276,6 +276,32 @@ def main() -> int:
             ]
         )
         check(records_wasm.is_file(), "C nested-record/array/optional SDK builds for wasm32")
+
+        # wasm64 is a feature, not a target: the same C SDK builds for wasm64
+        # when the toolchain provides the target.
+        wasm64_out = work / "wasm64-out"
+        run([amc, "generate", abix, "-l", "wasm", "--wasm-guest", "c", "--wasm-feature", "wasm64", "-o", wasm64_out])
+        wasm64_dir = wasm64_out / "guest" / "c"
+        wasm64_wasm = work / "c_wasm64_guest.wasm"
+        run(
+            [
+                clang,
+                "--target=wasm64-unknown-unknown",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-function",
+                "-nostdlib",
+                "-Wl,--no-entry",
+                "-Wl,--export=on_event",
+                f"-I{wasm64_dir}",
+                wasm64_dir / "amc_wasm.c",
+                "-o",
+                wasm64_wasm,
+            ]
+        )
+        check(wasm64_wasm.is_file(), "C wasm64 guest SDK builds for wasm64-unknown-unknown")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

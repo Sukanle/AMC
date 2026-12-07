@@ -181,6 +181,16 @@ pub extern "C" fn amc_smoke() -> i32 {
             run([cargo, "build", "--target", "wasm32-unknown-unknown", "--quiet"], cwd=string_smoke)
             string_wasm = string_smoke / "target" / "wasm32-unknown-unknown" / "debug" / "amc_wasm_strings.wasm"
             check(string_wasm.is_file(), "string SDK builds for wasm32-unknown-unknown")
+        wasm64_out = work / "wasm64_out"
+        run([amc, "generate", abix, "-l", "wasm", "--wasm-guest", "rust", "--wasm-feature", "wasm64", "-o", wasm64_out])
+        wasm64_guest = wasm64_out / "guest" / "rust" / "amc_wasm.rs"
+        check(wasm64_guest.is_file(), "wasm64 Rust guest SDK is written")
+        if wasm64_guest.is_file():
+            check(
+                "WASM_GUEST_POINTER_BITS: u32 = 64" in wasm64_guest.read_text(),
+                "wasm64 guest advertises 64-bit pointers",
+            )
+
         # Nested records, fixed arrays and optional fields.
         records_work = work / "records"
         run([amc, "build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
