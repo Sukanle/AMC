@@ -124,7 +124,7 @@ io ──► format ──► abi ──► metadata ──► tools
      platform
 ```
 
-`format` 不得调用 `abi` 或 `metadata`。这也是 `change_kind_name` 定义放在 format 侧的 `src/SKL/AMC/IR/ChangeKind.cpp`、而枚举声明仍留在 `IR/Verify.h` 的原因：`Diagnostics/Verify.cpp` 需要渲染 change kind，而 diagnostics 位于 ABI 库之下。
+`format` 不得调用 `abi` 或 `metadata`。这也是 `change_kind_name` 定义放在 format 侧的 `packages/core/src/ir_changekind.cpp`、而枚举声明仍留在 `IR/Verify.h` 的原因：`Diagnostics/Verify.cpp` 需要渲染 change kind，而 diagnostics 位于 ABI 库之下。
 
 ## 强制手段
 

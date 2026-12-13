@@ -3,8 +3,6 @@
 module;
 #include "SKL/AMC/Macros.h"
 #include <cstdint>
-#include <llvm/ADT/StringRef.h>
-#include <llvm/TargetParser/Triple.h>
 #include <string>
 
 export module skl.amc.lang:target_api;
@@ -20,8 +18,9 @@ import skl.abix.utils;
 
 export namespace skl::amc::lang {
 
-// ABIX wire encodings that have no LLVM equivalent. ARCH/OS intentionally use
-// llvm::Triple enums instead of duplicating LLVM's target tables.
+// ABIX wire encodings for target architecture and OS. They are spelled here
+// rather than reusing llvm::Triple so the interface names no LLVM type; the
+// implementation maps between the two.
 enum class TargetArch : uint32_t {
     Unspecified = 0,
     X86_64 = 1,
@@ -79,8 +78,6 @@ struct TargetFacts {
 
 // Convert ABIX/LLVM target facts to the stable numeric encodings written into
 // `.abix` and the metadata region. Return false for a fact AMC cannot encode.
-bool abix_arch(llvm::Triple::ArchType arch, uint32_t &value);
-bool abix_os(llvm::Triple::OSType os, uint32_t &value);
 
 // Normalize `spec.triple` (including "host"), derive `facts`, and validate the
 // optional assertions. On success `spec.triple` is the canonical triple.

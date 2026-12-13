@@ -37,15 +37,15 @@ AMC **不负责**语言实际编译、机器码生成、优化和链接；这些
 
 安装的公共接口是 `include/SKL/AMC/<module>/`。语言相关实现放在平行的私有目录，避免公共头文件泄漏 Clang、后端内部结构或生成代码辅助：
 
-| 路径                                    | 职责                                                           |
-| --------------------------------------- | -------------------------------------------------------------- |
-| `include/SKL/AMC/Private/Backend/Cpp/`  | C++ emitter 声明（`Emitters.h`、`CppNames.h`）                 |
-| `include/SKL/AMC/Private/Frontend/Cpp/` | `Native`、`Extractor`、`ThunkEmitter` 声明                     |
-| `src/SKL/AMC/Private/Backend/Cpp/`      | C++ emitter 实现                                               |
-| `src/SKL/AMC/Private/Frontend/Cpp/`     | Clang extractor 与 thunk 实现                                  |
-| `include/SKL/AMC/Backend/CodeIn.h`      | 共享 CodeIn 运行时加载器                                       |
-| `include/SKL/AMC/Backend/Codegen.h`     | 共享标识符/字面量辅助                                          |
-| `CodeIn/`                               | 运行时加载的静态模板（`Cpp/Prologue.hpp`、`Rust/MetaData.rs`） |
+| 路径                                | 职责                                                           |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `packages/impl/modules/`            | C++ emitter 声明（`Emitters.h`、`CppNames.h`）                 |
+| `packages/impl/modules/`            | `Native`、`Extractor`、`ThunkEmitter` 声明                     |
+| `packages/impl/src/`                | C++ emitter 实现                                               |
+| `packages/impl/src/`                | Clang extractor 与 thunk 实现                                  |
+| `include/SKL/AMC/Backend/CodeIn.h`  | 共享 CodeIn 运行时加载器                                       |
+| `include/SKL/AMC/Backend/Codegen.h` | 共享标识符/字面量辅助                                          |
+| `CodeIn/`                           | 运行时加载的静态模板（`Cpp/Prologue.hpp`、`Rust/MetaData.rs`） |
 
 规则：
 

@@ -23,17 +23,17 @@ A provider keeps its classes, virtual functions and layout. The adapter is the o
 
 The provider is split by concern so the Clang frontend and the emitter backend stay maintainable:
 
-| Path                                    | Responsibility                                     |
-| --------------------------------------- | -------------------------------------------------- |
-| `include/SKL/AMC/Frontend/Cpp/Cpp.h`    | public frontend entry (`run_frontend`)             |
-| `include/SKL/AMC/Backend/Cpp/Cpp.h`     | public backend entry (`run_backend`)               |
-| `include/SKL/AMC/Private/Frontend/Cpp/` | `Native`, `Extractor`, `ThunkEmitter` declarations |
-| `src/SKL/AMC/Private/Frontend/Cpp/`     | Clang visitor and thunk implementation             |
-| `include/SKL/AMC/Private/Backend/Cpp/`  | emitter declarations                               |
-| `src/SKL/AMC/Private/Backend/Cpp/`      | projection/interface/handle/error/check emitters   |
-| `CodeIn/Cpp/Prologue.hpp`               | runtime-loaded generated prologue                  |
+| Path                                 | Responsibility                                     |
+| ------------------------------------ | -------------------------------------------------- |
+| `include/SKL/AMC/Frontend/Cpp/Cpp.h` | public frontend entry (`run_frontend`)             |
+| `include/SKL/AMC/Backend/Cpp/Cpp.h`  | public backend entry (`run_backend`)               |
+| `packages/impl/modules/`             | `Native`, `Extractor`, `ThunkEmitter` declarations |
+| `packages/impl/src/`                 | Clang visitor and thunk implementation             |
+| `packages/impl/modules/`             | emitter declarations                               |
+| `packages/impl/src/`                 | projection/interface/handle/error/check emitters   |
+| `CodeIn/Cpp/Prologue.hpp`            | runtime-loaded generated prologue                  |
 
-`Extractor` is a non-owning Clang visitor; `ThunkEmitter` is a non-owning operation object. The C++ backend entry only loads the artifact, applies lowering and calls the emitters. Private headers are installed only with `-DAMC_INSTALL_PRIVATE_HEADERS=ON`.
+`Extractor` is a non-owning Clang visitor; `ThunkEmitter` is a non-owning operation object. The C++ backend entry only loads the artifact, applies lowering and calls the emitters. Private partitions are exported by `skl.amc.impl` only, never by a package primary.
 
 ## Generated projection details
 

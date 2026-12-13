@@ -76,15 +76,19 @@ AMC/
 │   ├── Platform/             ELF/Mach-O/PE section 访问
 │   ├── Support/              JSON、进程辅助
 │   └── Private/              内部实现头文件（默认不安装）
-├── src/SKL/AMC/              实现，目录与 include 对应
+├── packages/                 mcpp 工作区成员（C++23 模块）
+│   ├── core/ impl/           skl.amc.core、skl.amc.impl（私有分区）
+│   ├── platform/ query/ artifact/ pass/ lang/
+│   ├── frontend/ backend/ compilation/ cli/
+│   ├── dump/ mcp/ provider-*  程序
+│   └── tests/ bench/         mtest 套件
 ├── CodeIn/                   运行时加载的静态模板（C++、Rust 等）
-├── bench/                    Google Benchmark 套件
-├── tools/                    边界检查、基准运行器、压力测试
-├── tests/                    unit、conformance、interop、e2e
+├── tools/                    依赖引导、边界检查、基准运行器
+├── tests/                    Python 套件（unit、conformance、interop、e2e）
 └── docs/                     本文档
 ```
 
-私有实现头文件位于 `include/SKL/AMC/Private/`，只有显式开启 `-DAMC_INSTALL_PRIVATE_HEADERS=ON` 才会安装。公共 include surface 保持收敛；`CodeIn/` 资源通过 `amc::backend::read_codein_text` 在运行时加载。
+私有实现是一组模块分区：`skl.amc.impl` 承载 Clang extractor、thunk emitter 与 C++ emitter，`skl.amc.core:cli` 承载共享的选项分类。公共 include surface 保持收敛；`CodeIn/` 资源通过 `amc::backend::read_codein_text` 在运行时加载。
 
 ## 文档地图
 

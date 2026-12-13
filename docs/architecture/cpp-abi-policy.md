@@ -124,7 +124,7 @@ io ──► format ──► abi ──► metadata ──► tools
      platform
 ```
 
-`format` may not call into `abi` or `metadata`. This is why `change_kind_name` lives in `src/SKL/AMC/IR/ChangeKind.cpp` on the format side even though its enum is declared in `IR/Verify.h`: `Diagnostics/Verify.cpp` renders change kinds, and diagnostics sits below the ABI library.
+`format` may not call into `abi` or `metadata`. This is why `change_kind_name` lives in `packages/core/src/ir_changekind.cpp` on the format side even though its enum is declared in `IR/Verify.h`: `Diagnostics/Verify.cpp` renders change kinds, and diagnostics sits below the ABI library.
 
 ## Enforcement
 

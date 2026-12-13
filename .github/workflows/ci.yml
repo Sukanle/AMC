@@ -320,7 +320,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .zig-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'src/SKL/AMC/Backend/Zig/**', 'src/SKL/AMC/Frontend/Zig/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'packages/backend/src/**', 'packages/frontend/src/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-

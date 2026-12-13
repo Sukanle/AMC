@@ -8,7 +8,7 @@ standard = "c++23"
 
 [build]
 cxx_runtime = { shared = "self-contained" }
-sources = ["../../src/SKL/AMC/Lang/Rust/Rust.cpp"]
+sources = ["src/main.cpp"]
 include_dirs = ["../../include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
@@ -22,4 +22,4 @@ amc.backend = { path = "../backend" }
 
 [targets.amc-rust]
 kind = "bin"
-main = "../../src/SKL/AMC/Lang/Rust/Rust.cpp"
+main = "src/main.cpp"

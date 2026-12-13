@@ -11,7 +11,7 @@ path = "modules/cli.cppm"
 
 [build]
 cxx_runtime = { shared = "self-contained" }
-sources = ["modules/*.cppm", "src/*.cpp", "../../main.cpp"]
+sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = ["../../include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
@@ -30,4 +30,4 @@ mics.macros = { path = "../../../ABIX/MICS/macros" }
 
 [targets.amc]
 kind = "bin"
-main = "../../main.cpp"
+main = "src/main.cpp"

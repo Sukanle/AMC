@@ -37,20 +37,20 @@ Support modules: `Artifact`, `Diagnostics`, `Platform`, `Serialization`, `Query`
 
 The installed public surface is `include/SKL/AMC/<module>/`. Language-specific implementation details live in a parallel private tree so public headers do not leak Clang, backend internals or generated-code helpers:
 
-| Path                                    | Responsibility                                                              |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| `include/SKL/AMC/Private/Backend/Cpp/`  | C++ emitter declarations (`Emitters.h`, `CppNames.h`)                       |
-| `include/SKL/AMC/Private/Frontend/Cpp/` | `Native`, `Extractor`, `ThunkEmitter` declarations                          |
-| `src/SKL/AMC/Private/Backend/Cpp/`      | C++ emitter implementations                                                 |
-| `src/SKL/AMC/Private/Frontend/Cpp/`     | Clang extractor and thunk implementation                                    |
-| `include/SKL/AMC/Backend/CodeIn.h`      | shared runtime CodeIn loader                                                |
-| `include/SKL/AMC/Backend/Codegen.h`     | shared identifier/literal helpers                                           |
-| `CodeIn/`                               | static templates loaded at runtime (`Cpp/Prologue.hpp`, `Rust/MetaData.rs`) |
+| Path                                | Responsibility                                                              |
+| ----------------------------------- | --------------------------------------------------------------------------- |
+| `packages/impl/modules/`            | C++ emitter declarations (`Emitters.h`, `CppNames.h`)                       |
+| `packages/impl/modules/`            | `Native`, `Extractor`, `ThunkEmitter` declarations                          |
+| `packages/impl/src/`                | C++ emitter implementations                                                 |
+| `packages/impl/src/`                | Clang extractor and thunk implementation                                    |
+| `include/SKL/AMC/Backend/CodeIn.h`  | shared runtime CodeIn loader                                                |
+| `include/SKL/AMC/Backend/Codegen.h` | shared identifier/literal helpers                                           |
+| `CodeIn/`                           | static templates loaded at runtime (`Cpp/Prologue.hpp`, `Rust/MetaData.rs`) |
 
 Rules:
 
 - Private headers may include Clang/LLVM and implementation-only dependencies; public headers must not.
-- Private headers are installed only with `-DAMC_INSTALL_PRIVATE_HEADERS=ON`.
+- Private partitions are exported by `skl.amc.impl` only, never by a package primary.
 - CodeIn holds stable skeletons; dynamic loops and conditionals stay in C++.
 - `amc-llvm` is the single interface target for LLVM/Clang include paths, definitions and dynamic/static link selection.
 - `include/SKL/AMC/Export.h` is the single export/visibility contract and `include/SKL/AMC/Version.h` the single version system (packed numeric major.minor.patch, shared with ABIX); the shared library option, SONAME and C++ ABI rules live in [cpp-abi-policy.md](cpp-abi-policy.md).

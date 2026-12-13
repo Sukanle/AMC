@@ -8,11 +8,7 @@ standard = "c++23"
 
 [build]
 cxx_runtime = { shared = "self-contained" }
-sources = [
-  "../../src/SKL/AMC/Tool/Dump/Dump.cpp",
-  "../../src/SKL/AMC/Tool/Dump/Json.cpp",
-  "../../src/SKL/AMC/Tool/Dump/Text.cpp",
-]
+sources = ["src/*.cpp"]
 include_dirs = ["../../include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
@@ -25,4 +21,4 @@ amc.query = { path = "../query" }
 
 [targets.amc-dump]
 kind = "bin"
-main = "../../src/SKL/AMC/Tool/Dump/Dump.cpp"
+main = "src/Dump.cpp"

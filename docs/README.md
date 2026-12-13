@@ -76,15 +76,19 @@ AMC/
 │   ├── Platform/             ELF/Mach-O/PE section access
 │   ├── Support/              JSON, process helpers
 │   └── Private/              internal implementation headers (not installed by default)
-├── src/SKL/AMC/              implementation, mirroring include/
+├── packages/                 mcpp workspace members (C++23 modules)
+│   ├── core/ impl/           skl.amc.core, skl.amc.impl (private partitions)
+│   ├── platform/ query/ artifact/ pass/ lang/
+│   ├── frontend/ backend/ compilation/ cli/
+│   ├── dump/ mcp/ provider-*/  programs
+│   └── tests/ bench/         mtest suites
 ├── CodeIn/                   runtime-loaded static templates (C++, Rust, ...)
-├── bench/                    Google Benchmark suites
-├── tools/                    boundary checks, benchmark runners, stress tools
-├── tests/                    unit, conformance, interop, e2e
+├── tools/                    bootstrap, boundary checks, benchmark runners
+├── tests/                    Python suites (unit, conformance, interop, e2e)
 └── docs/                     this documentation
 ```
 
-Private implementation headers live under `include/SKL/AMC/Private/` and are only installed with `-DAMC_INSTALL_PRIVATE_HEADERS=ON`. The public include surface stays small; `CodeIn/` assets are loaded at runtime through `amc::backend::read_codein_text`.
+Private implementation is a set of module partitions: `skl.amc.impl` carries the Clang extractor, the thunk emitter and the C++ emitters, and `skl.amc.core:cli` carries the shared option category. The public include surface stays small; `CodeIn/` assets are loaded at runtime through `amc::backend::read_codein_text`.
 
 ## Documentation map
 

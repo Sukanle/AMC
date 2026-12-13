@@ -8,12 +8,7 @@ standard = "c++23"
 
 [build]
 cxx_runtime = { shared = "self-contained" }
-sources = [
-  "../../src/SKL/AMC/Tool/MCP/MCP.cpp",
-  "../../src/SKL/AMC/Tool/MCP/State.cpp",
-  "../../src/SKL/AMC/Tool/MCP/Tools.cpp",
-  "../../src/SKL/AMC/Tool/MCP/Server.cpp",
-]
+sources = ["src/*.cpp"]
 include_dirs = ["../../include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
@@ -26,4 +21,4 @@ amc.query = { path = "../query" }
 
 [targets.amc-mcp]
 kind = "bin"
-main = "../../src/SKL/AMC/Tool/MCP/MCP.cpp"
+main = "src/MCP.cpp"
