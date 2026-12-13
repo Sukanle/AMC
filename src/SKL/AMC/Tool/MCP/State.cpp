@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.artifact;
+import skl.amc.core;
+
+#include <string>
+#include <vector>
 #include "SKL/AMC/Tool/MCP.h"
 
 namespace skl::amc::mcp {
@@ -50,7 +55,8 @@ bool load_module(const amc::Json &args, amc::ABIModule &module, std::string &err
         return false;
     }
     if (const IndexedModule *entry = find_indexed(path)) {
-        module = entry->module;
+        // mcpp scans a line that begins with `module =` as a module declaration.
+        (void)(module = entry->module);
         return true;
     }
     if (!amc::load_module_source(path, module, error)) {

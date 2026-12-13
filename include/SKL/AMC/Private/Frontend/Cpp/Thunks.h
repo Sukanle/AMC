@@ -15,18 +15,12 @@
  */
 #pragma once
 
-#include "SKL/AMC/Lang/Lang.h"
 #include "SKL/AMC/Private/Frontend/Cpp/Native.h"
-#include "SKL/AMC/Semantic/Model.h"
 
 #include <llvm/ADT/StringRef.h>
 
 #include <string>
 #include <vector>
-
-namespace skl::amc {
-struct ABIModule;
-}
 
 namespace skl::amc::lang::frontend::cpp {
 

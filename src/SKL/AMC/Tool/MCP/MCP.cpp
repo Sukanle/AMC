@@ -1,3 +1,4 @@
+#include <print>
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -29,10 +30,16 @@
 // With more than one artifact the server becomes a small ABI knowledge base:
 // `abix.list_modules` and `abix.search_type` span every indexed module, and
 // `abix.find_compatible` can decide compatibility across the whole index.
+import skl.amc.artifact;
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <utility>
 #include "SKL/AMC/Tool/MCP.h"
 
 void print_usage() {
-    fmt::print(stderr,
+    std::print(stderr,
         "usage: amc-mcp [<file.abix|libfoo.so>...] [--index <path>] "
         "[--abix <file.abix>] [--list-tools]\n");
 }
@@ -61,7 +68,7 @@ int main(int argc, char **argv) {
         } else if (argument == "--index" && i + 1 < argc) {
             paths.push_back(argv[++i]);
         } else if (argument == "--list-tools") {
-            fmt::print("{}\n", skl::amc::mcp::tools_catalogue().dump_pretty());
+            std::print("{}\n", skl::amc::mcp::tools_catalogue().dump_pretty());
             return 0;
         } else if (argument == "--help" || argument == "-h") {
             print_usage();
@@ -76,7 +83,7 @@ int main(int argc, char **argv) {
 
     std::string load_error;
     if (!load_index(paths, load_error)) {
-        fmt::print(stderr, "amc-mcp: {}\n", load_error);
+        std::print(stderr, "amc-mcp: {}\n", load_error);
         return 1;
     }
     skl::amc::mcp::g_default_module =

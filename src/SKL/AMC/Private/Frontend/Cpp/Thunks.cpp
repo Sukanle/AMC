@@ -13,11 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include "SKL/AMC/Core/GeneratedMacros.h"
+#include <filesystem>
+#include <string_view>
 #include "SKL/AMC/Private/Frontend/Cpp/Thunks.h"
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Core/Generated.h"
-#include "SKL/AMC/Semantic/Model.h"
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
@@ -26,7 +29,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <fmt/format.h>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -127,7 +130,7 @@ bool ThunkEmitter::run(std::string &error) {
         type.size = size;
         type.align = align;
         type.primitive_abi = primitive;
-        type.id = amc::hash_text(name, 0x54595045);
+        type.id = amc::hash_text(name, 0X54595045);
         module.types.push_back(std::move(type));
         return module.types.back().id;
     };
@@ -157,8 +160,8 @@ bool ThunkEmitter::run(std::string &error) {
     const auto ensure_boundary = [&](NativeAdapt &adapt) -> amc::Hash128 {
         for (const auto &type : module.types)
             if (type.name == adapt.target) return type.id;
-        const bool string_view = adapt.kind == static_cast<uint32_t>(NativeKind::STRING)
-                              || adapt.kind == static_cast<uint32_t>(NativeKind::STRING_VIEW);
+        const bool string_view = adapt.kind == std::to_underlying(NativeKind::STRING)
+                              || adapt.kind == std::to_underlying(NativeKind::STRING_VIEW);
         const std::string element = adapt.element.empty() ? "char" : adapt.element;
         const amc::Hash128 data_id = ensure_pointer("const " + element + "*", adapt.element_id);
         amc::Type type;
@@ -243,7 +246,7 @@ bool ThunkEmitter::run(std::string &error) {
         }
         if (data == nullptr || len == nullptr || encoding == nullptr || flags == nullptr) return {};
         const uint32_t expected =
-            type->string_encoding != amc::string_encoding_absent ? type->string_encoding : 0xffffffffu;
+            type->string_encoding != amc::string_encoding_absent ? type->string_encoding : 0XFFFFFFFFU;
         const std::string call = "amc_boundary_validate_text("
                                + prefix
                                + "."
@@ -284,9 +287,9 @@ bool ThunkEmitter::run(std::string &error) {
             if (name.rfind("abix_", 0) == 0) return true;   // ABIX-STD boundary type
             // STL types, template spellings and references must not cross the
             // boundary raw (they need a contract such as a StringView mapping).
-            if (name.find("std::") != std::string::npos) return false;
-            if (name.find('<') != std::string::npos) return false;
-            if (name.find('&') != std::string::npos) return false;
+            if (name.contains("std::")) return false;
+            if (name.contains('<')) return false;
+            if (name.contains('&')) return false;
             return true;
         }
         return false;
@@ -395,7 +398,7 @@ bool ThunkEmitter::run(std::string &error) {
                 for (uint32_t i = 0; i < type.field_count; ++i) {
                     const auto &field = module.fields[type.field_begin + i];
                     if ((field.flags & amc::field_base) == 0) continue;
-                    if (std::find(out.begin(), out.end(), field.type_id) != out.end()) continue;
+                    if (std::ranges::contains(out, field.type_id)) continue;
                     out.push_back(field.type_id);
                     work.push_back(field.type_id);
                 }
@@ -429,10 +432,10 @@ bool ThunkEmitter::run(std::string &error) {
         // A base subobject is part of the exposed opaque handle: project it as an
         // opaque blob too, never reconstructing its (possibly STL-heavy) layout.
         for (auto &type : module.types)
-            if (std::find(bases.begin(), bases.end(), type.id) != bases.end()) type.flags |= amc::type_opaque;
+            if (std::ranges::contains(bases, type.id)) type.flags |= amc::type_opaque;
         const auto is_method_of_type = [&](const amc::Function &function) {
             if (function.owner_type == type_id) return true;
-            return std::find(bases.begin(), bases.end(), function.owner_type) != bases.end();
+            return std::ranges::contains(bases, function.owner_type);
         };
         const amc::Hash128 self_id = intern(cpp_type + "*", amc::TypeKind::POINTER, pointer_size, pointer_size, 0);
 
@@ -518,7 +521,7 @@ bool ThunkEmitter::run(std::string &error) {
             const auto overload_suffix = [&](const amc::Function &function) {
                 if (matches.size() <= 1) return std::string{};
                 const amc::Hash128 identity = amc::function_identity(function);
-                return fmt::format("_{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0xffff));
+                return std::format("_{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0XFFFF));
             };
             for (const auto &candidate : matches) {
                 const amc::Function *found = &candidate;
@@ -543,8 +546,8 @@ bool ThunkEmitter::run(std::string &error) {
                             amc::LoweringResult lowering;
                             lowering.type_id = adapt->native_type;
                             lowering.contract_type = adapt->boundary_type;
-                            const bool string_view = adapt->kind == static_cast<uint32_t>(NativeKind::STRING)
-                                                  || adapt->kind == static_cast<uint32_t>(NativeKind::STRING_VIEW);
+                            const bool string_view = adapt->kind == std::to_underlying(NativeKind::STRING)
+                                                  || adapt->kind == std::to_underlying(NativeKind::STRING_VIEW);
                             lowering.kind = static_cast<uint32_t>(
                                 string_view ? amc::LoweringKind::STRING_VIEW : amc::LoweringKind::SEQUENCE_VIEW);
                             lowering.status = static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER);

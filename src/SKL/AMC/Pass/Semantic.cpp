@@ -13,12 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/Semantic.h"
+import skl.amc.pass;
+
+import skl.amc.core;
+
+#include <string>
+#include <utility>
+#include <cstdint>
 
 #include <unordered_map>
 #include <unordered_set>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::pass {
 namespace {
@@ -31,7 +37,7 @@ struct IdKey {
 
 struct IdKeyHash {
     size_t operator()(const IdKey &key) const noexcept {
-        return static_cast<size_t>(key.lo ^ (key.hi * 0x9e3779b97f4a7c15ULL));
+        return static_cast<size_t>(key.lo ^ (key.hi * 0X9E3779B97F4A7C15ULL));
     }
 };
 

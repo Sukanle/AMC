@@ -13,10 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Semantic/Sync.h"
 
-#include "SKL/AMC/Semantic/Identity.h"
 
+import skl.amc.core;
+
+#include <string_view>
+#include <utility>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -147,8 +150,8 @@ void synchronize_from_abi(const ABIModule &module, SemanticModule &semantic) {
             out.bit_offset = field.offset * 8;
             out.visibility = visibility_of(field.flags);
             if (field.flags & field_bitfield) {
-                out.bit_offset += (field.flags >> field_bit_offset_shift) & 0xFF;
-                out.bit_width = (field.flags >> field_bit_width_shift) & 0xFF;
+                out.bit_offset += (field.flags >> field_bit_offset_shift) & 0XFF;
+                out.bit_width = (field.flags >> field_bit_width_shift) & 0XFF;
             }
             record.fields.push_back(std::move(out));
         }

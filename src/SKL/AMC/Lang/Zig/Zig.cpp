@@ -13,9 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Zig/Zig.h"
-#include "SKL/AMC/Frontend/Zig/Zig.h"
-#include "SKL/AMC/Lang/Lang.h"
+import skl.amc.frontend;
+
+import skl.amc.backend;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include "SKL/AMC/Macros.h"
 
 int main(int argc, char **argv) {
     static const skl::amc::lang::Provider provider{

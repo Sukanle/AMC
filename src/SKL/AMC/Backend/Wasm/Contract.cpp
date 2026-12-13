@@ -13,11 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/Contract.h"
+import skl.amc.backend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstdint>
 
 #include "SKL/ABIX/CABI/WASM/Contract.h"
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
-#include "SKL/AMC/Support/Json.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +33,7 @@
 #include <string_view>
 #include <tuple>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 
@@ -71,12 +77,12 @@ void sort_contract(WasmContract &contract) {
 
 void put_u32(std::vector<uint8_t> &out, uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8)
-        out.push_back(static_cast<uint8_t>((value >> shift) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((value >> shift) & 0XFFU));
 }
 
 void put_u64(std::vector<uint8_t> &out, uint64_t value) {
     for (int shift = 56; shift >= 0; shift -= 8)
-        out.push_back(static_cast<uint8_t>((value >> shift) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((value >> shift) & 0XFFU));
 }
 
 void put_hash(std::vector<uint8_t> &out, Hash128 value) {
@@ -154,7 +160,7 @@ bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask,
 void sort_wasm_contract(WasmContract &contract) { sort_contract(contract); }
 
 std::string hash128_contract_string(const Hash128 &value) {
-    return fmt::format("0x{:016x}:0x{:016x}", value.lo, value.hi);
+    return std::format("0x{:016x}:0x{:016x}", value.lo, value.hi);
 }
 
 std::vector<uint8_t> canonical_contract_body(const WasmContract &contract) {
@@ -245,25 +251,25 @@ std::string check_wasm_identity(const WasmContract &expected, const WasmContract
 
     const char *code = wasm_status_diagnostic(status);
     if (status == ABIX_WASM_CONTRACT_MISMATCH) {
-        return fmt::format(
+        return std::format(
             "{}: wasm_contract_id {} does not match the canonical body {}; "
             "a legacy AMC 0.5.x sidecar used the pre-feature id and must be regenerated with the rebuilt AMC 0.5.2 "
             "(2026-12-07) or newer",
             code, hash128_contract_string(actual.contract_id), hash128_contract_string(expected.contract_id));
     }
     if (status == ABIX_WASM_UNSUPPORTED_FEATURE) {
-        return fmt::format("{}: features {:#x}, guest_pointer_bits {}", code, wasm_features_mask(actual.features),
+        return std::format("{}: features {:#x}, guest_pointer_bits {}", code, wasm_features_mask(actual.features),
             actual.guest_pointer_bits);
     }
     if (status == ABIX_WASM_UNSUPPORTED_PROFILE) {
-        return fmt::format("{}: profile {} is not supported (this build expects {})", code, actual.profile_version,
+        return std::format("{}: profile {} is not supported (this build expects {})", code, actual.profile_version,
             ABIX_WASM_PROFILE_VERSION);
     }
     if (status == ABIX_WASM_UNSUPPORTED_CONTRACT) {
-        return fmt::format("{}: contract {} is not supported (this build expects {})", code, actual.contract_version,
+        return std::format("{}: contract {} is not supported (this build expects {})", code, actual.contract_version,
             ABIX_WASM_CONTRACT_VERSION);
     }
-    return fmt::format("{}: abix_wasm_check_contract rejected the identity", code);
+    return std::format("{}: abix_wasm_check_contract rejected the identity", code);
 }
 
 std::string render_wasm_contract_json(const WasmContract &contract) {
@@ -390,12 +396,12 @@ bool parse_hash_text(std::string_view text, Hash128 &value) {
 bool read_u32(const amc::Json &object, const char *key, uint32_t &out, std::string &error) {
     const amc::Json *field = object.find(key);
     if (field == nullptr || field->type() != amc::Json::Type::NUMBER) {
-        error = fmt::format("missing or non-numeric '{}'", key);
+        error = std::format("missing or non-numeric '{}'", key);
         return false;
     }
     const double number = field->as_number();
     if (number < 0 || number > 4294967295.0 || std::floor(number) != number) {
-        error = fmt::format("'{}' is not a u32", key);
+        error = std::format("'{}' is not a u32", key);
         return false;
     }
     out = static_cast<uint32_t>(number);
@@ -405,7 +411,7 @@ bool read_u32(const amc::Json &object, const char *key, uint32_t &out, std::stri
 bool read_text(const amc::Json &object, const char *key, std::string &out, std::string &error) {
     const amc::Json *field = object.find(key);
     if (field == nullptr || field->type() != amc::Json::Type::STRING) {
-        error = fmt::format("missing or non-string '{}'", key);
+        error = std::format("missing or non-string '{}'", key);
         return false;
     }
     out = field->as_string();
@@ -416,7 +422,7 @@ bool read_hash(const amc::Json &object, const char *key, Hash128 &out, std::stri
     std::string text;
     if (!read_text(object, key, text, error)) return false;
     if (!parse_hash_text(text, out)) {
-        error = fmt::format("'{}' is not a lo:hi hash128", key);
+        error = std::format("'{}' is not a lo:hi hash128", key);
         return false;
     }
     return true;
@@ -425,17 +431,17 @@ bool read_hash(const amc::Json &object, const char *key, Hash128 &out, std::stri
 bool read_hash_array(const amc::Json &object, const char *key, std::vector<Hash128> &out, std::string &error) {
     const amc::Json *field = object.find(key);
     if (field == nullptr || !field->is_array()) {
-        error = fmt::format("'{}' must be an array", key);
+        error = std::format("'{}' must be an array", key);
         return false;
     }
     for (const auto &item : field->items()) {
         if (item.type() != amc::Json::Type::STRING) {
-            error = fmt::format("'{}' contains a non-string hash", key);
+            error = std::format("'{}' contains a non-string hash", key);
             return false;
         }
         Hash128 value;
         if (!parse_hash_text(item.as_string(), value)) {
-            error = fmt::format("'{}' contains a malformed hash", key);
+            error = std::format("'{}' contains a malformed hash", key);
             return false;
         }
         out.push_back(value);
@@ -572,7 +578,7 @@ bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std
     uint32_t guest_pointer_bits = 0;
     if (!read_u32(root, "guest_pointer_bits", guest_pointer_bits, error)) return false;
     if (guest_pointer_bits != 32 && guest_pointer_bits != 64) {
-        error = fmt::format("guest_pointer_bits is {}; expected 32 or 64", guest_pointer_bits);
+        error = std::format("guest_pointer_bits is {}; expected 32 or 64", guest_pointer_bits);
         return false;
     }
     contract.guest_pointer_bits = guest_pointer_bits;
@@ -656,7 +662,7 @@ bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std
         const amc::Json *optional = root.find(key);
         if (optional != nullptr && optional->is_array() && !optional->items().empty()) {
             const char *feature = std::string_view(key) == "tasks" ? "async-events" : "shared-memory";
-            error = fmt::format(
+            error = std::format(
                 "wasm.unsupported.feature: '{}' requires the {} generator, which this AMC build does not provide", key,
                 feature);
             return false;
@@ -686,20 +692,20 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
     WasmContractDiff diff;
     if (lhs.profile_version != rhs.profile_version)
         add_change(
-            diff, "wasm_profile_version_changed", fmt::format("{} -> {}", lhs.profile_version, rhs.profile_version));
+            diff, "wasm_profile_version_changed", std::format("{} -> {}", lhs.profile_version, rhs.profile_version));
     if (lhs.contract_version != rhs.contract_version)
         add_change(
-            diff, "wasm_contract_version_changed", fmt::format("{} -> {}", lhs.contract_version, rhs.contract_version));
+            diff, "wasm_contract_version_changed", std::format("{} -> {}", lhs.contract_version, rhs.contract_version));
     const uint32_t lhs_mask = wasm_features_mask(lhs.features);
     const uint32_t rhs_mask = wasm_features_mask(rhs.features);
     if (lhs_mask != rhs_mask)
-        add_change(diff, "wasm_feature_changed", fmt::format("{:#x} -> {:#x}", lhs_mask, rhs_mask));
+        add_change(diff, "wasm_feature_changed", std::format("{:#x} -> {:#x}", lhs_mask, rhs_mask));
     if (lhs.guest_pointer_bits != rhs.guest_pointer_bits)
         add_change(diff, "wasm_guest_pointer_bits_changed",
-            fmt::format("{} -> {}", lhs.guest_pointer_bits, rhs.guest_pointer_bits));
+            std::format("{} -> {}", lhs.guest_pointer_bits, rhs.guest_pointer_bits));
     if (!(lhs.contract_id == rhs.contract_id))
         add_change(diff, "wasm_contract_id_changed",
-            fmt::format(
+            std::format(
                 "{} -> {}", hash128_contract_string(lhs.contract_id), hash128_contract_string(rhs.contract_id)));
 
     std::map<Hash128, const WasmType *, HashKeyLess> lhs_types, rhs_types;
@@ -715,8 +721,7 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
             add_change(diff, "wasm_type_changed", hash128_contract_string(entry.first));
     }
     for (const auto &entry : rhs_types)
-        if (lhs_types.find(entry.first) == lhs_types.end())
-            add_change(diff, "wasm_type_added", hash128_contract_string(entry.first));
+        if (!lhs_types.contains(entry.first)) add_change(diff, "wasm_type_added", hash128_contract_string(entry.first));
 
     std::map<std::string, const WasmFunction *> lhs_functions, rhs_functions;
     for (const auto &function : lhs.functions)
@@ -731,8 +736,7 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
             add_change(diff, "wasm_function_changed", entry.first);
     }
     for (const auto &entry : rhs_functions)
-        if (lhs_functions.find(entry.first) == lhs_functions.end())
-            add_change(diff, "wasm_function_added", entry.first);
+        if (!lhs_functions.contains(entry.first)) add_change(diff, "wasm_function_added", entry.first);
 
     using InterfaceKey = std::tuple<uint64_t, uint64_t, uint32_t>;
     std::map<InterfaceKey, const WasmInterface *> lhs_interfaces, rhs_interfaces;
@@ -741,7 +745,7 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
     for (const auto &interface : rhs.interfaces)
         rhs_interfaces.emplace(std::make_tuple(interface.id.lo, interface.id.hi, interface.version), &interface);
     const auto interface_name = [](const WasmInterface &interface) {
-        return fmt::format("{} v{}", hash128_contract_string(interface.id), interface.version);
+        return std::format("{} v{}", hash128_contract_string(interface.id), interface.version);
     };
     for (const auto &entry : lhs_interfaces) {
         const auto found = rhs_interfaces.find(entry.first);
@@ -751,7 +755,7 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
             add_change(diff, "wasm_interface_changed", interface_name(*entry.second));
     }
     for (const auto &entry : rhs_interfaces)
-        if (lhs_interfaces.find(entry.first) == lhs_interfaces.end())
+        if (!lhs_interfaces.contains(entry.first))
             add_change(diff, "wasm_interface_added", interface_name(*entry.second));
 
     std::map<uint32_t, const WasmEvent *> lhs_events, rhs_events;
@@ -767,7 +771,7 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
             add_change(diff, "wasm_event_changed", entry.second->name);
     }
     for (const auto &entry : rhs_events)
-        if (lhs_events.find(entry.first) == lhs_events.end()) add_change(diff, "wasm_event_added", entry.second->name);
+        if (!lhs_events.contains(entry.first)) add_change(diff, "wasm_event_added", entry.second->name);
 
     if (!diff.changes.empty())
         diff.changes.insert(diff.changes.begin(), {"wasm_contract_changed", "WASM-safe contract differs"});
@@ -777,7 +781,7 @@ WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContr
 std::string wasm_contract_diff_to_text(const WasmContractDiff &diff) {
     std::string output = diff.identical ? "wasm_contract: identical\n" : "wasm_contract: changed\n";
     for (const auto &change : diff.changes)
-        output += fmt::format("  {}: {}\n", change.code, change.message);
+        output += std::format("  {}: {}\n", change.code, change.message);
     return output;
 }
 

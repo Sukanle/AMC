@@ -13,7 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Zig/Builder.h"
+import skl.amc.frontend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <utility>
 
 #include <cctype>
 #include <cstdint>
@@ -26,7 +31,7 @@
 namespace skl::amc::lang::zig {
 namespace {
 
-constexpr uint64_t kTypeDomain = 0x54595045;   // "TYPE"
+constexpr uint64_t kTypeDomain = 0X54595045;   // "TYPE"
 
 std::string trim(std::string text) {
     const auto first = text.find_first_not_of(" \t\r\n");
@@ -289,7 +294,7 @@ private:
             if (pointee_ref.pointer == result.module.types[static_cast<size_t>(index)].id) recorded = true;
         if (!recorded)
             result.module.pointees.push_back(
-                {result.module.types[static_cast<size_t>(index)].id, pointee_id, is_const ? amc::pointee_const : 0u});
+                {result.module.types[static_cast<size_t>(index)].id, pointee_id, is_const ? amc::pointee_const : 0U});
         return index;
     }
 
@@ -347,7 +352,7 @@ private:
                 return -1;
             }
             const std::string length_text = text.substr(1, close - 1);
-            if (length_text.find(':') != std::string::npos) {
+            if (length_text.contains(':')) {
                 error(location, "sentinel array lengths are not part of the C ABI subset");
                 return -1;
             }

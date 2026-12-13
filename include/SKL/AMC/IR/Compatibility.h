@@ -16,7 +16,7 @@
 #ifndef AMC_IR_COMPATIBILITY_H
 #define AMC_IR_COMPATIBILITY_H
 
-#include "SKL/AMC/Export.h"
+#include "SKL/AMC/Macros.h"
 #include "SKL/AMC/IR/Verify.h"
 
 #include <string>
@@ -28,7 +28,7 @@ namespace skl::amc::ir {
 using CompatibilityResult = amc::VerifyResult;
 using CompatibilityChange = amc::VerifyChange;
 
-SKL_AMC_API bool compare_contracts(
+bool compare_contracts(
     const ABIModule &contract, const ABIModule &implementation, CompatibilityResult &result, std::string &error);
 
 }   // namespace skl::amc::ir

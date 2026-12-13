@@ -13,7 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Zig/Zig.h"
+import skl.amc.frontend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string_view>
+#include <utility>
+#include <cstdint>
 
 #include <cctype>
 #include <string>
@@ -26,7 +33,7 @@ bool is_ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c))
 bool is_ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
 bool is_digit(char c) { return std::isdigit(static_cast<unsigned char>(c)); }
 
-bool is_keyword(llvm::StringRef text) {
+bool is_keyword(std::string_view text) {
     static const char * const keywords[] = {"addrspace", "align", "allowzero", "and", "anyframe", "anytype", "asm",
         "async", "await", "break", "callconv", "catch", "comptime", "const", "continue", "defer", "else", "enum",
         "errdefer", "error", "export", "extern", "fn", "for", "if", "inline", "linksection", "noalias", "noinline",
@@ -109,7 +116,7 @@ const char *token_kind_name(TokenKind kind) {
     return "unknown";
 }
 
-LexResult lex_source(llvm::StringRef source, llvm::StringRef file) {
+LexResult lex_source(std::string_view source, std::string_view file) {
     LexResult result;
     const size_t n = source.size();
     size_t i = 0;
@@ -228,7 +235,7 @@ LexResult lex_source(llvm::StringRef source, llvm::StringRef file) {
             const size_t start = i;
             while (i < n && is_ident_char(source[i]))
                 advance(1);
-            const llvm::StringRef text = source.substr(start, i - start);
+            const std::string_view text = source.substr(start, i - start);
             push(is_keyword(text) ? TokenKind::KEYWORD : TokenKind::IDENTIFIER, start, at);
             continue;
         }
@@ -329,7 +336,7 @@ LexResult lex_source(llvm::StringRef source, llvm::StringRef file) {
 
         bool matched = false;
         for (const char *punct : kPunctuation) {
-            const llvm::StringRef candidate(punct);
+            const std::string_view candidate(punct);
             if (source.substr(i).starts_with(candidate)) {
                 const SourceLocation at = location();
                 const size_t start = i;
@@ -346,7 +353,7 @@ LexResult lex_source(llvm::StringRef source, llvm::StringRef file) {
         report(at, std::string("unexpected character '") + c + "'");
     }
 
-    result.tokens.push_back(Token{TokenKind::END, llvm::StringRef(), location()});
+    result.tokens.push_back(Token{TokenKind::END, std::string_view(), location()});
     return result;
 }
 

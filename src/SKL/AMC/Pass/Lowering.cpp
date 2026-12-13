@@ -13,7 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/Lowering.h"
+import skl.amc.pass;
+
+import skl.amc.core;
+
+#include <cstdint>
 
 #include <map>
 #include <string>

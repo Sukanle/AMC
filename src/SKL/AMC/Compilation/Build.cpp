@@ -13,25 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Compilation/Build.h"
+import skl.amc.compilation;
+
+import skl.amc.pass;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <filesystem>
+#include <string_view>
+#include <utility>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/Support/Owned.h"
-#include "SKL/AMC/Support/OwnerLayout.h"
-#include "SKL/AMC/Support/Process.h"
-#include "SKL/AMC/Compilation/Config.h"
-#include "SKL/AMC/Compilation/Meta.h"
-#include "SKL/AMC/Compilation/Provider.h"
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/IR/Artifact.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/IR/LoweringJson.h"
-#include "SKL/AMC/Lang/Target.h"
-#include "SKL/AMC/Pass/Lowering.h"
-#include "SKL/AMC/Pass/Pipeline.h"
-#include "SKL/AMC/Semantic/Serialize.h"
-#include "SKL/AMC/Semantic/Sync.h"
-#include "SKL/AMC/Util/Error.h"
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
@@ -44,7 +39,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include "SKL/AMC/Compilation/Cache.h"
 
 namespace skl::amc::compilation {
 namespace {
@@ -799,7 +793,7 @@ amc::ir::LoweringResult project_lowering(const amc::ir::LoweringResult &lowering
     amc::ir::LoweringResult result;
     result.rules_version = lowering.rules_version;
     for (const auto &type : lowering.types) {
-        if (types.count({type.abi.lo, type.abi.hi}) == 0) continue;
+        if (!types.contains({type.abi.lo, type.abi.hi})) continue;
         amc::ir::LoweredType projected_type = type;
         projected_type.abi_index = UINT32_MAX;
         for (uint32_t i = 0; i < projected.types.size(); ++i)
@@ -810,7 +804,7 @@ amc::ir::LoweringResult project_lowering(const amc::ir::LoweringResult &lowering
         result.types.push_back(std::move(projected_type));
     }
     for (const auto &function : lowering.functions) {
-        if (functions.count({function.abi.lo, function.abi.hi}) == 0) continue;
+        if (!functions.contains({function.abi.lo, function.abi.hi})) continue;
         amc::ir::LoweredFunction projected_function = function;
         projected_function.abi_index = UINT32_MAX;
         for (uint32_t i = 0; i < projected.functions.size(); ++i)
@@ -821,20 +815,20 @@ amc::ir::LoweringResult project_lowering(const amc::ir::LoweringResult &lowering
         result.functions.push_back(std::move(projected_function));
     }
     for (const auto &contract : lowering.ownership)
-        if (functions.count({contract.abi.lo, contract.abi.hi}) != 0) result.ownership.push_back(contract);
+        if (functions.contains({contract.abi.lo, contract.abi.hi})) result.ownership.push_back(contract);
     for (const auto &record : lowering.exposed) {
-        if (types.count({record.abi.lo, record.abi.hi}) == 0) continue;
+        if (!types.contains({record.abi.lo, record.abi.hi})) continue;
         ir::LoweredExposedType projected_exposed = record;
         projected_exposed.methods.clear();
         for (const auto &method : record.methods)
-            if (functions.count({method.abi.lo, method.abi.hi}) != 0) projected_exposed.methods.push_back(method);
+            if (functions.contains({method.abi.lo, method.abi.hi})) projected_exposed.methods.push_back(method);
         result.exposed.push_back(std::move(projected_exposed));
     }
     for (const auto &instance : lowering.templates)
-        if (types.count({instance.abi_type.lo, instance.abi_type.hi}) != 0
-            || functions.count({instance.abi_function.lo, instance.abi_function.hi}) != 0
-            || types.count({instance.result.lo, instance.result.hi}) != 0
-            || functions.count({instance.result.lo, instance.result.hi}) != 0)
+        if (types.contains({instance.abi_type.lo, instance.abi_type.hi})
+            || functions.contains({instance.abi_function.lo, instance.abi_function.hi})
+            || types.contains({instance.result.lo, instance.result.hi})
+            || functions.contains({instance.result.lo, instance.result.hi}))
             result.templates.push_back(instance);
     return result;
 }
@@ -1046,15 +1040,14 @@ int build_command(const fs::path &provider) {
                         if (const auto *table = entry.as_table()) flags_blob += (*table)["declaration"].value_or("");
                         flags_blob.push_back('\n');
                     }
-                uint32_t abix_arch_value = 0, abix_os_value = 0;
-                if (!amc::lang::abix_arch(target_facts.arch, abix_arch_value)
-                    || !amc::lang::abix_os(target_facts.os, abix_os_value))
+                if (target_facts.arch == amc::lang::TargetArch::Unspecified
+                    || target_facts.os == amc::lang::TargetOs::Unspecified)
                     return fail(amc::ErrorCategory::CONFIG, "build", "target cannot be encoded in an ABIX artifact",
                         config_path.string());
                 cache_inputs.request.template_name = "amc.build";
                 cache_inputs.request.arguments.push_back(language);
-                cache_inputs.request.arch = abix_arch_value;
-                cache_inputs.request.os = abix_os_value;
+                cache_inputs.request.arch = static_cast<uint32_t>(target_facts.arch);
+                cache_inputs.request.os = static_cast<uint32_t>(target_facts.os);
                 cache_inputs.request.target_abi = static_cast<uint32_t>(target_facts.target_abi);
                 cache_inputs.request.pointer_bits = static_cast<uint32_t>(target_facts.pointer_bits);
                 cache_inputs.source_digest = amc::digest_text(identity, amc::digest_domain_source);
@@ -1190,7 +1183,7 @@ int build_command(const fs::path &provider) {
                                  + std::to_string(full.target_abi)
                                  + ":"
                                  + std::to_string(full.pointer_bits);
-                    full.instantiations.push_back({amc::hash_text(request_key, 0x494e5354), type_id});
+                    full.instantiations.push_back({amc::hash_text(request_key, 0X494E5354), type_id});
                     const std::string element_name = (*table)["element"].value_or(std::string{});
                     amc::Hash128 element_id{};
                     if (!element_name.empty()) {

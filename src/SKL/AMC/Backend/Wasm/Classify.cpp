@@ -13,9 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/Classify.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <utility>
+#include <cstdint>
+
 
 #include <algorithm>
 #include <set>
@@ -23,7 +28,7 @@
 #include <string_view>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 
@@ -32,7 +37,7 @@ namespace {
 using diagnostics::Diagnostic;
 using diagnostics::Severity;
 
-std::string hash_string(Hash128 value) { return fmt::format("0x{:016x}:0x{:016x}", value.lo, value.hi); }
+std::string hash_string(Hash128 value) { return std::format("0x{:016x}:0x{:016x}", value.lo, value.hi); }
 
 bool is_scalar_kind(CanonicalKind kind) {
     switch (kind) {
@@ -62,7 +67,7 @@ const Field *find_field(const ABIModule &module, const Type &type, std::string_v
 
 bool is_optional_type(const Type &type) {
     return type.kind == TypeKind::RECORD
-        && (type.name.rfind("abix_optional_", 0) == 0 || type.name.find("abix_optional<") != std::string::npos);
+        && (type.name.rfind("abix_optional_", 0) == 0 || type.name.contains("abix_optional<"));
 }
 
 bool is_aggregate_kind(CanonicalKind kind) {
@@ -132,7 +137,7 @@ private:
 bool Analyzer::run() {
     if (m_module.pointer_bits != 0 && m_module.pointer_bits != 64) {
         add_diagnostic("wasm.unsupported.pointer_bits", Severity::ERROR,
-            fmt::format("target.pointer_bits is {}; ABIX WASM requires a 64-bit host target", m_module.pointer_bits),
+            std::format("target.pointer_bits is {}; ABIX WASM requires a 64-bit host target", m_module.pointer_bits),
             {});
         return false;
     }
@@ -193,13 +198,13 @@ bool Analyzer::classify_function(const Function &function) {
 
     if ((function.flags & function_variadic) != 0)
         return fail(Analysis{{}, "wasm.unsupported.variadic", function.owner_type,
-            fmt::format("function '{}' is variadic", function.name)});
+            std::format("function '{}' is variadic", function.name)});
     if ((function.flags & function_has_this) != 0)
         return fail(Analysis{{}, "wasm.unsupported.method", function.owner_type,
-            fmt::format("function '{}' is a member function with a receiver", function.name)});
+            std::format("function '{}' is a member function with a receiver", function.name)});
     if (function.calling_convention != function_cc_unspecified && function.calling_convention != function_cc_c)
         return fail(Analysis{{}, "wasm.unsupported.calling_convention", function.owner_type,
-            fmt::format("function '{}' uses calling convention {}", function.name, function.calling_convention)});
+            std::format("function '{}' uses calling convention {}", function.name, function.calling_convention)});
 
     WasmFunction out;
     out.name = function.name;
@@ -211,7 +216,7 @@ bool Analyzer::classify_function(const Function &function) {
         if (!analysis.ok()) return fail(analysis);
         if (analysis.canonical.kind == CanonicalKind::VOID)
             return fail(Analysis{{}, "wasm.unsupported.primitive", parameter.type_id,
-                fmt::format("function '{}' has a void parameter", function.name)});
+                std::format("function '{}' has a void parameter", function.name)});
         out.parameters.push_back(parameter.type_id);
     }
 
@@ -220,9 +225,9 @@ bool Analyzer::classify_function(const Function &function) {
         if (!analysis.ok()) return fail(analysis);
     }
 
-    if (m_function_names.count(function.name) != 0)
+    if (m_function_names.contains(function.name))
         return fail(Analysis{{}, "wasm.unsupported.overload", source,
-            fmt::format("function name '{}' is not unique in the WASM-safe surface", function.name)});
+            std::format("function name '{}' is not unique in the WASM-safe surface", function.name)});
 
     m_function_names.insert(function.name);
     m_contract.functions.push_back(std::move(out));
@@ -255,7 +260,7 @@ void Analyzer::classify_interfaces() {
                 }
                 if (analysis.canonical.kind == CanonicalKind::VOID) {
                     report(Analysis{{}, "wasm.unsupported.primitive", method.parameters[parameter_index].type_id,
-                               fmt::format("interface method '{}' has a void parameter", method.name)},
+                               std::format("interface method '{}' has a void parameter", method.name)},
                         source);
                     method_safe = false;
                     break;
@@ -290,29 +295,29 @@ Analysis Analyzer::analyze(Hash128 type_id, ValuePosition position) {
     const Type *type = find_type(m_module, type_id);
     if (type == nullptr)
         return Analysis{{}, "wasm.unsupported.unknown_type", type_id,
-            fmt::format("type {} is not recorded in the artifact", hash_string(type_id))};
+            std::format("type {} is not recorded in the artifact", hash_string(type_id))};
 
     if (is_stl_name(type->name))
         return Analysis{
-            {}, "wasm.unsupported.stl", type_id, fmt::format("STL type '{}' has no WASM canonical form", type->name)};
+            {}, "wasm.unsupported.stl", type_id, std::format("STL type '{}' has no WASM canonical form", type->name)};
     if (is_owned_view(*type))
         return Analysis{{}, "wasm.unsupported.owned_view", type_id,
-            fmt::format("owned view '{}' must be copied or converted to a handle by the bridge", type->name)};
+            std::format("owned view '{}' must be copied or converted to a handle by the bridge", type->name)};
 
     if (is_string_view(*type)) {
         if (type->string_encoding != string_encoding_absent && type->string_encoding != 0)
             return Analysis{{}, "wasm.unsupported.non_utf8_string", type_id,
-                fmt::format("string view '{}' has encoding {}; profile v1 accepts UTF-8 only", type->name,
+                std::format("string view '{}' has encoding {}; profile v1 accepts UTF-8 only", type->name,
                     type->string_encoding)};
         if (type->name == "abix_str16" || type->name == "abix_str32")
             return Analysis{{}, "wasm.unsupported.non_utf8_string", type_id,
-                fmt::format("string view '{}' is not UTF-8", type->name)};
+                std::format("string view '{}' is not UTF-8", type->name)};
         if (position == ValuePosition::FIELD)
             return Analysis{{}, "wasm.unsupported.non_pod_record", type_id,
-                fmt::format("string view '{}' is not allowed inside a flat POD record", type->name)};
+                std::format("string view '{}' is not allowed inside a flat POD record", type->name)};
         if (position == ValuePosition::RETURN)
             return Analysis{{}, "wasm.unsupported.borrowed_view", type_id,
-                fmt::format("string view '{}' is borrowed; v1 copies borrowed views in but not out", type->name)};
+                std::format("string view '{}' is borrowed; v1 copies borrowed views in but not out", type->name)};
         return Analysis{
             {CanonicalKind::STRING, 16, {}},
             nullptr, type_id, {}
@@ -322,20 +327,20 @@ Analysis Analyzer::analyze(Hash128 type_id, ValuePosition position) {
     if (is_span_view(*type)) {
         if (position == ValuePosition::FIELD)
             return Analysis{{}, "wasm.unsupported.non_pod_record", type_id,
-                fmt::format("span view '{}' is not allowed inside a flat POD record", type->name)};
+                std::format("span view '{}' is not allowed inside a flat POD record", type->name)};
         if (position == ValuePosition::RETURN)
             return Analysis{{}, "wasm.unsupported.borrowed_view", type_id,
-                fmt::format("span view '{}' is borrowed; v1 copies borrowed views in but not out", type->name)};
+                std::format("span view '{}' is borrowed; v1 copies borrowed views in but not out", type->name)};
         const Hash128 element = canonical_span_element(m_module, *type);
         if (element == Hash128{})
             return Analysis{{}, "wasm.unsupported.unknown_type", type_id,
-                fmt::format("span view '{}' does not record its element type", type->name)};
+                std::format("span view '{}' does not record its element type", type->name)};
         const Analysis element_analysis = analyze(element, ValuePosition::FIELD);
         if (!element_analysis.ok()) return element_analysis;
         if (!is_scalar_kind(element_analysis.canonical.kind)
             && element_analysis.canonical.kind != CanonicalKind::RECORD)
             return Analysis{{}, "wasm.unsupported.non_pod_record", type_id,
-                fmt::format("span view '{}' has a non-POD element", type->name)};
+                std::format("span view '{}' has a non-POD element", type->name)};
         return Analysis{
             {CanonicalKind::SPAN, 8, element},
             nullptr, type_id, {}
@@ -353,7 +358,7 @@ Analysis Analyzer::analyze(Hash128 type_id, ValuePosition position) {
             const CanonicalType canonical = canonical_type(m_module, type_id);
             if (canonical.kind == CanonicalKind::UNSUPPORTED)
                 return Analysis{{}, "wasm.unsupported.primitive", type_id,
-                    fmt::format("primitive '{}' has no WASM canonical form", type->name)};
+                    std::format("primitive '{}' has no WASM canonical form", type->name)};
             return Analysis{canonical, nullptr, type_id, {}};
         }
         case TypeKind::ENUM:
@@ -366,44 +371,44 @@ Analysis Analyzer::analyze(Hash128 type_id, ValuePosition position) {
             return analyze_record(*type);
         case TypeKind::POINTER:
             return Analysis{{}, "wasm.unsupported.pointer", type_id,
-                fmt::format("host pointer '{}' cannot cross the WASM boundary", type->name)};
+                std::format("host pointer '{}' cannot cross the WASM boundary", type->name)};
         case TypeKind::ARRAY: {
             if (!m_options.nested_records)
                 return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
-                    fmt::format("fixed array '{}' requires --wasm-feature nested-records", type->name)};
+                    std::format("fixed array '{}' requires --wasm-feature nested-records", type->name)};
             if (type->array_count == 0 || type->element_type == Hash128{})
                 return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
-                    fmt::format("fixed array '{}' does not record its element type or count", type->name)};
+                    std::format("fixed array '{}' does not record its element type or count", type->name)};
             const Analysis element = analyze(type->element_type, ValuePosition::FIELD);
             if (!element.ok()) return element;
             if (!is_scalar_kind(element.canonical.kind) && element.canonical.kind != CanonicalKind::RECORD)
                 return Analysis{{}, "wasm.unsupported.non_pod_record", type_id,
-                    fmt::format("fixed array '{}' has a non-POD element", type->name)};
+                    std::format("fixed array '{}' has a non-POD element", type->name)};
             const CanonicalType canonical = canonical_type(m_module, type_id);
             if (canonical.kind != CanonicalKind::ARRAY)
                 return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
-                    fmt::format("fixed array '{}' has no canonical form", type->name)};
+                    std::format("fixed array '{}' has no canonical form", type->name)};
             add_shape_type(*type, canonical);
             return Analysis{canonical, nullptr, type_id, {}};
         }
         case TypeKind::FUNC:
             return Analysis{{}, "wasm.unsupported.function_pointer", type_id,
-                fmt::format("function pointer '{}' cannot cross the WASM boundary", type->name)};
+                std::format("function pointer '{}' cannot cross the WASM boundary", type->name)};
         default:
             return Analysis{{}, "wasm.unsupported.unknown_type", type_id,
-                fmt::format("type '{}' has no WASM canonical form", type->name)};
+                std::format("type '{}' has no WASM canonical form", type->name)};
     }
 }
 
 Analysis Analyzer::analyze_record(const Type &type) {
     if ((type.flags & type_polymorphic) != 0)
-        return Analysis{{}, "wasm.unsupported.vtable", type.id, fmt::format("record '{}' is polymorphic", type.name)};
+        return Analysis{{}, "wasm.unsupported.vtable", type.id, std::format("record '{}' is polymorphic", type.name)};
     if ((type.flags & type_template_primary) != 0)
         return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
-            fmt::format("record '{}' is a template primary", type.name)};
+            std::format("record '{}' is a template primary", type.name)};
     if (type.field_count == 0)
         return Analysis{
-            {}, "wasm.unsupported.non_pod_record", type.id, fmt::format("record '{}' has no scalar fields", type.name)};
+            {}, "wasm.unsupported.non_pod_record", type.id, std::format("record '{}' has no scalar fields", type.name)};
 
     WasmType out;
     out.type_id = type.id;
@@ -415,36 +420,36 @@ Analysis Analyzer::analyze_record(const Type &type) {
         const Field &field = m_module.fields[type.field_begin + i];
         if ((field.flags & field_base) != 0)
             return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
-                fmt::format("record '{}' has a base subobject", type.name)};
+                std::format("record '{}' has a base subobject", type.name)};
         if ((field.flags & field_bitfield) != 0)
             return Analysis{{}, "wasm.unsupported.bitfield", field.type_id,
-                fmt::format("record '{}' field '{}' is a bitfield", type.name, field.name)};
-        if (std::find(host_offsets.begin(), host_offsets.end(), field.offset) != host_offsets.end())
+                std::format("record '{}' field '{}' is a bitfield", type.name, field.name)};
+        if (std::ranges::contains(host_offsets, field.offset))
             return Analysis{{}, "wasm.unsupported.union", field.type_id,
-                fmt::format("record '{}' has overlapping fields; a union has no v1 canonical form", type.name)};
+                std::format("record '{}' has overlapping fields; a union has no v1 canonical form", type.name)};
         host_offsets.push_back(field.offset);
 
         const Type *field_type = find_type(m_module, field.type_id);
         if (field_type == nullptr)
             return Analysis{{}, "wasm.unsupported.unknown_type", field.type_id,
-                fmt::format("record '{}' field '{}' references an unknown type", type.name, field.name)};
+                std::format("record '{}' field '{}' references an unknown type", type.name, field.name)};
         if (is_stl_name(field_type->name))
             return Analysis{{}, "wasm.unsupported.stl", field.type_id,
-                fmt::format("record '{}' field '{}' is an STL type", type.name, field.name)};
+                std::format("record '{}' field '{}' is an STL type", type.name, field.name)};
         if (is_owned_view(*field_type))
             return Analysis{{}, "wasm.unsupported.owned_view", field.type_id,
-                fmt::format("record '{}' field '{}' is an owned view", type.name, field.name)};
+                std::format("record '{}' field '{}' is an owned view", type.name, field.name)};
         if (is_string_view(*field_type) || is_span_view(*field_type))
             return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
-                fmt::format("record '{}' field '{}' is a dynamic view; v1 records are flat", type.name, field.name)};
+                std::format("record '{}' field '{}' is a dynamic view; v1 records are flat", type.name, field.name)};
         const Analysis field_analysis = analyze(field.type_id, ValuePosition::FIELD);
         if (!field_analysis.ok()) return field_analysis;
         if (!m_options.nested_records && is_aggregate_kind(field_analysis.canonical.kind))
             return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
-                fmt::format("record '{}' field '{}' requires --wasm-feature nested-records", type.name, field.name)};
+                std::format("record '{}' field '{}' requires --wasm-feature nested-records", type.name, field.name)};
         if (!is_scalar_kind(field_analysis.canonical.kind) && !is_aggregate_kind(field_analysis.canonical.kind))
             return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
-                fmt::format("record '{}' field '{}' is not a POD value", type.name, field.name)};
+                std::format("record '{}' field '{}' is not a POD value", type.name, field.name)};
 
         out.fields.push_back({field.name, field.type_id, offset});
         offset += field_analysis.canonical.size;
@@ -461,22 +466,22 @@ Analysis Analyzer::analyze_record(const Type &type) {
 Analysis Analyzer::analyze_optional(const Type &type) {
     if (!m_options.nested_records)
         return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
-            fmt::format("optional '{}' requires --wasm-feature nested-records", type.name)};
+            std::format("optional '{}' requires --wasm-feature nested-records", type.name)};
     const Field *value = find_field(m_module, type, "value");
     const Field *discriminant = find_field(m_module, type, "discriminant");
     const Field *reserved = find_field(m_module, type, "reserved");
     if (value == nullptr || discriminant == nullptr || reserved == nullptr)
         return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
-            fmt::format("optional '{}' is missing its canonical fields", type.name)};
+            std::format("optional '{}' is missing its canonical fields", type.name)};
     const Analysis element = analyze(value->type_id, ValuePosition::FIELD);
     if (!element.ok()) return element;
     if (!is_scalar_kind(element.canonical.kind) && element.canonical.kind != CanonicalKind::RECORD)
         return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
-            fmt::format("optional '{}' has a non-POD value", type.name)};
+            std::format("optional '{}' has a non-POD value", type.name)};
     const CanonicalType canonical = canonical_type(m_module, type.id);
     if (canonical.kind != CanonicalKind::OPTIONAL)
         return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
-            fmt::format("optional '{}' has no canonical form", type.name)};
+            std::format("optional '{}' has no canonical form", type.name)};
     add_shape_type(type, canonical);
     return Analysis{canonical, nullptr, type.id, {}};
 }
@@ -491,7 +496,7 @@ void Analyzer::add_shape_type(const Type &type, const CanonicalType &canonical) 
         out.element_count = type.array_count;
         const CanonicalType element = canonical_type(m_module, type.element_type);
         for (uint32_t i = 0; i < type.array_count; ++i)
-            out.fields.push_back({fmt::format("[{}]", i), type.element_type, i * element.size});
+            out.fields.push_back({std::format("[{}]", i), type.element_type, i * element.size});
     } else if (canonical.kind == CanonicalKind::OPTIONAL) {
         out.kind = WasmTypeKind::OPTIONAL;
         out.element_type = canonical.element;
@@ -513,8 +518,7 @@ void Analyzer::add_type(WasmType type) {
 
 bool Analyzer::is_interface_method_function(const Function &function) const {
     const Hash128 signature = function_signature(function);
-    return std::find(m_interface_signatures.begin(), m_interface_signatures.end(), signature)
-        != m_interface_signatures.end();
+    return std::ranges::contains(m_interface_signatures, signature);
 }
 
 bool Analyzer::is_pointer_receiver(const Function &function) const {

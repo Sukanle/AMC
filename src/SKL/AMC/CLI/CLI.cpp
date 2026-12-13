@@ -13,22 +13,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/CLI/CLI.h"
+import skl.amc.cli;
 
-#include "SKL/AMC/CLI/CommandLine.h"
-#include "SKL/AMC/CLI/Reflect.h"
-#include "SKL/AMC/Compilation/Build.h"
-#include "SKL/AMC/Compilation/Provider.h"
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/Version.h"
+import skl.amc.compilation;
+
+import skl.amc.artifact;
+import skl.amc.core;
+
+import skl.mics;
+
+#include <filesystem>
+#include <cstdint>
+#include "SKL/AMC/Macros.h"
+
+#include "SKL/AMC/Private/CLI/CommandLine.h"
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <llvm/Support/raw_ostream.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 
 namespace skl::amc::cli {
@@ -43,6 +52,16 @@ llvm::cl::opt<std::string> describe_language("describe-language",
 llvm::cl::opt<std::string> error_format_option("error-format", llvm::cl::desc("Structured error envelope"),
     llvm::cl::value_desc("text|json"), llvm::cl::init("text"), llvm::cl::cat(support::cli_category()),
     llvm::cl::sub(llvm::cl::SubCommand::getAll()), support::error_format_callback());
+
+// Agent-facing documentation lives inside the binary (see docs/skills/), so an
+// agent that only has `amc` can learn the tool without a source checkout.
+llvm::cl::opt<bool> agent_skill_doc("agent-skill-doc", llvm::cl::desc("Print the agent skill sheet for this command"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(llvm::cl::SubCommand::getAll()));
+llvm::cl::opt<bool> list_skills("list-skills", llvm::cl::desc("List the embedded agent skill sheets"),
+    llvm::cl::cat(support::cli_category()), llvm::cl::sub(llvm::cl::SubCommand::getAll()));
+llvm::cl::opt<std::string> skill_sheet("skill", llvm::cl::desc("Print a named agent skill sheet"),
+    llvm::cl::value_desc("name"), llvm::cl::cat(support::cli_category()),
+    llvm::cl::sub(llvm::cl::SubCommand::getAll()));
 
 // `build_command` lives in the amc-compilation static library; registering it
 // here keeps the object file linked now that the dispatcher has no switch.
@@ -81,7 +100,58 @@ Command selected_command() {
     return Command::NONE;
 }
 
+// `--agent-skill-doc` and `--list-skills` must answer even when the command's
+// positional arguments are missing (`amc query --agent-skill-doc`), so they are
+// handled before LLVM's parser enforces arity. `--help` keeps precedence.
+std::optional<int> answer_skill_request(int argc, char **argv) {
+    bool wants_doc = false;
+    bool wants_list = false;
+    bool wants_help = false;
+    std::string topic;
+    std::string named;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg{argv[i]};
+        if (arg == "--agent-skill-doc") {
+            wants_doc = true;
+        } else if (arg == "--list-skills") {
+            wants_list = true;
+        } else if (arg.rfind("--skill=", 0) == 0) {
+            named.assign(arg.substr(8));
+        } else if (arg == "--skill" && i + 1 < argc) {
+            named.assign(argv[++i]);
+        } else if (arg == "--help" || arg == "-h" || arg == "--help-hidden") {
+            wants_help = true;
+        } else if (topic.empty() && !arg.empty() && arg.front() != '-') {
+            if (amc::reflect::enum_value<Command>(arg, Command::NONE) != Command::NONE) topic.assign(arg);
+        }
+    }
+    if (wants_help) return std::nullopt;
+    if (!named.empty()) topic = named;
+    if (!wants_doc && !wants_list && named.empty()) return std::nullopt;
+
+    if (wants_list) {
+        for (const amc::skills::Doc &doc : amc::skills::kDocs)
+            std::print("{}\n", doc.name);
+        return 0;
+    }
+
+    const std::string_view sheet = amc::skills::find(topic);
+    if (sheet.empty()) {
+        std::string available;
+        for (const amc::skills::Doc &doc : amc::skills::kDocs) {
+            if (!available.empty()) available += ", ";
+            available += doc.name;
+        }
+        const std::string named = topic.empty() ? std::string{"overview"} : topic;
+        return usage_error("no skill sheet for `" + named + "`; available: " + available);
+    }
+    std::print("{}", sheet);
+    if (sheet.back() != '\n') std::print("\n");
+    return 0;
+}
+
 int run(int argc, char **argv, const fs::path &executable_dir) {
+    if (const std::optional<int> skill = answer_skill_request(argc, argv)) return *skill;
     std::string parse_error;
     const bool parsed = parse_command_line(argc, argv, parse_error);
     if (g_error_format_invalid) return usage_error("--error-format must be text or json");
@@ -100,7 +170,7 @@ int run(int argc, char **argv, const fs::path &executable_dir) {
         if (!amc::compilation::load_provider_manifest(executable_dir, manifest, manifest_error))
             return fail(amc::ErrorCategory::CONFIG, "provider_manifest", manifest_error);
         for (const auto &entry : manifest.providers)
-            fmt::print("{}\n", entry.language);
+            std::print("{}\n", entry.language);
         return 0;
     }
     if (!describe_language.empty()) {
@@ -109,7 +179,7 @@ int run(int argc, char **argv, const fs::path &executable_dir) {
         if (!amc::compilation::load_provider_manifest(executable_dir, manifest, manifest_error))
             return fail(amc::ErrorCategory::CONFIG, "provider_manifest", manifest_error);
         if (const auto *entry = amc::compilation::find_provider_manifest(manifest, describe_language)) {
-            fmt::print("{}\n", amc::compilation::describe_provider(*entry));
+            std::print("{}\n", amc::compilation::describe_provider(*entry));
             return 0;
         }
         std::string supported;

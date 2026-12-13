@@ -16,6 +16,7 @@
 #ifndef AMC_DIAGNOSTICS_DIAGNOSTICS_H
 #define AMC_DIAGNOSTICS_DIAGNOSTICS_H
 
+#include "SKL/AMC/Macros.h"
 #include <stdint.h>
 
 #include <algorithm>
@@ -24,7 +25,6 @@
 #include <utility>
 #include <vector>
 
-#include "SKL/AMC/Export.h"
 
 namespace skl::amc::diagnostics {
 
@@ -72,10 +72,10 @@ struct Summary {
     [[nodiscard]] bool ok() const noexcept { return errors == 0; }
 };
 
-SKL_AMC_API const char *severity_name(Severity severity);
-SKL_AMC_API Summary summarize(const DiagnosticList &diagnostics);
-SKL_AMC_API std::string diagnostics_to_text(const DiagnosticList &diagnostics);
-SKL_AMC_API std::string diagnostics_to_json(const DiagnosticList &diagnostics);
+const char *severity_name(Severity severity);
+Summary summarize(const DiagnosticList &diagnostics);
+std::string diagnostics_to_text(const DiagnosticList &diagnostics);
+std::string diagnostics_to_json(const DiagnosticList &diagnostics);
 
 }   // namespace skl::amc::diagnostics
 

@@ -13,10 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <cstdint>
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
-#include "SKL/AMC/Core/Core.h"
 
 #include <string>
 #include <vector>
@@ -56,10 +59,10 @@ void Emit::contract(const amc::InterfaceRecord &record) {
     _o.print("struct {}Traits {{\n", name);
     if (by_slot.empty()) {
         _o.print(
-            "    static constexpr ::skl::mics::util::array<::skl::abix::poly::InterfaceMethodHash, 0> signatures = "
+            "    static constexpr ::skl::mics::utils::array<::skl::abix::poly::InterfaceMethodHash, 0> signatures = "
             "{{}};\n");
     } else {
-        _o.print("    static constexpr ::skl::mics::util::array signatures = {{\n");
+        _o.print("    static constexpr ::skl::mics::utils::array signatures = {{\n");
         for (const auto *method : by_slot) {
             if (method == nullptr)
                 _o.print("        ::skl::abix::poly::InterfaceMethodHash{{0ULL, 0ULL}},\n");
@@ -84,7 +87,7 @@ void Emit::contract(const amc::InterfaceRecord &record) {
     _o.print("    }};\n");
     _o.print(
         "    alignas(8) static constexpr Slots slots = "
-        "::skl::mics::util::make_iota<Slots, signatures.size(), 0>();\n");
+        "::skl::mics::utils::make_iota<Slots, signatures.size(), 0>();\n");
     _o.print("}};\n");
 
     if (!interface_has_handle_methods(_m, record)) {
@@ -103,7 +106,7 @@ void Emit::contract(const amc::InterfaceRecord &record) {
         const std::string ret = cpp_type_of(_m, method->return_type);
         std::string decl, forward;
         for (size_t p = 1; p < method->parameters.size(); ++p) {
-            const std::string arg = fmt::format("arg{}", p - 1);
+            const std::string arg = std::format("arg{}", p - 1);
             if (!decl.empty()) {
                 decl += ", ";
                 forward += ", ";

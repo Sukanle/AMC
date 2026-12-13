@@ -13,17 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Compilation/WasmContext.h"
+import skl.amc.compilation;
 
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
-#include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Backend/Wasm/Wasm.h"
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
+import skl.amc.backend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <utility>
+
 
 #include <string>
 
-#include <fmt/format.h>
-#include <fmt/ranges.h>
+#include <format>
+#include <ranges>
+#include <format>
 
 namespace skl::amc::compilation {
 namespace {
@@ -111,25 +115,26 @@ std::string wasm_context_llm(const ABIModule &module, bool include_names) {
     (void)lang::wasm::build_wasm_contract(module, options, contract, diagnostics);
 
     std::string out = "\n## WASM projection\n";
-    out += fmt::format("wasm_contract_id: {}\n", lang::wasm::hash128_contract_string(contract.contract_id));
-    out += fmt::format("profile: {} contract: {} guest_pointer_bits: {} features: {}\n", contract.profile_version,
-        contract.contract_version, contract.guest_pointer_bits, fmt::join(contract.features, ","));
+    out += std::format("wasm_contract_id: {}\n", lang::wasm::hash128_contract_string(contract.contract_id));
+    out += std::format("profile: {} contract: {} guest_pointer_bits: {} features: {}\n", contract.profile_version,
+        contract.contract_version, contract.guest_pointer_bits,
+        std::ranges::to<std::string>(contract.features | std::views::join_with(std::string_view(","))));
 
     out += "safe functions:\n";
     if (contract.functions.empty()) out += "  (none)\n";
     for (const auto &function : contract.functions)
-        out += fmt::format(
+        out += std::format(
             "  - {}\n", include_names ? function.name : lang::wasm::hash128_contract_string(function.signature));
 
     out += "safe types:\n";
     if (contract.types.empty()) out += "  (none)\n";
     for (const auto &type : contract.types)
-        out += fmt::format("  - {}\n", wasm_type_label(module, type.type_id, include_names));
+        out += std::format("  - {}\n", wasm_type_label(module, type.type_id, include_names));
 
     if (!diagnostics.empty()) {
         out += "rejected/unsafe:\n";
         for (const auto &diagnostic : diagnostics)
-            out += fmt::format("  - {}: {}\n", diagnostic.code, diagnostic.message);
+            out += std::format("  - {}: {}\n", diagnostic.code, diagnostic.message);
     }
     return out;
 }

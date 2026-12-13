@@ -1,0 +1,44 @@
+[package]
+namespace = "amc"
+name = "core"
+version = "0.7.0"
+description = "AMC logical module core"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/core.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = [
+  "modules/*.cppm",
+  "src/*.cpp",
+  "../../src/SKL/AMC/Private/Support/File.cpp",
+]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+skl.ljson = { git = "https://github.com/Sukanle/LJSON.git", tag = "v5.0.6", features = [
+  "json5-comments",
+] }
+abix.interface = { path = "../../../ABIX/packages/interface", linkage = "static" }
+abix.cabi = { path = "../../../ABIX/packages/cabi", linkage = "static" }
+abix.runtime = { path = "../../../ABIX/packages/runtime", linkage = "static" }
+abix.binary = { path = "../../../ABIX/packages/binary", linkage = "static" }
+abix.metadata = { path = "../../../ABIX/packages/metadata", linkage = "static" }
+abix.model = { path = "../../../ABIX/packages/model", linkage = "static" }
+abix.error = { path = "../../../ABIX/packages/error", linkage = "static" }
+abix.utils = { path = "../../../ABIX/packages/utils", linkage = "static" }
+mics.all = { path = "../../../ABIX/MICS/packages/mics", linkage = "static" }
+epcd.core = { path = "../../../EPCD/packages/core", linkage = "static" }
+epcd.macros = { path = "../../../EPCD/packages/macros", linkage = "static" }
+mics.macros = { path = "../../../ABIX/MICS/macros", linkage = "static" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+
+[targets.core]
+kind = "lib"
+exports = ["*skl*"]

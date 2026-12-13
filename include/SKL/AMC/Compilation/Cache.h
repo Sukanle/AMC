@@ -21,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "SKL/AMC/Core/Core.h"
 
 namespace skl::amc {
 
@@ -90,12 +89,12 @@ constexpr uint32_t instantiation_schema_version = 1;
 // rules as the rest of ABIX rather than inventing a cache-local scheme.
 Hash128 digest_bytes(const void *data, size_t size, uint64_t domain);
 Hash128 digest_text(const std::string &text, uint64_t domain);
-constexpr uint64_t digest_domain_source = 0x534f5552ULL;       // "SOUR"
-constexpr uint64_t digest_domain_toolchain = 0x544f4f4cULL;    // "TOOL"
-constexpr uint64_t digest_domain_options = 0x4f505453ULL;      // "OPTS"
-constexpr uint64_t digest_domain_artifact = 0x41525449ULL;     // "ARTI"
-constexpr uint64_t digest_domain_dependency = 0x44455053ULL;   // "DEPS"
-constexpr uint64_t digest_domain_build_key = 0x4255494cULL;    // "BUIL"
+constexpr uint64_t digest_domain_source = 0X534F5552ULL;       // "SOUR"
+constexpr uint64_t digest_domain_toolchain = 0X544F4F4CULL;    // "TOOL"
+constexpr uint64_t digest_domain_options = 0X4F505453ULL;      // "OPTS"
+constexpr uint64_t digest_domain_artifact = 0X41525449ULL;     // "ARTI"
+constexpr uint64_t digest_domain_dependency = 0X44455053ULL;   // "DEPS"
+constexpr uint64_t digest_domain_build_key = 0X4255494CULL;    // "BUIL"
 
 // One cached artifact: a logical name and the digest of its bytes.
 struct CacheArtifact {

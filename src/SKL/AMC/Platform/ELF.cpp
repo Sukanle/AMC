@@ -13,17 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Platform/ELF.h"
+import skl.amc.platform;
 
-#include "SKL/ABIX/Binary/BinaryImage.h"
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstdint>
+
 
 namespace skl::amc {
 namespace {
 
 namespace binary = skl::abix::binary;
 
-mics::util::string_view to_mics(std::string_view view) noexcept {
-    return mics::util::string_view(view.data(), view.size());
+mics::utils::string_view to_mics(std::string_view view) noexcept {
+    return mics::utils::string_view(view.data(), view.size());
 }
 
 std::string from_text(const binary::Text &text) {
@@ -47,22 +54,22 @@ bool parse_image(const uint8_t *data, size_t size, binary::BinaryImage &image, s
 
 BinaryFormat map_format(binary::Format format) {
     switch (format) {
-        case binary::Format::elf:     return BinaryFormat::ELF;
-        case binary::Format::macho:   return BinaryFormat::MACHO;
-        case binary::Format::pe:      return BinaryFormat::PE;
-        case binary::Format::unknown: break;
+        case binary::Format::ELF:     return BinaryFormat::ELF;
+        case binary::Format::MACHO:   return BinaryFormat::MACHO;
+        case binary::Format::PE:      return BinaryFormat::PE;
+        case binary::Format::UNKNOWN: break;
     }
     return BinaryFormat::UNKNOWN;
 }
 
 binary::Format to_binary_format(BinaryFormat format) {
     switch (format) {
-        case BinaryFormat::ELF:     return binary::Format::elf;
-        case BinaryFormat::MACHO:   return binary::Format::macho;
-        case BinaryFormat::PE:      return binary::Format::pe;
+        case BinaryFormat::ELF:     return binary::Format::ELF;
+        case BinaryFormat::MACHO:   return binary::Format::MACHO;
+        case BinaryFormat::PE:      return binary::Format::PE;
         case BinaryFormat::UNKNOWN: break;
     }
-    return binary::Format::unknown;
+    return binary::Format::UNKNOWN;
 }
 
 void to_binary_section(const binary::Section &src, BinarySection &dst) {
@@ -85,9 +92,9 @@ void collect_sections(const binary::BinaryImage &image, std::vector<BinarySectio
     }
 }
 
-bool find_in_sections(const mics::util::vector<binary::Section> &sections, std::string_view name, const uint8_t *data,
+bool find_in_sections(const mics::utils::vector<binary::Section> &sections, std::string_view name, const uint8_t *data,
     size_t size, std::vector<uint8_t> &content, std::string &error) {
-    const mics::util::string_view native_name = to_mics(name);
+    const mics::utils::string_view native_name = to_mics(name);
     for (const auto &section : sections) {
         if (!section.name.equals(native_name)) continue;
         // Zerofill sections (e.g. __bss) have no file content.
@@ -132,7 +139,7 @@ bool read_elf_sections(const uint8_t *data, size_t size, std::vector<BinarySecti
     }
     binary::BinaryImage image;
     if (!parse_image(data, size, image, error)) return false;
-    if (image.format() != binary::Format::elf) {
+    if (image.format() != binary::Format::ELF) {
         error = "not an ELF file";
         return false;
     }
@@ -148,7 +155,7 @@ bool read_macho_sections(const uint8_t *data, size_t size, std::vector<BinarySec
     }
     binary::BinaryImage image;
     if (!parse_image(data, size, image, error)) return false;
-    if (image.format() != binary::Format::macho) {
+    if (image.format() != binary::Format::MACHO) {
         error = "not a Mach-O file";
         return false;
     }
@@ -164,7 +171,7 @@ bool read_pe_sections(const uint8_t *data, size_t size, std::vector<BinarySectio
     }
     binary::BinaryImage image;
     if (!parse_image(data, size, image, error)) return false;
-    if (image.format() != binary::Format::pe) {
+    if (image.format() != binary::Format::PE) {
         error = "not a PE image";
         return false;
     }
@@ -191,7 +198,7 @@ bool find_elf_section(
     }
     binary::BinaryImage image;
     if (!parse_image(data, size, image, error)) return false;
-    if (image.format() != binary::Format::elf) {
+    if (image.format() != binary::Format::ELF) {
         error = "not an ELF file";
         return false;
     }
@@ -207,7 +214,7 @@ bool find_macho_section(
     }
     binary::BinaryImage image;
     if (!parse_image(data, size, image, error)) return false;
-    if (image.format() != binary::Format::macho) {
+    if (image.format() != binary::Format::MACHO) {
         error = "not a Mach-O file";
         return false;
     }
@@ -223,7 +230,7 @@ bool find_pe_section(
     }
     binary::BinaryImage image;
     if (!parse_image(data, size, image, error)) return false;
-    if (image.format() != binary::Format::pe) {
+    if (image.format() != binary::Format::PE) {
         error = "not a PE image";
         return false;
     }
@@ -238,7 +245,7 @@ bool find_binary_section(
     if (!parse_image(data, size, image, error)) return false;
 
     binary::Text message;
-    mics::util::vector<uint8_t> region{mics::util::vector_empty};
+    mics::utils::vector<uint8_t> region{mics::utils::vector_empty};
     if (!image.read_region(to_mics(name), region, message)) {
         assign_text(error, message);
         return false;

@@ -13,10 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/Verify.h"
+import skl.amc.pass;
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/IR/LoweringJson.h"
+import skl.amc.core;
+
+#include <string>
+
 
 namespace skl::amc::pass {
 

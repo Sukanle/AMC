@@ -13,12 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Diagnostics/Verify.h"
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/IR/Verify.h"
 
-#include <fmt/format.h>
+import skl.amc.core;
+
+#include <string>
+#include <utility>
+#include <format>
 
 namespace skl::amc::diagnostics {
 
@@ -42,7 +43,7 @@ void attach_source_origin(const ABIModule &contract, const std::string &type_nam
 }
 
 std::string verify_message(const VerifyChange &change) {
-    std::string message = fmt::format("ABI {}", amc::change_kind_name(change.kind));
+    std::string message = std::format("ABI {}", amc::change_kind_name(change.kind));
     if (!change.type.empty()) {
         message += " for ";
         message += change.type;

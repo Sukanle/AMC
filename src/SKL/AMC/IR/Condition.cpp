@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "SKL/AMC/IR/Condition.h"
 
+import skl.amc.core;
+
+#include <string_view>
+#include <optional>
 #include <algorithm>
 #include <array>
 
@@ -99,7 +102,7 @@ constexpr std::array<ConditionEntry, 80> kConditions{
 
 std::string_view strip_condition_prefix(std::string_view text) noexcept {
     for (const std::string_view prefix : {"std::errc::", "errc::", "GenericCondition::", "condition::"}) {
-        if (text.size() > prefix.size() && text.substr(0, prefix.size()) == prefix) return text.substr(prefix.size());
+        if (text.starts_with(prefix)) return text.substr(prefix.size());
     }
     return text;
 }

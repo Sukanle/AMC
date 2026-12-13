@@ -14,27 +14,7 @@ namespace skl::amc::support {
 // platforms only, so a 32-bit artifact cannot match this layout and is
 // rejected by the owner-handle validation instead of receiving a derived
 // 32-bit table.
-#ifndef AMC_ABIX_OWNER_SIZE
-#  define AMC_ABIX_OWNER_SIZE 32
-#endif
-#ifndef AMC_ABIX_OWNER_ALIGN
-#  define AMC_ABIX_OWNER_ALIGN 8
-#endif
-#ifndef AMC_ABIX_OWNER_OBJECT
-#  define AMC_ABIX_OWNER_OBJECT 0
-#endif
-#ifndef AMC_ABIX_OWNER_MODE
-#  define AMC_ABIX_OWNER_MODE 8
-#endif
-#ifndef AMC_ABIX_OWNER_FLAGS
-#  define AMC_ABIX_OWNER_FLAGS 12
-#endif
-#ifndef AMC_ABIX_OWNER_DESTROY
-#  define AMC_ABIX_OWNER_DESTROY 16
-#endif
-#ifndef AMC_ABIX_OWNER_MODULE_INSTANCE
-#  define AMC_ABIX_OWNER_MODULE_INSTANCE 24
-#endif
+#include "SKL/AMC/Support/OwnerLayoutMacros.h"
 
 struct OwnerHandleLayout {
     uint32_t pointer_size = 8;

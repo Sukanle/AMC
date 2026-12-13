@@ -13,9 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Util/Error.h"
 
-#include <fmt/format.h>
+import skl.amc.core;
+
+#include <string>
+#include <format>
+#include <print>
 
 namespace skl::amc::util {
 
@@ -26,7 +29,7 @@ bool g_error_format_invalid = false;
 int fail(amc::ErrorCategory category, const std::string &stage, const std::string &message, const std::string &file,
     const std::string &detail) {
     const auto error = amc::make_error(category, stage, message, file, detail);
-    fmt::print(stderr, "{}\n",
+    std::print(stderr, "{}\n",
         g_error_format == amc::ErrorFormat::JSON ? amc::error_to_json(error) : amc::error_to_text(error));
     return 1;
 }

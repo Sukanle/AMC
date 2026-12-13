@@ -16,8 +16,6 @@
 #ifndef AMC_FRONTEND_FRONTEND_H
 #define AMC_FRONTEND_FRONTEND_H
 
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/IR/Module.h"
 
 #include <filesystem>
 #include <functional>

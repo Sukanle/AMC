@@ -1,0 +1,27 @@
+[package]
+namespace = "amc"
+name = "pass"
+version = "0.7.0"
+description = "AMC logical module pass"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/pass.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+mics.macros = { path = "../../../ABIX/MICS/macros" }
+
+[targets.pass]
+kind = "lib"
+exports = ["*skl*"]

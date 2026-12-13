@@ -16,8 +16,6 @@
 #ifndef AMC_BACKEND_BACKEND_H
 #define AMC_BACKEND_BACKEND_H
 
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/IR/Module.h"
 
 #include <filesystem>
 #include <functional>

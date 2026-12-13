@@ -16,14 +16,8 @@
 #ifndef AMC_CLI_SUPPORT_H
 #define AMC_CLI_SUPPORT_H
 
-#include <string>
 
-namespace skl::amc {
-struct ABIModule;
-struct Hash128;
-struct MetadataHeader;
-struct VerifyResult;
-}   // namespace skl::amc
+#include <string>
 
 namespace skl::amc::cli {
 

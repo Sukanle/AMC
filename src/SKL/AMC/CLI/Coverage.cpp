@@ -16,13 +16,16 @@
 // Surface coverage gate: compare the exports a compiled binary actually carries
 // with the surface an `.abix` artifact declares. `amc diff` can only compare two
 // artifacts, so an undeclared export is invisible to it.
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Query/Coverage.h"
-#include "SKL/AMC/Util/Error.h"
+import skl.amc.cli;
+
+import skl.amc.query;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include <filesystem>
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <string>
 #include <string_view>
@@ -30,7 +33,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 using skl::amc::util::fail;
 using skl::amc::util::read_error_category;
@@ -128,7 +132,7 @@ int cmd_coverage() {
             amc::query::surface_coverage_to_json(report, output);
         else
             amc::query::surface_coverage_to_text(report, output);
-        fmt::print("{}", output);
+        std::print("{}", output);
 
         switch (report.result()) {
             case amc::query::CoverageStatus::COVERED:     return 0;

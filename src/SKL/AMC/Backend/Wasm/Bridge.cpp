@@ -13,14 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/Bridge.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
-#include "SKL/AMC/Support/Json.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+
 
 #include <cctype>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 namespace {
@@ -178,7 +180,7 @@ private:
 
     for (uint32_t index = 0; index < contract.functions.size(); ++index)
         header +=
-            fmt::format("constexpr uint32_t kFunc{} = {};\n", function_constant(contract.functions[index].name), index);
+            std::format("constexpr uint32_t kFunc{} = {};\n", function_constant(contract.functions[index].name), index);
     header += "\n}  // namespace amc_wasm\n";
     return header;
 }
@@ -213,7 +215,7 @@ Bridge::Bridge(HostApi api, std::vector<std::string> required_capabilities)
 
 void Bridge::add_capability(const std::string& name) { capabilities_.insert(name); }
 
-bool Bridge::has_capability(const std::string& name) const { return capabilities_.count(name) != 0; }
+bool Bridge::has_capability(const std::string& name) const { return capabilities_.contains(name); }
 
 uint64_t Bridge::create_handle(uint64_t owner, uint32_t capability_mask) {
     size_t index = slots_.size();
@@ -466,7 +468,7 @@ struct RuntimeAdapter {
 }
 
 std::string runtime_readme(const BridgeOptions &options) {
-    return fmt::format(R"MARKDOWN(# WASM runtime adapter
+    return std::format(R"MARKDOWN(# WASM runtime adapter
 
 AMC generated the ABIX bridge core; it does **not** embed a WebAssembly runtime.
 This directory is self-contained and runtime-agnostic.

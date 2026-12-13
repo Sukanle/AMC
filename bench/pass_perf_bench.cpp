@@ -31,14 +31,14 @@ skl::amc::ir::Module make_module(size_t count) {
         skl::amc::Type type;
         type.name = name;
         type.kind = skl::amc::TypeKind::RECORD;
-        type.id = skl::amc::hash_text(name, 0x54595045ULL);
+        type.id = skl::amc::hash_text(name, 0X54595045ULL);
         type.size = 8;
         type.align = 8;
-        type.layout_hash = skl::amc::hash_text(name + ":layout", 0x4c41594fULL);
+        type.layout_hash = skl::amc::hash_text(name + ":layout", 0X4C41594FULL);
         module.abi.types.push_back(std::move(type));
 
         skl::amc::semantic::SemanticType semantic;
-        semantic.id = skl::amc::semantic::SemanticTypeId{skl::amc::hash_text(name, 0x53455459ULL)};
+        semantic.id = skl::amc::semantic::SemanticTypeId{skl::amc::hash_text(name, 0X53455459ULL)};
         semantic.kind = skl::amc::semantic::SemanticTypeKind::RECORD;
         semantic.qualified = name;
         semantic.abi_type = module.abi.types.back().id;
@@ -64,7 +64,7 @@ skl::amc::ir::Module make_module(size_t count) {
         module.abi.functions.push_back(std::move(function));
 
         skl::amc::semantic::SemanticFunc semantic;
-        semantic.id = skl::amc::semantic::SemanticFuncId{skl::amc::hash_text(name, 0x53454e46ULL)};
+        semantic.id = skl::amc::semantic::SemanticFuncId{skl::amc::hash_text(name, 0X53454E46ULL)};
         semantic.kind = skl::amc::semantic::SemanticFuncKind::FREE;
         semantic.qualified = name;
         semantic.unqualified = "fn" + std::to_string(i);

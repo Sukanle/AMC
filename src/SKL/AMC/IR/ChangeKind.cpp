@@ -1,3 +1,5 @@
+import skl.amc.core;
+
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -18,9 +20,7 @@
 // renderer sits below the ABI library. Keeping the definition here avoids a
 // `format -> abi` edge, which a static archive tolerates but a shared library
 // cannot.
-#include "SKL/AMC/IR/Verify.h"
 
-#include "SKL/AMC/IR/Reflect.h"
 
 namespace skl::amc {
 

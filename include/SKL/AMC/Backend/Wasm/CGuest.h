@@ -16,8 +16,6 @@
 #pragma once
 
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 #include <string>
@@ -28,7 +26,7 @@ struct CGuestOptions {
     // Prefix for the generated C symbols and the include guard.
     std::string prefix = "amc_wasm";
     // Static input/output region size. The guest SDK never allocates.
-    uint32_t buffer_size = 64u * 1'024u;
+    uint32_t buffer_size = 64U * 1'024U;
 };
 
 struct CGuestFiles {
@@ -41,7 +39,7 @@ struct CGuestFiles {
 // helpers and a weak `on_event` export. The SDK is freestanding: it includes
 // only <stdint.h>, <stddef.h> and <stdbool.h> and uses caller-visible static
 // buffers.
-SKL_AMC_API bool generate_c_guest(const ABIModule &module, const WasmContract &contract, const CGuestOptions &options,
+bool generate_c_guest(const ABIModule &module, const WasmContract &contract, const CGuestOptions &options,
     CGuestFiles &files, std::string &error);
 
 }   // namespace skl::amc::lang::wasm

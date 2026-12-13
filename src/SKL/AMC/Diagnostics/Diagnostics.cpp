@@ -13,12 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
 
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Diagnostics/Reflect.h"
 
-#include <fmt/format.h>
+import skl.amc.core;
+
+#include <string>
+#include <cstdint>
+#include <format>
 
 namespace skl::amc::diagnostics {
 
@@ -43,10 +44,10 @@ std::string diagnostics_to_text(const DiagnosticList &diagnostics) {
             output += diagnostic.file;
             if (diagnostic.line != 0) {
                 output += ":";
-                output += fmt::to_string(diagnostic.line);
+                output += std::format("{}", diagnostic.line);
                 if (diagnostic.column != 0) {
                     output += ":";
-                    output += fmt::to_string(diagnostic.column);
+                    output += std::format("{}", diagnostic.column);
                 }
             }
             output += ": ";
@@ -72,7 +73,7 @@ std::string diagnostics_to_text(const DiagnosticList &diagnostics) {
 std::string diagnostics_to_json(const DiagnosticList &diagnostics) {
     constexpr const char *kSchema = "amc.diagnostics/1";
     const Summary summary = summarize(diagnostics);
-    std::string output = fmt::format(
+    std::string output = std::format(
         "{{\"schema\":\"{}\",\"status\":\"{}\",\"notes\":{},\"warnings\":{},\"errors\":{},\"diagnostics\":[", kSchema,
         summary.ok() ? "ok" : "error", summary.notes, summary.warnings, summary.errors);
     for (size_t i = 0; i < diagnostics.size(); ++i) {
@@ -92,8 +93,8 @@ std::string diagnostics_to_json(const DiagnosticList &diagnostics) {
             output += amc::json_escape(diagnostic.file);
             output += '"';
         }
-        if (diagnostic.line != 0) output += fmt::format(",\"line\":{}", diagnostic.line);
-        if (diagnostic.column != 0) output += fmt::format(",\"column\":{}", diagnostic.column);
+        if (diagnostic.line != 0) output += std::format(",\"line\":{}", diagnostic.line);
+        if (diagnostic.column != 0) output += std::format(",\"column\":{}", diagnostic.column);
         output += '}';
     }
     output += "]}";

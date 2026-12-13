@@ -13,20 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Lua/Lua.h"
-#include "SKL/AMC/Core/Generated.h"
+import skl.amc.backend;
+
+import skl.amc.core;
+
+#include "SKL/AMC/Core/GeneratedMacros.h"
+#include <string_view>
+#include <string>
+#include <utility>
+#include <cstdint>
 
 #include <algorithm>
 #include <cctype>
 #include <unordered_map>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc {
 namespace {
 
-std::string hash_literal(Hash128 value) { return fmt::format("0X{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_literal(Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
 
 std::string package_namespace(const std::string &package) {
     const std::string source = package.empty() ? std::string("abix_module") : package;
@@ -86,7 +93,7 @@ EmittedFieldKind field_kind(const Type &type) {
                                                                 : EmittedFieldKind::INTEGER_UNSIGNED;
     if (type.kind != TypeKind::PRIMITIVE) return EmittedFieldKind::UNKNOWN;
 
-    switch (static_cast<PrimitiveABIKind>(type.primitive_abi & 0xffu)) {
+    switch (static_cast<PrimitiveABIKind>(type.primitive_abi & 0XFFU)) {
         case PrimitiveABIKind::AMC_BOOL:           return EmittedFieldKind::BOOLEAN;
         case PrimitiveABIKind::AMC_FLOAT:          return EmittedFieldKind::FLOATING;
         case PrimitiveABIKind::AMC_SINT:
@@ -143,8 +150,7 @@ std::string lua_function_symbol(std::string_view name) {
 std::string lua_entry_name(std::string_view package, std::string_view name) {
     if (!package.empty()) {
         const std::string prefix = std::string(package) + "_";
-        if (name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0)
-            return std::string(name.substr(prefix.size()));
+        if (name.starts_with(prefix)) return std::string(name.substr(prefix.size()));
     }
     return std::string(name);
 }
@@ -184,13 +190,13 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
 
     const size_t count = module.functions.empty() ? 1 : module.functions.size();
     out += "inline const skl::aue::Entry lua_entries[";
-    out += fmt::to_string(count);
+    out += std::format("{}", count);
     out += "] = {\n";
     for (const auto &function : module.functions) {
         out += "    {";
         out += cpp_string(lua_entry_name(package, function.name));
         out += ", ";
-        out += fmt::to_string(static_cast<uint32_t>(function.params.size()));
+        out += std::format("{}", static_cast<uint32_t>(function.params.size()));
         out += ", ";
         out += lua_function_symbol(function.name);
         out += "},\n";
@@ -214,7 +220,7 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
         }
     }
 
-    std::vector<uint32_t> record_index(module.types.size(), 0xFFFFFFFFu);
+    std::vector<uint32_t> record_index(module.types.size(), 0XFFFFFFFFU);
     for (size_t emitted = 0; emitted < record_types.size(); ++emitted)
         record_index[record_types[emitted]] = static_cast<uint32_t>(emitted);
 
@@ -227,14 +233,14 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
             fields.push_back(&field);
         }
         out += "inline const skl::aue::Field lua_type_";
-        out += fmt::to_string(emitted);
+        out += std::format("{}", emitted);
         out += "_fields[] = {\n";
         for (const Field *field_ptr : fields) {
             const Field &field = *field_ptr;
             const Type *field_type = find_abi_type(module, field.type_id);
 
             EmittedFieldKind kind = EmittedFieldKind::UNKNOWN;
-            uint32_t type_index = 0xFFFFFFFFu;
+            uint32_t type_index = 0XFFFFFFFFU;
             uint32_t count = 0;
             uint32_t stride = 0;
             EmittedFieldKind element_kind = EmittedFieldKind::UNKNOWN;
@@ -275,21 +281,21 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
             out += "    {";
             out += cpp_string(field.name);
             out += ", ";
-            out += fmt::to_string(field.offset);
+            out += std::format("{}", field.offset);
             out += ", ";
-            out += fmt::to_string(field_type == nullptr ? 0 : field_type->size);
+            out += std::format("{}", field_type == nullptr ? 0 : field_type->size);
             out += ", ";
             out += field_kind_literal(kind);
             out += ", ";
-            out += fmt::to_string(type_index);
+            out += std::format("{}", type_index);
             out += "u, ";
-            out += fmt::to_string(count);
+            out += std::format("{}", count);
             out += ", ";
-            out += fmt::to_string(stride);
+            out += std::format("{}", stride);
             out += ", ";
             out += field_kind_literal(element_kind);
             out += ", ";
-            out += fmt::to_string(element_size);
+            out += std::format("{}", element_size);
             out += "},\n";
         }
         out += "};\n\n";
@@ -307,13 +313,13 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
             out += "    {";
             out += cpp_string(type.name);
             out += ", ";
-            out += fmt::to_string(type.size);
+            out += std::format("{}", type.size);
             out += ", ";
-            out += fmt::to_string(type.align);
+            out += std::format("{}", type.align);
             out += ", lua_type_";
-            out += fmt::to_string(emitted);
+            out += std::format("{}", emitted);
             out += "_fields, ";
-            out += fmt::to_string(owned_fields);
+            out += std::format("{}", owned_fields);
             out += "},\n";
         }
         out += "};\n\n";
@@ -328,7 +334,7 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
     out += ",\n";
     out += "    lua_entries,\n";
     out += "    ";
-    out += fmt::to_string(module.functions.size());
+    out += std::format("{}", module.functions.size());
     out += ",\n";
     if (record_types.empty()) {
         out += "    nullptr,\n";
@@ -336,7 +342,7 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
     } else {
         out += "    lua_types,\n";
         out += "    ";
-        out += fmt::to_string(record_types.size());
+        out += std::format("{}", record_types.size());
         out += ",\n";
     }
     out += "};\n";
@@ -408,8 +414,8 @@ std::string lua_quote(const std::string &value) {
             case '\r': result += "\\r"; break;
             case '\t': result += "\\t"; break;
             default:
-                if (c < 0x20 || c >= 0x7f)
-                    result += fmt::format("\\{}", static_cast<unsigned>(c));
+                if (c < 0X20 || c >= 0X7F)
+                    result += std::format("\\{}", static_cast<unsigned>(c));
                 else
                     result += static_cast<char>(c);
                 break;
@@ -520,7 +526,7 @@ std::string plain_c_spelling(const std::string &spelling) {
 // from the host running the generator, so the projection describes the
 // artifact's target rather than the build machine.
 std::string c_primitive_spelling(uint32_t primitive_abi) {
-    const auto kind = static_cast<PrimitiveABIKind>(primitive_abi & 0xffu);
+    const auto kind = static_cast<PrimitiveABIKind>(primitive_abi & 0XFFU);
     const uint32_t width = (primitive_abi & primitive_width_mask) >> primitive_width_shift;
     const uint32_t format = (primitive_abi & primitive_format_mask) >> primitive_format_shift;
     const auto integer = [](uint32_t bits, bool is_signed) -> std::string {
@@ -572,7 +578,7 @@ public:
         for (const auto &type : m.types) {
             std::string candidate = c_identifier(type.name);
             const uint32_t count = used[candidate]++;
-            if (count != 0) candidate += fmt::format("_{}", count);
+            if (count != 0) candidate += std::format("_{}", count);
             names.push_back(std::move(candidate));
         }
         for (size_t i = 0; i < m.types.size(); ++i)
@@ -610,7 +616,7 @@ public:
             case TypeKind::ARRAY:   {
                 const std::string element = element_spelling(type, depth);
                 if (element.empty() || type.array_count == 0) return {};
-                return fmt::format("{}[{}]", element, type.array_count);
+                return std::format("{}[{}]", element, type.array_count);
             }
             case TypeKind::NAMESPACE:
             case TypeKind::FUNC:
@@ -625,7 +631,7 @@ public:
         const Type &type = m.types[static_cast<size_t>(index)];
         if (type.kind != TypeKind::ARRAY) return value_spelling(id);
         const std::string element = element_spelling(type, 0);
-        return element.empty() ? std::string{} : fmt::format("{} *", element);
+        return element.empty() ? std::string{} : std::format("{} *", element);
     }
 
     // The integer type a C enum is declared with. Enumerators are not part of
@@ -679,7 +685,7 @@ private:
         }
         // An element that is not modelled as a value type is only safe to
         // project when it is a pointer, whose width is target-independent here.
-        return base.find('*') != std::string::npos ? std::string("void *") : std::string{};
+        return base.contains('*') ? std::string("void *") : std::string{};
     }
 
     std::string pointer_spelling(const Type &type) const {
@@ -701,8 +707,7 @@ private:
             return "void *";
         }
         const std::string qualifier = is_const ? "const " : "";
-        if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
-            return qualifier + "void *";
+        if (pointee.contains('*') || pointee.contains('&')) return qualifier + "void *";
         const auto found = by_spelling.find(normalise_spelling(pointee));
         if (found != by_spelling.end()) {
             std::string base = value_spelling(m.types[static_cast<size_t>(found->second)].id);
@@ -779,7 +784,7 @@ std::string generate_lua_ffi(const ABIModule &module, std::string &error) {
         const std::string underlying = project.enum_underlying(type.id);
         if (underlying.empty()) continue;
         enumerations +=
-            fmt::format("typedef {} {};  // enum; underlying ABI integer\n", underlying, project.decl_name(type.id));
+            std::format("typedef {} {};  // enum; underlying ABI integer\n", underlying, project.decl_name(type.id));
     }
 
     // 3. Aliases keep their ABI name and point at the concrete type, so a field
@@ -788,7 +793,7 @@ std::string generate_lua_ffi(const ABIModule &module, std::string &error) {
         if (type.kind != TypeKind::ALIAS) continue;
         const std::string spelling = project.alias_target(type);
         if (spelling.empty()) continue;
-        aliases += fmt::format("typedef {};\n", declarator(spelling, project.decl_name(type.id)));
+        aliases += std::format("typedef {};\n", declarator(spelling, project.decl_name(type.id)));
     }
 
     // 4. Aggregate definitions, in module order.
@@ -806,34 +811,34 @@ std::string generate_lua_ffi(const ABIModule &module, std::string &error) {
             bodies += "// ";
             bodies += name;
             bodies += ": bit-fields, a vptr or an unmodelled field; the byte extent is preserved.\n";
-            bodies += fmt::format("struct {} {{\n    uint8_t _opaque[{}];\n}};\n\n", name, type.size);
-            layout += fmt::format("    {{ name = {}, size = {}, fields = {{}} }},\n", lua_quote(name), type.size);
+            bodies += std::format("struct {} {{\n    uint8_t _opaque[{}];\n}};\n\n", name, type.size);
+            layout += std::format("    {{ name = {}, size = {}, fields = {{}} }},\n", lua_quote(name), type.size);
             continue;
         }
-        bodies += fmt::format("struct {} {{\n", name);
+        bodies += std::format("struct {} {{\n", name);
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const Field &field = module.fields[type.field_begin + i];
             const std::string spelling = project.value_spelling(field.type_id);
             std::string field_name;
             if ((field.flags & field_base) != 0) {
-                field_name = fmt::format("__base{}", i);
+                field_name = std::format("__base{}", i);
             } else if (field.name.empty()) {
-                field_name = fmt::format("__field{}", i);
+                field_name = std::format("__field{}", i);
             } else {
                 field_name = c_identifier(field.name);
             }
-            bodies += fmt::format("    {};\n", declarator(spelling, field_name));
+            bodies += std::format("    {};\n", declarator(spelling, field_name));
         }
         bodies += "};\n\n";
 
-        layout += fmt::format("    {{ name = {}, size = {}, fields = {{\n", lua_quote(name), type.size);
+        layout += std::format("    {{ name = {}, size = {}, fields = {{\n", lua_quote(name), type.size);
         for (uint32_t i = 0; i < type.field_count; ++i) {
             const Field &field = module.fields[type.field_begin + i];
             const std::string field_name =
                 (field.flags & field_base) != 0
-                    ? fmt::format("__base{}", i)
-                    : (field.name.empty() ? fmt::format("__field{}", i) : c_identifier(field.name));
-            layout += fmt::format("        {{ {}, {} }},\n", lua_quote(field_name), field.offset);
+                    ? std::format("__base{}", i)
+                    : (field.name.empty() ? std::format("__field{}", i) : c_identifier(field.name));
+            layout += std::format("        {{ {}, {} }},\n", lua_quote(field_name), field.offset);
         }
         layout += "    } },\n";
     }
@@ -873,7 +878,7 @@ std::string generate_lua_ffi(const ABIModule &module, std::string &error) {
             }
             if (i != 0) params += ", ";
             const std::string name =
-                function.params[i].name.empty() ? fmt::format("arg{}", i) : c_identifier(function.params[i].name);
+                function.params[i].name.empty() ? std::format("arg{}", i) : c_identifier(function.params[i].name);
             params += declarator(spelling, name);
         }
         if (skip) {
@@ -887,16 +892,15 @@ std::string generate_lua_ffi(const ABIModule &module, std::string &error) {
 
         std::string symbol = function.symbol.empty() ? function.name : function.symbol;
         if (!is_c_identifier(symbol)) symbol = c_identifier(symbol);
-        declarations += fmt::format("{};\n", declarator(return_spelling, symbol + "(" + params + ")"));
-        if (std::find(emitted_symbols.begin(), emitted_symbols.end(), symbol) == emitted_symbols.end())
-            emitted_symbols.push_back(symbol);
+        declarations += std::format("{};\n", declarator(return_spelling, symbol + "(" + params + ")"));
+        if (!std::ranges::contains(emitted_symbols, symbol)) emitted_symbols.push_back(symbol);
 
         entries +=
-            fmt::format("    [{}] = {},\n", lua_quote(lua_entry_name(package, function.name)), lua_quote(symbol));
+            std::format("    [{}] = {},\n", lua_quote(lua_entry_name(package, function.name)), lua_quote(symbol));
     }
     section(declarations);
     for (const std::string &symbol : emitted_symbols)
-        symbols += fmt::format("    {},\n", lua_quote(symbol));
+        symbols += std::format("    {},\n", lua_quote(symbol));
 
     // 6. Borrowed-view helpers for the ABIX span records present in the module.
     for (const Type &type : module.types) {
@@ -906,9 +910,9 @@ std::string generate_lua_ffi(const ABIModule &module, std::string &error) {
         const std::string suffix = type.name.substr(std::string("abix_span_").size());
         if (suffix.empty()) continue;
         const std::string helper = "span_" + c_identifier(suffix);
-        if (views.find("function M." + helper) != std::string::npos) continue;
-        views += fmt::format("function M.{}(data, length)\n", helper);
-        views += fmt::format("    return M.borrow({}, data, length)\nend\n\n", lua_quote(project.decl_name(type.id)));
+        if (views.contains("function M." + helper)) continue;
+        views += std::format("function M.{}(data, length)\n", helper);
+        views += std::format("    return M.borrow({}, data, length)\nend\n\n", lua_quote(project.decl_name(type.id)));
     }
 
     std::string out;

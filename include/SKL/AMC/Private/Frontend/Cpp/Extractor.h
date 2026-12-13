@@ -1,11 +1,7 @@
 #pragma once
+#include <cstdint>
 
 #include "SKL/AMC/Private/Frontend/Cpp/Native.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Lang/Lang.h"
-#include "SKL/AMC/Semantic/Identity.h"
-#include "SKL/AMC/Semantic/Model.h"
-#include "SKL/AMC/Semantic/Sync.h"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclTemplate.h>

@@ -13,20 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/Wasm.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/Wasm/AssemblyScriptGuest.h"
-#include "SKL/AMC/Backend/Wasm/Bridge.h"
-#include "SKL/AMC/Backend/Wasm/CGuest.h"
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
-#include "SKL/AMC/Backend/Wasm/Classify.h"
-#include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Backend/Wasm/RustGuest.h"
-#include "SKL/AMC/Backend/Wasm/TypeScriptGuest.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstdint>
+
 
 #include <algorithm>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 
@@ -34,13 +34,13 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
     diagnostics::DiagnosticList &diagnostics) {
     if (options.profile_version != kProfileVersion) {
         diagnostics::add_error(diagnostics, "wasm.mismatch.profile_version", "backend",
-            fmt::format(
+            std::format(
                 "unknown wasm_profile_version {}; this build supports {}", options.profile_version, kProfileVersion));
         return false;
     }
     if (options.contract_version != kContractVersion) {
         diagnostics::add_error(diagnostics, "wasm.mismatch.contract_version", "backend",
-            fmt::format("unknown wasm_contract_version {}; this build supports {}", options.contract_version,
+            std::format("unknown wasm_contract_version {}; this build supports {}", options.contract_version,
                 kContractVersion));
         return false;
     }
@@ -68,7 +68,7 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
     }
     if (options.guest_pointer_bits != 32 && options.guest_pointer_bits != 64) {
         diagnostics::add_error(diagnostics, "wasm.unsupported.pointer_bits", "backend",
-            fmt::format("guest_pointer_bits is {}; expected 32 or 64", options.guest_pointer_bits));
+            std::format("guest_pointer_bits is {}; expected 32 or 64", options.guest_pointer_bits));
         return false;
     }
     const bool wants_64 = (feature_mask & kWasmFeatureWasm64) != 0;
@@ -79,7 +79,7 @@ bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, Wa
     }
     // `wasm64` is a feature, not a target: selecting it makes the guest pointer
     // width 64 while the host artifact keeps target.pointer_bits = 64.
-    const uint32_t guest_pointer_bits = wants_64 ? 64u : options.guest_pointer_bits;
+    const uint32_t guest_pointer_bits = wants_64 ? 64U : options.guest_pointer_bits;
     // WAMC-12/13 add shared-memory and async-events; WAMC-14 adds nested
     // records, fixed arrays and optional fields; WAMC-15 evaluates wasm64.
     constexpr uint32_t kGeneratedFeatures = kWasmFeatureCopyInOut
@@ -133,22 +133,22 @@ bool select_guests(const std::vector<std::string> &requested, std::vector<std::s
     for (const std::string &guest : requested) {
         if (guest == "all") {
             for (const char *name : {"rust", "c", "assemblyscript", "typescript"})
-                if (std::find(selected.begin(), selected.end(), name) == selected.end()) selected.push_back(name);
+                if (!std::ranges::contains(selected, name)) selected.push_back(name);
             continue;
         }
         if (guest != "rust" && guest != "c" && guest != "assemblyscript" && guest != "typescript") {
-            error = fmt::format(
+            error = std::format(
                 "wasm guest '{}' is not supported; expected rust, c, assemblyscript, typescript or all", guest);
             return false;
         }
-        if (std::find(selected.begin(), selected.end(), guest) == selected.end()) selected.push_back(guest);
+        if (!std::ranges::contains(selected, guest)) selected.push_back(guest);
     }
     if (selected.empty()) selected.push_back("rust");
     // Stable output order, independent of the order in which the user passed
     // --wasm-guest.
     std::vector<std::string> ordered;
     for (const char *name : {"rust", "c", "assemblyscript", "typescript"})
-        if (std::find(selected.begin(), selected.end(), name) != selected.end()) ordered.push_back(name);
+        if (std::ranges::contains(selected, name)) ordered.push_back(name);
     selected = std::move(ordered);
     return true;
 }
@@ -159,7 +159,7 @@ bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutp
     diagnostics::DiagnosticList &diagnostics, std::string &error) {
     error.clear();
     if (options.runtime != "user" && options.runtime != "wamr") {
-        error = fmt::format("wasm runtime '{}' is not supported; expected user or wamr", options.runtime);
+        error = std::format("wasm runtime '{}' is not supported; expected user or wamr", options.runtime);
         return false;
     }
     std::vector<std::string> guests;

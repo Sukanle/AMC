@@ -15,19 +15,30 @@
  */
 #pragma once
 
-#include "SKL/AMC/Lang/Lang.h"   // IWYU pragma: keep
 
 #include <string>
 #include <vector>
 
 namespace skl::amc::lang::cpp {
 
-// Clang resource directory (e.g. /opt/homebrew/opt/llvm/lib/clang/22),
+// The clang resource directory (the installation prefix's resource folder),
 // detected at build time via `clang -print-resource-dir` and injected as a
 // compile definition.
 extern const char * const kClangResourceDir;
 
+// The resource directory to use at run time: $AMC_CLANG_RESOURCE_DIR when it is
+// set and non-empty, else kClangResourceDir. A prebuilt binary bakes the
+// builder's path, so a package has to be able to point at the LLVM the machine
+// actually loads.
+std::string clang_resource_dir();
+
 int run_frontend(const char *config_path, const char *output_path);
+
+// Empty when the build-time clang resource directory belongs to the clang this
+// provider links against. A major mismatch is fatal: the built-in headers would
+// come from another LLVM than the one providing the AST API. A minor mismatch
+// is reported on stderr and is not fatal.
+std::string clang_resource_dir_problem();
 
 void append_macos_sysroot(std::vector<std::string> &flags);
 

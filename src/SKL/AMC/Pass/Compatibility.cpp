@@ -13,11 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/Compatibility.h"
+import skl.amc.pass;
 
-#include "SKL/AMC/IR/Compatibility.h"
+import skl.amc.core;
 
-#include <fmt/format.h>
+#include <string>
+
+
+#include <format>
 
 namespace skl::amc::pass {
 
@@ -30,7 +33,7 @@ bool compare_modules(const ABIModule &contract, const ABIModule &implementation,
         return false;
     }
     for (const auto &change : result.changes) {
-        const std::string message = fmt::format("{}: {}{}", amc::change_kind_name(change.kind), change.type,
+        const std::string message = std::format("{}: {}{}", amc::change_kind_name(change.kind), change.type,
             change.name.empty() ? std::string{} : "::" + change.name);
         if (context.strict)
             diagnostics::add_error(diagnostics, "compatibility_drift", "pass", message);

@@ -16,8 +16,6 @@
 #pragma once
 
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <string>
 #include <vector>
@@ -45,7 +43,7 @@ struct BridgeFiles {
 // dispatch, handle table with generation checks, capability gate and EPCD
 // error mapping. The WAMR adapter is emitted separately and only compiles when
 // `AMC_WASM_RUNTIME_WAMR` is defined.
-SKL_AMC_API bool generate_bridge(const ABIModule &module, const WasmContract &contract, const BridgeOptions &options,
+bool generate_bridge(const ABIModule &module, const WasmContract &contract, const BridgeOptions &options,
     BridgeFiles &files, std::string &error);
 
 }   // namespace skl::amc::lang::wasm

@@ -13,7 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Query/Compatibility.h"
+import skl.amc.query;
+
+import skl.amc.core;
+
+#include <string>
 
 namespace skl::amc::query {
 

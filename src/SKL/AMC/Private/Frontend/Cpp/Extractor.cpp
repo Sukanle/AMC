@@ -1,3 +1,13 @@
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <set>
+#include <algorithm>
+#include <utility>
+#include <cctype>
+#include <cstdint>
 #include "SKL/AMC/Private/Frontend/Cpp/Extractor.h"
 
 #include <llvm/Support/Path.h>
@@ -126,9 +136,9 @@ bool Extractor::plain_identifier(const std::string &s) {
 
 bool Extractor::projected_name(const std::string &s) {
     if (s.rfind("abix_", 0) == 0) return true;
-    if (s.find("std::") != std::string::npos) return false;
+    if (s.contains("std::")) return false;
     if (s.rfind("__gnu_cxx::", 0) == 0 || s.rfind("__cxxabiv1::", 0) == 0) return false;
-    if (s.find('<') != std::string::npos || s.find('&') != std::string::npos) return false;
+    if (s.contains('<') || s.contains('&')) return false;
     return true;
 }
 
@@ -318,7 +328,7 @@ amc::semantic::TemplateArg Extractor::convert_argument(const clang::TemplateArgu
                 const auto converted = convert_argument(child);
                 append_argument_key(key, converted);
             }
-            out.canonical = amc::hash_text(key, 0x5041434bULL);
+            out.canonical = amc::hash_text(key, 0X5041434BULL);
             break;
         }
         default: out.kind = amc::semantic::TemplateArgKind::OTHER; break;
@@ -338,7 +348,7 @@ amc::semantic::TemplateDeclId Extractor::ensure_template_decl(clang::TemplateDec
         if (const clang::Expr *require = parameters->getRequiresClause())
             record.requires_source = source_text(require->getSourceRange());
         if (!record.requires_source.empty())
-            record.requires_hash = amc::hash_text(record.requires_source, 0x52455153ULL);
+            record.requires_hash = amc::hash_text(record.requires_source, 0X52455153ULL);
         for (unsigned i = 0; i < parameters->size(); ++i) {
             const clang::NamedDecl *parameter = parameters->getParam(i);
             amc::semantic::TemplateParam out;
@@ -347,11 +357,11 @@ amc::semantic::TemplateDeclId Extractor::ensure_template_decl(clang::TemplateDec
             if (auto *type = llvm::dyn_cast<clang::TemplateTypeParmDecl>(parameter)) {
                 out.kind = amc::semantic::TemplateParamKind::TYPE;
                 if (type->hasDefaultArgument())
-                    out.default_argument = source_hash(type->getDefaultArgument().getSourceRange(), 0x44454641ULL);
+                    out.default_argument = source_hash(type->getDefaultArgument().getSourceRange(), 0X44454641ULL);
                 if (type->hasTypeConstraint()) {
                     if (const clang::TypeConstraint *constraint = type->getTypeConstraint()) {
                         if (const clang::Expr *expression = constraint->getImmediatelyDeclaredConstraint()) {
-                            out.constraint = source_hash(expression->getSourceRange(), 0x434f4e53ULL);
+                            out.constraint = source_hash(expression->getSourceRange(), 0X434F4E53ULL);
                             out.constraint_source = source_text(expression->getSourceRange());
                         }
                     }
@@ -359,12 +369,12 @@ amc::semantic::TemplateDeclId Extractor::ensure_template_decl(clang::TemplateDec
             } else if (auto *non_type = llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(parameter)) {
                 out.kind = amc::semantic::TemplateParamKind::NON;
                 if (non_type->hasDefaultArgument())
-                    out.default_argument = source_hash(non_type->getDefaultArgument().getSourceRange(), 0x44454641ULL);
+                    out.default_argument = source_hash(non_type->getDefaultArgument().getSourceRange(), 0X44454641ULL);
             } else if (auto *template_parameter = llvm::dyn_cast<clang::TemplateTemplateParmDecl>(parameter)) {
                 out.kind = amc::semantic::TemplateParamKind::TEMPLATE;
                 if (template_parameter->hasDefaultArgument())
                     out.default_argument =
-                        source_hash(template_parameter->getDefaultArgument().getSourceRange(), 0x44454641ULL);
+                        source_hash(template_parameter->getDefaultArgument().getSourceRange(), 0X44454641ULL);
             } else {
                 continue;
             }
@@ -476,7 +486,7 @@ bool Extractor::selected(const clang::NamedDecl *d) const {
 bool Extractor::has_selected_member(const clang::CXXRecordDecl *d) const {
     const auto prefix = name(d) + "::";
     for (const auto &symbol : wanted)
-        if (symbol.compare(0, prefix.size(), prefix) == 0) return true;
+        if (symbol.starts_with(prefix)) return true;
     return false;
 }
 
@@ -610,7 +620,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
     const std::string abi_key = primitive_abi_key(ctx, qt, abi);
     t.primitive_abi = abi;
     if (!abi_key.empty()) {
-        t.id = amc::hash_text(abi_key, 0x54595045);
+        t.id = amc::hash_text(abi_key, 0X54595045);
         const auto seen = primitive_ids.find(abi_key);
         if (seen != primitive_ids.end()) {
             ids.emplace(s, seen->second);
@@ -618,7 +628,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         }
         primitive_ids.emplace(abi_key, t.id);
     } else {
-        t.id = amc::hash_text(s, 0x54595045);
+        t.id = amc::hash_text(s, 0X54595045);
     }
     clang::QualType pointee_type;
     bool is_pointer = false;
@@ -641,7 +651,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
     amc::Hash128 pointee_id{};
     if (is_pointer) {
         const clang::QualType unqualified = pointee_type.getUnqualifiedType();
-        pointee_id = pointee_type->isFunctionType() ? amc::hash_text(pointee_type.getAsString(), 0x54595045)
+        pointee_id = pointee_type->isFunctionType() ? amc::hash_text(pointee_type.getAsString(), 0X54595045)
                                                     : add_type(unqualified);
         if (!(pointee_id == amc::Hash128{})) t.id = amc::pointer_type_id(pointee_id, pointee_type.isConstQualified());
     }
@@ -652,7 +662,7 @@ amc::Hash128 Extractor::add_type(clang::QualType qt) {
         if (existing.id == t.id) return t.id;
     module.types.push_back(t);
     if (is_pointer && !pointee_type->isFunctionType() && !(pointee_id == amc::Hash128{})) {
-        const uint32_t flags = pointee_type.isConstQualified() ? amc::pointee_const : 0u;
+        const uint32_t flags = pointee_type.isConstQualified() ? amc::pointee_const : 0U;
         module.pointees.push_back({t.id, pointee_id, flags});
     }
     return t.id;
@@ -711,7 +721,7 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
         }
         record_name = prefix + "__anonymous" + std::to_string(anonymous_counters[context]++);
     }
-    if (ids.count(record_name) != 0) return;
+    if (ids.contains(record_name)) return;
     if (d->isDependentContext() || ctx.getCanonicalTagType(d)->isDependentType()) return;
     if (!d->isCompleteDefinition()) return;
     // Union and packed layouts are validated by Clang, but the projectors do
@@ -858,7 +868,7 @@ void Extractor::add_enum(clang::EnumDecl *d) {
 void Extractor::add_alias(clang::TypedefNameDecl *d) {
     add_namespaces(d);
     const auto alias_name = name(d);
-    if (ids.count(alias_name) != 0) return;
+    if (ids.contains(alias_name)) return;
     const auto underlying_type = d->getUnderlyingType();
     // An alias of a template instantiation names a concrete ABI entity:
     // record the instantiated record's layout under the alias name, so the
@@ -900,7 +910,7 @@ void Extractor::add_inherited_methods(clang::CXXRecordDecl *d) {
     const std::string prefix = name(d) + "::";
     std::vector<std::string> methods;
     for (const auto &symbol : wanted)
-        if (symbol.compare(0, prefix.size(), prefix) == 0) methods.push_back(symbol.substr(prefix.size()));
+        if (symbol.starts_with(prefix)) methods.push_back(symbol.substr(prefix.size()));
     if (methods.empty() || !d->isCompleteDefinition()) return;
     std::set<std::string> shadowed;
     for (const auto *method : d->methods())
@@ -914,8 +924,8 @@ void Extractor::add_inherited_methods(clang::CXXRecordDecl *d) {
         const std::string base_name = name(base);
         for (const auto *method : base->methods()) {
             const std::string method_name = method->getNameAsString();
-            if (std::find(methods.begin(), methods.end(), method_name) == methods.end()) continue;
-            if (shadowed.count(method_name) != 0) continue;
+            if (!std::ranges::contains(methods, method_name)) continue;
+            if (shadowed.contains(method_name)) continue;
             const std::string qualified = base_name + "::" + method_name;
             bool recorded = false;
             for (const auto &function : module.functions)

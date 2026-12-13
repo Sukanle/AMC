@@ -13,8 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Semantic/Identity.h"
 
+import skl.amc.core;
+
+#include <string_view>
+#include <vector>
+#include <cstdint>
 #include <string>
 
 namespace skl::amc::semantic {
@@ -22,21 +26,21 @@ namespace {
 
 // Domain separators keep the four identity families independent even when
 // their canonical keys happen to share bytes.
-constexpr uint64_t semantic_type_domain = 0x53454d5459504531ULL;       // "SEMTYPE1"
-constexpr uint64_t semantic_function_domain = 0x53454d46554e4331ULL;   // "SEMFUNC1"
-constexpr uint64_t template_decl_domain = 0x54504c4445434c31ULL;       // "TPLDECL1"
-constexpr uint64_t template_instance_domain = 0x54504c494e535431ULL;   // "TPLINST1"
+constexpr uint64_t semantic_type_domain = 0X53454D5459504531ULL;       // "SEMTYPE1"
+constexpr uint64_t semantic_function_domain = 0X53454D46554E4331ULL;   // "SEMFUNC1"
+constexpr uint64_t template_decl_domain = 0X54504C4445434C31ULL;       // "TPLDECL1"
+constexpr uint64_t template_instance_domain = 0X54504C494E535431ULL;   // "TPLINST1"
 
 void append_u32(std::string &out, uint32_t value) {
-    out.push_back(static_cast<char>((value >> 24) & 0xff));
-    out.push_back(static_cast<char>((value >> 16) & 0xff));
-    out.push_back(static_cast<char>((value >> 8) & 0xff));
-    out.push_back(static_cast<char>(value & 0xff));
+    out.push_back(static_cast<char>((value >> 24) & 0XFF));
+    out.push_back(static_cast<char>((value >> 16) & 0XFF));
+    out.push_back(static_cast<char>((value >> 8) & 0XFF));
+    out.push_back(static_cast<char>(value & 0XFF));
 }
 
 void append_u64(std::string &out, uint64_t value) {
     append_u32(out, static_cast<uint32_t>(value >> 32));
-    append_u32(out, static_cast<uint32_t>(value & 0xffffffffULL));
+    append_u32(out, static_cast<uint32_t>(value & 0XFFFFFFFFULL));
 }
 
 void append_string(std::string &out, std::string_view value) {
@@ -59,7 +63,7 @@ void append_template_instance_id(std::string &out, TemplateInstId value) { appen
 
 void append_qualifiers(std::string &out, const Qualifiers &qualifiers) {
     append_u32(
-        out, (qualifiers.is_const ? 1u : 0u) | (qualifiers.is_volatile ? 2u : 0u) | (qualifiers.is_restrict ? 4u : 0u));
+        out, (qualifiers.is_const ? 1U : 0U) | (qualifiers.is_volatile ? 2U : 0U) | (qualifiers.is_restrict ? 4U : 0U));
 }
 
 }   // namespace
@@ -119,7 +123,7 @@ TemplateInstId template_instance_identity(TemplateDeclId declaration, const std:
     std::string key;
     append_u32(key, rules_version);
     append_template_decl_id(key, declaration);
-    append_u32(key, explicit_specialization ? 1u : 0u);
+    append_u32(key, explicit_specialization ? 1U : 0U);
     append_u32(key, static_cast<uint32_t>(arguments.size()));
     for (const TemplateArgKey &argument : arguments) {
         append_u32(key, static_cast<uint32_t>(argument.kind));

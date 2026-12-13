@@ -15,8 +15,6 @@
  */
 #pragma once
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 #include <string>
@@ -62,30 +60,30 @@ struct CanonicalType {
 
 // ABIX-STD borrowed/owned view spellings. These are contract facts carried by
 // the type name and (for typed text) `Type::string_encoding`.
-SKL_AMC_API bool is_owned_view(const Type &type);
-SKL_AMC_API bool is_string_view(const Type &type);
-SKL_AMC_API bool is_span_view(const Type &type);
-SKL_AMC_API bool is_stl_name(const std::string &name);
+bool is_owned_view(const Type &type);
+bool is_string_view(const Type &type);
+bool is_span_view(const Type &type);
+bool is_stl_name(const std::string &name);
 
 // Resolve one type to its canonical value shape. Returns UNSUPPORTED for any
 // type the v1 profile cannot represent.
-SKL_AMC_API CanonicalType canonical_type(const ABIModule &module, Hash128 type_id);
+CanonicalType canonical_type(const ABIModule &module, Hash128 type_id);
 
 // Element TypeID of an `abix_span_*` view (its `data`/`ptr` pointee). Returns a
 // zero hash when the artifact does not record the pointee.
-SKL_AMC_API Hash128 canonical_span_element(const ABIModule &module, const Type &type);
+Hash128 canonical_span_element(const ABIModule &module, const Type &type);
 
 // Packed canonical size of a flat scalar POD record. Returns false when the
 // record contains anything other than bool/scalar/enum fields.
-SKL_AMC_API bool canonical_record(const ABIModule &module, const Type &type, uint32_t &size, std::string &error);
+bool canonical_record(const ABIModule &module, const Type &type, uint32_t &size, std::string &error);
 
 // Fixed-part byte size of a call: the sum of the canonical parameter shapes.
 // String headers are 16 bytes, spans 8, handles 8; records are packed.
-SKL_AMC_API bool canonical_fixed_size(const ABIModule &module, const Hash128 &return_type,
-    const std::vector<Hash128> &parameters, uint32_t &fixed_size, std::string &error);
+bool canonical_fixed_size(const ABIModule &module, const Hash128 &return_type, const std::vector<Hash128> &parameters,
+    uint32_t &fixed_size, std::string &error);
 
 // Profile constant sizes, including the value shapes that AMC does not model as
 // ABIX types yet (error/interface/event). Used by the conformance table tests.
-SKL_AMC_API uint32_t canonical_kind_size(CanonicalKind kind);
+uint32_t canonical_kind_size(CanonicalKind kind);
 
 }   // namespace skl::amc::lang::wasm

@@ -1,0 +1,231 @@
+{
+	"schema":	"amc.lowering/1",
+	"rules_version":	1,
+	"types":	[
+		{
+			"semantic":	"707c45f10263e1aa4741a19945d4fd8b",
+			"abi":	"6934fedff52ddc975babbbff6e40bf44",
+			"abi_index":	0,
+			"name":	"Counter",
+			"status":	"lowered",
+			"reason":	"ok",
+			"size":	4,
+			"align":	4,
+			"layout_hash":	"4a129e54f2686560c35188ea0a6f162a",
+			"bases":	[],
+			"fields":	[
+				{
+					"name":	"value_",
+					"type":	"53e367bfd4eefce89c3b34de737dfba0",
+					"bit_offset":	0,
+					"bit_width":	0
+				}
+			]
+		}, {
+			"semantic":	"e7c6906fc2a1aa1ef667d25650f8c583",
+			"abi":	"53e367bfd4eefce89c3b34de737dfba0",
+			"abi_index":	1,
+			"name":	"int",
+			"status":	"lowered",
+			"reason":	"ok",
+			"size":	4,
+			"align":	4,
+			"layout_hash":	"2738a2af2bd16664773c55a92fd3abd6",
+			"bases":	[],
+			"fields":	[]
+		}, {
+			"semantic":	"c52a0c384ea6dc3b2dff30408df6c2d5",
+			"abi":	"3f2cc66ffb32bc71e46ead803b73fdd0",
+			"abi_index":	2,
+			"name":	"void",
+			"status":	"lowered",
+			"reason":	"ok",
+			"size":	0,
+			"align":	1,
+			"layout_hash":	"8314e50ba10abd939df306a688450c8f",
+			"bases":	[],
+			"fields":	[]
+		}, {
+			"semantic":	"913841c4816990fc8afe6ba63543c75b",
+			"abi":	"a6009de9a74599c845cbdcb725b53eeb",
+			"abi_index":	3,
+			"name":	"unsigned long",
+			"status":	"lowered",
+			"reason":	"ok",
+			"size":	8,
+			"align":	8,
+			"layout_hash":	"b69cf98172e7db2abca13b913326a9e0",
+			"bases":	[],
+			"fields":	[]
+		}, {
+			"semantic":	"82aad0b348863e3fad4302e741d9597d",
+			"abi":	"a696dfffc0ff9eb20004fdfbc44e6176",
+			"abi_index":	4,
+			"name":	"unsigned int",
+			"status":	"lowered",
+			"reason":	"ok",
+			"size":	4,
+			"align":	4,
+			"layout_hash":	"1a88b6240d672d769d13c4709379ac4c",
+			"bases":	[],
+			"fields":	[]
+		}, {
+			"semantic":	"5569c7837e9b6dd250f93e0388abe5ee",
+			"abi":	"b38bc8b47cbef282058fe108580547ea",
+			"abi_index":	5,
+			"name":	"Counter*",
+			"status":	"lowered",
+			"reason":	"ok",
+			"size":	8,
+			"align":	8,
+			"layout_hash":	"d30b220061e70598c7143071753f8d92",
+			"bases":	[],
+			"fields":	[]
+		}
+	],
+	"functions":	[
+		{
+			"semantic":	"4594e9a4ec1abc847b4b565a87bc6acd",
+			"abi":	"56bd364b6812bab438b79fa02a930787",
+			"abi_index":	0,
+			"name":	"Counter::Counter",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"56bd364b6812bab438b79fa02a930787",
+			"return_type":	"3f2cc66ffb32bc71e46ead803b73fdd0",
+			"parameters":	[
+				{
+					"type":	"53e367bfd4eefce89c3b34de737dfba0",
+					"flags":	0
+				}
+			]
+		}, {
+			"semantic":	"74679bea46ff8ecf6cc2913ef44f4b00",
+			"abi":	"d70d1a8535dbc0d3518a826e931e07a2",
+			"abi_index":	1,
+			"name":	"Counter::get",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"d70d1a8535dbc0d3518a826e931e07a2",
+			"return_type":	"53e367bfd4eefce89c3b34de737dfba0",
+			"parameters":	[]
+		}, {
+			"semantic":	"3a604a04e6ca3efd864a9e30cd91ec5e",
+			"abi":	"570af6a042b9d1a579c6a36e3ca7d018",
+			"abi_index":	2,
+			"name":	"Counter::add",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"570af6a042b9d1a579c6a36e3ca7d018",
+			"return_type":	"3f2cc66ffb32bc71e46ead803b73fdd0",
+			"parameters":	[
+				{
+					"type":	"53e367bfd4eefce89c3b34de737dfba0",
+					"flags":	0
+				}
+			]
+		}, {
+			"semantic":	"c55aaa615f0357887e263b30cfeeb481",
+			"abi":	"fca58f15f00838a1b0eb8f371adeb46f",
+			"abi_index":	3,
+			"name":	"abix_Counter_create",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"fca58f15f00838a1b0eb8f371adeb46f",
+			"return_type":	"b38bc8b47cbef282058fe108580547ea",
+			"parameters":	[
+				{
+					"type":	"53e367bfd4eefce89c3b34de737dfba0",
+					"flags":	0
+				}
+			]
+		}, {
+			"semantic":	"bb2bd9466dec212effbb50b18a73a242",
+			"abi":	"05308f34babc438b5e58061286e04c6a",
+			"abi_index":	4,
+			"name":	"abix_Counter_destroy",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"05308f34babc438b5e58061286e04c6a",
+			"return_type":	"3f2cc66ffb32bc71e46ead803b73fdd0",
+			"parameters":	[
+				{
+					"type":	"b38bc8b47cbef282058fe108580547ea",
+					"flags":	0
+				}
+			]
+		}, {
+			"semantic":	"ba536beeb8db1dc0308fd9517348aa7c",
+			"abi":	"64b8d1b4f0886e1d70acc46e9e0f5810",
+			"abi_index":	5,
+			"name":	"abix_Counter_get",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"64b8d1b4f0886e1d70acc46e9e0f5810",
+			"return_type":	"53e367bfd4eefce89c3b34de737dfba0",
+			"parameters":	[
+				{
+					"type":	"b38bc8b47cbef282058fe108580547ea",
+					"flags":	0
+				}
+			]
+		}, {
+			"semantic":	"84fee9a9597217802bd9c66d47a9d12c",
+			"abi":	"511dbdcb016c86d507f81947e8aad40c",
+			"abi_index":	6,
+			"name":	"abix_Counter_add",
+			"status":	"lowered",
+			"reason":	"ok",
+			"signature":	"511dbdcb016c86d507f81947e8aad40c",
+			"return_type":	"3f2cc66ffb32bc71e46ead803b73fdd0",
+			"parameters":	[
+				{
+					"type":	"b38bc8b47cbef282058fe108580547ea",
+					"flags":	0
+				}, {
+					"type":	"53e367bfd4eefce89c3b34de737dfba0",
+					"flags":	0
+				}
+			]
+		}
+	],
+	"ownership":	[
+		{
+			"function":	"c55aaa615f0357887e263b30cfeeb481",
+			"abi":	"fca58f15f00838a1b0eb8f371adeb46f",
+			"interaction":	"return_value",
+			"index":	0,
+			"ownership":	"owned",
+			"lifetime":	"caller",
+			"mutability":	"immutable",
+			"release":	"05308f34babc438b5e58061286e04c6a",
+			"matched_abi_contract":	false
+		}
+	],
+	"exposed":	[
+		{
+			"semantic":	"707c45f10263e1aa4741a19945d4fd8b",
+			"abi":	"6934fedff52ddc975babbbff6e40bf44",
+			"name":	"Counter",
+			"symbol":	"Counter",
+			"status":	"lowered",
+			"reason":	"ok",
+			"create":	"fca58f15f00838a1b0eb8f371adeb46f",
+			"destroy":	"05308f34babc438b5e58061286e04c6a",
+			"constructor":	true,
+			"opaque":	true,
+			"methods":	[
+				{
+					"name":	"get",
+					"symbol":	"abix_Counter_get",
+					"abi":	"64b8d1b4f0886e1d70acc46e9e0f5810"
+				}, {
+					"name":	"add",
+					"symbol":	"abix_Counter_add",
+					"abi":	"511dbdcb016c86d507f81947e8aad40c"
+				}
+			]
+		}
+	],
+	"templates":	[]
+}

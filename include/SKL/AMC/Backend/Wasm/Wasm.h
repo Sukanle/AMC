@@ -15,11 +15,9 @@
  */
 #pragma once
 
+#include <cstdint>
 #include "SKL/AMC/Backend/Wasm/Classify.h"
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/Export.h"
 
 #include <optional>
 #include <string>
@@ -75,12 +73,12 @@ struct WasmOutput {
 // Build the contract, including `host_abi_id`/`host_image_id` and the computed
 // `wasm_contract_id`. Unknown profile/contract versions and unsafe entities are
 // errors in strict mode.
-SKL_AMC_API bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, WasmContract &contract,
+bool build_wasm_contract(const ABIModule &module, const WasmOptions &options, WasmContract &contract,
     diagnostics::DiagnosticList &diagnostics);
 
 // v0.5.x entry point: validate the options, build the contract, render the
 // sidecar and, unless `contract_only`, add the deferred guest/bridge warning.
-SKL_AMC_API bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutput &output,
+bool generate_wasm(const ABIModule &module, const WasmOptions &options, WasmOutput &output,
     diagnostics::DiagnosticList &diagnostics, std::string &error);
 
 }   // namespace skl::amc::lang::wasm

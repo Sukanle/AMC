@@ -13,16 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/RustGuest.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+#include <cstdint>
+
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <string_view>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 namespace {
@@ -45,7 +50,7 @@ bool is_rust_keyword(std::string_view name) {
         "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where",
         "while", "async", "await", "dyn", "abstract", "become", "box", "do", "final", "macro", "override", "priv",
         "typeof", "unsized", "virtual", "yield", "try"};
-    return std::find(keywords.begin(), keywords.end(), name) != keywords.end();
+    return std::ranges::contains(keywords, name);
 }
 
 std::string rust_ident(std::string_view name) {
@@ -105,14 +110,14 @@ Shape shape_of(const ABIModule &module, Hash128 id) {
         }
         case CanonicalKind::ARRAY: {
             const Shape element = shape_of(module, canonical.element);
-            if (!element.rust.empty()) shape.rust = fmt::format("[{}; {}]", element.rust, canonical.count);
+            if (!element.rust.empty()) shape.rust = std::format("[{}; {}]", element.rust, canonical.count);
             shape.element = canonical.element;
             shape.count = canonical.count;
             break;
         }
         case CanonicalKind::OPTIONAL: {
             const Shape element = shape_of(module, canonical.element);
-            if (!element.rust.empty()) shape.rust = fmt::format("Option<{}>", element.rust);
+            if (!element.rust.empty()) shape.rust = std::format("Option<{}>", element.rust);
             shape.element = canonical.element;
             break;
         }
@@ -184,28 +189,28 @@ void emit_encode(const ABIModule &module, Hash128 id, const std::string &value, 
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
         case CanonicalKind::VOID:   break;
-        case CanonicalKind::STRING: put_line(code, indent, fmt::format("put_string({}, {});", out, value)); break;
+        case CanonicalKind::STRING: put_line(code, indent, std::format("put_string({}, {});", out, value)); break;
         case CanonicalKind::SPAN:   {
             const std::string element = element_type(module, shape.element);
             const std::string encode = put_function(module, shape.element);
-            put_line(code, indent, fmt::format("put_span({}, {}, {});", out, value, encode));
+            put_line(code, indent, std::format("put_span({}, {}, {});", out, value, encode));
             break;
         }
         case CanonicalKind::RECORD:
-            put_line(code, indent, fmt::format("put_{}({}, {});", shape.rust, out, value));
+            put_line(code, indent, std::format("put_{}({}, {});", shape.rust, out, value));
             break;
         case CanonicalKind::ARRAY: {
             const std::string encode = put_function(module, shape.element);
-            put_line(code, indent, fmt::format("put_array({}, &{}, {}, {});", out, value, shape.count, encode));
+            put_line(code, indent, std::format("put_array({}, &{}, {}, {});", out, value, shape.count, encode));
             break;
         }
         case CanonicalKind::OPTIONAL: {
             const CanonicalType element = canonical_type(module, shape.element);
             const std::string encode = put_function(module, shape.element);
-            put_line(code, indent, fmt::format("put_optional({}, {}, {}, {});", out, value, element.size, encode));
+            put_line(code, indent, std::format("put_optional({}, {}, {}, {});", out, value, element.size, encode));
             break;
         }
-        default: put_line(code, indent, fmt::format("{}({}, {});", put_function(module, id), out, value)); break;
+        default: put_line(code, indent, std::format("{}({}, {});", put_function(module, id), out, value)); break;
     }
 }
 
@@ -213,19 +218,19 @@ std::string decode_expression(const ABIModule &module, Hash128 id, const std::st
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
         case CanonicalKind::VOID:   return "()";
-        case CanonicalKind::STRING: return fmt::format("{}.string()?", reader);
+        case CanonicalKind::STRING: return std::format("{}.string()?", reader);
         case CanonicalKind::SPAN:
-            return fmt::format("read_span({}, {})?", reader, read_function(module, shape.element));
-        case CanonicalKind::RECORD: return fmt::format("read_{}({})?", shape.rust, reader);
+            return std::format("read_span({}, {})?", reader, read_function(module, shape.element));
+        case CanonicalKind::RECORD: return std::format("read_{}({})?", shape.rust, reader);
         case CanonicalKind::ARRAY:
-            return fmt::format("read_array({}, {}, {})?.try_into().map_err(|_| bridge_error(-2))?", reader, shape.count,
+            return std::format("read_array({}, {}, {})?.try_into().map_err(|_| bridge_error(-2))?", reader, shape.count,
                 read_function(module, shape.element));
         case CanonicalKind::OPTIONAL: {
             const CanonicalType element = canonical_type(module, shape.element);
-            return fmt::format(
+            return std::format(
                 "read_optional({}, {}, {})?", reader, element.size, read_function(module, shape.element));
         }
-        default: return fmt::format("{}({})?", read_function(module, id), reader);
+        default: return std::format("{}({})?", read_function(module, id), reader);
     }
 }
 
@@ -240,27 +245,27 @@ void emit_record(const ABIModule &module, const WasmContract &contract, const Wa
     const std::string name = rust_ident(abi_type->name);
 
     code += "\n#[repr(C)]\n#[derive(Clone, Copy, Debug, Default, PartialEq)]\n";
-    code += fmt::format("pub struct {} {{\n", name);
+    code += std::format("pub struct {} {{\n", name);
     for (const WasmField &field : type.fields) {
         const Shape shape = shape_of(module, field.type_id);
         if (shape.rust.empty()) {
-            error = fmt::format("guest generator: record '{}' field '{}' is not WASM-safe", abi_type->name, field.name);
+            error = std::format("guest generator: record '{}' field '{}' is not WASM-safe", abi_type->name, field.name);
             return;
         }
-        code += fmt::format("    pub {}: {},\n", rust_ident(field.name), shape.rust);
+        code += std::format("    pub {}: {},\n", rust_ident(field.name), shape.rust);
     }
     code += "}\n\n";
 
-    code += fmt::format("fn put_{}(out: &mut Vec<u8>, value: {}) {{\n", name, name);
+    code += std::format("fn put_{}(out: &mut Vec<u8>, value: {}) {{\n", name, name);
     for (const WasmField &field : type.fields)
-        emit_encode(module, field.type_id, fmt::format("value.{}", rust_ident(field.name)), "out", 1, code);
+        emit_encode(module, field.type_id, std::format("value.{}", rust_ident(field.name)), "out", 1, code);
     code += "}\n\n";
 
-    code += fmt::format("fn read_{}(reader: &mut Reader) -> AmcResult<{}> {{\n", name, name);
-    code += fmt::format("    Ok({} {{\n", name);
+    code += std::format("fn read_{}(reader: &mut Reader) -> AmcResult<{}> {{\n", name, name);
+    code += std::format("    Ok({} {{\n", name);
     for (const WasmField &field : type.fields) {
         const std::string value = decode_expression(module, field.type_id, "reader");
-        code += fmt::format("        {}: {},\n", rust_ident(field.name), value);
+        code += std::format("        {}: {},\n", rust_ident(field.name), value);
     }
     code += "    })\n}\n";
 }
@@ -271,35 +276,35 @@ void emit_function(const ABIModule &module, const WasmFunction &function, uint32
     std::string parameters;
     for (size_t i = 0; i < function.parameters.size(); ++i) {
         if (i != 0) parameters += ", ";
-        parameters += fmt::format("arg{}: {}", i, param_type(module, function.parameters[i]));
+        parameters += std::format("arg{}: {}", i, param_type(module, function.parameters[i]));
     }
     const std::string result =
         function.return_type == Hash128{} ? std::string("()") : return_type(module, function.return_type);
-    code += fmt::format("\npub fn {}({}) -> AmcResult<{}> {{\n", name, parameters, result);
+    code += std::format("\npub fn {}({}) -> AmcResult<{}> {{\n", name, parameters, result);
 
     if (function.parameters.empty()) {
         code += "    let input: Vec<u8> = Vec::new();\n";
     } else {
         code += "    let mut input = Vec::new();\n";
         for (size_t i = 0; i < function.parameters.size(); ++i)
-            emit_encode(module, function.parameters[i], fmt::format("arg{}", i), "&mut input", 1, code);
+            emit_encode(module, function.parameters[i], std::format("arg{}", i), "&mut input", 1, code);
     }
 
     if (function.return_type == Hash128{}) {
-        code += fmt::format("    let _ = call({}, &input)?;\n", function_id);
+        code += std::format("    let _ = call({}, &input)?;\n", function_id);
         code += "    Ok(())\n";
     } else {
-        code += fmt::format("    let output = call({}, &input)?;\n", function_id);
+        code += std::format("    let output = call({}, &input)?;\n", function_id);
         code += "    let mut reader = Reader::new(&output);\n";
         const std::string value = decode_expression(module, function.return_type, "&mut reader");
-        code += fmt::format("    Ok({})\n", value);
+        code += std::format("    Ok({})\n", value);
     }
     code += "}\n";
     if (!error.empty()) return;
 }
 
 std::string cargo_toml(const RustGuestOptions &options) {
-    return fmt::format(R"TOML([package]
+    return std::format(R"TOML([package]
 name = "{}"
 version = "{}"
 edition = "2021"
@@ -325,12 +330,12 @@ bool generate_rust_guest(const ABIModule &module, const WasmContract &contract, 
         "#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_imports, "
         "unsafe_code)]\n\n";
     code += "use std::string::String;\nuse std::vec::Vec;\n\n";
-    code += fmt::format(
+    code += std::format(
         "pub const WASM_CONTRACT_ID: &str = {};\n", rust_string(hash128_contract_string(contract.contract_id)));
-    code += fmt::format("pub const WASM_PROFILE_VERSION: u32 = {};\n", contract.profile_version);
-    code += fmt::format("pub const WASM_CONTRACT_VERSION: u32 = {};\n\n", contract.contract_version);
-    code += fmt::format("pub const WASM_FEATURES_MASK: u32 = {};\n", wasm_features_mask(contract.features));
-    code += fmt::format("pub const WASM_GUEST_POINTER_BITS: u32 = {};\n", contract.guest_pointer_bits);
+    code += std::format("pub const WASM_PROFILE_VERSION: u32 = {};\n", contract.profile_version);
+    code += std::format("pub const WASM_CONTRACT_VERSION: u32 = {};\n\n", contract.contract_version);
+    code += std::format("pub const WASM_FEATURES_MASK: u32 = {};\n", wasm_features_mask(contract.features));
+    code += std::format("pub const WASM_GUEST_POINTER_BITS: u32 = {};\n", contract.guest_pointer_bits);
     code += "pub const WASM_FEATURES: &[&str] = &[";
     for (size_t i = 0; i < contract.features.size(); ++i) {
         if (i != 0) code += ", ";
@@ -621,7 +626,7 @@ fn read_optional<T>(reader: &mut Reader, element_size: usize,
 
     for (uint32_t index = 0; index < contract.functions.size(); ++index) {
         const WasmFunction &function = contract.functions[index];
-        code += fmt::format(
+        code += std::format(
             "pub const FUNC_{}: u32 = {};\n",
             [&] {
                 std::string upper;

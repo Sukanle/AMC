@@ -13,7 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Zig/Zig.h"
+import skl.amc.frontend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <utility>
 
 #include <algorithm>
 #include <cctype>
@@ -207,7 +212,7 @@ private:
             rest = trim(rest.substr(4));
         if (rest == "void" || rest == "anyopaque") return true;
         if (primitive(rest, location)) return true;
-        if (types.count(rest) == 0) {
+        if (!types.contains(rest)) {
             fail(location, "unknown Zig type `" + rest + "`");
             return false;
         }
@@ -279,7 +284,7 @@ private:
                 return std::nullopt;
             }
             const std::string length_text = text.substr(1, close - 1);
-            if (length_text.find(':') != std::string::npos) {
+            if (length_text.contains(':')) {
                 fail(location, "sentinel array lengths are not part of the C ABI subset");
                 return std::nullopt;
             }
@@ -321,7 +326,7 @@ private:
             return std::nullopt;
         }
 
-        if (types.count(text) == 0) {
+        if (!types.contains(text)) {
             const auto skipped = module.non_abi_types.find(text);
             if (skipped != module.non_abi_types.end()) {
                 fail(location, skipped->second.reason);

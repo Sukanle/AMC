@@ -1,0 +1,28 @@
+[package]
+namespace = "amc"
+name = "dump"
+version = "0.7.0"
+description = "AMC logical module dump"
+license = "Apache-2.0"
+standard = "c++23"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = [
+  "../../src/SKL/AMC/Tool/Dump/Dump.cpp",
+  "../../src/SKL/AMC/Tool/Dump/Json.cpp",
+  "../../src/SKL/AMC/Tool/Dump/Text.cpp",
+]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.artifact = { path = "../artifact" }
+amc.query = { path = "../query" }
+
+[targets.amc-dump]
+kind = "bin"
+main = "../../src/SKL/AMC/Tool/Dump/Dump.cpp"

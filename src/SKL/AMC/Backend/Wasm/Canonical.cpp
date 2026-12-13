@@ -13,14 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
+import skl.amc.backend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <cstdint>
 
 #include "SKL/ABIX/CABI/WASM/ABI.h"
 
 #include <algorithm>
 #include <string_view>
 
-#include <fmt/format.h>
+#include <format>
+#include <utility>
 
 namespace skl::amc::lang::wasm {
 
@@ -57,7 +65,7 @@ bool is_scalar_kind(CanonicalKind kind) {
 }
 
 CanonicalType canonical_primitive(uint32_t abi) {
-    const auto kind = static_cast<PrimitiveABIKind>(abi & 0xffu);
+    const auto kind = static_cast<PrimitiveABIKind>(abi & 0XFFU);
     const uint32_t bytes = (abi & primitive_width_mask) >> primitive_width_shift;
     const uint32_t format = (abi & primitive_format_mask) >> primitive_format_shift;
     switch (kind) {
@@ -69,8 +77,8 @@ CanonicalType canonical_primitive(uint32_t abi) {
             if (bytes == 8) return {CanonicalKind::I64, 8, {}};
             return {};
         case PrimitiveABIKind::AMC_FLOAT:
-            if (format == static_cast<uint32_t>(FloatFormat::IEEE32)) return {CanonicalKind::F32, 4, {}};
-            if (format == static_cast<uint32_t>(FloatFormat::IEEE64)) return {CanonicalKind::F64, 8, {}};
+            if (format == std::to_underlying(FloatFormat::IEEE32)) return {CanonicalKind::F32, 4, {}};
+            if (format == std::to_underlying(FloatFormat::IEEE64)) return {CanonicalKind::F64, 8, {}};
             return {};
         default: return {};
     }
@@ -99,9 +107,7 @@ bool is_string_view(const Type &type) {
 
 bool is_span_view(const Type &type) { return type.name.rfind("abix_span_", 0) == 0; }
 
-bool is_stl_name(const std::string &name) {
-    return name.find("std::") != std::string::npos || name.rfind("__gnu_cxx::", 0) == 0;
-}
+bool is_stl_name(const std::string &name) { return name.contains("std::") || name.rfind("__gnu_cxx::", 0) == 0; }
 
 uint32_t canonical_kind_size(CanonicalKind kind) {
     switch (kind) {
@@ -129,11 +135,11 @@ uint32_t canonical_kind_size(CanonicalKind kind) {
 bool canonical_record(const ABIModule &module, const Type &type, uint32_t &size, std::string &error) {
     error.clear();
     if ((type.flags & (type_opaque | type_polymorphic | type_template_primary)) != 0) {
-        error = fmt::format("record '{}' is opaque, polymorphic or a template primary", type.name);
+        error = std::format("record '{}' is opaque, polymorphic or a template primary", type.name);
         return false;
     }
     if (type.field_count == 0) {
-        error = fmt::format("record '{}' has no fields; a flat POD record needs explicit scalar fields", type.name);
+        error = std::format("record '{}' has no fields; a flat POD record needs explicit scalar fields", type.name);
         return false;
     }
     uint32_t offset = 0;
@@ -142,21 +148,21 @@ bool canonical_record(const ABIModule &module, const Type &type, uint32_t &size,
     for (uint32_t i = 0; i < type.field_count; ++i) {
         const Field &field = module.fields[type.field_begin + i];
         if ((field.flags & field_base) != 0) {
-            error = fmt::format("record '{}' has a base subobject; v1 records are flat", type.name);
+            error = std::format("record '{}' has a base subobject; v1 records are flat", type.name);
             return false;
         }
         if ((field.flags & field_bitfield) != 0) {
-            error = fmt::format("record '{}' field '{}' is a bitfield", type.name, field.name);
+            error = std::format("record '{}' field '{}' is a bitfield", type.name, field.name);
             return false;
         }
-        if (std::find(host_offsets.begin(), host_offsets.end(), field.offset) != host_offsets.end()) {
-            error = fmt::format("record '{}' has overlapping fields; a union has no v1 canonical form", type.name);
+        if (std::ranges::contains(host_offsets, field.offset)) {
+            error = std::format("record '{}' has overlapping fields; a union has no v1 canonical form", type.name);
             return false;
         }
         host_offsets.push_back(field.offset);
         const Type *field_type = find_type(module, field.type_id);
         if (field_type == nullptr) {
-            error = fmt::format("record '{}' field '{}' references an unknown type", type.name, field.name);
+            error = std::format("record '{}' field '{}' references an unknown type", type.name, field.name);
             return false;
         }
         const CanonicalType canonical = canonical_type_of(module, *field_type);
@@ -164,7 +170,7 @@ bool canonical_record(const ABIModule &module, const Type &type, uint32_t &size,
             && canonical.kind != CanonicalKind::RECORD
             && canonical.kind != CanonicalKind::ARRAY
             && canonical.kind != CanonicalKind::OPTIONAL) {
-            error = fmt::format("record '{}' field '{}' is not a POD value", type.name, field.name);
+            error = std::format("record '{}' field '{}' is not a POD value", type.name, field.name);
             return false;
         }
         offset += canonical.size;
@@ -220,14 +226,14 @@ CanonicalType canonical_type_of(const ABIModule &module, const Type &type) {
     if ((type.flags & type_opaque) != 0) return {CanonicalKind::HANDLE, 8, {}};
 
     if (type.kind == TypeKind::RECORD
-        && (type.name.rfind("abix_optional_", 0) == 0 || type.name.find("abix_optional<") != std::string::npos)) {
+        && (type.name.rfind("abix_optional_", 0) == 0 || type.name.contains("abix_optional<"))) {
         const Field *value = find_field(module, type, "value");
         if (value == nullptr) return {};
         const Type *value_type = find_type(module, value->type_id);
         if (value_type == nullptr) return {};
         const CanonicalType element = canonical_type_of(module, *value_type);
         if (element.kind == CanonicalKind::UNSUPPORTED || element.kind == CanonicalKind::VOID) return {};
-        const uint64_t size = 8u + element.size;
+        const uint64_t size = 8U + element.size;
         if (size > UINT32_MAX) return {};
         return {CanonicalKind::OPTIONAL, static_cast<uint32_t>(size), value->type_id, 1};
     }

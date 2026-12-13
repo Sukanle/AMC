@@ -16,6 +16,7 @@
 #ifndef AMC_JSON_H
 #define AMC_JSON_H
 
+#include "SKL/AMC/Macros.h"
 #include <list>
 #include <string>
 #include <string_view>
@@ -23,12 +24,10 @@
 #include <utility>
 #include <vector>
 
-#include "SKL/AMC/Export.h"
-#include "ljson/json.h"
 
 namespace skl::amc {
 
-class SKL_AMC_API Json {
+class Json {
 public:
     using Array = std::vector<Json>;
     using Member = std::pair<std::string, Json>;
@@ -82,23 +81,20 @@ public:
 
 private:
     friend bool parse_json(std::string_view text, Json &value, std::string &error);
-    struct Owner {
-        json_object *root = nullptr;
-        json_mem_t memory{};
-        bool pooled = false;
-        ~Owner();
-    };
+    // Owns the C tree. Defined in Json.cpp so this header never names a type
+    // from the JSON library.
+    struct Owner;
 
-    Json(std::shared_ptr<Owner> owner, json_object *node);
-    static Json from_owned(json_object *node);
-    static Json from_pooled(std::shared_ptr<Owner> owner, json_object *node);
-    static json_object *clone_node(const Json &value);
-    void replace_root(json_object *node);
+    Json(std::shared_ptr<Owner> owner, void *node);
+    static Json from_owned(void *node);
+    static Json from_pooled(std::shared_ptr<Owner> owner, void *node);
+    static void *clone_node(const Json &value);
+    void replace_root(void *node);
     void invalidate_cache() const;
     void populate_cache() const;
 
     std::shared_ptr<Owner> owner_;
-    json_object *node_ = nullptr;
+    void *node_ = nullptr;
     mutable Array items_cache_;
     mutable bool cache_valid_ = false;
     // Each find() returns a snapshot copy. They live in a std::list so that a
@@ -110,7 +106,7 @@ private:
     mutable std::list<Json> find_cache_;
 };
 
-SKL_AMC_API bool parse_json(std::string_view text, Json &value, std::string &error);
+bool parse_json(std::string_view text, Json &value, std::string &error);
 
 }   // namespace skl::amc
 

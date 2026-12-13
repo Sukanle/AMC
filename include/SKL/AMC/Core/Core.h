@@ -16,13 +16,13 @@
 #ifndef AMC_CORE_H
 #define AMC_CORE_H
 
+#include "SKL/AMC/Macros.h"
 #include <stdint.h>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <stdbool.h>
 
-#include "SKL/AMC/Export.h"
 #include "SKL/AMC/IR/Condition.h"
 #include "SKL/MICS/MICS.h"
 
@@ -31,7 +31,7 @@ namespace skl::amc {
 struct Hash128 {
     uint64_t lo = 0, hi = 0;
 };
-SKL_AMC_API bool operator==(Hash128 a, Hash128 b);
+bool operator==(Hash128 a, Hash128 b);
 
 enum class TypeKind : uint32_t {
     PRIMITIVE,
@@ -119,8 +119,8 @@ inline uint32_t primitive_abi(
 
 // Function flags. The low byte is reserved for call-shape facts; access
 // visibility lives in the high bits just like field visibility.
-constexpr uint32_t function_variadic = 1u << 0;
-constexpr uint32_t function_has_this = 1u << 1;   // non-static C++ member / receiver
+constexpr uint32_t function_variadic = 1U << 0;
+constexpr uint32_t function_has_this = 1U << 1;   // non-static C++ member / receiver
 
 // Function calling-convention encodings recorded in `Function::calling_convention`.
 // 0 means "unspecified"; the module-level target decides the default.
@@ -362,12 +362,12 @@ struct ErrorCode {
 };
 
 // Stable error-set identity: a content hash over the set name.
-SKL_AMC_API Hash128 error_set_identity(std::string_view name);
+Hash128 error_set_identity(std::string_view name);
 
 // Default error domain for contracts AMC emits automatically (for example the
 // `[[expose]]` thunks that return an `abix_result_*`). Layout matches the EPCD
 // allocation: SKL owner (1), AMC module (0x003), local domain id 1.
-inline constexpr uint64_t amc_error_domain = 0x1003000000000001ULL;
+inline constexpr uint64_t amc_error_domain = 0X1003000000000001ULL;
 
 // Error boundary contract: how a function reports success/failure and where the
 // result value is carried. It lets a consumer turn a C status code into a typed
@@ -575,35 +575,35 @@ struct ABIModule {
     std::vector<SourceOrigin> sources;
 };
 
-SKL_AMC_API Hash128 hash_text(std::string_view text, uint64_t domain);
+Hash128 hash_text(std::string_view text, uint64_t domain);
 
 // Nominal type identity. `type_identity(name)` is byte-identical to the
 // historical `hash_text(name, 0x54595045)`. When `string_encoding` is present,
 // a versioned descriptor (magic + version + name + encoding) is hashed instead,
 // so a text encoding is part of the type's identity and not just its name.
 constexpr uint16_t type_identity_encoding_version = 1;
-SKL_AMC_API Hash128 type_identity(std::string_view name, uint32_t string_encoding = string_encoding_absent);
+Hash128 type_identity(std::string_view name, uint32_t string_encoding = string_encoding_absent);
 
 // ABIX-STD canonical typed-view name -> encoding. Returns false for
 // `abix_str8/16/32`, `abix_str8`, non-text types and unknown names.
-SKL_AMC_API bool abix_text_encoding(std::string_view name, uint32_t &encoding);
+bool abix_text_encoding(std::string_view name, uint32_t &encoding);
 
 // Set `type.id` from `type.name` and the ABIX-STD typed-view table, and set
 // `type.string_encoding` accordingly. Returns `type.id`.
-SKL_AMC_API Hash128 assign_type_identity(Type &type);
+Hash128 assign_type_identity(Type &type);
 
-SKL_AMC_API bool string_encoding_is_known(uint32_t encoding);
+bool string_encoding_is_known(uint32_t encoding);
 
 // Canonical ABIX-STD name for an encoding value (`utf8`, `cp932`, ...), or
 // nullptr for an unknown value. `string_encoding_from_name` is the inverse and
 // accepts only the canonical names; aliases such as `latin1` are rejected
 // because they name more than one character set.
-SKL_AMC_API const char *string_encoding_name(uint32_t encoding);
-SKL_AMC_API bool string_encoding_from_name(std::string_view name, uint32_t &encoding);
+const char *string_encoding_name(uint32_t encoding);
+bool string_encoding_from_name(std::string_view name, uint32_t &encoding);
 
 // Typed borrowed view name for an encoding (`abix_text_gbk`). Returns false for
 // an unknown value or `bytes`, which has no typed view.
-SKL_AMC_API bool abix_text_type_name(uint32_t encoding, std::string &name);
+bool abix_text_type_name(uint32_t encoding, std::string &name);
 // Function/method identity. The canonical input is versioned and
 // length-prefixed: magic + version + name length + name + parameter count +
 // return TypeID + parameter TypeIDs. It deliberately excludes parameter names,
@@ -611,63 +611,62 @@ SKL_AMC_API bool abix_text_type_name(uint32_t encoding, std::string &name);
 // dimensions. `validate` uses `function_identity` (signature + call shape) to
 // reject true duplicates while allowing overloads and call-shape variants with
 // distinct linker symbols.
-constexpr uint64_t signature_domain = 0x5349474E41545552ULL;   // "SIGNATUR"
+constexpr uint64_t signature_domain = 0X5349474E41545552ULL;   // "SIGNATUR"
 constexpr uint16_t signature_encoding_version = 2;
-SKL_AMC_API Hash128 signature_hash(const Function &);
+Hash128 signature_hash(const Function &);
 // Full function identity: the logical signature plus the call-shape facts
 // (`variadic`, `this`) and the calling convention. Two functions that share a
 // signature but differ only in call shape get distinct identities, so the
 // call-ABI record, verification matching and generated names remain unique.
 // This is deliberately separate from `signature_hash`: ABIX's
 // `poly::method_signature` contract is the logical signature.
-constexpr uint64_t function_identity_domain = 0x46554E434944454EULL;   // "FUNCIDEN"
+constexpr uint64_t function_identity_domain = 0X46554E434944454EULL;   // "FUNCIDEN"
 constexpr uint16_t function_identity_encoding_version = 1;
-SKL_AMC_API Hash128 function_identity(const Function &);
+Hash128 function_identity(const Function &);
 // Canonical pointer identity: the pointee TypeID plus constness, never the
 // source-language spelling. `Node*` and `*mut Node` therefore agree.
-SKL_AMC_API Hash128 pointer_type_id(Hash128 pointee, bool is_const);
+Hash128 pointer_type_id(Hash128 pointee, bool is_const);
 // Canonical Layout Encoding v2 (ABI-SPEC §11.2): the versioned, structural
 // byte encoding shared with ABIX. `canonical_layout_encoding` produces the
 // canonical bytes; `canonical_layout_hash` hashes them with the same engine and
 // domain as ABIX's `model::canonical_layout_hash`.
 constexpr uint16_t canonical_layout_version = 2;
-constexpr uint64_t canonical_layout_domain = 0x4C41594F55545632ULL;   // "LAYOUTV2"
-SKL_AMC_API std::vector<uint8_t> canonical_layout_encoding(const ABIModule &, const Type &, const std::vector<Field> &);
-SKL_AMC_API Hash128 canonical_layout_hash(const ABIModule &, const Type &, const std::vector<Field> &);
+constexpr uint64_t canonical_layout_domain = 0X4C41594F55545632ULL;   // "LAYOUTV2"
+std::vector<uint8_t> canonical_layout_encoding(const ABIModule &, const Type &, const std::vector<Field> &);
+Hash128 canonical_layout_hash(const ABIModule &, const Type &, const std::vector<Field> &);
 // Recompute every type's LayoutHash with CLE v2 and mark the module as using
 // that rule. Call after the target facts are final.
-SKL_AMC_API void recompute_layout_hashes(ABIModule &);
+void recompute_layout_hashes(ABIModule &);
 // The single definition of an interface identity: the canonical name, the
 // version and the ordered method signatures, hashed with `hash_text` over a
 // versioned, length-prefixed encoding. Both producers (the [[interface]]
 // builder and the C++ backend) use this, so a runtime helper and AMC derive the
 // same id.
-constexpr uint64_t interface_identity_domain = 0x494e544552464143ULL;   // "INTERFAC"
+constexpr uint64_t interface_identity_domain = 0X494E544552464143ULL;   // "INTERFAC"
 constexpr uint16_t interface_identity_encoding_version = 2;
-SKL_AMC_API Hash128 interface_identity(
+Hash128 interface_identity(
     const std::string &name, uint32_t version, const std::vector<Hash128> &ordered_method_signatures);
 // Stable interface identity: canonical name + version + ordered method
 // signatures. Name and shape both contribute, so two interfaces with the same
 // methods but different names (or versions) are distinct identities.
-SKL_AMC_API Hash128 interface_hash(const InterfaceRecord &, const std::vector<InterfaceMethod> &);
+Hash128 interface_hash(const InterfaceRecord &, const std::vector<InterfaceMethod> &);
 // The ABI signature hash of one interface method, derived the same way as a
 // function signature (name + return type + parameter types).
-SKL_AMC_API Hash128 method_signature_hash(const InterfaceMethod &);
-SKL_AMC_API std::vector<uint8_t> canonical_bytes(const ABIModule &);
-SKL_AMC_API Hash128 abi_hash(const ABIModule &);
-SKL_AMC_API std::vector<HashRecord> hash_table(const ABIModule &);
-SKL_AMC_API bool build_compatibility(const ABIModule &, const ABIModule &, ABIModule &, std::string &error);
-SKL_AMC_API const char *compatibility_name(CompatibilityKind);
-SKL_AMC_API bool validate(const ABIModule &, std::string &error);
+Hash128 method_signature_hash(const InterfaceMethod &);
+std::vector<uint8_t> canonical_bytes(const ABIModule &);
+Hash128 abi_hash(const ABIModule &);
+std::vector<HashRecord> hash_table(const ABIModule &);
+bool build_compatibility(const ABIModule &, const ABIModule &, ABIModule &, std::string &error);
+const char *compatibility_name(CompatibilityKind);
+bool validate(const ABIModule &, std::string &error);
 // An explicit symbol list is a contract, not a filter: every entry must name a
 // declaration that exists in `module`. A listed name that resolves to nothing
 // (a typo, a rename, a symbol removed by conditional compilation) fails with
 // `symbol '<name>' was not found in the imported files` instead of silently
 // shrinking the exported surface. Matching is qualified or short-name, and a
 // field name resolves its owner type.
-SKL_AMC_API bool resolve_symbols(const ABIModule &, const std::vector<std::string> &symbols, std::string &error);
-SKL_AMC_API bool project_symbols(
-    const ABIModule &, const std::vector<std::string> &symbols, ABIModule &, std::string &error);
+bool resolve_symbols(const ABIModule &, const std::vector<std::string> &symbols, std::string &error);
+bool project_symbols(const ABIModule &, const std::vector<std::string> &symbols, ABIModule &, std::string &error);
 
 // ABIX-STD lowering: match a concrete instantiated type against the
 // `sequence-view` contract. Returns the result (never fails): `direct` when the
@@ -676,38 +675,38 @@ SKL_AMC_API bool project_symbols(
 // The element is matched by pointee TypeID when `element_id` is set (and the
 // pointer has a recorded pointee), otherwise by `element_spelling`; empty means
 // "do not check the element". `contract_mutable` requires a non-const pointer.
-SKL_AMC_API LoweringResult evaluate_sequence_view(const ABIModule &module, Hash128 type_id, Hash128 element_id,
+LoweringResult evaluate_sequence_view(const ABIModule &module, Hash128 type_id, Hash128 element_id,
     const std::string &element_spelling, bool contract_mutable);
 
 // Match a concrete type against the `string-view` contract: `{ data, length,
 // encoding }`, with the code unit matched by pointee TypeID.
-SKL_AMC_API LoweringResult evaluate_string_view(const ABIModule &module, Hash128 type_id, Hash128 element_id,
+LoweringResult evaluate_string_view(const ABIModule &module, Hash128 type_id, Hash128 element_id,
     const std::string &element_spelling, bool contract_mutable);
 
 // P1 contracts (value layouts matched by shape + element TypeID).
-SKL_AMC_API LoweringResult evaluate_optional(
+LoweringResult evaluate_optional(
     const ABIModule &module, Hash128 type_id, Hash128 element_id, const std::string &element_spelling);
-SKL_AMC_API LoweringResult evaluate_result(
+LoweringResult evaluate_result(
     const ABIModule &module, Hash128 type_id, Hash128 element_id, const std::string &element_spelling);
-SKL_AMC_API LoweringResult evaluate_owner(const ABIModule &module, Hash128 type_id);
-SKL_AMC_API LoweringResult evaluate_owned_string(const ABIModule &module, Hash128 type_id);
-SKL_AMC_API LoweringResult evaluate_owned_span(
+LoweringResult evaluate_owner(const ABIModule &module, Hash128 type_id);
+LoweringResult evaluate_owned_string(const ABIModule &module, Hash128 type_id);
+LoweringResult evaluate_owned_span(
     const ABIModule &module, Hash128 type_id, Hash128 element_id, const std::string &element_spelling);
-SKL_AMC_API LoweringResult evaluate_callback(const ABIModule &module, Hash128 type_id);
+LoweringResult evaluate_callback(const ABIModule &module, Hash128 type_id);
 
 // Mark a type as an intentionally opaque handle (Map / Set / Deque / custom
 // containers): its layout is not exposed and it is used through accessors.
-SKL_AMC_API LoweringResult evaluate_opaque(const ABIModule &module, Hash128 type_id);
+LoweringResult evaluate_opaque(const ABIModule &module, Hash128 type_id);
 
 // Resolve a type spelling (for example `int`) to a TypeID by normalized name,
 // or a zero Hash128 when not found. `const int` and `int` resolve together.
-SKL_AMC_API Hash128 find_type_id_by_spelling(const ABIModule &module, const std::string &spelling);
+Hash128 find_type_id_by_spelling(const ABIModule &module, const std::string &spelling);
 
-SKL_AMC_API bool write_abix(const ABIModule &, const std::string &path, std::string &error);
-SKL_AMC_API bool read_abix(const std::string &path, ABIModule &, std::string &error);
-SKL_AMC_API std::string type_kind_name(TypeKind);
+bool write_abix(const ABIModule &, const std::string &path, std::string &error);
+bool read_abix(const std::string &path, ABIModule &, std::string &error);
+std::string type_kind_name(TypeKind);
 // Returns the recorded declaration site of a type, or nullptr.
-SKL_AMC_API const SourceOrigin *find_source_origin(const ABIModule &, Hash128 type_id);
+const SourceOrigin *find_source_origin(const ABIModule &, Hash128 type_id);
 
 }   // namespace skl::amc
 

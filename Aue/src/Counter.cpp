@@ -96,7 +96,7 @@ const skl::aue::Field kCounterChildFields[] = {
 const skl::aue::Field kCounterFields[] = {
     {"value", 0, sizeof(int32_t), skl::aue::FieldKind::INTEGER_SIGNED},
     {"child", 4, sizeof(CounterChild), skl::aue::FieldKind::RECORD, 0},
-    {"samples", 12, sizeof(Counter::samples), skl::aue::FieldKind::ARRAY, 0xFFFFFFFFu, 4, 4,
+    {"samples", 12, sizeof(Counter::samples), skl::aue::FieldKind::ARRAY, 0XFFFFFFFFU, 4, 4,
      skl::aue::FieldKind::INTEGER_SIGNED, 4},
 };
 

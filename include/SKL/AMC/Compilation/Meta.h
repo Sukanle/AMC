@@ -16,7 +16,6 @@
 #ifndef AMC_COMPILATION_META_H
 #define AMC_COMPILATION_META_H
 
-#include "SKL/AMC/Core/Core.h"
 
 #include <filesystem>
 #include <string>

@@ -13,23 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Query/Query.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Query/Compatibility.h"
-#include "SKL/AMC/Util/Error.h"
+import skl.amc.cli;
+
+import skl.amc.query;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <llvm/Support/CommandLine.h>
 
 #include <filesystem>
 #include <string>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -76,13 +76,13 @@ int cmd_query() {
 
     if (!query_type.empty()) {
         const auto indices = amc::query_type_indices(module, query_type);
-        fmt::print("{}", json ? amc::query_types_json(module, indices, query_layout, query_type)
+        std::print("{}", json ? amc::query_types_json(module, indices, query_layout, query_type)
                               : amc::query_types_text(module, indices, query_layout));
         return indices.empty() ? 1 : 0;
     }
     if (!query_function.empty()) {
         const auto indices = amc::query_function_indices(module, query_function);
-        fmt::print("{}", json ? amc::query_functions_json(module, indices, query_function)
+        std::print("{}", json ? amc::query_functions_json(module, indices, query_function)
                               : amc::query_functions_text(module, indices));
         return indices.empty() ? 1 : 0;
     }
@@ -92,7 +92,7 @@ int cmd_query() {
         return fail(read_error_category(error), "read_abix", error, query_compatible);
     amc::ir::CompatibilityResult result;
     if (!amc::query::compare(module, target, result, error)) return fail(amc::ErrorCategory::INTERNAL, "verify", error);
-    fmt::print("{}", json ? amc::compatibility_query_json(module, target, result)
+    std::print("{}", json ? amc::compatibility_query_json(module, target, result)
                           : amc::compatibility_query_text(module, target, result));
     return result.consistent ? 0 : 1;
 }
@@ -103,7 +103,7 @@ int cmd_inspect(bool validate) {
     if (!amc::load_module_source(artifact_input, module, error))
         return fail(read_error_category(error), "read_abix", error, artifact_input);
     if (!validate) {
-        fmt::print("package={} types={} fields={} functions={}\n", module.package_name, module.types.size(),
+        std::print("package={} types={} fields={} functions={}\n", module.package_name, module.types.size(),
             module.fields.size(), module.functions.size());
         return 0;
     }

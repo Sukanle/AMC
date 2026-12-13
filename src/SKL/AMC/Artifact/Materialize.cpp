@@ -13,13 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Artifact/Materialize.h"
-#include "SKL/AMC/Artifact/Metadata.h"
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <cstdint>
 
 namespace skl::amc {
 namespace {
 
-skl::abix::Hash128 to_model(Hash128 value) { return {value.lo, value.hi}; }
+skl::abix::utils::Hash128 to_model(Hash128 value) { return {value.lo, value.hi}; }
 
 }   // namespace
 

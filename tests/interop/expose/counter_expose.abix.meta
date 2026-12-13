@@ -1,0 +1,18 @@
+[metadata]
+build_id = "0X00000000000000000000000000000000"
+metadata_id = "0Xffa8812847598396a9bd4dcdeb138075"
+abi_version = 1
+hash_algorithm = 0
+hash_version = 1
+type_count = 6
+field_count = 1
+function_count = 7
+parameter_count = 7
+symbol_count = 0
+has_names = 1
+has_hash_index = 2
+generated_by = "AMC"
+[package]
+name = "counter_expose"
+version = "1.0"
+abi_hash = "0Xf9833a1fcb235dc667c64a65af344ba3"

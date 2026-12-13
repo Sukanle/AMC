@@ -13,24 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.cli;
+
+import skl.amc.compilation;
+
+import skl.amc.backend;
+
+import skl.amc.lang;
+import skl.amc.pass;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include <utility>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Support/Process.h"
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
-#include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Artifact/Reflect.h"
-#include "SKL/AMC/IR/Verify.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Diagnostics/Verify.h"
-#include "SKL/AMC/Pass/Compatibility.h"
-#include "SKL/AMC/Util/Error.h"
-#include "SKL/AMC/Compilation/Config.h"
-#include "SKL/AMC/Compilation/Provider.h"
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <filesystem>
 #include <iterator>
@@ -40,7 +39,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -82,7 +82,7 @@ void report_unsupported_call_abi(
     const uint32_t arch = contract_supported ? implementation.arch : contract.arch;
     result.consistent = false;
     result.changes.push_back({amc::ChangeKind::CALL_ABI_UNSUPPORTED, {}, {},
-        fmt::format("no call-ABI classifier for arch {}; call compatibility is unverified", arch)});
+        std::format("no call-ABI classifier for arch {}; call compatibility is unverified", arch)});
 }
 
 bool is_wasm_contract_path(const std::string &path) {
@@ -113,24 +113,24 @@ int verify_wasm_contracts(const std::vector<std::string> &paths, const std::stri
 
     if (expected.profile_version != amc::lang::wasm::kProfileVersion
         || actual.profile_version != amc::lang::wasm::kProfileVersion) {
-        fmt::print(stderr, "wasm.mismatch.profile_version: expected {} and {}, got {} and {}\n",
+        std::print(stderr, "wasm.mismatch.profile_version: expected {} and {}, got {} and {}\n",
             amc::lang::wasm::kProfileVersion, amc::lang::wasm::kProfileVersion, expected.profile_version,
             actual.profile_version);
         return 1;
     }
     if (expected.contract_version != amc::lang::wasm::kContractVersion
         || actual.contract_version != amc::lang::wasm::kContractVersion) {
-        fmt::print(stderr, "wasm.mismatch.contract_version: expected {} and {}, got {} and {}\n",
+        std::print(stderr, "wasm.mismatch.contract_version: expected {} and {}, got {} and {}\n",
             amc::lang::wasm::kContractVersion, amc::lang::wasm::kContractVersion, expected.contract_version,
             actual.contract_version);
         return 1;
     }
 
     const auto diff = amc::lang::wasm::diff_wasm_contracts(expected, actual);
-    fmt::print("{}", format == "json" ? amc::lang::wasm::wasm_contract_diff_to_json(diff)
+    std::print("{}", format == "json" ? amc::lang::wasm::wasm_contract_diff_to_json(diff)
                                       : amc::lang::wasm::wasm_contract_diff_to_text(diff));
     if (!(expected.contract_id == actual.contract_id))
-        fmt::print(stderr, "wasm.mismatch.contract_id: {} != {}\n",
+        std::print(stderr, "wasm.mismatch.contract_id: {} != {}\n",
             amc::lang::wasm::hash128_contract_string(expected.contract_id),
             amc::lang::wasm::hash128_contract_string(actual.contract_id));
     return diff.identical ? 0 : 1;
@@ -176,13 +176,13 @@ int cmd_verify(const fs::path &provider) {
             result.contract_path = positionals[0];
             result.implementation_path = positionals[1];
             if (diagnostics)
-                fmt::print("{}", abi_diagnostics(contract, result));
+                std::print("{}", abi_diagnostics(contract, result));
             else if (diagnostics_json)
-                fmt::print("{}", abi_diagnostics_json(contract, result));
+                std::print("{}", abi_diagnostics_json(contract, result));
             else
-                fmt::print("{}", json_output ? amc::verify_report_to_json({result}, result.consistent)
+                std::print("{}", json_output ? amc::verify_report_to_json({result}, result.consistent)
                                              : amc::verify_report_to_text({result}));
-            if (diagnostics_json) fmt::print("\n");
+            if (diagnostics_json) std::print("\n");
             return result.consistent ? 0 : 1;
         }
 
@@ -243,7 +243,7 @@ int cmd_verify(const fs::path &provider) {
                 amc::ABIModule projected;
                 if (!amc::project_symbols(full, spec.symbols, projected, error))
                     return fail(amc::ErrorCategory::VALIDATION, "project_symbols", error, config_path.string());
-                const fs::path fresh = base / ".amc" / fmt::format("verify-{}-{}.abix", process_suffix, index);
+                const fs::path fresh = base / ".amc" / std::format("verify-{}-{}.abix", process_suffix, index);
                 amc::ir::recompute_call_abi(projected);
                 if (!amc::write_abix(projected, fresh.string(), error))
                     return fail(amc::ErrorCategory::IO, "write_abix", error, fresh.string());
@@ -273,11 +273,11 @@ int cmd_verify(const fs::path &provider) {
             llvm::consumeError(amc::support::remove_path(temporary.string()));
 
             if (diagnostics)
-                fmt::print("{}", diagnostics_buffer);
+                std::print("{}", diagnostics_buffer);
             else if (diagnostics_json)
-                fmt::print("{}\n", amc::diagnostics::diagnostics_to_json(diagnostic_list));
+                std::print("{}\n", amc::diagnostics::diagnostics_to_json(diagnostic_list));
             else
-                fmt::print("{}", json_output ? amc::verify_report_to_json(results, consistent)
+                std::print("{}", json_output ? amc::verify_report_to_json(results, consistent)
                                              : amc::verify_report_to_text(results));
             return consistent ? 0 : 1;
         } catch (const toml::parse_error &error) {
@@ -364,15 +364,15 @@ int cmd_target() {
 
     if (expect.empty()) {
         if (format == "json")
-            fmt::print(
+            std::print(
                 "{{\"schema\":\"abix.target/1\",\"present\":{},\"arch\":{},\"os\":{},\"abi\":{},\"compiler\":{},"
                 "\"calling_convention\":{},\"pointer_bits\":{},\"endianness\":{}}}\n",
                 target.present, target.arch, target.os, target.target_abi, target.compiler, target.calling_convention,
                 target.pointer_bits, target.endianness);
         else if (!target.present)
-            fmt::print("target: (none recorded)\n");
+            std::print("target: (none recorded)\n");
         else
-            fmt::print("target: arch={} os={} abi={} compiler={} cc={} pointer_bits={} endianness={}\n", target.arch,
+            std::print("target: arch={} os={} abi={} compiler={} cc={} pointer_bits={} endianness={}\n", target.arch,
                 target.os, target.target_abi, target.compiler, target.calling_convention, target.pointer_bits,
                 target.endianness);
         return 0;
@@ -390,16 +390,16 @@ int cmd_target() {
             if (!reasons.empty()) reasons += ",";
             reasons += "\"" + reason + "\"";
         }
-        fmt::print(
+        std::print(
             "{{\"schema\":\"abix.target/1\",\"platform\":\"{}\",\"layout\":\"{}\",\"calling_convention\":\"{}\","
             "\"reasons\":[{}]}}\n",
             target_status_name(report.platform), target_status_name(report.layout),
             target_status_name(report.calling_convention), reasons);
     } else {
-        fmt::print("platform: {}\nlayout: {}\ncalling_convention: {}\n", target_status_name(report.platform),
+        std::print("platform: {}\nlayout: {}\ncalling_convention: {}\n", target_status_name(report.platform),
             target_status_name(report.layout), target_status_name(report.calling_convention));
         for (const auto &reason : report.reasons)
-            fmt::print("  - {}\n", reason);
+            std::print("  - {}\n", reason);
     }
     return incompatible ? 1 : 0;
 }

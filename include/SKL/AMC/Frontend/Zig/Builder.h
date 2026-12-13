@@ -15,7 +15,6 @@
  */
 #pragma once
 
-#include "SKL/AMC/Core/Core.h"
 #include "SKL/AMC/Frontend/Zig/Zig.h"
 
 #include <string>

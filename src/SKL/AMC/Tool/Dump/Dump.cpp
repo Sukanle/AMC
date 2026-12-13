@@ -13,21 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Core/Core.h"
+import skl.amc.core;
+
+#include <utility>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/IR/TypeMapping.h"
 #include "SKL/AMC/Tool/Dump.h"
 
-#include "SKL/AMC/Util/Error.h"
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 #include <string>
 #include <vector>
 
 namespace {
 void print_usage() {
-    fmt::print(stderr,
+    std::print(stderr,
         "usage: amc-dump <file.abix> [--json <output.json>]\n"
         "       amc-dump diff <source.abix> <target.abix> [--json <output.json>]\n"
         "global options:\n"
@@ -87,7 +88,7 @@ int main(int argc, char **argv) {
         std::string text;
         if (!json) {
             skl::amc::dump::write_diff_text(source, target, report, text);
-            fmt::print("{}", text);
+            std::print("{}", text);
             return 0;
         }
         skl::amc::dump::write_diff_json(source, target, report, text);
@@ -104,7 +105,7 @@ int main(int argc, char **argv) {
     std::string text;
     if (!json) {
         skl::amc::dump::write_text(module, text);
-        fmt::print("{}", text);
+        std::print("{}", text);
         return 0;
     }
     skl::amc::dump::write_json(module, text);

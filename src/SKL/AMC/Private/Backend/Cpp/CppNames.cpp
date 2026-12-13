@@ -13,9 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+#include <cstdint>
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
 
-#include "SKL/AMC/Backend/Codegen.h"
 
 #include <cctype>
 
@@ -58,7 +62,7 @@ std::string cpp_string(const std::string &value) { return amc::backend::escape_s
 std::string hex_u64(uint64_t value) { return amc::backend::hex_u64_ull(value); }
 
 std::string cpp_primitive_type(const amc::Type &type) {
-    const uint32_t kind = type.primitive_abi & 0xffu;
+    const uint32_t kind = type.primitive_abi & 0XFFU;
     const uint32_t width = (type.primitive_abi & amc::primitive_width_mask) >> amc::primitive_width_shift;
     switch (static_cast<amc::PrimitiveABIKind>(kind)) {
         case amc::PrimitiveABIKind::AMC_VOID:           return "void";

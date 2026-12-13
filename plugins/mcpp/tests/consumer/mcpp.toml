@@ -1,0 +1,16 @@
+[package]
+name = "amc-plugin-consumer"
+version = "0.1.0"
+description = "Fixture: an interface surface projected by skl.mplugin.amc"
+license = "Apache-2.0"
+
+[build-dependencies]
+skl.mplugin.amc = { path = "../..", host-module = true }
+
+[build]
+sources = ["src/*.cpp"]
+include_dirs = ["include"]
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"

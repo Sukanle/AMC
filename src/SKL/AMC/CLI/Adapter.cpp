@@ -13,15 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Pass/TypeMapping.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
+import skl.amc.cli;
+
+import skl.amc.pass;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include <utility>
+#include "SKL/AMC/Private/Support/CommandLine.h"
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Util/Error.h"
 
 #include <filesystem>
 #include <string>
@@ -29,7 +31,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -83,7 +86,7 @@ int cmd_adapter() {
         const std::string text = amc::generate_adapter(source, target, report, options, error);
         if (!error.empty()) return fail(amc::ErrorCategory::COMPATIBILITY, "adapter", error, source_path.string());
         if (output.empty()) {
-            fmt::print("{}", text);
+            std::print("{}", text);
             return 0;
         }
         if (!output.parent_path().empty()) {

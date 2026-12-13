@@ -13,7 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Compilation/Config.h"
+import skl.amc.compilation;
+
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <utility>
 
 namespace skl::amc::compilation {
 

@@ -1,0 +1,31 @@
+# Skill sheets
+
+Agent-facing documentation that ships inside the `amc` binary.
+
+## What these files are
+
+`docs/skills/*.md` is compiled into `SKL/AMC/SkillDocs.h` by `tools/gen_skill_docs.py`, and printed by:
+
+```
+amc --agent-skill-doc              # 00-overview
+amc build --agent-skill-doc        # 01-build
+amc --list-skills                  # the names, one per line
+```
+
+The header is checked in so neither build system needs Python at build time. CI runs `python3 tools/gen_skill_docs.py --check` and fails on drift.
+
+## Rules
+
+- At most 100 lines per sheet. An agent must be able to read one in a single pass.
+- ASCII only. No box drawing, no emoji, no smart quotes.
+- Name the file `NN-<topic>.md`; `<topic>` is the `amc` subcommand it documents, and `00-overview` is the entry point.
+- Answer, in this order: when to use it, what it writes, what it refuses and why, what to read next.
+- No design history, no motivation, no roadmap. That belongs in `docs/architecture/` and `memory/`.
+- Every refusal names a reason token an agent can search for.
+- Keep the wording stable; agents cache these sheets.
+
+## Adding a sheet
+
+1. Write `docs/skills/NN-<topic>.md`.
+2. Run `python3 tools/gen_skill_docs.py` to refresh `include/SKL/AMC/SkillDocs.h`.
+3. `amc <topic> --agent-skill-doc` prints it; `amc --list-skills` lists it.

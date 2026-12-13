@@ -21,21 +21,14 @@
 #ifndef AMC_MCP_MCP_H
 #define AMC_MCP_MCP_H
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Support/Json.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Query/Query.h"
-#include "SKL/AMC/IR/Compatibility.h"
 
-#include "SKL/AMC/Util/Hex.h"
-#include "SKL/AMC/Util/Names.h"
 
 #include <stdio.h>
 #include <iostream>
 #include <string>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::mcp {
 

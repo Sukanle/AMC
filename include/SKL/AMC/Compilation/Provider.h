@@ -16,8 +16,8 @@
 #ifndef AMC_COMPILATION_PROVIDER_H
 #define AMC_COMPILATION_PROVIDER_H
 
-#include "SKL/AMC/Support/Language.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>

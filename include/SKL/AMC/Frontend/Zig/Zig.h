@@ -15,13 +15,14 @@
  */
 #pragma once
 
+#include <cstdint>
 #include <stdint.h>
 
 #include <map>
 #include <string>
 #include <vector>
 
-#include <llvm/ADT/StringRef.h>
+#include <string_view>
 
 namespace skl::amc::lang::zig {
 
@@ -47,7 +48,7 @@ const char *token_kind_name(TokenKind kind);
 struct SourceLocation {
     // The source file name; empty when the caller did not provide one. Like the
     // token text, this is a non-owning view.
-    llvm::StringRef file;
+    std::string_view file;
     uint32_t offset = 0;
     uint32_t line = 1;
     uint32_t column = 1;
@@ -55,7 +56,7 @@ struct SourceLocation {
 
 struct Token {
     TokenKind kind = TokenKind::END;
-    llvm::StringRef text;
+    std::string_view text;
     SourceLocation location;
 };
 
@@ -75,7 +76,7 @@ struct LexResult {
 // END token is always present so parsers can look ahead without bounds checks.
 // `file` is attached to every token and diagnostic location; it must outlive the
 // result.
-LexResult lex_source(llvm::StringRef source, llvm::StringRef file = {});
+LexResult lex_source(std::string_view source, std::string_view file = {});
 
 // Z1 declaration discovery. The parser records the FFI-relevant declarations
 // with source locations; layout, ABI identity and function signatures are
@@ -168,7 +169,7 @@ struct SourceModule {
     bool ok() const { return errors.empty(); }
 };
 
-SourceModule parse_source(llvm::StringRef source, llvm::StringRef file = {});
+SourceModule parse_source(std::string_view source, std::string_view file = {});
 
 // Z2 layout: resolve the parsed type spellings against the recorded target and
 // compute C ABI size/align/offset for primitives, pointers, arrays, extern

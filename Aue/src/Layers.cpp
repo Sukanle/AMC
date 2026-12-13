@@ -70,10 +70,10 @@ const Field *lookup_field(lua_State *state) {
 }
 
 uint32_t hash_name(const char *name) {
-    uint32_t hash = 2'166'136'261u;
+    uint32_t hash = 2'166'136'261U;
     for (const unsigned char *p = reinterpret_cast<const unsigned char *>(name); *p != 0; ++p) {
         hash ^= *p;
-        hash *= 16'777'619u;
+        hash *= 16'777'619U;
     }
     return hash;
 }
@@ -111,7 +111,7 @@ int native_index(lua_State *state) {
     return 1;
 }
 
-constexpr uint64_t view_magic = 0x41554556494557ULL;   // "AUEVIEW"
+constexpr uint64_t view_magic = 0X41554556494557ULL;   // "AUEVIEW"
 
 // A non-owning view into a parent userdata. The parent is kept alive through
 // uservalue 1, so nested record/array views cannot outlive their storage.

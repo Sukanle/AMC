@@ -13,15 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Zig/Builder.h"
-#include "SKL/AMC/Frontend/Zig/Zig.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Lang/Lang.h"
+import skl.amc.frontend;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <string_view>
+#include <utility>
+#include <cstdint>
 
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 #include <memory>
 #include <string>
@@ -33,10 +39,10 @@ namespace {
 void print_errors(const std::vector<ParseError> &errors) {
     for (const auto &error : errors) {
         if (!error.location.file.empty())
-            fmt::print(stderr, "{}:{}:{}: {}\n", error.location.file.str(), error.location.line, error.location.column,
+            std::print(stderr, "{}:{}:{}: {}\n", error.location.file, error.location.line, error.location.column,
                 error.message);
         else
-            fmt::print(stderr, "{}\n", error.message);
+            std::print(stderr, "{}\n", error.message);
     }
 }
 
@@ -48,14 +54,12 @@ bool target_from_config(const amc::lang::Config &config, ZigTargetFacts &target,
         error = "target triple does not specify endianness";
         return false;
     }
-    uint32_t arch = 0;
-    uint32_t os = 0;
-    if (!amc::lang::abix_arch(facts.arch, arch) || !amc::lang::abix_os(facts.os, os)) {
+    if (facts.arch == amc::lang::TargetArch::Unspecified || facts.os == amc::lang::TargetOs::Unspecified) {
         error = "target architecture or OS is not encodable in ABIX";
         return false;
     }
-    target.arch = arch;
-    target.os = os;
+    target.arch = static_cast<uint32_t>(facts.arch);
+    target.os = static_cast<uint32_t>(facts.os);
     target.target_abi = static_cast<uint32_t>(facts.target_abi);
     target.pointer_bits = static_cast<uint32_t>(facts.pointer_bits);
     target.c_long_bits = static_cast<uint32_t>(facts.c_long_bits);
@@ -67,7 +71,7 @@ bool target_from_config(const amc::lang::Config &config, ZigTargetFacts &target,
 // paths are file names, not a package manager resolution model.
 std::string resolve_file(const std::string &base, const std::string &file) {
     if (file.empty()) return {};
-    llvm::StringRef ref(file);
+    std::string_view ref(file);
     if (llvm::sys::path::is_absolute(ref)) return file;
     return (base.empty() ? std::string{} : base + "/") + file;
 }
@@ -78,12 +82,12 @@ int run_frontend(const char *config_path, const char *output_path) {
     amc::lang::Config config;
     std::string error;
     if (!amc::lang::config_load(config_path, "zig", config, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return 1;
     }
     ZigTargetFacts target;
     if (!target_from_config(config, target, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return 1;
     }
 
@@ -94,7 +98,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         const std::string path = resolve_file(base, file);
         auto buffer = llvm::MemoryBuffer::getFile(path);
         if (!buffer) {
-            fmt::print(stderr, "cannot read {}: {}\n", path, buffer.getError().message());
+            std::print(stderr, "cannot read {}: {}\n", path, buffer.getError().message());
             return 1;
         }
         buffers.push_back(std::move(*buffer));
@@ -109,7 +113,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             source.non_abi_symbols.emplace(entry.first, std::move(entry.second));
     }
     if (source.declarations.empty() && source.errors.empty()) {
-        fmt::print(stderr, "no Zig declarations found in: {}\n", config_path);
+        std::print(stderr, "no Zig declarations found in: {}\n", config_path);
         return 1;
     }
     if (!source.errors.empty()) {
@@ -166,7 +170,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     built.module.validation = static_cast<uint32_t>(config.validation);
     amc::ir::recompute_call_abi(built.module);
     if (!amc::write_abix(built.module, output_path, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return 1;
     }
     return 0;

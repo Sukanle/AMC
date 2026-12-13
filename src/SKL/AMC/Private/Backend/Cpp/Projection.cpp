@@ -13,13 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.artifact;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Core/Generated.h"
-#include "SKL/AMC/Lang/Lang.h"
 
 #include <cstdint>
 #include <string>
@@ -34,7 +36,7 @@ void Emit::types() {
             _o.print("// {}: string encoding {} ({})\n", type.name, type.string_encoding,
                 encoding != nullptr ? encoding : "unknown");
         }
-        const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
+        const std::string id = std::format("{}_ABIX", cpp_name(type.name));
         _o.print(
             "struct {0} {{\n"
             "    static constexpr TypeId type_id {{{1}, {2}}};\n"
@@ -90,7 +92,7 @@ void Emit::tables() {
         const auto type_count = _m.types.empty() ? 1 : _m.types.size();
         _o.print("inline constexpr ::skl::abix::metadata::TypeDescriptor amc_types[{}] = {{\n", type_count);
         for (const auto &type : _m.types) {
-            const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
+            const std::string id = std::format("{}_ABIX", cpp_name(type.name));
             _o.print("    {{{}_fields, {{{}, {}}}, {{{}, {}}}, {}, {}, {}, {}}},\n", id, hex_u64(type.id.lo),
                 hex_u64(type.id.hi), hex_u64(type.layout_hash.lo), hex_u64(type.layout_hash.hi), type.flags, type.size,
                 type.align, type.field_count);
@@ -234,8 +236,8 @@ int Emit::metadata_region(std::string &error) {
         "    0x41,0x42,0x49,0x58, 0x01,0x00, 0x18,0x00, 0x00,0x00,0x00,0x00,\n"
         "    0x18,0x00,0x00,0x00, 0x{:02x},0x{:02x},0x{:02x},0x{:02x}, 0x00,0x00,0x00,0x00,\n"
         "#endif\n",
-        region_size_value & 0xff, (region_size_value >> 8) & 0xff, (region_size_value >> 16) & 0xff,
-        (region_size_value >> 24) & 0xff);
+        region_size_value & 0XFF, (region_size_value >> 8) & 0XFF, (region_size_value >> 16) & 0XFF,
+        (region_size_value >> 24) & 0XFF);
     for (size_t i = 0; i < region.size(); ++i) {
         if (i % 12 == 0) _o.print("    ");
         _o.print("0x{:02x},", region[i]);
@@ -321,10 +323,10 @@ void Emit::native_type_traits() {
     for (const auto &type : _m.types) {
         if (type.kind != amc::TypeKind::RECORD
             || (type.flags & amc::type_template_primary) != 0
-            || type.name.find('<') != std::string::npos
+            || type.name.contains('<')
             || type.name.rfind("std::", 0) == 0)
             continue;
-        const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
+        const std::string id = std::format("{}_ABIX", cpp_name(type.name));
         _o.print(
             "template <> struct TypeTraits<::{}> {{\n"
             "  static constexpr ::skl::abix::model::TypeId type_id = ::skl::amc::generated::{}::{}::type_id;\n"

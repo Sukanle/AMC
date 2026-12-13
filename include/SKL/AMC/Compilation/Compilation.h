@@ -16,9 +16,6 @@
 #ifndef AMC_COMPILATION_COMPILATION_H
 #define AMC_COMPILATION_COMPILATION_H
 
-#include "SKL/AMC/Backend/Backend.h"
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/IR/Module.h"
 
 #include <filesystem>
 #include <vector>

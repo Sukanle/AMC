@@ -13,8 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/IR/CallAbi.h"
 
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
+#include <utility>
+#include <cstdint>
 #include <algorithm>
 #include <limits>
 
@@ -45,9 +50,9 @@ void append_value(std::string &bytes, const CallAbiValue &value) {
     append_u32(bytes, value.size);
     append_u32(bytes, value.align);
     uint32_t flags = 0;
-    if (value.indirect) flags |= 1u << 0;
-    if (value.in_memory) flags |= 1u << 1;
-    if (value.x87) flags |= 1u << 2;
+    if (value.indirect) flags |= 1U << 0;
+    if (value.in_memory) flags |= 1U << 1;
+    if (value.x87) flags |= 1U << 2;
     append_u32(bytes, flags);
     append_u32(bytes, value.gp_registers);
     append_u32(bytes, value.sse_registers);
@@ -66,14 +71,14 @@ uint32_t type_index(const ABIModule &module, Hash128 id) {
 }
 
 ScalarAbiClass primitive_scalar(uint32_t abi) {
-    const uint32_t kind = abi & 0xffu;
-    const uint32_t format = (abi >> primitive_format_shift) & 0xffu;
-    if (kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_VOID)) return ScalarAbiClass::None;
-    if (kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_FLOAT)) {
-        if (format == static_cast<uint32_t>(FloatFormat::X87_80)) return ScalarAbiClass::X87;
+    const uint32_t kind = abi & 0XFFU;
+    const uint32_t format = (abi >> primitive_format_shift) & 0XFFU;
+    if (kind == std::to_underlying(PrimitiveABIKind::AMC_VOID)) return ScalarAbiClass::None;
+    if (kind == std::to_underlying(PrimitiveABIKind::AMC_FLOAT)) {
+        if (format == std::to_underlying(FloatFormat::X87_80)) return ScalarAbiClass::X87;
         return ScalarAbiClass::Sse;
     }
-    if (kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_VECTOR)) return ScalarAbiClass::Sse;
+    if (kind == std::to_underlying(PrimitiveABIKind::AMC_VECTOR)) return ScalarAbiClass::Sse;
     return ScalarAbiClass::Integer;
 }
 
@@ -493,8 +498,8 @@ CallAbiTypeTable build_call_abi_types(const ABIModule &module) {
                     abi_field.offset = field.offset;
                     abi_field.type = type_index(module, field.type_id);
                     if ((field.flags & field_bitfield) != 0) {
-                        abi_field.bit_offset = field.offset * 8 + ((field.flags >> field_bit_offset_shift) & 0xFF);
-                        abi_field.bit_width = (field.flags >> field_bit_width_shift) & 0xFF;
+                        abi_field.bit_offset = field.offset * 8 + ((field.flags >> field_bit_offset_shift) & 0XFF);
+                        abi_field.bit_width = (field.flags >> field_bit_width_shift) & 0XFF;
                     }
                     entry.fields.push_back(abi_field);
                 }
@@ -603,11 +608,11 @@ Hash128 call_abi_hash(const CallAbiSignature &signature) {
     append_u16(bytes, 2);
     append_u32(bytes, static_cast<uint32_t>(signature.target));
     uint32_t flags = 0;
-    if (signature.sret) flags |= 1u << 0;
-    if (signature.has_this) flags |= 1u << 1;
-    if (signature.variadic) flags |= 1u << 2;
-    if (signature.register_exhausted) flags |= 1u << 3;
-    if (signature.unsupported) flags |= 1u << 4;
+    if (signature.sret) flags |= 1U << 0;
+    if (signature.has_this) flags |= 1U << 1;
+    if (signature.variadic) flags |= 1U << 2;
+    if (signature.register_exhausted) flags |= 1U << 3;
+    if (signature.unsupported) flags |= 1U << 4;
     append_u32(bytes, flags);
     append_u32(bytes, signature.gp_registers);
     append_u32(bytes, signature.sse_registers);
@@ -620,7 +625,7 @@ Hash128 call_abi_hash(const CallAbiSignature &signature) {
     append_u32(bytes, static_cast<uint32_t>(signature.arguments.size()));
     for (const auto &argument : signature.arguments)
         append_value(bytes, argument);
-    return hash_text(std::string_view(bytes), 0x43414C4C41424931ULL);   // "CALLABI1"
+    return hash_text(std::string_view(bytes), 0X43414C4C41424931ULL);   // "CALLABI1"
 }
 
 const char *call_abi_target_name(CallAbiTarget target) {

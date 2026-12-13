@@ -15,8 +15,6 @@
  */
 #pragma once
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 #include <string>
@@ -27,11 +25,11 @@ namespace skl::amc::lang::wasm {
 
 // ABIX WASM v1 feature bits. The mask and `guest_pointer_bits` are part of
 // `wasm_contract_id`; the sidecar carries the sorted feature names.
-inline constexpr uint32_t kWasmFeatureCopyInOut = 1u << 0;
-inline constexpr uint32_t kWasmFeatureSharedMemory = 1u << 1;
-inline constexpr uint32_t kWasmFeatureAsyncEvents = 1u << 2;
-inline constexpr uint32_t kWasmFeatureNestedRecords = 1u << 3;
-inline constexpr uint32_t kWasmFeatureWasm64 = 1u << 4;
+inline constexpr uint32_t kWasmFeatureCopyInOut = 1U << 0;
+inline constexpr uint32_t kWasmFeatureSharedMemory = 1U << 1;
+inline constexpr uint32_t kWasmFeatureAsyncEvents = 1U << 2;
+inline constexpr uint32_t kWasmFeatureNestedRecords = 1U << 3;
+inline constexpr uint32_t kWasmFeatureWasm64 = 1U << 4;
 inline constexpr uint32_t kWasmFeaturesAll = kWasmFeatureCopyInOut
                                            | kWasmFeatureSharedMemory
                                            | kWasmFeatureAsyncEvents
@@ -105,46 +103,46 @@ struct WasmContract {
 };
 
 // Feature-name/mask mapping. Unknown names return 0; `normalize` rejects them.
-SKL_AMC_API uint32_t wasm_feature_mask(std::string_view name);
-SKL_AMC_API const char *wasm_feature_name(uint32_t bit);
-SKL_AMC_API uint32_t wasm_features_mask(const std::vector<std::string> &features);
+uint32_t wasm_feature_mask(std::string_view name);
+const char *wasm_feature_name(uint32_t bit);
+uint32_t wasm_features_mask(const std::vector<std::string> &features);
 inline bool wasm_has_feature(const WasmContract &contract, uint32_t feature) {
     return (wasm_features_mask(contract.features) & feature) != 0;
 }
-SKL_AMC_API bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask, std::string &error);
+bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask, std::string &error);
 
 // Canonical body from `docs/abix/wasm-contract.md` §2: big-endian integers,
 // length-prefixed UTF-8, entities stable-sorted.
-SKL_AMC_API std::vector<uint8_t> canonical_contract_body(const WasmContract &contract);
+std::vector<uint8_t> canonical_contract_body(const WasmContract &contract);
 
 // Domain-separated `wasm_contract_id` over the canonical body. The hash engine
 // is ABIX's `abix_wasm_contract_id`, so AMC cannot drift from the vectors.
-SKL_AMC_API Hash128 compute_wasm_contract_id(const WasmContract &contract);
+Hash128 compute_wasm_contract_id(const WasmContract &contract);
 
 // ABIX v1 load gate (`abix_wasm_check_contract`). `expected` is the host
 // identity, `actual` the guest/sidecar declaration. Returns an empty string on
 // success, otherwise a `<diagnostic>: <detail>` message. The gate covers the
 // profile/contract versions, host feature support, the wasm64/pointer-width
 // agreement and `wasm_contract_id`.
-SKL_AMC_API std::string check_wasm_identity(const WasmContract &expected, const WasmContract &actual);
+std::string check_wasm_identity(const WasmContract &expected, const WasmContract &actual);
 
 // `abix.wasmcontract/1` JSON. Keys are emitted in schema order and the arrays
 // are stable-sorted, so two runs over the same contract are byte-identical.
-SKL_AMC_API std::string render_wasm_contract_json(const WasmContract &contract);
+std::string render_wasm_contract_json(const WasmContract &contract);
 
 // Schema hash128 spelling: `0x<lo 16>:0x<hi 16>` (lowercase, fixed width).
-SKL_AMC_API std::string hash128_contract_string(const Hash128 &value);
+std::string hash128_contract_string(const Hash128 &value);
 
 // Stable-sort types/functions/interfaces/events. `build_wasm_contract` calls
 // this so guest/bridge generators see the canonical order (function index ==
 // import id) and the JSON/body renderers stay idempotent.
-SKL_AMC_API void sort_wasm_contract(WasmContract &contract);
+void sort_wasm_contract(WasmContract &contract);
 
 // Parse an `abix.wasmcontract/1` sidecar. The JSON is a tooling view; the
 // parser recomputes `wasm_contract_id` over the canonical body and rejects a
 // file whose id does not match. Unknown schema strings and malformed hashes
 // fail closed.
-SKL_AMC_API bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std::string &error);
+bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std::string &error);
 
 struct WasmContractChange {
     std::string code;
@@ -159,8 +157,8 @@ struct WasmContractDiff {
 // Compare the WASM-safe contract only. `host_abi_id` / `host_image_id` are
 // provenance and are deliberately excluded, so an unrelated host ABI change
 // does not invalidate a guest.
-SKL_AMC_API WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContract &target);
-SKL_AMC_API std::string wasm_contract_diff_to_text(const WasmContractDiff &diff);
-SKL_AMC_API std::string wasm_contract_diff_to_json(const WasmContractDiff &diff);
+WasmContractDiff diff_wasm_contracts(const WasmContract &source, const WasmContract &target);
+std::string wasm_contract_diff_to_text(const WasmContractDiff &diff);
+std::string wasm_contract_diff_to_json(const WasmContractDiff &diff);
 
 }   // namespace skl::amc::lang::wasm

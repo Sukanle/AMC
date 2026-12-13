@@ -14,10 +14,8 @@
  * limitations under the License.
  */
 #pragma once
+#include "SKL/AMC/Macros.h"
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
-#include "SKL/AMC/Support/Json.h"
 
 #include <string>
 
@@ -26,7 +24,7 @@ namespace skl::amc::compilation {
 // WASM-safe subset facts for `amc context`. The context command is a Query
 // consumer; the classifier lives in Backend, so Compilation is the bridge that
 // is allowed to depend on Backend.
-SKL_AMC_API Json wasm_context_json(const ABIModule &module, bool include_names);
-SKL_AMC_API std::string wasm_context_llm(const ABIModule &module, bool include_names);
+Json wasm_context_json(const ABIModule &module, bool include_names);
+std::string wasm_context_llm(const ABIModule &module, bool include_names);
 
 }   // namespace skl::amc::compilation

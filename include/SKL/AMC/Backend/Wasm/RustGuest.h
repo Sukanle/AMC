@@ -16,8 +16,6 @@
 #pragma once
 
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <string>
 
@@ -37,7 +35,7 @@ struct RustGuestFiles {
 // over the single `amc_wasm_call` import, EPCD `Result`, handle helpers and
 // the `on_event` export. The crate is `std`-based (plan Q2) and builds with
 // `--target wasm32-unknown-unknown`.
-SKL_AMC_API bool generate_rust_guest(const ABIModule &module, const WasmContract &contract,
-    const RustGuestOptions &options, RustGuestFiles &files, std::string &error);
+bool generate_rust_guest(const ABIModule &module, const WasmContract &contract, const RustGuestOptions &options,
+    RustGuestFiles &files, std::string &error);
 
 }   // namespace skl::amc::lang::wasm

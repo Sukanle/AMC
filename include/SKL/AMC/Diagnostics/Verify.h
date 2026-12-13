@@ -16,8 +16,8 @@
 #ifndef AMC_DIAGNOSTICS_VERIFY_H
 #define AMC_DIAGNOSTICS_VERIFY_H
 
+#include "SKL/AMC/Macros.h"
 #include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/Export.h"
 
 namespace skl::amc {
 
@@ -30,7 +30,7 @@ namespace skl::amc::diagnostics {
 
 // Converts ABI compatibility drift into the shared diagnostic model. Source
 // locations come from the contract's Source Origin records when available.
-SKL_AMC_API DiagnosticList from_verify_result(const ABIModule &contract, const VerifyResult &result);
+DiagnosticList from_verify_result(const ABIModule &contract, const VerifyResult &result);
 
 }   // namespace skl::amc::diagnostics
 

@@ -13,19 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Cpp/Cpp.h"
+import skl.amc.frontend;
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Core/Generated.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Lang/Lang.h"
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <filesystem>
+#include <cstdint>
+
 #include "SKL/AMC/Private/Frontend/Cpp/Extractor.h"
 #include "SKL/AMC/Private/Frontend/Cpp/Thunks.h"
-#include "SKL/AMC/Semantic/Identity.h"
-#include "SKL/AMC/Semantic/Model.h"
-#include "SKL/AMC/Semantic/Serialize.h"
-#include "SKL/AMC/Semantic/Sync.h"
-#include "SKL/AMC/Support/Process.h"
 
 // The Clang resource directory detected at build time (`clang -print-resource-dir`).
 // It is injected by CMake for the `amc-cpp` target; empty if unavailable.
@@ -44,7 +42,8 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 #include <algorithm>
 #include <cstdlib>
@@ -76,27 +75,26 @@ bool record_target_facts(clang::ASTContext &ctx, amc::ABIModule &module, std::st
     if (!amc::lang::target_facts_from_triple(triple.str(), facts, error)) return false;
     const unsigned pointer_bits = ctx.getTargetInfo().getPointerWidth(clang::LangAS::Default);
     if (pointer_bits != static_cast<uint32_t>(facts.pointer_bits)) {
-        error = fmt::format(
+        error = std::format(
             "AMC supports 64-bit targets only; the compiler targets {}-bit `{}`", pointer_bits, triple.str());
         return false;
     }
-    const uint32_t endianness = ctx.getTargetInfo().isLittleEndian() ? 1u : 2u;
+    const uint32_t endianness = ctx.getTargetInfo().isLittleEndian() ? 1U : 2U;
     if (endianness != static_cast<uint32_t>(facts.endianness)) {
-        error = fmt::format("target `{}` is not little-endian; AMC does not model big-endian layouts", triple.str());
+        error = std::format("target `{}` is not little-endian; AMC does not model big-endian layouts", triple.str());
         return false;
     }
-    uint32_t arch = 0, os = 0;
-    if (!amc::lang::abix_arch(facts.arch, arch) || !amc::lang::abix_os(facts.os, os)) {
-        error = fmt::format("target `{}` cannot be encoded in an ABIX artifact", triple.str());
+    if (facts.arch == amc::lang::TargetArch::Unspecified || facts.os == amc::lang::TargetOs::Unspecified) {
+        error = std::format("target `{}` cannot be encoded in an ABIX artifact", triple.str());
         return false;
     }
-    module.arch = arch;
-    module.os = os;
+    module.arch = static_cast<uint32_t>(facts.arch);
+    module.os = static_cast<uint32_t>(facts.os);
     module.pointer_bits = static_cast<uint32_t>(facts.pointer_bits);
     module.endianness = static_cast<uint32_t>(facts.endianness);
     module.target_abi = static_cast<uint32_t>(facts.target_abi);
     module.compiler = 1;   // clang
-    module.calling_convention = module.os == 1 ? 1u : (module.arch == 1 ? 2u : 0u);
+    module.calling_convention = module.os == 1 ? 1U : (module.arch == 1 ? 2U : 0U);
     return true;
 }
 
@@ -132,7 +130,7 @@ public:
             probe.observed = true;
         } else if (probe.triple != observed && probe.error.empty()) {
             probe.error =
-                fmt::format("translation units disagree on the compiler target: `{}` vs `{}`", probe.triple, observed);
+                std::format("translation units disagree on the compiler target: `{}` vs `{}`", probe.triple, observed);
         }
         if (probe.error.empty() && !record_target_facts(c, module, probe.error)) return;
         frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base);
@@ -212,12 +210,12 @@ int run_frontend(const char *config_path, const char *output_path) {
     amc::lang::Config c;
     std::string e;
     if (!amc::lang::config_load(config_path, "cpp", c, e)) {
-        fmt::print(stderr, "{}\n", e);
+        std::print(stderr, "{}\n", e);
         return EXIT_FAILURE;
     }
     llvm::SmallString<256> config_path_abs(config_path);
     if (const std::error_code ec = llvm::sys::fs::make_absolute(config_path_abs)) {
-        fmt::print(stderr, "cannot resolve {}: {}\n", config_path, ec.message());
+        std::print(stderr, "cannot resolve {}: {}\n", config_path, ec.message());
         return EXIT_FAILURE;
     }
     llvm::SmallString<256> base(config_path_abs);
@@ -236,7 +234,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         amc::lang::TargetFacts expected;
         std::string target_error;
         if (!amc::lang::resolve_target_spec(c.target, expected, target_error)) {
-            fmt::print(stderr, "{}\n", target_error);
+            std::print(stderr, "{}\n", target_error);
             return EXIT_FAILURE;
         }
         requested_triple = c.target.triple;
@@ -250,7 +248,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         };
         for (const auto &flag : c.flags) {
             if (is_target_flag(flag)) {
-                fmt::print(stderr,
+                std::print(stderr,
                     "[[import]].triple conflicts with a compiler target in [[import]].flags; "
                     "declare the target once\n");
                 return EXIT_FAILURE;
@@ -285,7 +283,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     else
         db = std::make_unique<clang::tooling::FixedCompilationDatabase>(base.str(), c.flags);
     if (!db) {
-        fmt::print(stderr, "{}\n", db_error);
+        std::print(stderr, "{}\n", db_error);
         return EXIT_FAILURE;
     }
     std::set<std::string> wanted(c.symbols.begin(), c.symbols.end());
@@ -334,7 +332,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         llvm::SmallString<256> anchor_dir(base);
         llvm::sys::path::append(anchor_dir, ".amc");
         if (const std::error_code ec = llvm::sys::fs::create_directories(anchor_dir)) {
-            fmt::print(stderr, "cannot create {}: {}\n", anchor_dir.str().str(), ec.message());
+            std::print(stderr, "cannot create {}: {}\n", anchor_dir.str().str(), ec.message());
             return EXIT_FAILURE;
         }
         tool_files = {anchor_path};
@@ -350,7 +348,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     // any dependency (including headers it does not otherwise know about). The
     // depfile is written next to the artifact as `<output>.d`.
     const std::string depfile = std::string(output_path) + ".d";
-    const std::string resource_dir = ABIX_CLANG_RESOURCE_DIR;
+    const std::string resource_dir = clang_resource_dir();
     tool.appendArgumentsAdjuster(
         [depfile, resource_dir, requested_triple](const clang::tooling::CommandLineArguments &cmd, llvm::StringRef) {
             clang::tooling::CommandLineArguments out;
@@ -384,23 +382,23 @@ int run_frontend(const char *config_path, const char *output_path) {
             return out;
         });
     if (tool.run(&factory) != 0) {
-        fmt::print(stderr, "clang analysis failed\n");
+        std::print(stderr, "clang analysis failed\n");
         return EXIT_FAILURE;
     }
     if (!probe.error.empty()) {
-        fmt::print(stderr, "{}\n", probe.error);
+        std::print(stderr, "{}\n", probe.error);
         return EXIT_FAILURE;
     }
     // A compile database can carry its own target; make sure the one Clang
     // actually used is the one this import declared. This is also the guard
     // against silently recording Itanium symbols for an MSVC DLL.
     if (!probe.observed) {
-        fmt::print(stderr, "the C++ frontend produced no translation unit target facts\n");
+        std::print(stderr, "the C++ frontend produced no translation unit target facts\n");
         return EXIT_FAILURE;
     }
     if (!requested_triple.empty()
         && !same_cxx_abi(llvm::Triple(llvm::Triple::normalize(requested_triple)), llvm::Triple(probe.triple))) {
-        fmt::print(stderr,
+        std::print(stderr,
             "the compiler used target `{}`, not the requested [[import]].triple `{}`; "
             "remove the conflicting target from the compile database or flags\n",
             probe.triple, requested_triple);
@@ -415,7 +413,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         amc::lang::TargetFacts actual_facts;
         std::string target_error;
         if (!amc::lang::resolve_target_spec(actual_spec, actual_facts, target_error)) {
-            fmt::print(stderr, "{}\n", target_error);
+            std::print(stderr, "{}\n", target_error);
             return EXIT_FAILURE;
         }
         (void)actual_facts;
@@ -426,7 +424,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     // rename or a declaration removed by conditional compilation must not
     // silently shrink the artifact while the build stays green.
     if (!amc::resolve_symbols(module, c.symbols, e)) {
-        fmt::print(stderr, "{}\n", e);
+        std::print(stderr, "{}\n", e);
         return EXIT_FAILURE;
     }
     // Fail closed: a construct the ABI model cannot represent must not be
@@ -454,7 +452,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             bool ignored = false;
             for (const auto &ignore : c.ignored) {
                 if (entry.declaration == ignore.declaration
-                    || entry.declaration.compare(0, ignore.declaration.size() + 2, ignore.declaration + "::") == 0) {
+                    || entry.declaration.starts_with(ignore.declaration + "::")) {
                     matched.insert(ignore.declaration);
                     accept_layout(entry);
                     ignored = true;
@@ -464,8 +462,8 @@ int run_frontend(const char *config_path, const char *output_path) {
             if (!ignored) fatal.push_back(entry);
         }
         for (const auto &ignore : c.ignored)
-            if (matched.count(ignore.declaration) == 0)
-                fmt::print(stderr, "warning: [[ignore]] declaration `{}` matched no unsupported construct\n",
+            if (!matched.contains(ignore.declaration))
+                std::print(stderr, "warning: [[ignore]] declaration `{}` matched no unsupported construct\n",
                     ignore.declaration);
         if (!fatal.empty()) {
             std::sort(fatal.begin(), fatal.end(), [](const auto &l, const auto &r) {
@@ -484,10 +482,10 @@ int run_frontend(const char *config_path, const char *output_path) {
                             }),
                 fatal.end());
             for (const auto &entry : fatal) {
-                if (!entry.file.empty()) fmt::print(stderr, "{}:{}:{}: ", entry.file, entry.line, entry.column);
-                fmt::print(stderr, "error: unsupported ABI construct `{}`: {}\n", entry.declaration, entry.reason);
+                if (!entry.file.empty()) std::print(stderr, "{}:{}:{}: ", entry.file, entry.line, entry.column);
+                std::print(stderr, "error: unsupported ABI construct `{}`: {}\n", entry.declaration, entry.reason);
             }
-            fmt::print(stderr,
+            std::print(stderr,
                 "amc: {} unsupported construct(s); refusing to write an artifact that silently omits them.\n"
                 "Declare `[[ignore]] declaration = \"<name>\"` in {} to accept a construct explicitly.\n",
                 fatal.size(), config_path);
@@ -496,7 +494,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
     frontend::ThunkEmitter emitter(module, c, adaptations, base, semantic);
     if (!emitter.run(e)) {
-        fmt::print(stderr, "{}\n", e);
+        std::print(stderr, "{}\n", e);
         return EXIT_FAILURE;
     }
     // Complete the semantic view after thunk registration: every ABI type and
@@ -507,7 +505,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
     amc::ir::recompute_call_abi(module);
     if (!amc::write_abix(module, output_path, e)) {
-        fmt::print(stderr, "{}\n", e);
+        std::print(stderr, "{}\n", e);
         return EXIT_FAILURE;
     }
     if (!semantic.types.empty()
@@ -518,7 +516,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         || !semantic.ownership.empty()) {
         const std::string semantic_path = std::string(output_path) + ".semantic";
         if (!amc::semantic::write_semantic_json(semantic, semantic_path, e)) {
-            fmt::print(stderr, "{}\n", e);
+            std::print(stderr, "{}\n", e);
             return EXIT_FAILURE;
         }
     }

@@ -13,15 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Compilation/Cache.h"
-#include "SKL/AMC/Compilation/Reflect.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Util/Error.h"
+import skl.amc.cli;
+
+import skl.amc.compilation;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+import skl.mics;
+
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -30,7 +32,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -47,13 +50,13 @@ bool parse_size(const std::string &text, uint64_t &out) {
     std::string digits = text;
     const char suffix = digits.back();
     if (suffix == 'k' || suffix == 'K') {
-        multiplier = 1'024ull;
+        multiplier = 1'024ULL;
         digits.pop_back();
     } else if (suffix == 'm' || suffix == 'M') {
-        multiplier = 1'024ull * 1'024;
+        multiplier = 1'024ULL * 1'024;
         digits.pop_back();
     } else if (suffix == 'g' || suffix == 'G') {
-        multiplier = 1'024ull * 1'024 * 1'024;
+        multiplier = 1'024ULL * 1'024 * 1'024;
         digits.pop_back();
     }
     if (digits.empty()) return false;
@@ -85,14 +88,14 @@ std::string human_bytes(uint64_t bytes) {
         value /= 1024.0;
         ++unit;
     }
-    return fmt::format("{:.1f} {}", value, units[unit]);
+    return std::format("{:.1f} {}", value, units[unit]);
 }
 
 std::string human_age(uint64_t seconds) {
-    if (seconds < 60) return fmt::format("{}s", seconds);
-    if (seconds < 3'600) return fmt::format("{}m", seconds / 60);
-    if (seconds < 86'400) return fmt::format("{}h", seconds / 3'600);
-    return fmt::format("{}d", seconds / 86'400);
+    if (seconds < 60) return std::format("{}s", seconds);
+    if (seconds < 3'600) return std::format("{}m", seconds / 60);
+    if (seconds < 86'400) return std::format("{}h", seconds / 3'600);
+    return std::format("{}d", seconds / 86'400);
 }
 
 }   // namespace
@@ -149,9 +152,9 @@ int cmd_cache() {
     if (clear) {
         const size_t removed = cache.clear();
         if (json)
-            fmt::print("{{\"schema\":\"abix.cache/1\",\"cleared\":{}}}\n", removed);
+            std::print("{{\"schema\":\"abix.cache/1\",\"cleared\":{}}}\n", removed);
         else
-            fmt::print("cache cleared: {} entries\n", removed);
+            std::print("cache cleared: {} entries\n", removed);
         return 0;
     }
 
@@ -159,14 +162,14 @@ int cmd_cache() {
         std::vector<std::string> failures;
         const size_t checked = cache.verify_all(failures);
         if (json) {
-            fmt::print("{{\"schema\":\"abix.cache/1\",\"checked\":{},\"failures\":[", checked);
+            std::print("{{\"schema\":\"abix.cache/1\",\"checked\":{},\"failures\":[", checked);
             for (size_t i = 0; i < failures.size(); ++i)
-                fmt::print("{}{}", i == 0 ? "" : ",", json_quote(failures[i]));
-            fmt::print("]}}\n");
+                std::print("{}{}", i == 0 ? "" : ",", json_quote(failures[i]));
+            std::print("]}}\n");
         } else {
             for (const auto &failure : failures)
-                fmt::print("corrupt: {}\n", failure);
-            fmt::print("cache verified: {} entries, {} failure(s)\n", checked, failures.size());
+                std::print("corrupt: {}\n", failure);
+            std::print("cache verified: {} entries, {} failure(s)\n", checked, failures.size());
         }
         return failures.empty() ? 0 : 1;
     }
@@ -176,23 +179,23 @@ int cmd_cache() {
         const uint64_t lookups = stats.hits + stats.misses;
         const double hit_rate = lookups == 0 ? 0.0 : static_cast<double>(stats.hits) / static_cast<double>(lookups);
         if (json) {
-            fmt::print(
+            std::print(
                 "{{\"schema\":\"abix.cache/1\",\"root\":{},\"entries\":{},\"bytes\":{},\"hits\":{},\"misses\":{},"
                 "\"stores\":{},\"hit_rate\":{:.4f},\"oldest_age_seconds\":{},\"newest_age_seconds\":{}}}\n",
                 json_quote(root.string()), stats.entries, stats.bytes, stats.hits, stats.misses, stats.stores, hit_rate,
                 stats.oldest_age_seconds, stats.newest_age_seconds);
         } else {
-            fmt::print("cache {}\n", root.string());
-            fmt::print("  entries: {}\n", stats.entries);
-            fmt::print("  size:    {}\n", human_bytes(stats.bytes));
+            std::print("cache {}\n", root.string());
+            std::print("  entries: {}\n", stats.entries);
+            std::print("  size:    {}\n", human_bytes(stats.bytes));
             if (lookups == 0) {
-                fmt::print("  lookups: none recorded\n");
+                std::print("  lookups: none recorded\n");
             } else {
-                fmt::print(
+                std::print(
                     "  lookups: {} hit, {} miss ({:.1f}% hit rate)\n", stats.hits, stats.misses, hit_rate * 100.0);
             }
             if (stats.entries != 0)
-                fmt::print("  age:     newest {}, oldest {}\n", human_age(stats.newest_age_seconds),
+                std::print("  age:     newest {}, oldest {}\n", human_age(stats.newest_age_seconds),
                     human_age(stats.oldest_age_seconds));
         }
         return 0;
@@ -206,19 +209,19 @@ int cmd_cache() {
             return usage_error("prune needs --max-size and/or --max-age");
         const amc::PruneResult result = cache.prune(options, dry_run);
         if (json)
-            fmt::print("{{\"schema\":\"abix.cache/1\",\"dry_run\":{},\"removed\":{},\"freed_bytes\":{}}}\n", dry_run,
+            std::print("{{\"schema\":\"abix.cache/1\",\"dry_run\":{},\"removed\":{},\"freed_bytes\":{}}}\n", dry_run,
                 result.removed, result.freed_bytes);
         else
-            fmt::print("{} {} entries, {}\n", dry_run ? "would remove" : "removed", result.removed,
+            std::print("{} {} entries, {}\n", dry_run ? "would remove" : "removed", result.removed,
                 human_bytes(result.freed_bytes));
         return 0;
     }
 
     const size_t entries = cache.entries();
     if (json)
-        fmt::print("{{\"schema\":\"abix.cache/1\",\"root\":{},\"entries\":{}}}\n", json_quote(root.string()), entries);
+        std::print("{{\"schema\":\"abix.cache/1\",\"root\":{},\"entries\":{}}}\n", json_quote(root.string()), entries);
     else
-        fmt::print("cache {}: {} entries\n", root.string(), entries);
+        std::print("cache {}: {} entries\n", root.string(), entries);
     return 0;
 }
 

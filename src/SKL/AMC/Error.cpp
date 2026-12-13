@@ -13,12 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Error.h"
 
 #ifdef AMC_HAS_EPCD_INTERFACE
 #  include "SKL/EPCD/Interface/CategoryRegistry.h"
 #endif
 
+import skl.amc.core;
+
+#include <string>
+#include <cstdint>
 #include <cstddef>
 #include <cstdio>
 
@@ -57,10 +60,7 @@ std::string error_message(const ::skl::epcd::Error &code) {
         return std::make_error_code(static_cast<std::errc>(code.value)).message();
     }
 
-    char buffer[96] = {};
-    std::snprintf(buffer, sizeof(buffer), "error domain 0x%016llx code %d",
-        static_cast<unsigned long long>(code.domain), static_cast<int>(code.value));
-    return buffer;
+    return std::format("error domain 0x{:016x} code {}", code.domain, static_cast<int>(code.value));
 }
 
 bool register_errors() noexcept {

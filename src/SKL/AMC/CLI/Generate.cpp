@@ -13,22 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Backend/Lua/Lua.h"
-#include "SKL/AMC/Backend/Wasm/Wasm.h"
-#include "SKL/AMC/Compilation/Config.h"
-#include "SKL/AMC/Compilation/Meta.h"
-#include "SKL/AMC/Compilation/Provider.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Support/CommandLine.h"
+import skl.amc.cli;
+
+import skl.amc.compilation;
+
+import skl.amc.backend;
+
+import skl.amc.lang;
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include <utility>
+#include <cstdint>
+#include "SKL/AMC/Private/Support/CommandLine.h"
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/Language.h"
-#include "SKL/AMC/Util/Error.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -37,7 +36,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::support::Language;
@@ -210,8 +210,8 @@ std::string wasm_diagnostics_text(const amc::diagnostics::DiagnosticList &diagno
         if (!diagnostic.file.empty()) {
             output += diagnostic.file;
             if (diagnostic.line != 0) {
-                output += fmt::format(":{}", diagnostic.line);
-                if (diagnostic.column != 0) output += fmt::format(":{}", diagnostic.column);
+                output += std::format(":{}", diagnostic.line);
+                if (diagnostic.column != 0) output += std::format(":{}", diagnostic.column);
             }
             output += ": ";
         } else {
@@ -261,15 +261,15 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     if (amc::compilation::read_abix_meta_identity(input, meta_abi, meta_image, meta_error))
         options.host_image_id = meta_image;
     else if (!meta_error.empty())
-        fmt::print(stderr, "wasm: ignoring {}: {}\n", input.string() + ".meta", meta_error);
+        std::print(stderr, "wasm: ignoring {}: {}\n", input.string() + ".meta", meta_error);
 
     amc::lang::wasm::WasmOutput wasm_output;
     amc::diagnostics::DiagnosticList diagnostics;
     if (!amc::lang::wasm::generate_wasm(module, options, wasm_output, diagnostics, error)) {
-        if (!diagnostics.empty()) fmt::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
+        if (!diagnostics.empty()) std::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
         return fail(amc::ErrorCategory::VALIDATION, "generate_wasm", error, input.string());
     }
-    if (!diagnostics.empty()) fmt::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
+    if (!diagnostics.empty()) std::print(stderr, "{}", wasm_diagnostics_text(diagnostics));
 
     fs::path destination = output;
     fs::path output_dir;

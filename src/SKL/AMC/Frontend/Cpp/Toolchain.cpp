@@ -13,18 +13,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Cpp/Cpp.h"
+import skl.amc.frontend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <utility>
+#include <cstdint>
+
+#include <clang/Basic/Version.h>
+
+#include <format>
+#include <print>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
-#if defined(__APPLE__)
+#if !defined(_WIN32)
 #  include <llvm/ADT/SmallString.h>
+#  include <llvm/Support/FileSystem.h>
 #  include <llvm/Support/Path.h>
+#  include <cstring>
+#endif
+#if defined(__linux__)
+#  include <link.h>
+#elif defined(__APPLE__)
+#  include <mach-o/dyld.h>
+#endif
+#if defined(__APPLE__)
 #  include <unistd.h>
 #endif
 
@@ -36,16 +58,166 @@ namespace skl::amc::lang::cpp {
 
 const char * const kClangResourceDir = ABIX_CLANG_RESOURCE_DIR;
 
+namespace {
+
+// First run of digits in `text`, as a number.
+std::optional<unsigned> leading_number(std::string_view text) {
+    size_t index = 0;
+    while (index < text.size() && !std::isdigit(static_cast<unsigned char>(text[index])))
+        ++index;
+    if (index == text.size()) return std::nullopt;
+    unsigned value = 0;
+    while (index < text.size() && std::isdigit(static_cast<unsigned char>(text[index]))) {
+        value = value * 10 + static_cast<unsigned>(text[index] - '0');
+        ++index;
+    }
+    return value;
+}
+
+// The second number of a dotted version ("23.1.5" -> 1), when there is one.
+std::optional<unsigned> second_number(std::string_view text) {
+    const size_t first = text.find_first_of("0123456789");
+    if (first == std::string_view::npos) return std::nullopt;
+    const size_t dot = text.find('.', first);
+    if (dot == std::string_view::npos) return std::nullopt;
+    return leading_number(text.substr(dot + 1));
+}
+
+#if !defined(_WIN32)
+// Where the libclang-cpp this process loaded actually lives.
+//
+// `dladdr` is not enough: the address of an imported function is a PLT stub in
+// the executable, so it names the executable rather than the library. Ask the
+// loader which objects it mapped instead.
+std::string loaded_libclang_cpp_path() {
+    std::string found;
+#  if defined(__linux__)
+    dl_iterate_phdr(
+        [](struct dl_phdr_info *info, size_t, void *data) -> int {
+            if (info->dlpi_name != nullptr && std::strstr(info->dlpi_name, "libclang-cpp") != nullptr) {
+                *static_cast<std::string *>(data) = info->dlpi_name;
+                return 1;
+            }
+            return 0;
+        },
+        &found);
+#  elif defined(__APPLE__)
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const char *name = _dyld_get_image_name(i);
+        if (name != nullptr && std::strstr(name, "libclang-cpp") != nullptr) {
+            found = name;
+            break;
+        }
+    }
+#  endif
+    return found;
+}
+
+// The resource directory that belongs to the libclang-cpp this process actually
+// loaded: `<prefix>/lib/libclang-cpp.so.<major>` -> `<prefix>/lib/clang/<major>`.
+//
+// A prebuilt binary cannot bake this in -- the builder's prefix does not exist
+// on the machine that runs it -- and a host LLVM may live anywhere (Homebrew's
+// keg, /usr/lib/llvm-23, /usr). The loaded library's own directory is the one
+// prefix that is true by construction.
+std::string resource_dir_beside_loaded_clang() {
+    std::string lib_path = loaded_libclang_cpp_path();
+    if (lib_path.empty()) return {};
+    // The adapter links the libraries by symlink; derive the prefix from the
+    // file the loader actually maps, not from the link farm's path.
+    {
+        llvm::SmallString<256> real;
+        if (!llvm::sys::fs::real_path(lib_path, real)) lib_path = real.str().str();
+    }
+
+    // `clang version 23.1.5 (...)` -> 23
+    const std::string linked = clang::getClangFullVersion();
+    const size_t version_at = linked.find("version ");
+    if (version_at == std::string::npos) return {};
+    const std::optional<unsigned> linked_major = leading_number(linked.substr(version_at + 8));
+    if (!linked_major) return {};
+
+    llvm::SmallString<128> lib(lib_path);
+    llvm::sys::path::remove_filename(lib);   // <prefix>/lib/
+    llvm::SmallString<128> prefix(lib);
+    llvm::sys::path::remove_filename(prefix);   // <prefix>/
+
+    llvm::SmallString<128> candidate(prefix);
+    llvm::sys::path::append(candidate, "lib", "clang", std::to_string(*linked_major));
+    llvm::SmallString<128> probe(candidate);
+    llvm::sys::path::append(probe, "include", "stddef.h");
+    if (!llvm::sys::fs::exists(probe)) return {};
+    return candidate.str().str();
+}
+#endif
+
+}   // namespace
+
+std::string clang_resource_dir() {
+    if (const char *from_env = std::getenv("AMC_CLANG_RESOURCE_DIR"); from_env && *from_env) return from_env;
+#if !defined(_WIN32)
+    if (std::string beside = resource_dir_beside_loaded_clang(); !beside.empty()) return beside;
+#endif
+    return kClangResourceDir;
+}
+
+std::string clang_resource_dir_problem() {
+    const std::string resolved = clang_resource_dir();
+    if (resolved.empty()) {
+        std::print(stderr,
+            "warning: no clang resource directory; set AMC_CLANG_RESOURCE_DIR or rebuild with one. "
+            "clang's built-in headers (stdarg.h, etc.) may not be found.\n");
+        return {};
+    }
+
+    // `clang version 23.1.5 (https://github.com/llvm/llvm-project.git ...)`
+    const std::string linked = clang::getClangFullVersion();
+    const size_t version_at = linked.find("version ");
+    const std::optional<unsigned> linked_major =
+        version_at == std::string::npos ? std::nullopt : leading_number(linked.substr(version_at + 8));
+
+    const std::string_view directory{resolved};
+    const size_t slash = directory.find_last_of('/');
+    const std::string_view leaf = slash == std::string_view::npos ? directory : directory.substr(slash + 1);
+    const std::optional<unsigned> directory_major = leading_number(leaf);
+
+    if (!linked_major || !directory_major) {
+        std::print(stderr,
+            "warning: cannot compare clang version `{}` with resource directory `{}`; skipping the check.\n", linked,
+            resolved);
+        return {};
+    }
+    if (*linked_major != *directory_major) {
+        return std::format(
+            "clang resource directory `{}` belongs to LLVM {}, but the provider links LLVM {} (`{}`). "
+            "Set AMC_CLANG_RESOURCE_DIR (or rebuild with ABIX_CLANG_RESOURCE_DIR) to the resource "
+            "directory of the linked clang.",
+            resolved, *directory_major, *linked_major, linked);
+    }
+
+    const std::optional<unsigned> linked_minor =
+        version_at == std::string::npos ? std::nullopt : second_number(linked.substr(version_at + 8));
+    const std::optional<unsigned> directory_minor = second_number(leaf);
+    if (linked_minor && directory_minor && *linked_minor != *directory_minor) {
+        std::print(stderr,
+            "warning: clang resource directory `%s` is LLVM %u.%u, the provider links LLVM %u.%u; "
+            "built-in headers may not match.\n",
+            resolved.c_str(), *directory_major, *directory_minor, *linked_major, *linked_minor);
+    }
+    return {};
+}
+
 #if defined(__APPLE__)
 // Derive the Homebrew LLVM installation prefix from the known resource-dir.
-//   kClangResourceDir  →  /opt/homebrew/opt/llvm/lib/clang/22
+//   clang_resource_dir()  →  /opt/homebrew/opt/llvm/lib/clang/22
 //   brew_prefix        →  /opt/homebrew/opt/llvm
 //
 // Returns the empty string when the prefix cannot be derived.
 // On non-macOS platforms this always returns empty.
 static std::string brew_llvm_prefix() {
-    if (!kClangResourceDir[0]) return {};
-    llvm::SmallString<128> pfx(kClangResourceDir);
+    const std::string resource = clang_resource_dir();
+    if (resource.empty()) return {};
+    llvm::SmallString<128> pfx(resource);
     llvm::sys::path::remove_filename(pfx);
     llvm::sys::path::remove_filename(pfx);
     llvm::sys::path::remove_filename(pfx);
@@ -74,7 +246,7 @@ static std::string brew_llvm_prefix() {
 //
 // We therefore:
 //   a. Derive the Homebrew LLVM prefix from the resource-dir known at
-//      build time (kClangResourceDir);
+//      build time (clang_resource_dir());
 //   b. Use -nostdinc++ to suppress the default C++ standard library search
 //      (which would otherwise pick up the SDK's libc++);
 //   c. Use -cxx-isystem to re-add only the Homebrew LLVM's own libc++.
@@ -112,6 +284,7 @@ void append_macos_sysroot(std::vector<std::string> &flags) {
     // ----- 3. Derive Homebrew LLVM prefix --------------------------------
     const std::string brew_prefix = brew_llvm_prefix();
     const bool have_brew_libcxx = !brew_prefix.empty();
+    const std::string resource = clang_resource_dir();
 
     // ----- 4. macOS SDK setup --------------------------------------------
     //
@@ -139,10 +312,10 @@ void append_macos_sysroot(std::vector<std::string> &flags) {
             }
 
             // (b) Clang built-in headers (stdarg.h, stddef.h, etc.)
-            if (kClangResourceDir[0]) {
+            if (!resource.empty()) {
                 flags.push_back("-resource-dir");
-                flags.push_back(kClangResourceDir);
-                llvm::SmallString<128> res_inc(kClangResourceDir);
+                flags.push_back(resource);
+                llvm::SmallString<128> res_inc(resource);
                 llvm::sys::path::append(res_inc, "include");
                 if (access(res_inc.c_str(), F_OK) == 0) {
                     flags.push_back("-isystem");
@@ -159,7 +332,7 @@ void append_macos_sysroot(std::vector<std::string> &flags) {
     // ----- 5. Fallback (no SDK) ------------------------------------------
     // If no SDK is available, at least set the resource directory and
     // libc++ from the Brew LLVM prefix, so basic analysis still works.
-    if (!flags.empty() && std::find(flags.begin(), flags.end(), "-resource-dir") == flags.end()) {
+    if (!flags.empty() && !std::ranges::contains(flags, "-resource-dir")) {
         // (a) libc++ from Brew LLVM (must use -isystem, not -cxx-isystem,
         //     because -cxx-isystem has lower priority than -isystem and
         //     would lose to the resource-dir's built-in headers below)
@@ -172,10 +345,10 @@ void append_macos_sysroot(std::vector<std::string> &flags) {
         }
 
         // (b) Clang built-in headers
-        if (kClangResourceDir[0]) {
+        if (!resource.empty()) {
             flags.push_back("-resource-dir");
-            flags.push_back(kClangResourceDir);
-            llvm::SmallString<128> res_inc(kClangResourceDir);
+            flags.push_back(resource);
+            llvm::SmallString<128> res_inc(resource);
             llvm::sys::path::append(res_inc, "include");
             if (access(res_inc.c_str(), F_OK) == 0) {
                 flags.push_back("-isystem");
@@ -195,12 +368,13 @@ void append_macos_sysroot(std::vector<std::string> &flags) {
 // it silently resolves a directory the source tree does not have. A config can
 // still make its own choice by naming `-resource-dir` itself.
 void append_clang_resource_dir(std::vector<std::string> &flags) {
-    if (!kClangResourceDir[0]) return;
+    const std::string resource = clang_resource_dir();
+    if (resource.empty()) return;
     for (const auto &f : flags) {
         if (f == "-resource-dir") return;
     }
     flags.push_back("-resource-dir");
-    flags.push_back(kClangResourceDir);
+    flags.push_back(resource);
 }
 #endif
 

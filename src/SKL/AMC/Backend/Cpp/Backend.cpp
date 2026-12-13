@@ -1,3 +1,4 @@
+#include <print>
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,13 +14,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Cpp/Cpp.h"
+import skl.amc.backend;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <filesystem>
+#include <utility>
 
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/IR/Artifact.h"
-#include "SKL/AMC/IR/LoweringJson.h"
-#include "SKL/AMC/Lang/Lang.h"
 
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
@@ -39,14 +43,14 @@ int run_backend(const char *input, const char *output) {
     amc::ir::LoadOptions load_options;
     load_options.semantic = false;
     if (!amc::ir::load_artifact(input, artifact, e, load_options)) {
-        fmt::print(stderr, "{}\n", e);
+        std::print(stderr, "{}\n", e);
         return 1;
     }
     amc::ABIModule m = std::move(artifact.abi);
     amc::ir::LoweringResult lowering = std::move(artifact.lowering);
     std::string lowering_error;
     if (!amc::ir::apply_lowering_contracts(lowering, m, lowering_error)) {
-        fmt::print(stderr, "{}\n", lowering_error);
+        std::print(stderr, "{}\n", lowering_error);
         return 1;
     }
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
@@ -54,12 +58,12 @@ int run_backend(const char *input, const char *output) {
     std::error_code ec;
     llvm::raw_fd_ostream o(output, ec, llvm::sys::fs::OF_Text);
     if (ec) {
-        fmt::print(stderr, "cannot write {}: {}\n", output, ec.message());
+        std::print(stderr, "cannot write {}: {}\n", output, ec.message());
         return 1;
     }
     std::string error;
     const auto report = [&](int status) {
-        if (!error.empty()) fmt::print(stderr, "{}\n", error);
+        if (!error.empty()) std::print(stderr, "{}\n", error);
         return status;
     };
     backend::Emit emit(o, m);
@@ -74,7 +78,7 @@ int run_backend(const char *input, const char *output) {
     if (const int status = emit.static_checks(output); status != 0) return report(status);
     o.close();
     if (o.has_error()) {
-        fmt::print(stderr, "cannot write {}: {}\n", output, o.error().message());
+        std::print(stderr, "cannot write {}: {}\n", output, o.error().message());
         return 1;
     }
     return 0;

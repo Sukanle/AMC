@@ -13,24 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Generated.h"
 
+import skl.amc.core;
+
+#include "SKL/AMC/Core/GeneratedMacros.h"
+#include <string_view>
+#include <string>
 #include <cctype>
 #include <stdint.h>
 #include <map>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc {
 namespace {
 
-std::string hash_literal(Hash128 value) { return fmt::format("0x{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_literal(Hash128 value) { return std::format("0x{:016x}{:016x}", value.hi, value.lo); }
 
 // A 128-bit identity as two 64-bit C literal halves (a single 128-bit integer
 // literal does not exist in C++).
-std::string id_literal(Hash128 value) { return fmt::format("{{0x{:016x}ULL, 0x{:016x}ULL}}", value.lo, value.hi); }
+std::string id_literal(Hash128 value) { return std::format("{{0x{:016x}ULL, 0x{:016x}ULL}}", value.lo, value.hi); }
 
 std::string cpp_string(const std::string &value) {
     std::string result = "\"";
@@ -87,7 +90,7 @@ std::string float_type(uint32_t size) {
 }
 
 std::string adapter_fn(std::string_view source, std::string_view target, size_t index) {
-    return fmt::format("{}_to_{}_{}", adapter_symbol(source), adapter_symbol(target), index);
+    return std::format("{}_to_{}_{}", adapter_symbol(source), adapter_symbol(target), index);
 }
 
 }   // namespace
@@ -174,19 +177,19 @@ std::string generate_adapter(const ABIModule &source, const ABIModule &target, c
         out += "(const void *source, void *target) noexcept {\n";
         if (target_size != 0) {
             out += "    memset(target, 0, ";
-            out += fmt::to_string(target_size);
+            out += std::format("{}", target_size);
             out += ");\n";
         }
         for (const auto &operation : map.operations) {
             switch (operation.opcode) {
                 case MapOpcode::COPY_FIELD:
                     out += "    memcpy(static_cast<uint8_t *>(target) + ";
-                    out += fmt::to_string(operation.target_offset);
+                    out += std::format("{}", operation.target_offset);
                     out += ",\n";
                     out += "                static_cast<const uint8_t *>(source) + ";
-                    out += fmt::to_string(operation.source_offset);
+                    out += std::format("{}", operation.source_offset);
                     out += ", ";
-                    out += fmt::to_string(operation.byte_count);
+                    out += std::format("{}", operation.byte_count);
                     out += ");";
                     out += "  // copy_field ";
                     out += field_label(source, operation.source_field);
@@ -218,14 +221,14 @@ std::string generate_adapter(const ABIModule &source, const ABIModule &target, c
                     out += "    *reinterpret_cast<";
                     out += to;
                     out += " *>(static_cast<uint8_t *>(target) + ";
-                    out += fmt::to_string(operation.target_offset);
+                    out += std::format("{}", operation.target_offset);
                     out += ") =\n";
                     out += "        static_cast<";
                     out += to;
                     out += ">(*reinterpret_cast<const ";
                     out += from;
                     out += " *>(static_cast<const uint8_t *>(source) + ";
-                    out += fmt::to_string(operation.source_offset);
+                    out += std::format("{}", operation.source_offset);
                     out += "));  // convert_int ";
                     out += field_label(source, operation.source_field);
                     out += " -> ";
@@ -247,14 +250,14 @@ std::string generate_adapter(const ABIModule &source, const ABIModule &target, c
                     out += "    *reinterpret_cast<";
                     out += to;
                     out += " *>(static_cast<uint8_t *>(target) + ";
-                    out += fmt::to_string(operation.target_offset);
+                    out += std::format("{}", operation.target_offset);
                     out += ") =\n";
                     out += "        static_cast<";
                     out += to;
                     out += ">(*reinterpret_cast<const ";
                     out += from;
                     out += " *>(static_cast<const uint8_t *>(source) + ";
-                    out += fmt::to_string(operation.source_offset);
+                    out += std::format("{}", operation.source_offset);
                     out += "));  // convert_float ";
                     out += field_label(source, operation.source_field);
                     out += " -> ";
@@ -280,7 +283,7 @@ std::string generate_adapter(const ABIModule &source, const ABIModule &target, c
         out += ", ";
         out += cpp_string(hash_literal(map.target_type));
         out += ", ";
-        out += fmt::to_string(target_size);
+        out += std::format("{}", target_size);
         out += ", ";
         out += fn;
         out += "};\n\n";
@@ -295,7 +298,7 @@ std::string generate_adapter(const ABIModule &source, const ABIModule &target, c
     }
     out += "};\n";
     out += "inline constexpr size_t entry_count = ";
-    out += fmt::to_string(report.maps.size());
+    out += std::format("{}", report.maps.size());
     out += ";\n\n";
 
     out += "inline const Entry *find(const char *source_name, const char *target_name) noexcept {\n";

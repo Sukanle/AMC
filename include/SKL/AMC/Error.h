@@ -16,7 +16,7 @@
 #ifndef AMC_ERROR_IDENTITY_H
 #define AMC_ERROR_IDENTITY_H
 
-#include "SKL/AMC/Export.h"
+#include "SKL/AMC/Macros.h"
 #include "SKL/EPCD/Core/StaticDomain.h"
 
 #include <string>
@@ -27,17 +27,9 @@ namespace skl::amc {
 // AMC owns this static error domain. Values are stable and must never be
 // renumbered once released. EPCD reserves code 0 for Status success, so the
 // domain only declares failure codes.
-#define AMC_ERROR_LIST(X)                                                                                        \
-    X(usage, 0x0001, "Invalid command-line usage.", ::skl::epcd::GenericCondition::invalid_argument)             \
-    X(config, 0x0002, "Configuration could not be parsed.", ::skl::epcd::GenericCondition::invalid_argument)     \
-    X(io, 0x0003, "I/O operation failed.", ::skl::epcd::GenericCondition::io_error)                              \
-    X(provider, 0x0004, "Language provider failed.", ::skl::epcd::GenericCondition::protocol_error)              \
-    X(format, 0x0005, "Artifact format is invalid.", ::skl::epcd::GenericCondition::invalid_argument)            \
-    X(validation, 0x0006, "Artifact validation failed.", ::skl::epcd::GenericCondition::invalid_argument)        \
-    X(compatibility, 0x0007, "ABI compatibility check failed.", ::skl::epcd::GenericCondition::invalid_argument) \
-    X(internal, 0x0008, "Internal AMC error.", ::skl::epcd::GenericCondition::unknown)
+#include "SKL/AMC/ErrorMacros.h"
 
-EPCD_DEFINE_STATIC_DOMAIN(AMCErr, ::skl::epcd::make_skl_domain(0x003, 0x0001), "AMC", AMC_ERROR_LIST);
+EPCD_DEFINE_STATIC_DOMAIN(AMCErr, ::skl::epcd::make_skl_domain(0X003, 0X0001), "AMC", AMC_ERROR_LIST);
 
 // Compatibility spelling for AMC call sites.
 using errc = AMCErr;
@@ -51,12 +43,12 @@ using errc = AMCErr;
 
 // Human-readable fallback text for an EPCD error. AMC-domain codes use the
 // static table; std-compat codes use the platform's generic message.
-[[nodiscard]] SKL_AMC_API std::string error_message(const skl::epcd::Error &code);
+[[nodiscard]] std::string error_message(const skl::epcd::Error &code);
 
 // Registers the AMC static domain with EPCD's CategoryRegistry. Idempotent;
 // also runs automatically when the library is loaded.
-[[nodiscard]] SKL_AMC_API bool register_errors() noexcept;
-[[nodiscard]] SKL_AMC_API bool errors_registered() noexcept;
+[[nodiscard]] bool register_errors() noexcept;
+[[nodiscard]] bool errors_registered() noexcept;
 
 }   // namespace skl::amc
 

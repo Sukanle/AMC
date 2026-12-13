@@ -13,6 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string_view>
+#include <vector>
+#include <cstdint>
 #include "SKL/AMC/Private/Frontend/Cpp/Native.h"
 
 #include <llvm/ADT/APFloat.h>

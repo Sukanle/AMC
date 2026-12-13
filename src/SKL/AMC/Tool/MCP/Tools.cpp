@@ -13,6 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.query;
+import skl.amc.core;
+
+#include <vector>
+#include <utility>
+#include <cstdint>
 #include "SKL/AMC/Tool/MCP.h"
 
 namespace skl::amc::mcp {

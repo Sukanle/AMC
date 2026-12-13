@@ -16,8 +16,8 @@
 #ifndef AMC_VERIFY_H
 #define AMC_VERIFY_H
 
+#include "SKL/AMC/Macros.h"
 #include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <string>
 #include <vector>
@@ -62,7 +62,7 @@ enum class ChangeKind {
     VALIDATION_CHANGED,
 };
 
-SKL_AMC_API const char *change_kind_name(ChangeKind kind);
+const char *change_kind_name(ChangeKind kind);
 
 struct VerifyChange {
     ChangeKind kind = ChangeKind::TYPE_REMOVED;
@@ -83,13 +83,13 @@ struct VerifyResult {
     std::vector<VerifyChange> changes;
 };
 
-SKL_AMC_API bool verify_modules(
+bool verify_modules(
     const ABIModule &contract, const ABIModule &implementation, VerifyResult &result, std::string &error);
 
-SKL_AMC_API std::string verify_result_to_text(const VerifyResult &result);
-SKL_AMC_API std::string verify_result_to_json(const VerifyResult &result);
-SKL_AMC_API std::string verify_report_to_text(const std::vector<VerifyResult> &results);
-SKL_AMC_API std::string verify_report_to_json(const std::vector<VerifyResult> &results, bool consistent);
+std::string verify_result_to_text(const VerifyResult &result);
+std::string verify_result_to_json(const VerifyResult &result);
+std::string verify_report_to_text(const std::vector<VerifyResult> &results);
+std::string verify_report_to_json(const std::vector<VerifyResult> &results, bool consistent);
 
 }   // namespace skl::amc
 

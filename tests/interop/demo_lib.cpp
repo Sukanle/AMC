@@ -133,11 +133,11 @@ DEMO_API int32_t demo_buffer_destroy(struct DemoBuffer *buffer) {
 }
 
 DEMO_API abix_optional_i32 demo_optional(int32_t present) {
-    return abix_optional_i32{present ? 1u : 0u, 0u, present ? 42 : 0};
+    return abix_optional_i32{present ? 1U : 0U, 0U, present ? 42 : 0};
 }
 
 DEMO_API abix_result_i32 demo_result(int32_t value) {
-    return abix_result_i32{value >= 0 ? 0 : 1, 0u, value >= 0 ? value * 2 : 0};
+    return abix_result_i32{value >= 0 ? 0 : 1, 0U, value >= 0 ? value * 2 : 0};
 }
 
 DEMO_API int32_t demo_callback_invoke(void *context) { return context ? *static_cast<int32_t *>(context) : 0; }

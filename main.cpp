@@ -13,7 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/CLI/CLI.h"
+import skl.amc.cli;
+
+import skl.amc.core;
+import skl.amc.platform;
+import skl.amc.lang;
+import skl.amc.artifact;
+import skl.amc.pass;
+import skl.amc.query;
+
 
 #include <filesystem>
 #include <string>

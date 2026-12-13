@@ -13,16 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Rust/Rust.h"
+import skl.amc.frontend;
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Semantic/Identity.h"
-#include "SKL/AMC/Semantic/Serialize.h"
-#include "SKL/AMC/Semantic/Sync.h"
-#include "SKL/AMC/Support/Json.h"
-#include "SKL/AMC/Support/Owned.h"
-#include "SKL/AMC/Support/OwnerLayout.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <filesystem>
+
 
 #include <algorithm>
 #include <cctype>
@@ -41,7 +38,8 @@
 #include <utility>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 // Source-level Rust extractor.
 //
@@ -54,7 +52,7 @@
 namespace skl::amc::lang::rust {
 namespace {
 
-constexpr uint64_t kTypeDomain = 0x54595045;   // "TYPE"
+constexpr uint64_t kTypeDomain = 0X54595045;   // "TYPE"
 
 // Target facts the Rust layout fallback needs. Probe results are authoritative;
 // these values are the minimum needed when the parser computes a layout without
@@ -355,13 +353,12 @@ amc::semantic::RustSemantic helper_rust_semantic(const HelperDocument &document)
 }
 
 bool target_facts_from(const amc::lang::TargetFacts &facts, TargetFacts &target, std::string &error) {
-    uint32_t arch = 0, os = 0;
-    if (!amc::lang::abix_arch(facts.arch, arch) || !amc::lang::abix_os(facts.os, os)) {
+    if (facts.arch == amc::lang::TargetArch::Unspecified || facts.os == amc::lang::TargetOs::Unspecified) {
         error = "target facts cannot be encoded in an ABIX artifact";
         return false;
     }
-    target.arch = arch;
-    target.os = os;
+    target.arch = static_cast<uint32_t>(facts.arch);
+    target.os = static_cast<uint32_t>(facts.os);
     target.target_abi = static_cast<uint32_t>(facts.target_abi);
     target.pointer_bits = static_cast<uint32_t>(facts.pointer_bits);
     target.endianness = static_cast<uint32_t>(facts.endianness);
@@ -551,7 +548,7 @@ bool query_rust_helper(amc::lang::Config &config, const amc::lang::TargetFacts &
     }
     const amc::Json *endianness = target->find("endianness");
     const std::string endianness_text = endianness == nullptr ? std::string{} : endianness->as_string();
-    const uint32_t endianness_value = endianness_text == "little" ? 1u : (endianness_text == "big" ? 2u : 0u);
+    const uint32_t endianness_value = endianness_text == "little" ? 1U : (endianness_text == "big" ? 2U : 0U);
     if (endianness_value == 0) {
         error = "rust helper target endianness is invalid";
         fatal = true;
@@ -569,7 +566,7 @@ bool query_rust_helper(amc::lang::Config &config, const amc::lang::TargetFacts &
     // matches neither. The helper must agree with the facts derived from the
     // import triple.
     if (static_cast<uint32_t>(pointer_bits) != static_cast<uint32_t>(expected.pointer_bits)) {
-        error = fmt::format("rust helper pointer_bits={} does not match target triple `{}` ({} bits)", pointer_bits,
+        error = std::format("rust helper pointer_bits={} does not match target triple `{}` ({} bits)", pointer_bits,
             config.target.triple, static_cast<uint32_t>(expected.pointer_bits));
         fatal = true;
         return false;
@@ -580,7 +577,7 @@ bool query_rust_helper(amc::lang::Config &config, const amc::lang::TargetFacts &
         return false;
     }
     if (static_cast<uint32_t>(c_long_bits) != static_cast<uint32_t>(expected.c_long_bits)) {
-        error = fmt::format("rust helper c_long_bits={} does not match target triple `{}` ({} bits)", c_long_bits,
+        error = std::format("rust helper c_long_bits={} does not match target triple `{}` ({} bits)", c_long_bits,
             config.target.triple, static_cast<uint32_t>(expected.c_long_bits));
         fatal = true;
         return false;
@@ -892,7 +889,7 @@ bool ensure_container_boundary(std::vector<RawItem> &items, std::unordered_map<s
     const std::string &target, ContainerKind kind, const std::string &element, std::string &error) {
     (void)error;
     if (target.empty() || kind == ContainerKind::NONE || kind == ContainerKind::BOX) return true;
-    if (seen.find(target) != seen.end()) return true;
+    if (seen.contains(target)) return true;
 
     if (fat_pointer_element(element)) {
         error = "container elements cannot be trait objects (dyn Trait)";
@@ -922,19 +919,19 @@ bool ensure_container_boundary(std::vector<RawItem> &items, std::unordered_map<s
 std::string container_boundary_definition(const std::string &target, ContainerKind kind, const std::string &element) {
     const std::string element_type = element.empty() ? "u8" : element;
     if (kind == ContainerKind::STRING) {
-        return fmt::format(
+        return std::format(
             "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
             "    pub data: *const u8,\n    pub len: u64,\n    pub encoding: u32,\n    pub flags: u32,\n}}\n\n",
             target);
     }
     if (kind == ContainerKind::VEC) {
-        return fmt::format(
+        return std::format(
             "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
             "    pub data: *const {},\n    pub len: u64,\n}}\n\n",
             target, element_type);
     }
     if (kind == ContainerKind::OPTION) {
-        return fmt::format(
+        return std::format(
             "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
             "    pub discriminant: u32,\n    pub reserved: u32,\n    pub value: core::mem::MaybeUninit<{}>,\n}}\n\n",
             target, element_type);
@@ -962,7 +959,7 @@ std::string owned_span_view_name(const std::string &target) {
 
 bool ensure_owner_handle_item(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
     const std::string &target, uint32_t pointer_size) {
-    if (seen.find(target) != seen.end()) return true;
+    if (seen.contains(target)) return true;
     const auto layout = amc::support::owner_handle_layout(pointer_size);
     RawItem item;
     item.name = target;
@@ -983,7 +980,7 @@ bool ensure_owner_handle_item(std::vector<RawItem> &items, std::unordered_map<st
 
 bool ensure_owned_string_item(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
     const std::string &target, uint32_t pointer_size, std::string &error) {
-    if (seen.find(target) != seen.end()) return true;
+    if (seen.contains(target)) return true;
     const std::string view = owned_string_view_name(target);
     if (!ensure_container_boundary(items, seen, view, ContainerKind::STRING, "", error)) return false;
     if (!ensure_owner_handle_item(items, seen, "abix_owner_handle", pointer_size)) return false;
@@ -1005,7 +1002,7 @@ bool ensure_owned_string_item(std::vector<RawItem> &items, std::unordered_map<st
 
 bool ensure_owned_span_item(std::vector<RawItem> &items, std::unordered_map<std::string, bool> &seen,
     const std::string &target, const std::string &element, uint32_t pointer_size, std::string &error) {
-    if (seen.find(target) != seen.end()) return true;
+    if (seen.contains(target)) return true;
     const std::string view = owned_span_view_name(target);
     if (!ensure_container_boundary(items, seen, view, ContainerKind::VEC, element, error)) return false;
     if (!ensure_owner_handle_item(items, seen, "abix_owner_handle", pointer_size)) return false;
@@ -1026,7 +1023,7 @@ bool ensure_owned_span_item(std::vector<RawItem> &items, std::unordered_map<std:
 }
 
 std::string owner_handle_definition(const std::string &name) {
-    return fmt::format(
+    return std::format(
         "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
         "    pub object: *mut core::ffi::c_void,\n"
         "    pub mode: u32,\n"
@@ -1037,7 +1034,7 @@ std::string owner_handle_definition(const std::string &name) {
 }
 
 std::string owned_view_definition(const std::string &target, const std::string &view) {
-    return fmt::format(
+    return std::format(
         "#[repr(C)]\n#[allow(non_camel_case_types)]\npub struct {} {{\n"
         "    pub view: {},\n    pub owner: abix_owner_handle,\n}}\n\n",
         target, view);
@@ -1051,7 +1048,7 @@ std::string owner_destroyer_definition(const std::string &payload) {
     // A panic in the payload Drop must not unwind across the C ABI. Catch it
     // here; the handle is already consumed, so a panicking destructor leaks the
     // allocation instead of aborting the process.
-    return fmt::format(
+    return std::format(
         "#[allow(non_snake_case)]\nunsafe extern \"C\" fn {}(object: *mut core::ffi::c_void) {{\n"
         "    if object.is_null() {{ return; }}\n"
         "    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {{\n"
@@ -1077,7 +1074,7 @@ std::string owned_span_destroyer_name(const std::string &element) {
 }
 
 std::string owned_span_destroyer_definition(const std::string &element) {
-    return fmt::format(
+    return std::format(
         "unsafe extern \"C\" fn {}(object: *mut core::ffi::c_void) {{\n"
         "    if object.is_null() {{ return; }}\n"
         "    let align = core::mem::align_of::<{}>();\n"
@@ -1093,7 +1090,7 @@ std::string owned_span_destroyer_definition(const std::string &element) {
 }
 
 std::string container_release_expression(const std::string &var, const std::string &owner_expr) {
-    return fmt::format(
+    return std::format(
         "if let Some(__amc_destroy) = {1}.destroy {{ "
         "if ({1}.mode == 1 || {1}.mode == 2) && !{1}.object.is_null() {{ "
         "unsafe {{ __amc_destroy({1}.object) }} }} }}",
@@ -1104,36 +1101,36 @@ std::string container_adapter_expression(
     const amc::lang::AdaptDecl &adapt, ContainerKind kind, const std::string &var) {
     if (kind == ContainerKind::STRING) {
         if (amc::support::is_owned_string_name(adapt.target)) {
-            return fmt::format(
+            return std::format(
                 "{{ let __amc_view = unsafe {{ core::slice::from_raw_parts({0}.view.data, {0}.view.len as usize) }}; "
                 "let __amc_value = String::from_utf8_lossy(__amc_view).into_owned(); {1} __amc_value }}",
                 var, container_release_expression(var, var + ".owner"));
         }
         if (adapt.native == "String" || adapt.native == "rust.string")
-            return fmt::format(
+            return std::format(
                 "String::from_utf8_lossy(unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}"
                 ").into_owned()",
                 var, var);
-        return fmt::format(
+        return std::format(
             "unsafe {{ core::str::from_utf8_unchecked(core::slice::from_raw_parts({}.data, {}.len as usize)) }}", var,
             var);
     }
     if (kind == ContainerKind::VEC) {
         if (amc::support::is_owned_span_name(adapt.target)) {
-            return fmt::format(
+            return std::format(
                 "{{ let __amc_view = unsafe {{ core::slice::from_raw_parts({0}.view.data, {0}.view.len as usize) }}; "
                 "let __amc_value = __amc_view.to_vec(); {1} __amc_value }}",
                 var, container_release_expression(var, var + ".owner"));
         }
         if (adapt.native == "&[T]")
-            return fmt::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}", var, var);
-        return fmt::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}.to_vec()", var, var);
+            return std::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}", var, var);
+        return std::format("unsafe {{ core::slice::from_raw_parts({}.data, {}.len as usize) }}.to_vec()", var, var);
     }
     if (kind == ContainerKind::OPTION) {
-        return fmt::format(
+        return std::format(
             "if {0}.discriminant == 1 {{ Some(unsafe {{ {0}.value.assume_init() }}) }} else {{ None }}", var);
     }
-    if (kind == ContainerKind::BOX) return fmt::format("unsafe {{ Box::from_raw({}) }}", var);
+    if (kind == ContainerKind::BOX) return std::format("unsafe {{ Box::from_raw({}) }}", var);
     return var;
 }
 
@@ -1191,7 +1188,7 @@ private:
     }
     bool expect(const char *text, const char *context) {
         if (accept(text)) return true;
-        fail(fmt::format("expected '{}' {}", text, context));
+        fail(std::format("expected '{}' {}", text, context));
         return false;
     }
     void fail(const std::string &message) {
@@ -1382,7 +1379,7 @@ private:
             while (!at_end() && !check(")")) {
                 parse_attributes();
                 RawField field;
-                field.name = fmt::format("field{}", index++);
+                field.name = std::format("field{}", index++);
                 field.type = collect_type({",", ")"});
                 item.fields.push_back(std::move(field));
                 accept(",");
@@ -1719,7 +1716,7 @@ private:
             kind = is_signed ? amc::PrimitiveABIKind::AMC_SINT : amc::PrimitiveABIKind::AMC_UINT;
             format = amc::FloatFormat::NONE;
             signedness = is_signed;
-            descriptor = fmt::format("prim:{}{}", is_signed ? 'i' : 'u', width * 8);
+            descriptor = std::format("prim:{}{}", is_signed ? 'i' : 'u', width * 8);
             return true;
         }
         struct Spec {
@@ -1814,7 +1811,7 @@ private:
                 if (error_.empty()) {
                     pointee_id = pointee.id;
                     pointee_recorded = true;
-                } else if (error_.find("recursive type without indirection") != std::string::npos) {
+                } else if (error_.contains("recursive type without indirection")) {
                     // A self-pointer is resolved later; its nominal TypeID is
                     // still derivable from the tokens and will exist in the
                     // finished module.
@@ -1831,7 +1828,7 @@ private:
             const Resolved pointer =
                 add_aggregate_ref(name, target_.pointer_size, target_.pointer_size, amc::TypeKind::POINTER, pointer_id);
             if (pointee_recorded)
-                module_.pointees.push_back({pointer.id, pointee_id, is_const ? amc::pointee_const : 0u});
+                module_.pointees.push_back({pointer.id, pointee_id, is_const ? amc::pointee_const : 0U});
             return pointer;
         }
         // Fixed-size array `[T; N]`.
@@ -1996,7 +1993,7 @@ private:
         std::vector<Resolved> field_types;
         field_types.reserve(item.fields.size());
         for (const auto &raw : item.fields) {
-            const std::string context = fmt::format("field '{}::{}'", item.name, raw.name);
+            const std::string context = std::format("field '{}::{}'", item.name, raw.name);
             if (reject_trait_object(raw.type, context)) return -1;
             field_types.push_back(resolve_type(raw.type));
             if (!ok()) return -1;
@@ -2010,7 +2007,7 @@ private:
             const Resolved &field_type = field_types[field_index];
             amc::Field field;
             field.owner_type = type.id;
-            field.name = raw.name.empty() ? fmt::format("field{}", module_.fields.size()) : raw.name;
+            field.name = raw.name.empty() ? std::format("field{}", module_.fields.size()) : raw.name;
             field.type_id = field_type.id;
             field.offset = 0;
             module_.fields.push_back(std::move(field));
@@ -2069,7 +2066,7 @@ private:
         std::vector<Resolved> field_types;
         field_types.reserve(item.fields.size());
         for (const auto &raw : item.fields) {
-            const std::string context = fmt::format("field '{}::{}'", item.name, raw.name);
+            const std::string context = std::format("field '{}::{}'", item.name, raw.name);
             if (reject_trait_object(raw.type, context)) return -1;
             field_types.push_back(resolve_type(raw.type));
             if (!ok()) return -1;
@@ -2087,7 +2084,7 @@ private:
             offset = round_up(offset, field_align);
             amc::Field field;
             field.owner_type = type.id;
-            field.name = raw.name.empty() ? fmt::format("field{}", module_.fields.size()) : raw.name;
+            field.name = raw.name.empty() ? std::format("field{}", module_.fields.size()) : raw.name;
             field.type_id = field_type.id;
             field.offset = item.explicit_layout && field_index < item.explicit_offsets.size()
                              ? static_cast<uint32_t>(item.explicit_offsets[field_index])
@@ -2111,7 +2108,7 @@ private:
 
     void add_function(const RawFunction &raw) {
         if (!added_functions_.emplace(raw.name, true).second) return;
-        const std::string context = fmt::format("function '{}'", raw.name);
+        const std::string context = std::format("function '{}'", raw.name);
         if (reject_trait_object(raw.return_type, context)) return;
         for (const auto &parameter : raw.parameters)
             if (reject_trait_object(parameter.type, context)) return;
@@ -2294,7 +2291,7 @@ std::string cross_validate_helper(const HelperDocument &document, const amc::ABI
             }
         if (parsed == nullptr) continue;
         if (parsed->size != type.size || parsed->align != type.align) {
-            mismatches += fmt::format(
+            mismatches += std::format(
                 "{}: parser {}/{} helper {}/{}\n", name, parsed->size, parsed->align, type.size, type.align);
             continue;
         }
@@ -2308,7 +2305,7 @@ std::string cross_validate_helper(const HelperDocument &document, const amc::ABI
                     break;
                 }
             }
-            if (!found) mismatches += fmt::format("{}::{}: offset {} differs\n", name, field.name, field.offset);
+            if (!found) mismatches += std::format("{}::{}: offset {} differs\n", name, field.name, field.offset);
         }
     }
     return mismatches;
@@ -2321,12 +2318,12 @@ int run_frontend(const char *config_path, const char *output_path) {
     amc::lang::Config config;
     std::string error;
     if (!amc::lang::config_load(config_path, "rust", config, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
     }
     llvm::SmallString<256> config_path_abs(config_path);
     if (const std::error_code ec = llvm::sys::fs::make_absolute(config_path_abs)) {
-        fmt::print(stderr, "cannot resolve {}: {}\n", config_path, ec.message());
+        std::print(stderr, "cannot resolve {}: {}\n", config_path, ec.message());
         return EXIT_FAILURE;
     }
     const llvm::StringRef base = llvm::sys::path::parent_path(config_path_abs);
@@ -2336,7 +2333,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (config.target.triple.empty()) config.target.triple = amc::lang::default_rust_triple();
     amc::lang::TargetFacts resolved;
     if (!amc::lang::resolve_target_spec(config.target, resolved, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
     }
 
@@ -2346,16 +2343,16 @@ int run_frontend(const char *config_path, const char *output_path) {
         bool helper_fatal = false;
         if (!query_rust_helper(config, resolved, base, helper, helper_error, helper_fatal)) {
             if (helper_fatal) {
-                fmt::print(stderr, "{}\n", helper_error);
+                std::print(stderr, "{}\n", helper_error);
                 return EXIT_FAILURE;
             }
-            fmt::print(stderr, "warning: {}\n", helper_error);
+            std::print(stderr, "warning: {}\n", helper_error);
         }
     }
 
     TargetFacts target;
     if (!target_facts_from(resolved, target, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
     }
 
@@ -2372,7 +2369,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         }
         auto buffer = llvm::MemoryBuffer::getFile(path);
         if (!buffer) {
-            fmt::print(stderr, "cannot read {}\n", path.str().str());
+            std::print(stderr, "cannot read {}\n", path.str().str());
             return EXIT_FAILURE;
         }
         std::string source = (*buffer)->getBuffer().str();
@@ -2383,10 +2380,10 @@ int run_frontend(const char *config_path, const char *output_path) {
             // advanced syntax the lightweight parser does not model is not a
             // build failure; the helper records those entities instead.
             if (helper.loaded) {
-                fmt::print(stderr, "warning: {}: {}\n", path.str().str(), parser.error());
+                std::print(stderr, "warning: {}: {}\n", path.str().str(), parser.error());
                 continue;
             }
-            fmt::print(stderr, "{}: {}\n", path.str().str(), parser.error());
+            std::print(stderr, "{}: {}\n", path.str().str(), parser.error());
             return EXIT_FAILURE;
         }
         for (auto &item : parser.items())
@@ -2419,13 +2416,13 @@ int run_frontend(const char *config_path, const char *output_path) {
                 break;
             }
         if (item == nullptr) {
-            fmt::print(stderr, "[[owned]] auto thunks reference unknown type: {}\n", owned.type);
+            std::print(stderr, "[[owned]] auto thunks reference unknown type: {}\n", owned.type);
             return EXIT_FAILURE;
         }
         if (create_auto) {
             const std::string name = amc::support::auto_create_name(owned.type);
             const std::string item_name = sanitize_ident(name);
-            wrapper_source += fmt::format(
+            wrapper_source += std::format(
                 "#[export_name = \"{}\"]\npub extern \"C\" fn {}(value: {}) -> *mut {} {{\n"
                 "    Box::into_raw(Box::new(value))\n}}\n\n",
                 name, item_name, owned.type, owned.type);
@@ -2440,7 +2437,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         if (destroy_auto) {
             const std::string name = amc::support::auto_destroy_name(owned.type);
             const std::string item_name = sanitize_ident(name);
-            wrapper_source += fmt::format(
+            wrapper_source += std::format(
                 "#[export_name = \"{}\"]\npub extern \"C\" fn {}(ptr: *mut {}) {{\n"
                 "    if !ptr.is_null() {{\n"
                 "        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {{\n"
@@ -2460,21 +2457,21 @@ int run_frontend(const char *config_path, const char *output_path) {
     for (const auto &adapt : config.adaptations) {
         const ContainerKind kind = adapt_kind(adapt.native);
         if (kind == ContainerKind::NONE) {
-            fmt::print(stderr, "[[adapt]] native kind is not supported for Rust: {}\n", adapt.native);
+            std::print(stderr, "[[adapt]] native kind is not supported for Rust: {}\n", adapt.native);
             return EXIT_FAILURE;
         }
         if (adapt.target.empty()) {
-            fmt::print(stderr, "[[adapt]] requires a boundary target type\n");
+            std::print(stderr, "[[adapt]] requires a boundary target type\n");
             return EXIT_FAILURE;
         }
         if ((kind == ContainerKind::VEC || kind == ContainerKind::OPTION) && adapt.element.empty()) {
-            fmt::print(stderr, "[[adapt]] requires an element spelling for {}\n", adapt.native);
+            std::print(stderr, "[[adapt]] requires an element spelling for {}\n", adapt.native);
             return EXIT_FAILURE;
         }
         if (kind == ContainerKind::BOX && !owner_handle_target(adapt.target)) {
             const std::vector<std::string> target_tokens = tokens_of(adapt.target);
             if (target_tokens.empty() || target_tokens[0] != "*") {
-                fmt::print(stderr, "[[adapt]] Box target must be a raw pointer or abix_owner_ spelling\n");
+                std::print(stderr, "[[adapt]] Box target must be a raw pointer or abix_owner_ spelling\n");
                 return EXIT_FAILURE;
             }
         }
@@ -2488,16 +2485,16 @@ int run_frontend(const char *config_path, const char *output_path) {
             }
         }
         if (source == nullptr) {
-            fmt::print(stderr, "[[rust.expose]] function not found: {}\n", decl.function);
+            std::print(stderr, "[[rust.expose]] function not found: {}\n", decl.function);
             return EXIT_FAILURE;
         }
         if (source->has_receiver) {
-            fmt::print(stderr, "[[rust.expose]] methods are not supported yet: {}\n", decl.function);
+            std::print(stderr, "[[rust.expose]] methods are not supported yet: {}\n", decl.function);
             return EXIT_FAILURE;
         }
         const std::string exported = decl.as.empty() ? decl.function : decl.as;
         if (!exposed_seen.emplace(exported, true).second) {
-            fmt::print(stderr, "[[rust.expose]] duplicate exported name: {}\n", exported);
+            std::print(stderr, "[[rust.expose]] duplicate exported name: {}\n", exported);
             return EXIT_FAILURE;
         }
 
@@ -2511,21 +2508,21 @@ int run_frontend(const char *config_path, const char *output_path) {
                                            && param_contract->params[i] == "owned-view";
             if (type.kind == ContainerKind::NONE) {
                 if (owned_view_parameter) {
-                    fmt::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
+                    std::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
                         spell_type(source->parameters[i].type));
                     return EXIT_FAILURE;
                 }
                 continue;
             }
             if (owned_view_parameter && type.kind != ContainerKind::STRING && type.kind != ContainerKind::VEC) {
-                fmt::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
+                std::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
                     spell_type(source->parameters[i].type));
                 return EXIT_FAILURE;
             }
             const amc::lang::AdaptDecl *adapt = find_adapt(type, config.adaptations, false, owned_view_parameter);
             if (adapt == nullptr) {
                 if (owned_view_parameter) {
-                    fmt::print(stderr,
+                    std::print(stderr,
                         "[[rust.expose]] owned-view parameter '{}' requires an owned view [[adapt]] target\n",
                         spell_type(source->parameters[i].type));
                     return EXIT_FAILURE;
@@ -2537,7 +2534,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             const std::string element = adapt->element.empty() ? type.element : compact_spelling(adapt->element);
             if (type.kind == ContainerKind::BOX) {
                 if (fat_pointer_element(element)) {
-                    fmt::print(
+                    std::print(
                         stderr, "[[rust.expose]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
                     return EXIT_FAILURE;
                 }
@@ -2549,20 +2546,20 @@ int run_frontend(const char *config_path, const char *output_path) {
                 }
                 const std::string pointee = pointer_pointee(tokens_of(adapt->target));
                 if (!type_name_matches(pointee, element)) {
-                    fmt::print(
+                    std::print(
                         stderr, "[[rust.expose]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
                     return EXIT_FAILURE;
                 }
                 const amc::lang::OwnedDecl *owned = find_owned(config, element);
                 if (owned == nullptr || owned->destroy.empty()) {
-                    fmt::print(stderr,
+                    std::print(stderr,
                         "[[rust.expose]] Box parameter '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
                         decl.function, element);
                     return EXIT_FAILURE;
                 }
                 const amc::lang::ContractDecl *contract = find_contract(config, decl.function);
                 if (contract == nullptr || i >= contract->params.size() || contract->params[i] != "owned") {
-                    fmt::print(stderr,
+                    std::print(stderr,
                         "[[rust.expose]] Box parameter '{}' requires [[contract]] params[{}] = \"owned\"\n",
                         decl.function, i);
                     return EXIT_FAILURE;
@@ -2573,13 +2570,13 @@ int run_frontend(const char *config_path, const char *output_path) {
             if (owned_view_parameter) {
                 if (type.kind == ContainerKind::STRING) {
                     if (!owned_string_target(adapt->target)) {
-                        fmt::print(
+                        std::print(
                             stderr, "[[rust.expose]] owned-view String parameter requires an abix_owned_str target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_string_item(
                             items, seen_items, adapt->target, target.pointer_size, boundary_error)) {
-                        fmt::print(stderr, "{}\n", boundary_error);
+                        std::print(stderr, "{}\n", boundary_error);
                         return EXIT_FAILURE;
                     }
                     const std::string view = owned_string_view_name(adapt->target);
@@ -2591,13 +2588,13 @@ int run_frontend(const char *config_path, const char *output_path) {
                         boundary_source += owned_view_definition(adapt->target, view);
                 } else {
                     if (!owned_span_target(adapt->target)) {
-                        fmt::print(
+                        std::print(
                             stderr, "[[rust.expose]] owned-view Vec parameter requires an abix_owned_span target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_span_item(
                             items, seen_items, adapt->target, element, target.pointer_size, boundary_error)) {
-                        fmt::print(stderr, "{}\n", boundary_error);
+                        std::print(stderr, "{}\n", boundary_error);
                         return EXIT_FAILURE;
                     }
                     const std::string view = owned_span_view_name(adapt->target);
@@ -2610,7 +2607,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 }
             } else {
                 if (!ensure_container_boundary(items, seen_items, adapt->target, type.kind, element, boundary_error)) {
-                    fmt::print(stderr, "{}\n", boundary_error);
+                    std::print(stderr, "{}\n", boundary_error);
                     return EXIT_FAILURE;
                 }
                 if (emitted_boundaries.emplace(adapt->target, true).second)
@@ -2630,7 +2627,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 const std::string element =
                     adapt->element.empty() ? return_container.element : compact_spelling(adapt->element);
                 if (fat_pointer_element(element)) {
-                    fmt::print(
+                    std::print(
                         stderr, "[[rust.expose]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
                     return EXIT_FAILURE;
                 }
@@ -2648,20 +2645,20 @@ int run_frontend(const char *config_path, const char *output_path) {
                 } else {
                     const std::string pointee = pointer_pointee(tokens_of(adapt->target));
                     if (!type_name_matches(pointee, element)) {
-                        fmt::print(
+                        std::print(
                             stderr, "[[rust.expose]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
                         return EXIT_FAILURE;
                     }
                     const amc::lang::OwnedDecl *owned = find_owned(config, element);
                     if (owned == nullptr || owned->destroy.empty()) {
-                        fmt::print(stderr,
+                        std::print(stderr,
                             "[[rust.expose]] Box return '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
                             decl.function, element);
                         return EXIT_FAILURE;
                     }
                     const amc::lang::ContractDecl *contract = find_contract(config, decl.function);
                     if (contract == nullptr || contract->returns != "owned" || contract->release.empty()) {
-                        fmt::print(stderr,
+                        std::print(stderr,
                             "[[rust.expose]] Box return '{}' requires [[contract]] returns = \"owned\" and release\n",
                             decl.function);
                         return EXIT_FAILURE;
@@ -2678,7 +2675,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 std::string boundary_error;
                 if (!ensure_container_boundary(
                         items, seen_items, adapt->target, ContainerKind::OPTION, element, boundary_error)) {
-                    fmt::print(stderr, "{}\n", boundary_error);
+                    std::print(stderr, "{}\n", boundary_error);
                     return EXIT_FAILURE;
                 }
                 if (emitted_boundaries.emplace(adapt->target, true).second)
@@ -2694,12 +2691,12 @@ int run_frontend(const char *config_path, const char *output_path) {
                 std::string boundary_error;
                 if (return_container.kind == ContainerKind::STRING) {
                     if (!owned_string_target(adapt->target)) {
-                        fmt::print(stderr, "[[rust.expose]] String return requires an abix_owned_str target\n");
+                        std::print(stderr, "[[rust.expose]] String return requires an abix_owned_str target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_string_item(
                             items, seen_items, adapt->target, target.pointer_size, boundary_error)) {
-                        fmt::print(stderr, "{}\n", boundary_error);
+                        std::print(stderr, "{}\n", boundary_error);
                         return EXIT_FAILURE;
                     }
                     return_view = owned_string_view_name(adapt->target);
@@ -2714,12 +2711,12 @@ int run_frontend(const char *config_path, const char *output_path) {
                     return_owned_string = true;
                 } else {
                     if (!owned_span_target(adapt->target)) {
-                        fmt::print(stderr, "[[rust.expose]] Vec return requires an abix_owned_span target\n");
+                        std::print(stderr, "[[rust.expose]] Vec return requires an abix_owned_span target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_span_item(
                             items, seen_items, adapt->target, element, target.pointer_size, boundary_error)) {
-                        fmt::print(stderr, "{}\n", boundary_error);
+                        std::print(stderr, "{}\n", boundary_error);
                         return EXIT_FAILURE;
                     }
                     return_view = owned_span_view_name(adapt->target);
@@ -2738,13 +2735,13 @@ int run_frontend(const char *config_path, const char *output_path) {
                 return_payload = element;
                 any_adapted = true;
             } else {
-                fmt::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
+                std::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
                     spell_type(source->return_type));
                 return EXIT_FAILURE;
             }
         } else if (return_container.kind != ContainerKind::NONE
                    && find_adapt(return_container, config.adaptations, true) != nullptr) {
-            fmt::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
+            std::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
                 spell_type(source->return_type));
             return EXIT_FAILURE;
         }
@@ -2760,12 +2757,12 @@ int run_frontend(const char *config_path, const char *output_path) {
             // function; `#[export_name]` controls the C symbol instead.
             const std::string base_item = "__amc_export_" + sanitize_ident(exported);
             const size_t occurrence = wrapper_item_counts[base_item]++;
-            const std::string item = occurrence == 0 ? base_item : fmt::format("{}_{}", base_item, occurrence);
-            wrapper_source += fmt::format("#[export_name = \"{}\"]\npub extern \"C\" fn {}(", exported, item);
+            const std::string item = occurrence == 0 ? base_item : std::format("{}_{}", base_item, occurrence);
+            wrapper_source += std::format("#[export_name = \"{}\"]\npub extern \"C\" fn {}(", exported, item);
             for (size_t i = 0; i < source->parameters.size(); ++i) {
                 if (i != 0) wrapper_source += ", ";
                 const auto *adapt = parameter_adapts[i];
-                wrapper_source += fmt::format("p{}: {}", i,
+                wrapper_source += std::format("p{}: {}", i,
                     adapt != nullptr ? spell_type(tokens_of(adapt->target)) : spell_type(source->parameters[i].type));
             }
             wrapper_source += ")";
@@ -2785,7 +2782,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             const auto invalid_owner_return = [&]() -> std::string {
                 if (void_return) return "        return;\n";
                 if (return_spelling.rfind("abix_result_", 0) == 0)
-                    return fmt::format(
+                    return std::format(
                         "        return {} {{ status: 0x7fffffff, reserved: 0, value: unsafe {{ "
                         "core::mem::zeroed() }} }};\n",
                         return_spelling);
@@ -2803,28 +2800,28 @@ int run_frontend(const char *config_path, const char *output_path) {
                 if (type.kind == ContainerKind::BOX && owner_handle_target(adapt->target)) {
                     const std::string element =
                         adapt->element.empty() ? type.element : compact_spelling(adapt->element);
-                    wrapper_source += fmt::format(
+                    wrapper_source += std::format(
                         "    if p{0}.object.is_null() || (p{0}.mode != 1 && p{0}.mode != 2) {{\n"
                         "{1}"
                         "    }}\n"
                         "    let p{0} = unsafe {{ Box::from_raw(p{0}.object as *mut {2}) }};\n",
                         i, invalid_owner_return, element);
                 } else {
-                    wrapper_source += fmt::format("    let p{} = {};\n", i,
-                        container_adapter_expression(*adapt, type.kind, fmt::format("p{}", i)));
+                    wrapper_source += std::format("    let p{} = {};\n", i,
+                        container_adapter_expression(*adapt, type.kind, std::format("p{}", i)));
                 }
             }
             wrapper_source += "    ";
             std::string call = "crate::" + decl.function + "(";
             for (size_t i = 0; i < source->parameters.size(); ++i) {
                 if (i != 0) call += ", ";
-                call += fmt::format("p{}", i);
+                call += std::format("p{}", i);
             }
             call += ")";
             if (source->is_unsafe) call = "unsafe { " + call + " }";
             if (return_owner_handle) {
                 wrapper_source += "let __amc_value = " + call + ";\n    ";
-                wrapper_source += fmt::format(
+                wrapper_source += std::format(
                     "{} {{ object: Box::into_raw(__amc_value) as *mut core::ffi::c_void, mode: 1, flags: 0, "
                     "destroy: Some({}), module_instance: "
                     "__AMC_MODULE_INSTANCE.load(core::sync::atomic::Ordering::Acquire) }}",
@@ -2846,7 +2843,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 wrapper_source += "core::ptr::copy_nonoverlapping(__amc_bytes.as_ptr(), __amc_data, __amc_len);\n    ";
                 wrapper_source += "core::mem::forget(__amc_bytes);\n    ";
                 wrapper_source += "let __amc_object = __amc_data as *mut core::ffi::c_void;\n    ";
-                wrapper_source += fmt::format(
+                wrapper_source += std::format(
                     "{} {{ view: {} {{ data: __amc_data, len: __amc_len as u64, encoding: 0, flags: 0 }}, "
                     "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
                     "destroy: Some(__amc_owned_str_destroy), module_instance: "
@@ -2857,11 +2854,11 @@ int run_frontend(const char *config_path, const char *output_path) {
                 wrapper_source += "unsafe {\n    ";
                 wrapper_source += "let __amc_value = " + call + ";\n    ";
                 wrapper_source += "let __amc_len = __amc_value.len();\n    ";
-                wrapper_source += fmt::format("let __amc_align = core::mem::align_of::<{}>();\n    ", element);
+                wrapper_source += std::format("let __amc_align = core::mem::align_of::<{}>();\n    ", element);
                 wrapper_source +=
                     "let __amc_header = (2 * core::mem::size_of::<usize>() + __amc_align - 1) / __amc_align * "
                     "__amc_align;\n    ";
-                wrapper_source += fmt::format(
+                wrapper_source += std::format(
                     "let __amc_total = __amc_header + __amc_len * core::mem::size_of::<{}>();\n    ", element);
                 wrapper_source +=
                     "let __amc_layout = core::alloc::Layout::from_size_align_unchecked(__amc_total, __amc_align);\n   "
@@ -2871,11 +2868,11 @@ int run_frontend(const char *config_path, const char *output_path) {
                 wrapper_source += "*(__amc_base as *mut usize) = __amc_len;\n    ";
                 wrapper_source += "*((__amc_base as *mut usize).add(1)) = __amc_total;\n    ";
                 wrapper_source +=
-                    fmt::format("let __amc_data = __amc_base.add(__amc_header) as *mut {};\n    ", element);
+                    std::format("let __amc_data = __amc_base.add(__amc_header) as *mut {};\n    ", element);
                 wrapper_source += "core::ptr::copy_nonoverlapping(__amc_value.as_ptr(), __amc_data, __amc_len);\n    ";
                 wrapper_source += "core::mem::forget(__amc_value);\n    ";
                 wrapper_source += "let __amc_object = __amc_data as *mut core::ffi::c_void;\n    ";
-                wrapper_source += fmt::format(
+                wrapper_source += std::format(
                     "{} {{ view: {} {{ data: __amc_data, len: __amc_len as u64 }}, "
                     "owner: abix_owner_handle {{ object: __amc_object, mode: 1, flags: 0, "
                     "destroy: Some({}), module_instance: "
@@ -2883,7 +2880,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                     return_adapt->target, return_view, owned_span_destroyer_name(element));
             } else if (return_adapt != nullptr && return_kind == ContainerKind::OPTION) {
                 const std::string target = return_adapt->target;
-                wrapper_source += fmt::format(
+                wrapper_source += std::format(
                     "match {} {{\n"
                     "        Some(value) => {} {{ discriminant: 1, reserved: 0, "
                     "value: core::mem::MaybeUninit::new(value) }},\n"
@@ -2923,7 +2920,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             "}\n\n"
             + wrapper_source;
         if (config.thunks_output.empty()) {
-            fmt::print(stderr, "[[rust.expose]] requires a [thunks] output path\n");
+            std::print(stderr, "[[rust.expose]] requires a [thunks] output path\n");
             return EXIT_FAILURE;
         }
         llvm::SmallString<256> path(base);
@@ -2931,7 +2928,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         std::error_code ec;
         llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_Text);
         if (ec) {
-            fmt::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), ec.message());
+            std::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), ec.message());
             return EXIT_FAILURE;
         }
         out << "// Generated by `amc` - explicit Rust export wrappers for [[rust.expose]].\n"
@@ -2940,7 +2937,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         out << wrapper_source;
         out.close();
         if (out.has_error()) {
-            fmt::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), out.error().message());
+            std::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), out.error().message());
             return EXIT_FAILURE;
         }
     }
@@ -2958,7 +2955,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         if (parser_builder.ok()) {
             const std::string mismatches = cross_validate_helper(helper, parser_module);
             if (!mismatches.empty())
-                fmt::print(stderr, "warning: rust helper layout differs from the source parser:\n{}", mismatches);
+                std::print(stderr, "warning: rust helper layout differs from the source parser:\n{}", mismatches);
         }
     }
 
@@ -2967,12 +2964,12 @@ int run_frontend(const char *config_path, const char *output_path) {
     module.validation = static_cast<uint32_t>(config.validation);
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
     if (!builder.ok()) {
-        fmt::print(stderr, "{}\n", builder.error());
+        std::print(stderr, "{}\n", builder.error());
         return EXIT_FAILURE;
     }
     amc::ir::recompute_call_abi(module);
     if (!amc::write_abix(module, output_path, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
     }
 
@@ -2987,7 +2984,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     amc::semantic::synchronize_from_abi(module, semantic);
     const std::string semantic_path = std::string(output_path) + ".semantic";
     if (!amc::semantic::write_semantic_json(semantic, semantic_path, error)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;

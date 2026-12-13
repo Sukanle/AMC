@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 #pragma once
+#include <vector>
 
-#include "SKL/AMC/Core/Core.h"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Type.h>

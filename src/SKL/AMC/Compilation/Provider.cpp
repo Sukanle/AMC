@@ -13,12 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Compilation/Provider.h"
-#include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/Language.h"
+import skl.amc.compilation;
 
-#include "SKL/AMC/Support/Json.h"
-#include "SKL/AMC/Util/Error.h"
+import skl.amc.core;
+
+#include <filesystem>
+#include <utility>
+#include "SKL/AMC/Private/Support/File.h"
+
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -29,7 +31,7 @@
 #include <system_error>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
 
 #include <toml++/toml.h>
 
@@ -74,7 +76,7 @@ bool read_string_array(const toml::table &table, const char *key, std::vector<st
     for (const auto &entry : *entries) {
         const auto value = entry.value<std::string>();
         if (!value || value->empty()) {
-            error = fmt::format("`{}` must contain non-empty strings", key);
+            error = std::format("`{}` must contain non-empty strings", key);
             return false;
         }
         out.push_back(*value);
@@ -96,28 +98,28 @@ bool load_provider_manifest(const fs::path &executable_dir, ProviderManifest &ma
         const toml::table table = toml::parse_file(path.string());
         const auto version = table["version"].value<int64_t>();
         if (!version || *version != 1) {
-            error = fmt::format("provider manifest {}: unsupported or missing version (expected 1)", path.string());
+            error = std::format("provider manifest {}: unsupported or missing version (expected 1)", path.string());
             return false;
         }
         manifest.version = static_cast<uint32_t>(*version);
 
         const auto *entries = table["provider"].as_array();
         if (entries == nullptr || entries->empty()) {
-            error = fmt::format("provider manifest {}: at least one [[provider]] is required", path.string());
+            error = std::format("provider manifest {}: at least one [[provider]] is required", path.string());
             return false;
         }
 
         for (const auto &entry : *entries) {
             const auto *spec = entry.as_table();
             if (spec == nullptr) {
-                error = fmt::format("provider manifest {}: every [[provider]] must be a table", path.string());
+                error = std::format("provider manifest {}: every [[provider]] must be a table", path.string());
                 return false;
             }
 
             ProviderManifestEntry provider;
             const auto language = (*spec)["language"].value<std::string>();
             if (!language || language->empty()) {
-                error = fmt::format("provider manifest {}: [[provider]] requires `language`", path.string());
+                error = std::format("provider manifest {}: [[provider]] requires `language`", path.string());
                 return false;
             }
             provider.language = *language;
@@ -129,52 +131,52 @@ bool load_provider_manifest(const fs::path &executable_dir, ProviderManifest &ma
 
             if (!read_string_array(*spec, "roles", provider.roles, error)
                 || !read_string_array(*spec, "features", provider.features, error)) {
-                error = fmt::format("provider manifest {}: {}", path.string(), error);
+                error = std::format("provider manifest {}: {}", path.string(), error);
                 return false;
             }
             if (provider.roles.empty()) {
-                error = fmt::format(
+                error = std::format(
                     "provider manifest {}: provider `{}` requires at least one role", path.string(), provider.language);
                 return false;
             }
             for (size_t i = 0; i < provider.roles.size(); ++i) {
                 const auto &role = provider.roles[i];
                 if (role != "frontend" && role != "backend") {
-                    error = fmt::format("provider manifest {}: provider `{}` has unknown role `{}`", path.string(),
+                    error = std::format("provider manifest {}: provider `{}` has unknown role `{}`", path.string(),
                         provider.language, role);
                     return false;
                 }
                 for (size_t j = 0; j < i; ++j) {
                     if (provider.roles[j] == role) {
-                        error = fmt::format("provider manifest {}: provider `{}` repeats role `{}`", path.string(),
+                        error = std::format("provider manifest {}: provider `{}` repeats role `{}`", path.string(),
                             provider.language, role);
                         return false;
                     }
                 }
             }
             if (provider.protocol != "jsonl-v1" && provider.protocol != "direct") {
-                error = fmt::format("provider manifest {}: provider `{}` has unknown protocol `{}`", path.string(),
+                error = std::format("provider manifest {}: provider `{}` has unknown protocol `{}`", path.string(),
                     provider.language, provider.protocol);
                 return false;
             }
             if (provider.protocol.empty()) {
-                error = fmt::format(
+                error = std::format(
                     "provider manifest {}: provider `{}` requires `protocol`", path.string(), provider.language);
                 return false;
             }
             if (provider.protocol == "jsonl-v1" && provider.executable.empty()) {
-                error = fmt::format("provider manifest {}: provider `{}` speaks jsonl-v1 but has no `executable`",
+                error = std::format("provider manifest {}: provider `{}` speaks jsonl-v1 but has no `executable`",
                     path.string(), provider.language);
                 return false;
             }
             if (find_provider_manifest(manifest, provider.language) != nullptr) {
-                error = fmt::format("provider manifest {}: duplicate language `{}`", path.string(), provider.language);
+                error = std::format("provider manifest {}: duplicate language `{}`", path.string(), provider.language);
                 return false;
             }
             manifest.providers.push_back(std::move(provider));
         }
     } catch (const toml::parse_error &e) {
-        error = fmt::format("provider manifest {}: {}", path.string(), e.description());
+        error = std::format("provider manifest {}: {}", path.string(), e.description());
         return false;
     }
 
@@ -374,7 +376,7 @@ bool provider_read_some(
             return true;
         }
         if (timeout_ms > 0 && std::chrono::steady_clock::now() >= deadline) {
-            error = fmt::format("provider timeout after {} ms", timeout_ms);
+            error = std::format("provider timeout after {} ms", timeout_ms);
             return false;
         }
         Sleep(5);
@@ -383,7 +385,7 @@ bool provider_read_some(
     struct pollfd descriptor{proc.response_read, POLLIN, 0};
     const int ready = poll(&descriptor, 1, timeout_ms > 0 ? timeout_ms : -1);
     if (ready == 0) {
-        error = fmt::format("provider timeout after {} ms", timeout_ms);
+        error = std::format("provider timeout after {} ms", timeout_ms);
         return false;
     }
     if (ready < 0) {
@@ -412,7 +414,7 @@ bool provider_read_line(ProviderProcess &proc, std::string &line, std::string &e
                 std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
             remaining = left.count() > 0 ? static_cast<int>(left.count()) : 0;
             if (remaining == 0) {
-                error = fmt::format("provider timeout after {} ms", timeout_ms);
+                error = std::format("provider timeout after {} ms", timeout_ms);
                 return false;
             }
         }
@@ -480,7 +482,7 @@ bool provider_wait_response(ProviderProcess &proc, long long id, const std::stri
         const auto *id_node = response.find("id");
         const long long response_id = id_node != nullptr ? static_cast<long long>(id_node->as_number(-1)) : -1;
         if (response_id != id) {
-            error = fmt::format("provider response id mismatch (expected {}, got {})", id, response_id);
+            error = std::format("provider response id mismatch (expected {}, got {})", id, response_id);
             return false;
         }
         const auto *type_node = response.find("type");
@@ -491,7 +493,7 @@ bool provider_wait_response(ProviderProcess &proc, long long id, const std::stri
             return false;
         }
         if (type != expected) {
-            error = fmt::format("provider response type mismatch (expected {}, got {})", expected, type);
+            error = std::format("provider response type mismatch (expected {}, got {})", expected, type);
             return false;
         }
         return true;
@@ -555,7 +557,7 @@ bool dispatch_provider(const fs::path &provider, amc::support::Capability capabi
             }
         }
     }
-    if (!advertised) return fail_and_wait(fmt::format("provider does not advertise capability `{}`", capability_name));
+    if (!advertised) return fail_and_wait(std::format("provider does not advertise capability `{}`", capability_name));
 
     const bool project = capability == amc::support::Capability::BACKEND;
     amc::Json work = amc::Json::object();
@@ -584,7 +586,7 @@ bool dispatch_provider(const fs::path &provider, amc::support::Capability capabi
 
     const int exit_code = provider_wait(child);
     if (exit_code != 0) {
-        error = fmt::format("provider exited with status {}", exit_code);
+        error = std::format("provider exited with status {}", exit_code);
         return false;
     }
     return true;

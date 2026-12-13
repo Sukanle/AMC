@@ -96,6 +96,7 @@ Private implementation headers live under `include/SKL/AMC/Private/` and are onl
 | [killer-demo.md](amc/killer-demo.md)         | [killer-demo_zh.md](amc/killer-demo_zh.md)         | zlib across C++/Rust/Zig/Lua and the failure demos      |
 | [brownfield-demo.md](amc/brownfield-demo.md) | [brownfield-demo_zh.md](amc/brownfield-demo_zh.md) | a system header/binary contract with no provider source |
 | [abic.md](abic/abic.md)                      | [abic_zh.md](abic/abic_zh.md)                      | `.abic.toml` configuration reference                    |
+| [mcpp plugin](../plugins/mcpp/README.md)     | [mcpp 插件](../plugins/mcpp/README_zh.md)          | AMC as an mcpp build plugin (`skl.mplugin.amc`)         |
 
 ### Architecture
 

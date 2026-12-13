@@ -1,0 +1,33 @@
+[package]
+namespace = "amc"
+name = "cli"
+version = "0.7.0"
+description = "AMC logical module cli"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/cli.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["modules/*.cppm", "src/*.cpp", "../../main.cpp"]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.platform = { path = "../platform" }
+amc.artifact = { path = "../artifact" }
+amc.backend = { path = "../backend" }
+amc.compilation = { path = "../compilation" }
+amc.pass = { path = "../pass" }
+amc.query = { path = "../query" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+mics.macros = { path = "../../../ABIX/MICS/macros" }
+
+[targets.amc]
+kind = "bin"
+main = "../../main.cpp"

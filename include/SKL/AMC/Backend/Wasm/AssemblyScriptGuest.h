@@ -16,8 +16,6 @@
 #pragma once
 
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <string>
 
@@ -38,7 +36,7 @@ struct AssemblyScriptGuestFiles {
 // wrappers over `amc_wasm_call`, EPCD results, record classes and the
 // `on_event` export. AssemblyScript is the typed guest path; it is not a
 // JavaScript runtime.
-SKL_AMC_API bool generate_assemblyscript_guest(const ABIModule &module, const WasmContract &contract,
+bool generate_assemblyscript_guest(const ABIModule &module, const WasmContract &contract,
     const AssemblyScriptGuestOptions &options, AssemblyScriptGuestFiles &files, std::string &error);
 
 }   // namespace skl::amc::lang::wasm

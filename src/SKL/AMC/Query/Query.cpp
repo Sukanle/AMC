@@ -13,9 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Query/Query.h"
-#include "SKL/AMC/IR/CallAbi.h"
-#include "SKL/AMC/Diagnostics/Error.h"
+import skl.amc.query;
+
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstdint>
 
 #include <llvm/Support/raw_ostream.h>
 
@@ -23,14 +29,14 @@
 #include <cctype>
 #include <map>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc {
 namespace {
 
 using TypeKey = std::pair<uint64_t, uint64_t>;
 
-std::string hash_string(Hash128 value) { return fmt::format("0X{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_string(Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
 
 bool is_hex_digit(char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }
 
@@ -81,7 +87,7 @@ std::vector<size_t> query_type_indices(const ABIModule &module, std::string_view
 
     std::vector<size_t> partial;
     for (size_t i = 0; i < module.types.size(); ++i)
-        if (module.types[i].name.find(needle) != std::string::npos) partial.push_back(i);
+        if (module.types[i].name.contains(needle)) partial.push_back(i);
     if (!partial.empty()) return partial;
 
     // Partial TypeID fallback: "0x" + 1..31 hex digits, matched as a prefix of
@@ -101,7 +107,7 @@ std::vector<size_t> query_type_indices(const ABIModule &module, std::string_view
             std::vector<size_t> prefix_matches;
             for (size_t i = 0; i < module.types.size(); ++i) {
                 const std::string body = hash_string(module.types[i].id).substr(2);
-                if (body.compare(0, prefix.size(), prefix) == 0) prefix_matches.push_back(i);
+                if (body.starts_with(prefix)) prefix_matches.push_back(i);
             }
             return prefix_matches;
         }
@@ -146,25 +152,25 @@ std::vector<size_t> query_function_indices(const ABIModule &module, std::string_
 
     std::vector<size_t> partial;
     for (size_t i = 0; i < module.functions.size(); ++i)
-        if (module.functions[i].name.find(needle) != std::string::npos) partial.push_back(i);
+        if (module.functions[i].name.contains(needle)) partial.push_back(i);
     return partial;
 }
 
 std::string query_types_text(const ABIModule &module, const std::vector<size_t> &indices, bool include_layout) {
     const auto index = index_types(module);
-    std::string out = fmt::format("query: types matches={}\n", indices.size());
+    std::string out = std::format("query: types matches={}\n", indices.size());
     for (const auto i : indices) {
         const auto &type = module.types[i];
-        out += fmt::format("  [{}] {} kind={} size={} align={} id={} layout={} flags={} fields={}", i, type.name,
+        out += std::format("  [{}] {} kind={} size={} align={} id={} layout={} flags={} fields={}", i, type.name,
             type_kind_name(type.kind), type.size, type.align, hash_string(type.id), hash_string(type.layout_hash),
             type.flags, type.field_count);
         if (const auto *source = find_source_origin(module, type.id))
-            out += fmt::format(" source={}:{}:{}", source->file, source->line, source->column);
+            out += std::format(" source={}:{}:{}", source->file, source->line, source->column);
         out += "\n";
         if (!include_layout) continue;
         for (uint32_t f = 0; f < type.field_count; ++f) {
             const auto &field = module.fields[type.field_begin + f];
-            out += fmt::format("      field {} type={} offset={} flags={}\n", field.name,
+            out += std::format("      field {} type={} offset={} flags={}\n", field.name,
                 type_name(index, field.type_id), field.offset, field.flags);
         }
     }
@@ -174,7 +180,7 @@ std::string query_types_text(const ABIModule &module, const std::vector<size_t> 
 void query_types_json(const ABIModule &module, const std::vector<size_t> &indices, bool include_layout,
     std::string_view needle, llvm::raw_ostream &out) {
     const auto index = index_types(module);
-    out << fmt::format(
+    out << std::format(
         "{{\"schema\":\"abix.query/1\",\"query\":{{\"kind\":\"type\",\"needle\":\"{}\"}},\"match_count\":{},"
         "\"matches\":[",
         json_escape(needle), indices.size());
@@ -182,20 +188,20 @@ void query_types_json(const ABIModule &module, const std::vector<size_t> &indice
         const auto i = indices[m];
         const auto &type = module.types[i];
         if (m) out << ",";
-        out << fmt::format(
+        out << std::format(
             "{{\"index\":{},\"name\":\"{}\",\"kind\":\"{}\",\"id\":\"{}\",\"layout_hash\":\"{}\",\"size\":{},"
             "\"align\":{},\"flags\":{},\"field_count\":{}",
             i, json_escape(type.name), type_kind_name(type.kind), hash_string(type.id), hash_string(type.layout_hash),
             type.size, type.align, type.flags, type.field_count);
         if (const auto *source = find_source_origin(module, type.id))
-            out << fmt::format(",\"source\":{{\"file\":\"{}\",\"line\":{},\"column\":{}}}", json_escape(source->file),
+            out << std::format(",\"source\":{{\"file\":\"{}\",\"line\":{},\"column\":{}}}", json_escape(source->file),
                 source->line, source->column);
         if (include_layout) {
             out << ",\"fields\":[";
             for (uint32_t f = 0; f < type.field_count; ++f) {
                 const auto &field = module.fields[type.field_begin + f];
                 if (f) out << ",";
-                out << fmt::format(
+                out << std::format(
                     "{{\"index\":{},\"name\":\"{}\",\"type_id\":\"{}\",\"type_name\":\"{}\",\"offset\":{},"
                     "\"flags\":{}}}",
                     type.field_begin + f, json_escape(field.name), hash_string(field.type_id),
@@ -219,16 +225,16 @@ std::string query_types_json(
 
 std::string query_functions_text(const ABIModule &module, const std::vector<size_t> &indices) {
     const auto index = index_types(module);
-    std::string out = fmt::format("query: functions matches={}\n", indices.size());
+    std::string out = std::format("query: functions matches={}\n", indices.size());
     for (const auto i : indices) {
         const auto &function = module.functions[i];
-        out += fmt::format("  [{}] {} owner={} signature={} returns={} calling_convention={} flags={} parameters={}\n",
+        out += std::format("  [{}] {} owner={} signature={} returns={} calling_convention={} flags={} parameters={}\n",
             i, function.name, function.owner_type == Hash128{} ? "-" : type_name(index, function.owner_type),
             hash_string(function.signature), type_name(index, function.return_type), function.calling_convention,
             function.flags, function.params.size());
         for (size_t p = 0; p < function.params.size(); ++p) {
             const auto &parameter = function.params[p];
-            out += fmt::format("      param {} {} type={} flags={}\n", p, parameter.name,
+            out += std::format("      param {} {} type={} flags={}\n", p, parameter.name,
                 type_name(index, parameter.type_id), parameter.flags);
         }
     }
@@ -238,7 +244,7 @@ std::string query_functions_text(const ABIModule &module, const std::vector<size
 void query_functions_json(
     const ABIModule &module, const std::vector<size_t> &indices, std::string_view needle, llvm::raw_ostream &out) {
     const auto index = index_types(module);
-    out << fmt::format(
+    out << std::format(
         "{{\"schema\":\"abix.query/1\",\"query\":{{\"kind\":\"function\",\"needle\":\"{}\"}},\"match_count\":{},"
         "\"matches\":[",
         json_escape(needle), indices.size());
@@ -246,7 +252,7 @@ void query_functions_json(
         const auto i = indices[m];
         const auto &function = module.functions[i];
         if (m) out << ",";
-        out << fmt::format(
+        out << std::format(
             "{{\"index\":{},\"name\":\"{}\",\"owner_type\":\"{}\",\"owner_name\":\"{}\",\"signature\":\"{}\","
             "\"identity\":\"{}\",\"symbol\":\"{}\","
             "\"return_type\":\"{}\",\"return_type_name\":\"{}\",\"calling_convention\":{},\"flags\":{}",
@@ -256,7 +262,7 @@ void query_functions_json(
             hash_string(function.return_type), json_escape(type_name(index, function.return_type)),
             function.calling_convention, function.flags);
         if (const auto *record = ir::find_call_abi(module, function_identity(function)))
-            out << fmt::format(
+            out << std::format(
                 ",\"call_abi\":{{\"target\":{},\"hash\":\"{}\"}}", record->target, hash_string(record->call_abi));
         else
             out << ",\"call_abi\":null";
@@ -264,7 +270,7 @@ void query_functions_json(
         for (size_t p = 0; p < function.params.size(); ++p) {
             const auto &parameter = function.params[p];
             if (p) out << ",";
-            out << fmt::format("{{\"index\":{},\"name\":\"{}\",\"type_id\":\"{}\",\"type_name\":\"{}\",\"flags\":{}}}",
+            out << std::format("{{\"index\":{},\"name\":\"{}\",\"type_id\":\"{}\",\"type_name\":\"{}\",\"flags\":{}}}",
                 p, json_escape(parameter.name), hash_string(parameter.type_id),
                 json_escape(type_name(index, parameter.type_id)), parameter.flags);
         }
@@ -282,13 +288,13 @@ std::string query_functions_json(const ABIModule &module, const std::vector<size
 }
 
 std::string compatibility_query_text(const ABIModule &source, const ABIModule &target, const VerifyResult &result) {
-    std::string out = fmt::format("query: compatibility\n  source: {}\n  target: {}\n  compatible={}\n",
+    std::string out = std::format("query: compatibility\n  source: {}\n  target: {}\n  compatible={}\n",
         source.package_name, target.package_name, result.consistent ? "true" : "false");
     for (const auto &change : result.changes) {
-        out += fmt::format("  - {}", change_kind_name(change.kind));
-        if (!change.type.empty()) out += fmt::format(" type={}", change.type);
-        if (!change.name.empty()) out += fmt::format(" name={}", change.name);
-        if (!change.detail.empty()) out += fmt::format(" ({})", change.detail);
+        out += std::format("  - {}", change_kind_name(change.kind));
+        if (!change.type.empty()) out += std::format(" type={}", change.type);
+        if (!change.name.empty()) out += std::format(" name={}", change.name);
+        if (!change.detail.empty()) out += std::format(" ({})", change.detail);
         out += "\n";
     }
     return out;
@@ -296,7 +302,7 @@ std::string compatibility_query_text(const ABIModule &source, const ABIModule &t
 
 void compatibility_query_json(
     const ABIModule &source, const ABIModule &target, const VerifyResult &result, llvm::raw_ostream &out) {
-    out << fmt::format(
+    out << std::format(
         "{{\"schema\":\"abix.query/1\",\"query\":{{\"kind\":\"compatibility\"}},\"source\":{{\"package\":\"{}\"}},"
         "\"target\":{{\"package\":\"{}\"}},\"compatible\":{},\"status\":\"{}\",\"changes\":[",
         json_escape(source.package_name), json_escape(target.package_name), result.consistent ? "true" : "false",
@@ -304,7 +310,7 @@ void compatibility_query_json(
     for (size_t i = 0; i < result.changes.size(); ++i) {
         const auto &change = result.changes[i];
         if (i) out << ",";
-        out << fmt::format("{{\"kind\":\"{}\",\"type\":\"{}\",\"name\":\"{}\",\"detail\":\"{}\"}}",
+        out << std::format("{{\"kind\":\"{}\",\"type\":\"{}\",\"name\":\"{}\",\"detail\":\"{}\"}}",
             change_kind_name(change.kind), json_escape(change.type), json_escape(change.name),
             json_escape(change.detail));
     }

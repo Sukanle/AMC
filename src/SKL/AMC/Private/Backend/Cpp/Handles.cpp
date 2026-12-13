@@ -13,11 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <cctype>
+#include <cstdint>
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/IR/Lowering.h"
 
 #include <set>
 #include <string>
@@ -93,7 +96,7 @@ void Emit::handle(const amc::ir::LoweredExposedType &record, const amc::Function
         std::string params, args;
         for (size_t i = 0; i < create->params.size(); ++i) {
             const auto &parameter = create->params[i];
-            const std::string name = parameter.name.empty() ? fmt::format("arg{}", i) : cpp_name(parameter.name);
+            const std::string name = parameter.name.empty() ? std::format("arg{}", i) : cpp_name(parameter.name);
             if (i != 0) {
                 params += ", ";
                 args += ", ";
@@ -115,13 +118,13 @@ void Emit::handle(const amc::ir::LoweredExposedType &record, const amc::Function
         }();
         const bool returns_void = return_index >= 0
                                && _m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
-                               && (_m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                               && (_m.types[static_cast<size_t>(return_index)].primitive_abi & 0XFFU)
                                       == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
         std::string params, args;
         for (size_t i = 1; i < function->params.size(); ++i) {
             const auto &parameter = function->params[i];
             const std::string parameter_name =
-                parameter.name.empty() ? fmt::format("arg{}", i - 1) : cpp_name(parameter.name);
+                parameter.name.empty() ? std::format("arg{}", i - 1) : cpp_name(parameter.name);
             if (i != 1) params += ", ";
             params +=
                 cpp_type_of(_m, parameter.type_id) + cpp_encoding_comment(_m, parameter.type_id) + " " + parameter_name;

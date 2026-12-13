@@ -15,7 +15,6 @@
  */
 #pragma once
 
-#include "SKL/AMC/Core/Core.h"
 
 #include <cstdint>
 #include <string>

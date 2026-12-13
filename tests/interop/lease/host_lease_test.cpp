@@ -115,7 +115,7 @@ void draining_and_busy(HostLeaseRegistry &host, const abix_lease_api &api) {
 void unknown_module(const abix_lease_api &api) {
     abix_lease_registry *registry = new_registry(api);
     abix_lease lease = ABIX_LEASE_INVALID;
-    check(api.acquire(api.host_context, registry, 0xdeadbeefu, &lease) == ABIX_ERROR_NOT_FOUND,
+    check(api.acquire(api.host_context, registry, 0XDEADBEEFU, &lease) == ABIX_ERROR_NOT_FOUND,
         "unknown module is not found");
     check(lease == ABIX_LEASE_INVALID, "unknown module leaves no token");
     check(api.registry_destroy(api.host_context, registry) == ABIX_SUCCESS, "destroy registry");

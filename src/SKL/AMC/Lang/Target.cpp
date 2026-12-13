@@ -13,58 +13,72 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Lang/Target.h"
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <filesystem>
+#include <string_view>
+#include <string>
+#include <cstdint>
 
 #include <llvm/ADT/SmallString.h>
+#include <llvm/ADT/StringRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 
-#include <fmt/format.h>
+#include <format>
 
 #include <optional>
 
 namespace skl::amc::lang {
 
-bool abix_arch(llvm::Triple::ArchType arch, uint32_t &value) {
+namespace {
+
+std::optional<TargetArch> abix_arch(llvm::Triple::ArchType arch) {
     switch (arch) {
-        case llvm::Triple::x86_64:  value = 0; return true;
-        case llvm::Triple::aarch64: value = 1; return true;
-        case llvm::Triple::riscv64: value = 2; return true;
-        default:                    return false;
+        case llvm::Triple::x86_64:  return TargetArch::X86_64;
+        case llvm::Triple::aarch64: return TargetArch::AArch64;
+        case llvm::Triple::riscv64: return TargetArch::RiscV64;
+        default:                    return std::nullopt;
     }
 }
 
-bool abix_os(llvm::Triple::OSType os, uint32_t &value) {
+std::optional<TargetOs> abix_os(llvm::Triple::OSType os) {
     switch (os) {
-        case llvm::Triple::Linux:  value = 0; return true;
-        case llvm::Triple::Win32:  value = 1; return true;
+        case llvm::Triple::Linux:  return TargetOs::Linux;
+        case llvm::Triple::Win32:  return TargetOs::Windows;
         case llvm::Triple::MacOSX:
-        case llvm::Triple::Darwin: value = 2; return true;
-        default:                   return false;
+        case llvm::Triple::Darwin: return TargetOs::MacOS;
+        default:                   return std::nullopt;
     }
 }
 
-bool target_facts_from_triple(llvm::StringRef triple_text, TargetFacts &facts, std::string &error) {
-    const llvm::Triple triple(llvm::Triple::normalize(triple_text));
-    uint32_t encoded = 0;
-    if (!abix_arch(triple.getArch(), encoded)) {
-        error = fmt::format("unsupported target architecture in triple `{}`", triple.str());
+}   // namespace
+
+bool target_facts_from_triple(std::string_view triple_text, TargetFacts &facts, std::string &error) {
+    const llvm::Triple triple(llvm::Triple::normalize(llvm::StringRef(triple_text.data(), triple_text.size())));
+    const std::optional<TargetArch> arch = abix_arch(triple.getArch());
+    if (!arch) {
+        error = std::format("unsupported target architecture in triple `{}`", triple.str());
         return false;
     }
-    if (!abix_os(triple.getOS(), encoded)) {
-        error = fmt::format("unsupported target OS in triple `{}`", triple.str());
+    const std::optional<TargetOs> os = abix_os(triple.getOS());
+    if (!os) {
+        error = std::format("unsupported target OS in triple `{}`", triple.str());
         return false;
     }
-    facts.arch = triple.getArch();
-    facts.os = triple.getOS();
+    facts.arch = *arch;
+    facts.os = *os;
     // AMC currently models 64-bit little-endian targets only. Keeping the
     // derivation in one place means the frontends cannot disagree.
     facts.pointer_bits = PointerBits::Bits64;
     facts.endianness = Endianness::Little;
-    facts.c_long_bits = facts.os == llvm::Triple::Win32 ? CLongBits::Bits32 : CLongBits::Bits64;
+    facts.c_long_bits = facts.os == TargetOs::Windows ? CLongBits::Bits32 : CLongBits::Bits64;
     // ABIX's target-abi field has no documented encoding; leave it unspecified
     // instead of inventing a mapping from the triple environment.
     facts.target_abi = TargetAbi::Unspecified;
@@ -77,7 +91,7 @@ std::string llvm_host_as_rust_triple() {
     const llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
     if (triple.isOSWindows()) {
         const char *environment = triple.isWindowsMSVCEnvironment() ? "msvc" : "gnu";
-        return fmt::format("{}-pc-windows-{}", triple.getArchName(), environment);
+        return std::format("{}-pc-windows-{}", triple.getArchName(), environment);
     }
     std::string spelling = triple.str();
     // LLVM's generic Linux host triple uses vendor `pc`
@@ -134,7 +148,7 @@ bool resolve_target_spec(TargetSpec &spec, TargetFacts &facts, std::string &erro
     if (triple.empty() || triple == "host") triple = llvm::sys::getDefaultTargetTriple();
     if (!target_facts_from_triple(triple, facts, error)) return false;
     if (spec.pointer_bits != PointerBits::Unspecified && spec.pointer_bits != facts.pointer_bits) {
-        error = fmt::format("[[target]].pointer_bits={} does not match triple `{}` ({} bits)",
+        error = std::format("[[target]].pointer_bits={} does not match triple `{}` ({} bits)",
             static_cast<uint32_t>(spec.pointer_bits), llvm::Triple::normalize(triple),
             static_cast<uint32_t>(facts.pointer_bits));
         return false;

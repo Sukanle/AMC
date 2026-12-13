@@ -13,9 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/CodeIn.h"
+import skl.amc.lang;
 
-#include "SKL/AMC/Config.h"
+import skl.amc.core;
+
+#include <filesystem>
+#include <string_view>
+#include <utility>
+#include <cstdint>
+
+// The template directory is a build fact, not a generated header: the mcpp
+// workspace passes it as a compile definition, and an installed provider falls
+// back to the install-relative layout below.
+#ifndef AMC_CODEIN_DIR
+#  define AMC_CODEIN_DIR ""
+#endif
+#ifndef AMC_CODEIN_INSTALL_SUBDIR
+#  define AMC_CODEIN_INSTALL_SUBDIR "share/AMC/CodeIn"
+#endif
 
 #include <mutex>
 #include <stdexcept>

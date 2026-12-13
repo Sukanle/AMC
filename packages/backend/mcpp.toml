@@ -1,0 +1,30 @@
+[package]
+namespace = "amc"
+name = "backend"
+version = "0.7.0"
+description = "AMC logical module backend"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/backend.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.lang = { path = "../lang" }
+amc.artifact = { path = "../artifact" }
+amc.impl = { path = "../impl" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+mics.macros = { path = "../../../ABIX/MICS/macros" }
+
+[targets.backend]
+kind = "lib"
+exports = ["*skl*"]

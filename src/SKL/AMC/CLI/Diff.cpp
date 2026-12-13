@@ -13,18 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
-#include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/IR/Verify.h"
-#include "SKL/AMC/Pass/TypeMapping.h"
+import skl.amc.cli;
+
+import skl.amc.backend;
+
+import skl.amc.lang;
+import skl.amc.pass;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include "SKL/AMC/Private/Support/CommandLine.h"
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Util/Error.h"
 
 #include <filesystem>
 #include <string>
@@ -33,7 +34,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -82,19 +84,19 @@ int diff_wasm_contracts(const std::string &source_path, const std::string &targe
         return fail(amc::ErrorCategory::FORMAT, "read_wasm_contract", error, target_path);
     if (source.profile_version != amc::lang::wasm::kProfileVersion
         || target.profile_version != amc::lang::wasm::kProfileVersion) {
-        fmt::print(stderr, "wasm.mismatch.profile_version: unsupported profile version\n");
+        std::print(stderr, "wasm.mismatch.profile_version: unsupported profile version\n");
         return 1;
     }
     if (source.contract_version != amc::lang::wasm::kContractVersion
         || target.contract_version != amc::lang::wasm::kContractVersion) {
-        fmt::print(stderr, "wasm.mismatch.contract_version: unsupported contract version\n");
+        std::print(stderr, "wasm.mismatch.contract_version: unsupported contract version\n");
         return 1;
     }
     const auto diff = amc::lang::wasm::diff_wasm_contracts(source, target);
-    fmt::print("{}", format == "json" ? amc::lang::wasm::wasm_contract_diff_to_json(diff)
+    std::print("{}", format == "json" ? amc::lang::wasm::wasm_contract_diff_to_json(diff)
                                       : amc::lang::wasm::wasm_contract_diff_to_text(diff));
     if (!(source.contract_id == target.contract_id))
-        fmt::print(stderr, "wasm.mismatch.contract_id: {} != {}\n",
+        std::print(stderr, "wasm.mismatch.contract_id: {} != {}\n",
             amc::lang::wasm::hash128_contract_string(source.contract_id),
             amc::lang::wasm::hash128_contract_string(target.contract_id));
     return diff.identical ? 0 : 1;
@@ -137,7 +139,7 @@ int cmd_diff(bool compatibility) {
             return fail(amc::ErrorCategory::INTERNAL, "verify_modules", error);
         verdict.contract_path = source_path;
         verdict.implementation_path = target_path;
-        fmt::print("{}", amc::verify_result_to_text(verdict));
+        std::print("{}", amc::verify_result_to_text(verdict));
 
         if (!output.empty()) {
             amc::ABIModule report;

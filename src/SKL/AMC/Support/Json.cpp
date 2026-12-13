@@ -13,13 +13,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/Json.h"
 
+import skl.amc.core;
+
+#include <string_view>
+#include <memory>
+#include <utility>
+#include <cctype>
 #include <stdint.h>
 #include <string>
 
+import skl.mwrap.ljson;
+
 namespace skl::amc {
+
+struct Json::Owner {
+    json_object *root = nullptr;
+    json_mem_t memory{};
+    bool pooled = false;
+    ~Owner();
+};
+
 namespace {
+
+// The header stores nodes as `void *` so it never names a JSON library type.
+json_object *node_of(const void *node) { return const_cast<json_object *>(static_cast<const json_object *>(node)); }
 
 json_object *new_string(const std::string &value) {
     json_string_t string{const_cast<char *>(value.data()), {}};
@@ -28,11 +46,33 @@ json_object *new_string(const std::string &value) {
 }
 
 bool valid_input(std::string_view text, std::string &error) {
+    // AMC's JSON is plain JSON. The parser also accepts the JSON5 extensions
+    // (hexadecimal numbers, NaN/Infinity); a document that uses one is rejected
+    // here so the accepted language does not widen with the parser.
+    const auto word_at = [&](size_t at, std::string_view word) {
+        if (text.substr(at, word.size()) != word) return false;
+        const bool before = at == 0 || !std::isalnum(static_cast<unsigned char>(text[at - 1]));
+        const size_t after = at + word.size();
+        const bool after_ok = after >= text.size() || !std::isalnum(static_cast<unsigned char>(text[after]));
+        return before && after_ok;
+    };
+
     bool in_string = false;
     bool escaped = false;
     for (size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (!in_string) {
+            if (c == '0'
+                && i + 1 < text.size()
+                && (text[i + 1] == 'x' || text[i + 1] == 'X')
+                && (i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1])))) {
+                error = "hexadecimal numbers are not part of AMC's JSON";
+                return false;
+            }
+            if ((c == 'N' && word_at(i, "NaN")) || (c == 'I' && word_at(i, "Infinity"))) {
+                error = "NaN and Infinity are not part of AMC's JSON";
+                return false;
+            }
             if (c == '/' && i + 1 < text.size() && text[i + 1] == '/') {
                 i += 2;
                 while (i < text.size() && text[i] != '\n' && text[i] != '\r')
@@ -84,27 +124,27 @@ Json::Owner::~Owner() {
 Json::Json()
     : owner_(std::make_shared<Owner>())
     , node_(json_create_null()) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 Json::Json(bool value)
     : owner_(std::make_shared<Owner>())
     , node_(json_create_bool(value)) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 Json::Json(double value)
     : owner_(std::make_shared<Owner>())
     , node_(json_create_double(value)) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 Json::Json(int value)
     : owner_(std::make_shared<Owner>())
     , node_(json_create_lint(value)) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 Json::Json(long long value)
     : owner_(std::make_shared<Owner>())
     , node_(json_create_lint(value)) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 Json::Json(unsigned value)
     : owner_(std::make_shared<Owner>())
@@ -112,29 +152,31 @@ Json::Json(unsigned value)
     // has hex disabled, so `json_create_lhex` produced a value that could not
     // be read back.
     , node_(json_create_lint(static_cast<int64_t>(value))) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 Json::Json(const char *value)
     : Json(std::string(value ? value : "")) {}
 Json::Json(std::string value)
     : owner_(std::make_shared<Owner>())
     , node_(new_string(value)) {
-    owner_->root = node_;
+    owner_->root = node_of(node_);
 }
 
-Json::Json(std::shared_ptr<Owner> owner, json_object *node)
+Json::Json(std::shared_ptr<Owner> owner, void *node)
     : owner_(std::move(owner))
     , node_(node) {}
 
-Json Json::from_owned(json_object *node) {
+Json Json::from_owned(void *node) {
     auto owner = std::make_shared<Owner>();
-    owner->root = node;
+    owner->root = node_of(node);
     return Json(std::move(owner), node);
 }
 
-Json Json::from_pooled(std::shared_ptr<Owner> owner, json_object *node) { return Json(std::move(owner), node); }
+Json Json::from_pooled(std::shared_ptr<Owner> owner, void *node) { return Json(std::move(owner), node); }
 
-json_object *Json::clone_node(const Json &value) { return value.node_ ? json_deepcopy(value.node_) : nullptr; }
+void *Json::clone_node(const Json &value) {
+    return value.node_ ? json_deepcopy(static_cast<json_object *>(value.node_)) : nullptr;
+}
 
 Json::Json(const Json &other)
     : Json(from_owned(clone_node(other))) {}
@@ -172,8 +214,8 @@ Json Json::object() { return from_owned(json_create_object()); }
 Json Json::array() { return from_owned(json_create_array()); }
 
 Json::Type Json::type() const {
-    if (!node_) return Type::NULL_;
-    switch (node_->ikey.type) {
+    if (!node_of(node_)) return Type::NULL_;
+    switch (node_of(node_)->ikey.type) {
         case JSON_BOOL:   return Type::BOOLEAN;
         case JSON_INT:
         case JSON_HEX:
@@ -191,9 +233,9 @@ bool Json::is_null() const { return type() == Type::NULL_; }
 bool Json::is_object() const { return type() == Type::OBJECT; }
 bool Json::is_array() const { return type() == Type::ARRAY; }
 
-void Json::replace_root(json_object *node) {
+void Json::replace_root(void *node) {
     auto owner = std::make_shared<Owner>();
-    owner->root = node;
+    owner->root = node_of(node);
     owner_ = std::move(owner);
     node_ = node;
     invalidate_cache();
@@ -205,9 +247,9 @@ void Json::invalidate_cache() const {
 }
 
 void Json::populate_cache() const {
-    if (cache_valid_ || !node_ || !is_array()) return;
+    if (cache_valid_ || !node_of(node_) || !is_array()) return;
     json_items_t items{};
-    if (json_get_items(node_, &items) == 0) {
+    if (json_get_items(node_of(node_), &items) == 0) {
         items_cache_.reserve(items.count);
         for (uint32_t i = 0; i < items.count; ++i) {
             json_object *copy = json_deepcopy(items.items[i].json);
@@ -219,28 +261,29 @@ void Json::populate_cache() const {
 }
 
 Json &Json::set(std::string key, Json value) {
-    if (!node_ || !is_object()) {
+    if (!node_of(node_) || !is_object()) {
         json_object *replacement = json_create_object();
         if (!replacement) return *this;
         replace_root(replacement);
     } else if (owner_->pooled) {
-        json_object *copy = json_deepcopy(node_);
+        json_object *copy = json_deepcopy(node_of(node_));
         if (!copy) return *this;
         replace_root(copy);
     }
-    json_object *child = clone_node(value);
+    json_object *child = static_cast<json_object *>(clone_node(value));
     if (!child) return *this;
     json_string_t jkey{const_cast<char *>(key.data()), {}};
     json_string_info_update(&jkey);
-    if (json_set_key(child, &jkey) < 0 || json_replace_item_in_object(node_, child) < 0) json_del_object(child);
+    if (json_set_key(child, &jkey) < 0 || json_replace_item_in_object(node_of(node_), child) < 0)
+        json_del_object(child);
     invalidate_cache();
     return *this;
 }
 
 const Json *Json::find(std::string_view key) const {
-    if (!node_ || !is_object()) return nullptr;
+    if (!node_of(node_) || !is_object()) return nullptr;
     std::string owned_key(key);
-    json_object *found = json_get_object_item(node_, owned_key.c_str(), nullptr);
+    json_object *found = json_get_object_item(node_of(node_), owned_key.c_str(), nullptr);
     if (!found) return nullptr;
     // Snapshot into the stable find cache. Using the array items cache here
     // would make a later find() invalidate an earlier returned pointer.
@@ -251,17 +294,17 @@ const Json *Json::find(std::string_view key) const {
 }
 
 void Json::push_back(Json value) {
-    if (!node_ || !is_array()) {
+    if (!node_of(node_) || !is_array()) {
         json_object *replacement = json_create_array();
         if (!replacement) return;
         replace_root(replacement);
     } else if (owner_->pooled) {
-        json_object *copy = json_deepcopy(node_);
+        json_object *copy = json_deepcopy(node_of(node_));
         if (!copy) return;
         replace_root(copy);
     }
-    json_object *child = clone_node(value);
-    if (child && json_add_item_to_array(node_, child) < 0) json_del_object(child);
+    json_object *child = static_cast<json_object *>(clone_node(value));
+    if (child && json_add_item_to_array(node_of(node_), child) < 0) json_del_object(child);
     invalidate_cache();
 }
 
@@ -271,26 +314,26 @@ const Json::Array &Json::items() const {
 }
 
 bool Json::as_bool(bool fallback) const {
-    if (!node_ || node_->ikey.type != JSON_BOOL) return fallback;
-    return json_get_bool_value(node_);
+    if (!node_of(node_) || node_of(node_)->ikey.type != JSON_BOOL) return fallback;
+    return json_get_bool_value(node_of(node_));
 }
 
 double Json::as_number(double fallback) const {
-    if (!node_) return fallback;
+    if (!node_of(node_)) return fallback;
     double result = 0;
-    return json_get_number_value(node_, JSON_DOUBLE, &result) < 0 ? fallback : result;
+    return json_get_number_value(node_of(node_), JSON_DOUBLE, &result) < 0 ? fallback : result;
 }
 
 std::string Json::as_string(std::string fallback) const {
     json_string_t value{};
-    if (!node_ || !json_get_string_value(node_, &value)) return fallback;
+    if (!node_of(node_) || !json_get_string_value(node_of(node_), &value)) return fallback;
     return value.str ? std::string(value.str, value.info.len) : fallback;
 }
 
 std::string Json::dump() const {
-    if (!node_) return "null";
+    if (!node_of(node_)) return "null";
     size_t length = 0;
-    char *printed = json_print_unformat(node_, json_item_total_get(node_), &length, nullptr);
+    char *printed = json_print_unformat(node_of(node_), json_item_total_get(node_of(node_)), &length, nullptr);
     if (!printed) return {};
     std::string result(printed, length);
     json_memory_free(printed);
@@ -298,10 +341,10 @@ std::string Json::dump() const {
 }
 
 std::string Json::dump_pretty(unsigned indent) const {
-    if (!node_) return "null";
+    if (!node_of(node_)) return "null";
     size_t length = 0;
     (void)indent;
-    char *printed = json_print_format(node_, json_item_total_get(node_), &length, nullptr);
+    char *printed = json_print_format(node_of(node_), json_item_total_get(node_of(node_)), &length, nullptr);
     if (!printed) return {};
     std::string result(printed, length);
     json_memory_free(printed);

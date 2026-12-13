@@ -13,9 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Lang/Lang.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Support/CommandLine.h"
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <string_view>
+#include <utility>
+#include <cstdint>
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <condition_variable>
 #include <stdio.h>
@@ -29,10 +34,10 @@
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/raw_ostream.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 #include <toml++/toml.h>
 
-#include "SKL/AMC/Support/Json.h"
 
 #if defined(_WIN32)
 #  include <io.h>
@@ -385,7 +390,7 @@ std::string json_value(const std::string &line, const char *key) {
                 if (i + 4 < size) {
                     const unsigned code =
                         (hex(line[i + 1]) << 12) | (hex(line[i + 2]) << 8) | (hex(line[i + 3]) << 4) | hex(line[i + 4]);
-                    out += static_cast<char>(code & 0xFF);
+                    out += static_cast<char>(code & 0XFF);
                     i += 4;
                 }
                 break;
@@ -416,7 +421,7 @@ std::string provider_capability_names(const Provider &provider) {
 }
 
 void print_provider_usage(const Provider &provider) {
-    fmt::print(stderr, "usage: amc-{} <{}> <input> <output>\n", provider.language, provider_capability_names(provider));
+    std::print(stderr, "usage: amc-{} <{}> <input> <output>\n", provider.language, provider_capability_names(provider));
 }
 
 }   // namespace
@@ -431,7 +436,7 @@ int run_provider(int argc, char **argv, const Provider &provider) {
     const bool parsed = llvm::cl::ParseCommandLineOptions(argc, argv, overview, &stream);
     stream.flush();
     if (!parsed) {
-        fmt::print(stderr, "{}", error);
+        std::print(stderr, "{}", error);
         return 2;
     }
     if (provider_ipc) {
@@ -449,7 +454,7 @@ int run_provider(int argc, char **argv, const Provider &provider) {
     for (const auto &candidate : provider.capabilities)
         if (candidate.kind == requested)
             return candidate.run(provider_input.getValue().c_str(), provider_output.getValue().c_str());
-    fmt::print(stderr, "unknown capability\n");
+    std::print(stderr, "unknown capability\n");
     return 2;
 }
 
@@ -469,7 +474,7 @@ std::string message_type(const amc::Json &message) {
 }
 
 void emit(const amc::Json &message) {
-    fmt::println("{}", message.dump());
+    std::println("{}", message.dump());
     std::fflush(stdout);
 }
 
@@ -510,14 +515,14 @@ bool parse_protocol(const amc::Json &message, bool &legacy, std::string &error) 
     if (protocol->is_object()) {
         const auto *major = protocol->find("major");
         if (major == nullptr || static_cast<int>(major->as_number(0)) != kProtocolMajor) {
-            error = fmt::format("unsupported protocol major (expected {})", kProtocolMajor);
+            error = std::format("unsupported protocol major (expected {})", kProtocolMajor);
             return false;
         }
         legacy = false;
         return true;
     }
     if (static_cast<int>(protocol->as_number(0)) != kProtocolMajor) {
-        error = fmt::format("unsupported protocol (expected {})", kProtocolMajor);
+        error = std::format("unsupported protocol (expected {})", kProtocolMajor);
         return false;
     }
     legacy = true;
@@ -651,7 +656,7 @@ void emit_event(long long id, const char *phase, amc::support::Capability capabi
     event.set("kind", "progress");
     event.set("phase", phase);
     event.set("capability", name);
-    event.set("message", fmt::format("{} {}", name, phase));
+    event.set("message", std::format("{} {}", name, phase));
 
     amc::Json message = amc::Json::object();
     message.set("schema", "abix.plugin/1");
@@ -737,11 +742,11 @@ int ipc(const Provider &provider) {
             emit_cancelled(work->id, work->id, "cancelled", work->diagnostics);
         } else if (work->result < 0) {
             emit_error(work->id, "PLUGIN-UNKNOWN-CAPABILITY", "protocol",
-                fmt::format("capability `{}` is not advertised by {}", amc::support::capability_name(work->capability),
+                std::format("capability `{}` is not advertised by {}", amc::support::capability_name(work->capability),
                     provider.language));
         } else if (work->result != 0) {
             emit_error(work->id, "PLUGIN-CAPABILITY-FAILED", "provider",
-                fmt::format("capability `{}` failed with status {}", amc::support::capability_name(work->capability),
+                std::format("capability `{}` failed with status {}", amc::support::capability_name(work->capability),
                     work->result),
                 work->diagnostics);
         } else {
@@ -873,7 +878,7 @@ int ipc(const Provider &provider) {
                                                           : amc::support::capability_from(capability_node->as_string());
             if (!has_capability(provider, capability)) {
                 emit_error(id, "PLUGIN-UNKNOWN-CAPABILITY", "protocol",
-                    fmt::format("capability `{}` is not advertised by {}", amc::support::capability_name(capability),
+                    std::format("capability `{}` is not advertised by {}", amc::support::capability_name(capability),
                         provider.language));
                 stop_work();
                 return 2;
@@ -897,7 +902,7 @@ int ipc(const Provider &provider) {
             if (work) {
                 if (target_id != work->id) {
                     emit_error(id, "PLUGIN-CANCEL-TARGET", "protocol",
-                        fmt::format("CANCEL target {} does not match running request {}", target_id, work->id));
+                        std::format("CANCEL target {} does not match running request {}", target_id, work->id));
                     continue;
                 }
                 work->token.request();

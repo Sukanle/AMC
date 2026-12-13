@@ -17,9 +17,6 @@
 
 #include "SKL/AMC/Backend/Wasm/Canonical.h"
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Diagnostics.h"
-#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 
@@ -43,7 +40,7 @@ struct ClassifyOptions {
 //
 // Returns false only when the diagnostic list contains errors. The contract
 // body is still filled in non-strict mode with the safe subset.
-SKL_AMC_API bool classify_wasm_contract(const ABIModule &module, const ClassifyOptions &options, WasmContract &contract,
+bool classify_wasm_contract(const ABIModule &module, const ClassifyOptions &options, WasmContract &contract,
     diagnostics::DiagnosticList &diagnostics);
 
 }   // namespace skl::amc::lang::wasm

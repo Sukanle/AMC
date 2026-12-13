@@ -13,12 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/Pipeline.h"
+import skl.amc.pass;
 
-#include "SKL/AMC/Pass/Lowering.h"
-#include "SKL/AMC/Pass/Artifact.h"
-#include "SKL/AMC/Pass/Semantic.h"
-#include "SKL/AMC/Pass/Verify.h"
+import skl.amc.core;
+
+
 
 namespace skl::amc::pass {
 

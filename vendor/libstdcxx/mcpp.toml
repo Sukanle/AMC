@@ -1,0 +1,19 @@
+[package]
+namespace = "amc"
+name = "libstdcxx"
+version = "16.2.0.1"
+description = "Local C++ ABI provider: libstdc++ 16.2.0, linked as a shared runtime"
+provides = ["hosted-standard-library", "mcpp:c++-abi=libstdc++"]
+
+[build]
+# The host libLLVM is a libstdc++ build, and ABIX/EPCD ship C++ shared
+# libraries. A self-contained (static, hidden) copy of the runtime cannot be
+# shared with those images, so the runtime is host-coupled: the program links
+# libstdc++.so.6 and every shared library binds to that one copy.
+cxx_runtime = "host-coupled"
+include_dirs = ["cxx", "cxx/x86_64-linux-gnu", "cxx/backward"]
+std-module = "cxx/bits/std.cc"
+std-compat-module = "cxx/bits/std.compat.cc"
+
+[runtime]
+library_dirs = ["lib"]

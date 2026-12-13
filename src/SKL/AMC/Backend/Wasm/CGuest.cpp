@@ -13,9 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/CGuest.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string>
+
 
 #include <algorithm>
 #include <array>
@@ -23,7 +27,7 @@
 #include <map>
 #include <string_view>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 namespace {
@@ -40,7 +44,7 @@ bool is_c_keyword(std::string_view name) {
         "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
         "unsigned", "void", "volatile", "while", "bool", "true", "false", "NULL", "alignas", "alignof", "static_assert",
         "thread_local", "typeof", "asm"};
-    return std::find(keywords.begin(), keywords.end(), name) != keywords.end();
+    return std::ranges::contains(keywords, name);
 }
 
 std::string c_ident(std::string_view name) {
@@ -194,21 +198,21 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
         case CanonicalKind::VOID:   break;
-        case CanonicalKind::STRING: code += fmt::format("    amc_wasm_put_string(&writer, {});\n", value); break;
+        case CanonicalKind::STRING: code += std::format("    amc_wasm_put_string(&writer, {});\n", value); break;
         case CanonicalKind::SPAN:
-            code += fmt::format("    amc_wasm_put_{}(&writer, {});\n", shape.c_type, value);
+            code += std::format("    amc_wasm_put_{}(&writer, {});\n", shape.c_type, value);
             break;
         case CanonicalKind::RECORD:
             if (find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span")
-                code += fmt::format("    amc_wasm_put_shared_span(&writer, {});\n", value);
+                code += std::format("    amc_wasm_put_shared_span(&writer, {});\n", value);
             else
-                code += fmt::format("    amc_wasm_put_{}(&writer, &{});\n", record_name(module, id), value);
+                code += std::format("    amc_wasm_put_{}(&writer, &{});\n", record_name(module, id), value);
             break;
         case CanonicalKind::ARRAY:
         case CanonicalKind::OPTIONAL:
-            code += fmt::format("    amc_wasm_put_{}(&writer, &{});\n", shape_symbol(module, id), value);
+            code += std::format("    amc_wasm_put_{}(&writer, &{});\n", shape_symbol(module, id), value);
             break;
-        default: code += fmt::format("    {}(&writer, {});\n", put_function(module, id), value); break;
+        default: code += std::format("    {}(&writer, {});\n", put_function(module, id), value); break;
     }
 }
 
@@ -217,17 +221,17 @@ void emit_read(const ABIModule &module, Hash128 id, const std::string &out, std:
     switch (shape.kind) {
         case CanonicalKind::RECORD:
             if (find_type(module, id) != nullptr && find_type(module, id)->name == "abix_wasm_shared_span")
-                code += fmt::format("    amc_wasm_read_shared_span(&reader, {});\n", out);
+                code += std::format("    amc_wasm_read_shared_span(&reader, {});\n", out);
             else
-                code += fmt::format("    amc_wasm_read_{}(&reader, {});\n", record_name(module, id), out);
+                code += std::format("    amc_wasm_read_{}(&reader, {});\n", record_name(module, id), out);
             break;
         case CanonicalKind::ARRAY:
         case CanonicalKind::OPTIONAL:
-            code += fmt::format("    amc_wasm_read_{}(&reader, {});\n", shape_symbol(module, id), out);
+            code += std::format("    amc_wasm_read_{}(&reader, {});\n", shape_symbol(module, id), out);
             break;
         case CanonicalKind::STRING:
         case CanonicalKind::SPAN:   code += "    /* v1 rejects borrowed string/span returns. */\n"; break;
-        default: code += fmt::format("    {} = {}(&reader);\n", out, read_function(module, id)); break;
+        default: code += std::format("    {} = {}(&reader);\n", out, read_function(module, id)); break;
     }
 }
 
@@ -253,18 +257,18 @@ void emit_header(
     code += "#ifndef AMC_WASM_GUEST_H\n#define AMC_WASM_GUEST_H\n\n";
     code += "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n";
     code += "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n";
-    code += fmt::format("#define AMC_WASM_CONTRACT_ID \"{}\"\n", hash128_contract_string(contract.contract_id));
-    code += fmt::format("#define AMC_WASM_PROFILE_VERSION {}u\n", contract.profile_version);
-    code += fmt::format("#define AMC_WASM_CONTRACT_VERSION {}u\n", contract.contract_version);
-    code += fmt::format("#define AMC_WASM_FEATURES_MASK {}u\n", wasm_features_mask(contract.features));
-    code += fmt::format("#define AMC_WASM_GUEST_POINTER_BITS {}u\n", contract.guest_pointer_bits);
+    code += std::format("#define AMC_WASM_CONTRACT_ID \"{}\"\n", hash128_contract_string(contract.contract_id));
+    code += std::format("#define AMC_WASM_PROFILE_VERSION {}u\n", contract.profile_version);
+    code += std::format("#define AMC_WASM_CONTRACT_VERSION {}u\n", contract.contract_version);
+    code += std::format("#define AMC_WASM_FEATURES_MASK {}u\n", wasm_features_mask(contract.features));
+    code += std::format("#define AMC_WASM_GUEST_POINTER_BITS {}u\n", contract.guest_pointer_bits);
     code += "#define AMC_WASM_FEATURES \"";
     for (size_t i = 0; i < contract.features.size(); ++i) {
         if (i != 0) code += ",";
         code += contract.features[i];
     }
     code += "\"\n\n";
-    code += fmt::format(
+    code += std::format(
         "#ifndef AMC_WASM_BUFFER_SIZE\n#define AMC_WASM_BUFFER_SIZE ({}u)\n#endif\n\n", options.buffer_size);
 
     code += R"C(typedef struct amc_wasm_error {
@@ -320,7 +324,7 @@ typedef struct amc_wasm_event_ex {
 )C";
 
     for (const auto &span : collect_spans(module, contract)) {
-        code += fmt::format("typedef struct {} {{\n    const {} *data;\n    uint32_t len;\n}} {};\n\n", span.first,
+        code += std::format("typedef struct {} {{\n    const {} *data;\n    uint32_t len;\n}} {};\n\n", span.first,
             span.second, span.first);
     }
 
@@ -330,26 +334,26 @@ typedef struct amc_wasm_event_ex {
         const std::string symbol = shape_symbol(module, type.type_id);
         if (type.kind == WasmTypeKind::ARRAY) {
             const Shape element = shape_of(module, type.element_type);
-            code += fmt::format("typedef struct amc_wasm_{} {{\n", symbol);
-            code += fmt::format("    {} data[{}];\n", element.c_type, type.element_count);
-            code += fmt::format("}} amc_wasm_{};\n\n", symbol);
+            code += std::format("typedef struct amc_wasm_{} {{\n", symbol);
+            code += std::format("    {} data[{}];\n", element.c_type, type.element_count);
+            code += std::format("}} amc_wasm_{};\n\n", symbol);
             continue;
         }
         if (type.kind == WasmTypeKind::OPTIONAL) {
             const Shape element = shape_of(module, type.element_type);
-            code += fmt::format("typedef struct amc_wasm_{} {{\n", symbol);
+            code += std::format("typedef struct amc_wasm_{} {{\n", symbol);
             code += "    uint32_t discriminant;\n    uint32_t reserved;\n";
-            code += fmt::format("    {} value;\n", element.c_type);
-            code += fmt::format("}} amc_wasm_{};\n\n", symbol);
+            code += std::format("    {} value;\n", element.c_type);
+            code += std::format("}} amc_wasm_{};\n\n", symbol);
             continue;
         }
-        code += fmt::format("typedef struct amc_wasm_{} {{\n", symbol);
+        code += std::format("typedef struct amc_wasm_{} {{\n", symbol);
         for (const WasmField &field : type.fields) {
             const Shape shape = shape_of(module, field.type_id);
             if (shape.c_type.empty()) continue;
-            code += fmt::format("    {} {};\n", shape.c_type, c_ident(field.name));
+            code += std::format("    {} {};\n", shape.c_type, c_ident(field.name));
         }
-        code += fmt::format("}} amc_wasm_{};\n\n", symbol);
+        code += std::format("}} amc_wasm_{};\n\n", symbol);
     }
 
     for (uint32_t index = 0; index < contract.functions.size(); ++index) {
@@ -358,7 +362,7 @@ typedef struct amc_wasm_event_ex {
         std::string parameters;
         for (size_t i = 0; i < function.parameters.size(); ++i) {
             if (i != 0) parameters += ", ";
-            parameters += fmt::format("{} arg{}", shape_of(module, function.parameters[i]).c_type, i);
+            parameters += std::format("{} arg{}", shape_of(module, function.parameters[i]).c_type, i);
         }
         std::string out;
         if (has_value_return(module, function)) {
@@ -366,7 +370,7 @@ typedef struct amc_wasm_event_ex {
             if (shape.kind == CanonicalKind::STRING || shape.kind == CanonicalKind::SPAN) {
                 out = ", void *out";
             } else {
-                out = fmt::format(", {} *out", shape.c_type);
+                out = std::format(", {} *out", shape.c_type);
             }
         }
         if (parameters.empty() && out.empty())
@@ -375,7 +379,7 @@ typedef struct amc_wasm_event_ex {
             parameters = out.substr(2);
         else
             parameters += out;
-        code += fmt::format("amc_wasm_status {}({});\n", name, parameters);
+        code += std::format("amc_wasm_status {}({});\n", name, parameters);
     }
     code += "\namc_wasm_status amc_wasm_release_handle(uint64_t handle);\n";
     code += "int32_t amc_wasm_has_capability(const char *name, uint32_t len);\n";
@@ -390,7 +394,7 @@ void emit_record_codec(const ABIModule &module, const WasmType &type, std::strin
     const Type *abi_type = find_type(module, type.type_id);
     if (abi_type == nullptr || abi_type->name == "abix_wasm_shared_span") return;
     const std::string name = c_ident(abi_type->name);
-    code += fmt::format(
+    code += std::format(
         "static inline void amc_wasm_put_{}(amc_wasm_writer *writer, const amc_wasm_{} *value) {{\n", name, name);
     for (const WasmField &field : type.fields) {
         const Shape shape = shape_of(module, field.type_id);
@@ -398,16 +402,16 @@ void emit_record_codec(const ABIModule &module, const WasmType &type, std::strin
             case CanonicalKind::STRING:
             case CanonicalKind::SPAN:   break;
             case CanonicalKind::RECORD:
-                code += fmt::format("    amc_wasm_put_{}(writer, &value->{});\n", record_name(module, field.type_id),
+                code += std::format("    amc_wasm_put_{}(writer, &value->{});\n", record_name(module, field.type_id),
                     c_ident(field.name));
                 break;
             case CanonicalKind::ARRAY:
             case CanonicalKind::OPTIONAL:
-                code += fmt::format("    amc_wasm_put_{}(writer, &value->{});\n", shape_symbol(module, field.type_id),
+                code += std::format("    amc_wasm_put_{}(writer, &value->{});\n", shape_symbol(module, field.type_id),
                     c_ident(field.name));
                 break;
             default:
-                code += fmt::format(
+                code += std::format(
                     "    {}(writer, value->{});\n", put_function(module, field.type_id), c_ident(field.name));
                 break;
         }
@@ -415,23 +419,23 @@ void emit_record_codec(const ABIModule &module, const WasmType &type, std::strin
     code += "}\n\n";
 
     code +=
-        fmt::format("static inline void amc_wasm_read_{}(amc_wasm_reader *reader, amc_wasm_{} *out) {{\n", name, name);
+        std::format("static inline void amc_wasm_read_{}(amc_wasm_reader *reader, amc_wasm_{} *out) {{\n", name, name);
     for (const WasmField &field : type.fields) {
         const Shape shape = shape_of(module, field.type_id);
         switch (shape.kind) {
             case CanonicalKind::RECORD:
-                code += fmt::format("    amc_wasm_read_{}(reader, &out->{});\n", record_name(module, field.type_id),
+                code += std::format("    amc_wasm_read_{}(reader, &out->{});\n", record_name(module, field.type_id),
                     c_ident(field.name));
                 break;
             case CanonicalKind::ARRAY:
             case CanonicalKind::OPTIONAL:
-                code += fmt::format("    amc_wasm_read_{}(reader, &out->{});\n", shape_symbol(module, field.type_id),
+                code += std::format("    amc_wasm_read_{}(reader, &out->{});\n", shape_symbol(module, field.type_id),
                     c_ident(field.name));
                 break;
             case CanonicalKind::STRING:
             case CanonicalKind::SPAN:   break;
             default:
-                code += fmt::format(
+                code += std::format(
                     "    out->{} = {}(reader);\n", c_ident(field.name), read_function(module, field.type_id));
                 break;
         }
@@ -444,7 +448,7 @@ void emit_function(const ABIModule &module, const WasmFunction &function, uint32
     std::string parameters;
     for (size_t i = 0; i < function.parameters.size(); ++i) {
         if (i != 0) parameters += ", ";
-        parameters += fmt::format("{} arg{}", shape_of(module, function.parameters[i]).c_type, i);
+        parameters += std::format("{} arg{}", shape_of(module, function.parameters[i]).c_type, i);
     }
     const bool has_return = has_value_return(module, function);
     std::string out;
@@ -453,7 +457,7 @@ void emit_function(const ABIModule &module, const WasmFunction &function, uint32
         if (shape.kind == CanonicalKind::STRING || shape.kind == CanonicalKind::SPAN)
             out = ", void *out";
         else
-            out = fmt::format(", {} *out", shape.c_type);
+            out = std::format(", {} *out", shape.c_type);
     }
     if (parameters.empty() && out.empty())
         parameters = "void";
@@ -462,13 +466,13 @@ void emit_function(const ABIModule &module, const WasmFunction &function, uint32
     else
         parameters += out;
 
-    code += fmt::format("\namc_wasm_status {}({}) {{\n", name, parameters);
+    code += std::format("\namc_wasm_status {}({}) {{\n", name, parameters);
     code += "    amc_wasm_writer writer;\n";
     code += "    amc_wasm_writer_init(&writer, amc_wasm_input, AMC_WASM_BUFFER_SIZE);\n";
     for (size_t i = 0; i < function.parameters.size(); ++i)
-        emit_put(module, function.parameters[i], fmt::format("arg{}", i), code);
+        emit_put(module, function.parameters[i], std::format("arg{}", i), code);
     code += "    if (writer.failed) return amc_wasm_local_error(-1);\n";
-    code += fmt::format("    amc_wasm_status status = amc_wasm_invoke({}u, writer.len);\n", function_id);
+    code += std::format("    amc_wasm_status status = amc_wasm_invoke({}u, writer.len);\n", function_id);
     code += "    if (status.code != 0) return status;\n";
     if (has_return) {
         const Shape shape = shape_of(module, function.return_type);
@@ -488,27 +492,27 @@ void emit_function(const ABIModule &module, const WasmFunction &function, uint32
 std::string emit_element_put(const ABIModule &module, Hash128 id, const std::string &value) {
     const Shape shape = shape_of(module, id);
     if (shape.kind == CanonicalKind::RECORD)
-        return fmt::format("amc_wasm_put_{}(writer, &{});", record_name(module, id), value);
-    return fmt::format("{}(writer, {});", put_function(module, id), value);
+        return std::format("amc_wasm_put_{}(writer, &{});", record_name(module, id), value);
+    return std::format("{}(writer, {});", put_function(module, id), value);
 }
 
 std::string emit_element_read(const ABIModule &module, Hash128 id, const std::string &out) {
     const Shape shape = shape_of(module, id);
     if (shape.kind == CanonicalKind::RECORD)
-        return fmt::format("amc_wasm_read_{}(reader, &{});", record_name(module, id), out);
-    return fmt::format("{} = {}(reader);", out, read_function(module, id));
+        return std::format("amc_wasm_read_{}(reader, &{});", record_name(module, id), out);
+    return std::format("{} = {}(reader);", out, read_function(module, id));
 }
 
 void emit_array_codec(const ABIModule &module, const WasmType &type, std::string &code) {
     const std::string symbol = shape_symbol(module, type.type_id);
-    code += fmt::format(
+    code += std::format(
         "static inline void amc_wasm_put_{}(amc_wasm_writer *writer, const amc_wasm_{} *value) {{\n", symbol, symbol);
-    code += fmt::format("    for (uint32_t i = 0; i < {}; ++i) {{\n", type.element_count);
+    code += std::format("    for (uint32_t i = 0; i < {}; ++i) {{\n", type.element_count);
     code += "        " + emit_element_put(module, type.element_type, "value->data[i]") + "\n";
     code += "    }\n}\n\n";
-    code += fmt::format(
+    code += std::format(
         "static inline void amc_wasm_read_{}(amc_wasm_reader *reader, amc_wasm_{} *out) {{\n", symbol, symbol);
-    code += fmt::format("    for (uint32_t i = 0; i < {}; ++i) {{\n", type.element_count);
+    code += std::format("    for (uint32_t i = 0; i < {}; ++i) {{\n", type.element_count);
     code += "        " + emit_element_read(module, type.element_type, "out->data[i]") + "\n";
     code += "    }\n}\n\n";
 }
@@ -517,24 +521,24 @@ void emit_optional_codec(const ABIModule &module, const WasmType &type, std::str
     const std::string symbol = shape_symbol(module, type.type_id);
     const Shape element = shape_of(module, type.element_type);
     const uint32_t element_size = canonical_type(module, type.element_type).size;
-    code += fmt::format(
+    code += std::format(
         "static inline void amc_wasm_put_{}(amc_wasm_writer *writer, const amc_wasm_{} *value) {{\n", symbol, symbol);
     code += "    amc_wasm_put_u32(writer, value->discriminant);\n";
     code += "    amc_wasm_put_u32(writer, value->reserved);\n";
     code += "    if (value->discriminant == 1) {\n";
     code += "        " + emit_element_put(module, type.element_type, "value->value") + "\n";
     code += "    } else if (value->discriminant == 0) {\n";
-    code += fmt::format("        amc_wasm_put_zeros(writer, {});\n", element_size);
+    code += std::format("        amc_wasm_put_zeros(writer, {});\n", element_size);
     code += "    } else {\n        writer->failed = 1;\n    }\n}\n\n";
-    code += fmt::format(
+    code += std::format(
         "static inline void amc_wasm_read_{}(amc_wasm_reader *reader, amc_wasm_{} *out) {{\n", symbol, symbol);
     code += "    out->discriminant = amc_wasm_read_u32(reader);\n";
     code += "    out->reserved = amc_wasm_read_u32(reader);\n";
     code += "    if (out->reserved != 0) {\n        reader->failed = 1;\n        return;\n    }\n";
     code += "    if (out->discriminant == 0) {\n";
-    code += fmt::format("        amc_wasm_reader_skip(reader, {});\n", element_size);
+    code += std::format("        amc_wasm_reader_skip(reader, {});\n", element_size);
     if (element.kind == CanonicalKind::RECORD)
-        code += fmt::format("        out->value = (amc_wasm_{}){{0}};\n", record_name(module, type.element_type));
+        code += std::format("        out->value = (amc_wasm_{}){{0}};\n", record_name(module, type.element_type));
     else
         code += "        out->value = 0;\n";
     code += "        return;\n    }\n";
@@ -747,16 +751,16 @@ static inline amc_wasm_status amc_wasm_invoke(uint32_t func_id, uint32_t in_len)
     for (const auto &span : collect_spans(module, contract)) {
         const std::string &name = span.first;
         const std::string &element = span.second;
-        code += fmt::format("static inline void amc_wasm_put_{}(amc_wasm_writer *writer, {} value) {{\n", name, name);
+        code += std::format("static inline void amc_wasm_put_{}(amc_wasm_writer *writer, {} value) {{\n", name, name);
         code += "    const uint32_t offset = value.len == 0 ? 0u : writer->len;\n";
         code += "    amc_wasm_put_u32(writer, offset);\n";
         code += "    amc_wasm_put_u32(writer, value.len);\n";
         code += "    for (uint32_t i = 0; i < value.len; ++i) {\n";
         if (element.rfind("amc_wasm_", 0) == 0 && element != "amc_wasm_str") {
             const std::string record = element.substr(std::string("amc_wasm_").size());
-            code += fmt::format("        amc_wasm_put_{}(writer, &value.data[i]);\n", record);
+            code += std::format("        amc_wasm_put_{}(writer, &value.data[i]);\n", record);
         } else {
-            code += fmt::format("        {}(writer, value.data[i]);\n", element == "bool"      ? "amc_wasm_put_bool"
+            code += std::format("        {}(writer, value.data[i]);\n", element == "bool"      ? "amc_wasm_put_bool"
                                                                         : element == "int32_t" ? "amc_wasm_put_i32"
                                                                         : element == "int64_t" ? "amc_wasm_put_i64"
                                                                         : element == "float"   ? "amc_wasm_put_f32"
@@ -771,9 +775,9 @@ static inline amc_wasm_status amc_wasm_invoke(uint32_t func_id, uint32_t in_len)
         const Type *abi_type = find_type(module, type.type_id);
         if (abi_type == nullptr || abi_type->name == "abix_wasm_shared_span") continue;
         const std::string symbol = shape_symbol(module, type.type_id);
-        code += fmt::format(
+        code += std::format(
             "static inline void amc_wasm_put_{}(amc_wasm_writer *writer, const amc_wasm_{} *value);\n", symbol, symbol);
-        code += fmt::format(
+        code += std::format(
             "static inline void amc_wasm_read_{}(amc_wasm_reader *reader, amc_wasm_{} *out);\n", symbol, symbol);
     }
     code += "\n";
@@ -853,7 +857,7 @@ bool generate_c_guest(const ABIModule &module, const WasmContract &contract, con
         for (const Hash128 parameter : function.parameters) {
             const Shape shape = shape_of(module, parameter);
             if (shape.c_type.empty()) {
-                error = fmt::format("C guest generator: parameter type of '{}' is not WASM-safe", function.name);
+                error = std::format("C guest generator: parameter type of '{}' is not WASM-safe", function.name);
                 return false;
             }
         }
@@ -861,11 +865,11 @@ bool generate_c_guest(const ABIModule &module, const WasmContract &contract, con
             const Shape shape = shape_of(module, function.return_type);
             if (shape.kind == CanonicalKind::VOID) continue;
             if (shape.c_type.empty()) {
-                error = fmt::format("C guest generator: return type of '{}' is not WASM-safe", function.name);
+                error = std::format("C guest generator: return type of '{}' is not WASM-safe", function.name);
                 return false;
             }
             if (shape.kind == CanonicalKind::STRING || shape.kind == CanonicalKind::SPAN) {
-                error = fmt::format("C guest generator: '{}' returns a borrowed view, which v1 rejects", function.name);
+                error = std::format("C guest generator: '{}' returns a borrowed view, which v1 rejects", function.name);
                 return false;
             }
         }

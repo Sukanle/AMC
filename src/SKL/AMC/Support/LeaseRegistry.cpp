@@ -1,8 +1,9 @@
-#include "SKL/AMC/Support/LeaseRegistry.h"
 
+import skl.amc.core;
+
+#include <cstdint>
 #include "SKL/ABIX/CABI/OwnerLease.h"
 #include "SKL/ABIX/CABI/Runtime.h"
-#include "SKL/ABIX/Runtime/ModuleId.h"
 
 #include <memory>
 #include <mutex>
@@ -30,8 +31,8 @@ namespace {
 // Maps the ABIX module status onto the lease C ABI status values.
 abix_status to_lease_status(skl::abix::Status status) noexcept {
     if (status.ok()) return ABIX_SUCCESS;
-    if (status == skl::abix::poly::ModuleStatus::not_registered) return ABIX_ERROR_NOT_FOUND;
-    if (status == skl::abix::poly::ModuleStatus::busy) return ABIX_ERROR_BUSY;
+    if (status == skl::abix::poly::ModuleStatus::NOT_REGISTERED) return ABIX_ERROR_NOT_FOUND;
+    if (status == skl::abix::poly::ModuleStatus::BUSY) return ABIX_ERROR_BUSY;
     return ABIX_ERROR_INVALID;
 }
 

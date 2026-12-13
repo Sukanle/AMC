@@ -68,7 +68,7 @@ struct Field {
     uint32_t size;
     FieldKind kind;
     // Record/array element type index into Contract::types (0xFFFFFFFF = none).
-    uint32_t type_index = 0xFFFFFFFFu;
+    uint32_t type_index = 0XFFFFFFFFU;
     // Array length and element stride (0 for non-arrays).
     uint32_t count = 0;
     uint32_t stride = 0;

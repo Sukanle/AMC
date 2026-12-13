@@ -16,8 +16,8 @@
 #ifndef AMC_ERROR_H
 #define AMC_ERROR_H
 
+#include "SKL/AMC/Macros.h"
 #include "SKL/AMC/Error.h"
-#include "SKL/AMC/Export.h"
 
 #include <stdint.h>
 #include <string>
@@ -43,7 +43,7 @@ enum class ErrorCategory : uint32_t {
     INTERNAL,
 };
 
-SKL_AMC_API const char *error_category_name(ErrorCategory category);
+const char *error_category_name(ErrorCategory category);
 
 // Maps the coarse diagnostic category onto the stable AMC domain. `category`
 // stays available for human-readable output and old consumers.
@@ -63,7 +63,7 @@ SKL_AMC_API const char *error_category_name(ErrorCategory category);
 
 // Stable, machine-readable error code derived from the category, e.g.
 // "AMC-IO" / "AMC-FORMAT".  Kept deliberately coarse; `stage` narrows it.
-SKL_AMC_API std::string error_code(ErrorCategory category);
+std::string error_code(ErrorCategory category);
 
 struct Error {
     // Stable EPCD identity. `category` below is the coarse compatibility and
@@ -76,28 +76,28 @@ struct Error {
     std::string detail;   // optional extra context (free-form)
 };
 
-SKL_AMC_API Error make_error(
+Error make_error(
     ErrorCategory category, std::string stage, std::string message, std::string file = {}, std::string detail = {});
 
 // Serialized error envelope, stable across releases:
 //   {"schema":"abix.error/1","error":{"code":...,"category":...,
 //    "stage":...,"message":...,"file":...,"detail":...}}
-SKL_AMC_API std::string error_to_json(const Error &error);
+std::string error_to_json(const Error &error);
 
 // Human-readable one-liner used when structured output is not requested:
 //   amc: <category>/<stage>: <message> (file: <file>) [<detail>]
-SKL_AMC_API std::string error_to_text(const Error &error);
+std::string error_to_text(const Error &error);
 
 enum class ErrorFormat {
     TEXT,
     JSON,
 };
 
-SKL_AMC_API bool parse_error_format(std::string_view value, ErrorFormat &format);
-SKL_AMC_API const char *error_format_name(ErrorFormat format);
+bool parse_error_format(std::string_view value, ErrorFormat &format);
+const char *error_format_name(ErrorFormat format);
 
 // Escapes a UTF-8 string for embedding in a JSON string literal (no quotes).
-SKL_AMC_API std::string json_escape(std::string_view value);
+std::string json_escape(std::string_view value);
 
 }   // namespace skl::amc
 

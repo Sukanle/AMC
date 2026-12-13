@@ -13,16 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Compilation/WasmContext.h"
-#include "SKL/AMC/Query/Context.h"
-#include "SKL/AMC/Support/Json.h"
-#include "SKL/AMC/Util/Error.h"
+import skl.amc.cli;
+
+import skl.amc.compilation;
+
+import skl.amc.query;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include "SKL/AMC/Private/Support/CommandLine.h"
 
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
@@ -31,7 +32,7 @@
 #include <filesystem>
 #include <string>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;

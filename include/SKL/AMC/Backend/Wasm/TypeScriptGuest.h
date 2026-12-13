@@ -16,8 +16,6 @@
 #pragma once
 
 #include "SKL/AMC/Backend/Wasm/Contract.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <string>
 
@@ -38,7 +36,7 @@ struct TypeScriptGuestFiles {
 // This is the typed AI/IDE and host-side JavaScript path; it does not claim a
 // JavaScript guest runtime. The helper encodes/decodes the canonical values and
 // delegates the actual call to a user-provided transport.
-SKL_AMC_API bool generate_typescript_guest(const ABIModule &module, const WasmContract &contract,
+bool generate_typescript_guest(const ABIModule &module, const WasmContract &contract,
     const TypeScriptGuestOptions &options, TypeScriptGuestFiles &files, std::string &error);
 
 }   // namespace skl::amc::lang::wasm

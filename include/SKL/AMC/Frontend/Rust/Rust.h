@@ -15,7 +15,6 @@
  */
 #pragma once
 
-#include "SKL/AMC/Lang/Lang.h"   // IWYU pragma: keep
 
 namespace skl::amc::lang::rust {
 

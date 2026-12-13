@@ -13,17 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Codegen.h"
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
+#include <cstdint>
 
 #include <cctype>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::backend {
 
-std::string hex_u64(uint64_t value) { return fmt::format("0x{:x}", value); }
+std::string hex_u64(uint64_t value) { return std::format("0x{:x}", value); }
 
-std::string hex_u64_ull(uint64_t value) { return fmt::format("0x{:x}ULL", value); }
+std::string hex_u64_ull(uint64_t value) { return std::format("0x{:x}ULL", value); }
 
 std::string sanitize_identifier(std::string_view name) {
     std::string result;

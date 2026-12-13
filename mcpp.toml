@@ -1,0 +1,33 @@
+[workspace]
+members = [
+  "packages/extern",
+  "packages/impl",
+  "packages/core",
+  "packages/platform",
+  "packages/lang",
+  "packages/artifact",
+  "packages/backend",
+  "packages/frontend",
+  "packages/pass",
+  "packages/query",
+  "packages/compilation",
+  "packages/cli",
+  "packages/dump",
+  "packages/mcp",
+  "packages/provider-cpp",
+  "packages/provider-rust",
+  "packages/provider-zig",
+  "packages/tests",
+  "packages/bench",
+]
+
+# AMC compiles against the LLVM/Clang C++ headers as modules; GCC cannot
+# parse them with modules, and the flags are clang's.
+[workspace.toolchain]
+linux = "llvm@23"
+
+# Iteration profile: no debug information, no debug-section compression.
+[workspace.profile.fast]
+opt = 0
+debug = false
+split_debuginfo = "off"

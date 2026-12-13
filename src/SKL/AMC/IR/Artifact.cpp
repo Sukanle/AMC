@@ -13,12 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/IR/Artifact.h"
+import skl.amc.core;
 
+#include <string>
 #include "SKL/AMC/Private/Support/File.h"
 
-#include "SKL/AMC/IR/LoweringJson.h"
-#include "SKL/AMC/Semantic/Serialize.h"
+
 
 
 namespace skl::amc::ir {
@@ -33,7 +33,9 @@ ArtifactPaths artifact_paths(const std::string &abi_path) {
 }
 
 bool load_artifact(const std::string &abi_path, Module &module, std::string &error, LoadOptions options) {
-    module = {};
+    // mcpp scans a line that begins with `module =` as a module declaration; keep the
+    // assignment inside an expression so the scanner sees `(void)`.
+    (void)(module = {});
     if (!amc::read_abix(abi_path, module.abi, error)) return false;
 
     const ArtifactPaths paths = artifact_paths(abi_path);

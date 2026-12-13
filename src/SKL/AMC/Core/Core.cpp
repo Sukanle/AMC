@@ -13,11 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Core/Core.h"
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
+#include <vector>
+#include <cctype>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/OwnerLayout.h"
-#include "SKL/AMC/Core/Reflect.h"
-#include "SKL/AMC/Version.h"
 
 #include <algorithm>
 #include <string.h>
@@ -26,14 +29,14 @@
 #include <unordered_set>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc {
 namespace {
 
 struct Hash128Hash {
     size_t operator()(Hash128 value) const noexcept {
-        return static_cast<size_t>(value.lo ^ (value.hi * 0x9e3779b97f4a7c15ULL));
+        return static_cast<size_t>(value.lo ^ (value.hi * 0X9E3779B97F4A7C15ULL));
     }
 };
 
@@ -124,7 +127,7 @@ enum Section : uint32_t {
     VALIDATION
 };
 
-constexpr uint32_t section_required = 1u << 0;
+constexpr uint32_t section_required = 1U << 0;
 
 struct SectionData {
     uint32_t id;
@@ -197,17 +200,17 @@ bool table_size_matches(uint32_t byte_length, uint32_t count, uint32_t entry_siz
     return size <= std::numeric_limits<uint32_t>::max() && byte_length == size;
 }
 std::string hash_key(Hash128 value) { return std::to_string(value.lo) + ":" + std::to_string(value.hi); }
-bool valid_type_kind(uint32_t value) { return value <= static_cast<uint32_t>(TypeKind::ALIAS); }
-bool valid_symbol_kind(uint32_t value) { return value <= static_cast<uint32_t>(SymbolKind::FUNC); }
-bool valid_hash_kind(uint32_t value) { return value <= static_cast<uint32_t>(HashKind::SIGNATURE); }
-bool valid_hash_target(uint32_t value) { return value <= static_cast<uint32_t>(HashTargetKind::FUNC); }
-bool valid_compatibility(uint32_t value) { return value <= static_cast<uint32_t>(CompatibilityKind::INCOMP); }
+bool valid_type_kind(uint32_t value) { return value <= std::to_underlying(TypeKind::ALIAS); }
+bool valid_symbol_kind(uint32_t value) { return value <= std::to_underlying(SymbolKind::FUNC); }
+bool valid_hash_kind(uint32_t value) { return value <= std::to_underlying(HashKind::SIGNATURE); }
+bool valid_hash_target(uint32_t value) { return value <= std::to_underlying(HashTargetKind::FUNC); }
+bool valid_compatibility(uint32_t value) { return value <= std::to_underlying(CompatibilityKind::INCOMP); }
 bool valid_map_opcode(uint8_t value) { return value <= static_cast<uint8_t>(MapOpcode::SKIP_FIELD); }
 // `void` is a first-class primitive with no size. It is valid as a function
 // return type, so the size/align checks below deliberately skip it.
 bool is_void_type(const Type &type) {
     return type.kind == TypeKind::PRIMITIVE
-        && (type.primitive_abi & 0xffu) == static_cast<uint32_t>(PrimitiveABIKind::AMC_VOID);
+        && (type.primitive_abi & 0XFFU) == std::to_underlying(PrimitiveABIKind::AMC_VOID);
 }
 
 }   // namespace
@@ -295,7 +298,7 @@ void append_layout_encoding(const ABIModule &module, const Type &type, const std
             field_layout = structural_layout_hash(module, *field_type, stack);
         append_hash(bytes, field_layout);
         append_u32(bytes, field.offset);
-        append_u32(bytes, field.flags & 0xFFFF0003u);   // ABI-relevant flags only
+        append_u32(bytes, field.flags & 0XFFFF0003U);   // ABI-relevant flags only
     }
 }
 
@@ -326,7 +329,7 @@ Hash128 structural_layout_hash(const ABIModule &module, const Type &type, std::v
 Hash128 pointer_type_id(Hash128 pointee, bool is_const) {
     std::string key = "ptr:" + std::to_string(pointee.lo) + ":" + std::to_string(pointee.hi);
     key += is_const ? ":const" : ":mut";
-    return hash_text(key, 0x54595045);
+    return hash_text(key, 0X54595045);
 }
 
 namespace {
@@ -433,7 +436,7 @@ bool abix_text_encoding(std::string_view name, uint32_t &encoding) {
 }
 
 Hash128 type_identity(std::string_view name, uint32_t string_encoding) {
-    if (string_encoding == string_encoding_absent) return hash_text(name, 0x54595045);
+    if (string_encoding == string_encoding_absent) return hash_text(name, 0X54595045);
     std::vector<uint8_t> bytes;
     constexpr char magic[] = "AMC-TYPE";
     bytes.insert(bytes.end(), magic, magic + sizeof(magic) - 1);
@@ -441,7 +444,7 @@ Hash128 type_identity(std::string_view name, uint32_t string_encoding) {
     append_u32(bytes, static_cast<uint32_t>(name.size()));
     bytes.insert(bytes.end(), name.begin(), name.end());
     append_u32(bytes, string_encoding);
-    return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), 0x54595045);
+    return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), 0X54595045);
 }
 
 Hash128 assign_type_identity(Type &type) {
@@ -513,7 +516,7 @@ Hash128 function_identity(const Function &function) {
         std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), function_identity_domain);
 }
 
-Hash128 error_set_identity(std::string_view name) { return hash_text(name, 0x45525253ULL); }   // "ERRS"
+Hash128 error_set_identity(std::string_view name) { return hash_text(name, 0X45525253ULL); }   // "ERRS"
 
 Hash128 method_signature_hash(const InterfaceMethod &method) {
     Function function;
@@ -586,7 +589,7 @@ std::vector<Symbol> effective_symbols(const ABIModule &module) {
         // and generated manifests have a unique symbol per ABI entry.
         if (function_name_counts[function.name] > 1) {
             const Hash128 identity = function_identity(function);
-            symbol += fmt::format("#{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0xffff));
+            symbol += std::format("#{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0XFFFF));
         }
         result.push_back({std::move(symbol), SymbolKind::FUNC, i});
     }
@@ -708,7 +711,7 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
 
 Hash128 abi_hash(const ABIModule &module) {
     const auto bytes = canonical_bytes(module);
-    return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), 0x41424948415348ULL);
+    return hash_text(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), 0X41424948415348ULL);
 }
 
 std::vector<HashRecord> hash_table(const ABIModule &module) {
@@ -744,7 +747,7 @@ const Type *find_type_by_id(const ABIModule &module, Hash128 id) {
 }
 bool scalar_kind(const Type *type, bool &floating) {
     if (type == nullptr || type->kind != TypeKind::PRIMITIVE) return false;
-    const auto abi_kind = static_cast<PrimitiveABIKind>(type->primitive_abi & 0xffu);
+    const auto abi_kind = static_cast<PrimitiveABIKind>(type->primitive_abi & 0XFFU);
     floating = abi_kind == PrimitiveABIKind::AMC_FLOAT;
     return true;
 }
@@ -791,14 +794,14 @@ bool build_compatibility(const ABIModule &source, const ABIModule &target, ABIMo
         // same physical layout. This is what makes LAYOUT_COMP reachable.
         if (to == nullptr) {
             for (const auto &candidate : target.types) {
-                if (matched_targets.count(candidate.id) != 0) continue;
+                if (matched_targets.contains(candidate.id)) continue;
                 if (effective_layout_hash(target, candidate) == source_layout) {
                     to = &candidate;
                     break;
                 }
             }
         }
-        if (to == nullptr || matched_targets.count(to->id) != 0) continue;
+        if (to == nullptr || matched_targets.contains(to->id)) continue;
         matched_targets.insert(to->id);
 
         CompatibilityRecord compatibility{from.id, to->id, CompatibilityKind::INCOMP, UINT32_MAX, 0};
@@ -852,7 +855,7 @@ bool build_compatibility(const ABIModule &source, const ABIModule &target, ABIMo
             if (!map.operations.empty()) {
                 for (uint32_t source_index = 0; source_index < from.field_count; ++source_index) {
                     const auto &source_field = source.fields[from.field_begin + source_index];
-                    if (target_fields.find(source_field.name) == target_fields.end())
+                    if (!target_fields.contains(source_field.name))
                         map.operations.push_back(
                             {MapOpcode::SKIP_FIELD, source_index, UINT32_MAX, source_field.offset, 0, 0, {}});
                 }
@@ -969,8 +972,8 @@ bool validate(const ABIModule &module, std::string &error) {
                 // trailing 1-bit field (e.g. libc++ __is_long_) whose
                 // underlying integer type would overflow the byte-level check
                 // is still accepted.
-                const uint32_t bit_offset = field.offset * 8 + ((field.flags >> field_bit_offset_shift) & 0xFF);
-                const uint32_t bit_width = (field.flags >> field_bit_width_shift) & 0xFF;
+                const uint32_t bit_offset = field.offset * 8 + ((field.flags >> field_bit_offset_shift) & 0XFF);
+                const uint32_t bit_width = (field.flags >> field_bit_width_shift) & 0XFF;
                 if (bit_offset + bit_width > type.size * 8) {
                     error = "field exceeds type layout: " + field.name;
                     return false;
@@ -1013,7 +1016,7 @@ bool validate(const ABIModule &module, std::string &error) {
         // Overloads and variadic/non-variadic variants are distinct; only a
         // true duplicate (same owner, signature and call shape) is rejected.
         const Hash128 identity = function_identity(function);
-        const std::string identity_key = fmt::format(
+        const std::string identity_key = std::format(
             "{:016x}{:016x}:{:016x}{:016x}", function.owner_type.lo, function.owner_type.hi, identity.lo, identity.hi);
         if (!function_identities.insert(identity_key).second) {
             error = "duplicate function identity: "
@@ -1168,7 +1171,7 @@ bool validate(const ABIModule &module, std::string &error) {
         if (contract.status_source == StatusSource::RETURN_FIELD) {
             // The returned record carries the status/value as fields.
             const Type *result = find_type_by_id(module, function.return_type);
-            const uint32_t fields = (result != nullptr && result->kind == TypeKind::RECORD) ? result->field_count : 0u;
+            const uint32_t fields = (result != nullptr && result->kind == TypeKind::RECORD) ? result->field_count : 0U;
             if (contract.status_parameter >= fields
                 || (contract.value_parameter != UINT32_MAX && contract.value_parameter >= fields)) {
                 error = "error contract result field is out of range";
@@ -1190,8 +1193,8 @@ bool validate(const ABIModule &module, std::string &error) {
             error = "lowering references an unknown type";
             return false;
         }
-        if (record.kind > static_cast<uint32_t>(LoweringKind::OWNED_SPAN)
-            || record.status > static_cast<uint32_t>(LoweringStatus::UNSUPPORTED)) {
+        if (record.kind > std::to_underlying(LoweringKind::OWNED_SPAN)
+            || record.status > std::to_underlying(LoweringStatus::UNSUPPORTED)) {
             error = "invalid lowering record";
             return false;
         }
@@ -1436,15 +1439,15 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
     result.type_id = type_id;
     result.contract_type = type_id;
     result.kind = static_cast<uint32_t>(kind);
-    result.status = static_cast<uint32_t>(LoweringStatus::UNSUPPORTED);
-    result.reason = static_cast<uint32_t>(LoweringReason::NOT_A_RECORD);
+    result.status = std::to_underlying(LoweringStatus::UNSUPPORTED);
+    result.reason = std::to_underlying(LoweringReason::NOT_A_RECORD);
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
     if (kind == LoweringKind::STRING_VIEW
         && type->string_encoding != string_encoding_absent
         && !string_encoding_is_known(type->string_encoding)) {
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
         return result;
     }
 
@@ -1452,8 +1455,8 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
     // string-view   = { data, length, encoding } (v0.3.x)
     //              or { data, length, encoding, flags } (v0.5.0).
     // `reserved` is accepted as the v0.4.0 spelling of the same field.
-    const uint32_t min_visible = kind == LoweringKind::STRING_VIEW ? 3u : 2u;
-    const uint32_t max_visible = kind == LoweringKind::STRING_VIEW ? 4u : 2u;
+    const uint32_t min_visible = kind == LoweringKind::STRING_VIEW ? 3U : 2U;
+    const uint32_t max_visible = kind == LoweringKind::STRING_VIEW ? 4U : 2U;
     uint32_t pointer_size = module.pointer_bits != 0 ? module.pointer_bits / 8 : 0;
     int pointer_index = -1;
     uint32_t visible = 0;
@@ -1471,21 +1474,21 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
         }
     }
     if (visible < min_visible || visible > max_visible) {
-        result.reason = static_cast<uint32_t>(LoweringReason::FIELD_COUNT);
+        result.reason = std::to_underlying(LoweringReason::FIELD_COUNT);
         return result;
     }
     if (pointer_index < 0) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MISSING_DATA);
+        result.reason = std::to_underlying(LoweringReason::MISSING_DATA);
         return result;
     }
     // The remaining fields, ordered by offset, are length [, encoding].
     std::sort(others.begin(), others.end(), [&](uint32_t a, uint32_t b) {
         return module.fields[type->field_begin + a].offset < module.fields[type->field_begin + b].offset;
     });
-    const uint32_t min_others = kind == LoweringKind::STRING_VIEW ? 2u : 1u;
-    const uint32_t max_others = kind == LoweringKind::STRING_VIEW ? 3u : 1u;
+    const uint32_t min_others = kind == LoweringKind::STRING_VIEW ? 2U : 1U;
+    const uint32_t max_others = kind == LoweringKind::STRING_VIEW ? 3U : 1U;
     if (others.size() < min_others || others.size() > max_others) {
-        result.reason = static_cast<uint32_t>(LoweringReason::FIELD_COUNT);
+        result.reason = std::to_underlying(LoweringReason::FIELD_COUNT);
         return result;
     }
     result.pointer_field = static_cast<uint32_t>(pointer_index);
@@ -1494,7 +1497,7 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
     const auto &length_field = module.fields[type->field_begin + result.length_field];
     const Type *pointer_type = find_type_by_id(module, pointer_field.type_id);
     if (!pointer_type || pointer_size == 0) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MISSING_DATA);
+        result.reason = std::to_underlying(LoweringReason::MISSING_DATA);
         return result;
     }
 
@@ -1522,7 +1525,7 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
                  == normalise_spelling(element_spelling);
         }
         if (!match) {
-            result.reason = static_cast<uint32_t>(LoweringReason::ELEMENT_MISMATCH);
+            result.reason = std::to_underlying(LoweringReason::ELEMENT_MISMATCH);
             return result;
         }
     }
@@ -1530,15 +1533,15 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
     // recorded qualifier when present; fall back to the spelling otherwise.
     const bool is_const = have_ref ? (pointee_flags & pointee_const) != 0 : spelling_is_const(pointer_type->name);
     if (contract_mutable && is_const) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MUTABILITY_MISMATCH);
+        result.reason = std::to_underlying(LoweringReason::MUTABILITY_MISMATCH);
         return result;
     }
     // Length (and, for a string view, the encoding) must be unsigned integers.
     const Type *length_type = find_type_by_id(module, length_field.type_id);
     if (!length_type
-        || (length_type->primitive_abi & 0xffu) != static_cast<uint32_t>(PrimitiveABIKind::AMC_UINT)
+        || (length_type->primitive_abi & 0XFFU) != std::to_underlying(PrimitiveABIKind::AMC_UINT)
         || length_type->size == 0) {
-        result.reason = static_cast<uint32_t>(LoweringReason::LENGTH_TYPE);
+        result.reason = std::to_underlying(LoweringReason::LENGTH_TYPE);
         return result;
     }
     const amc::Field *encoding_field = nullptr;
@@ -1547,9 +1550,9 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
         encoding_field = &module.fields[type->field_begin + others[1]];
         encoding_type = find_type_by_id(module, encoding_field->type_id);
         if (!encoding_type
-            || (encoding_type->primitive_abi & 0xffu) != static_cast<uint32_t>(PrimitiveABIKind::AMC_UINT)
+            || (encoding_type->primitive_abi & 0XFFU) != std::to_underlying(PrimitiveABIKind::AMC_UINT)
             || encoding_type->size == 0) {
-            result.reason = static_cast<uint32_t>(LoweringReason::LENGTH_TYPE);
+            result.reason = std::to_underlying(LoweringReason::LENGTH_TYPE);
             return result;
         }
         // v0.5.0 names the trailing word `flags`; v0.4.0 called it `reserved`.
@@ -1560,7 +1563,7 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
             const Type *flags_type = find_type_by_id(module, flags_field.type_id);
             const bool known_name = flags_field.name == "flags" || flags_field.name == "reserved";
             if (!known_name || !flags_type || flags_type->size != 4) {
-                result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+                result.reason = std::to_underlying(LoweringReason::LAYOUT);
                 return result;
             }
         }
@@ -1577,13 +1580,13 @@ LoweringResult evaluate_view(const ABIModule &module, Hash128 type_id, LoweringK
         }
     }
     if (canonical) {
-        result.status = static_cast<uint32_t>(LoweringStatus::DIRECT);
-        result.reason = static_cast<uint32_t>(LoweringReason::OK);
+        result.status = std::to_underlying(LoweringStatus::DIRECT);
+        result.reason = std::to_underlying(LoweringReason::OK);
     } else {
         // The exact required fields are present with known layout; a thin
         // representation adapter can reorder them.
-        result.status = static_cast<uint32_t>(LoweringStatus::NEEDS_ADAPTER);
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        result.status = std::to_underlying(LoweringStatus::NEEDS_ADAPTER);
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
     }
     return result;
 }
@@ -1602,18 +1605,18 @@ namespace {
 
 bool byte_discriminant(const Type *type) {
     if (!type || type->kind != TypeKind::PRIMITIVE) return false;
-    const uint32_t kind = type->primitive_abi & 0xffu;
-    return kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_BOOL)
-        || kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_UCHAR)
-        || kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_CHAR8)
-        || (kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_UINT) && type->size == 1);
+    const uint32_t kind = type->primitive_abi & 0XFFU;
+    return kind == std::to_underlying(PrimitiveABIKind::AMC_BOOL)
+        || kind == std::to_underlying(PrimitiveABIKind::AMC_UCHAR)
+        || kind == std::to_underlying(PrimitiveABIKind::AMC_CHAR8)
+        || (kind == std::to_underlying(PrimitiveABIKind::AMC_UINT) && type->size == 1);
 }
 
 bool integer_status(const Type *type) {
     if (!type || type->kind != TypeKind::PRIMITIVE) return false;
-    const uint32_t kind = type->primitive_abi & 0xffu;
-    return (kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_SINT)
-               || kind == static_cast<uint32_t>(PrimitiveABIKind::AMC_UINT))
+    const uint32_t kind = type->primitive_abi & 0XFFU;
+    return (kind == std::to_underlying(PrimitiveABIKind::AMC_SINT)
+               || kind == std::to_underlying(PrimitiveABIKind::AMC_UINT))
         && type->size >= 4;
 }
 
@@ -1626,8 +1629,8 @@ LoweringResult evaluate_pair(const ABIModule &module, Hash128 type_id, LoweringK
     result.type_id = type_id;
     result.contract_type = type_id;
     result.kind = static_cast<uint32_t>(kind);
-    result.status = static_cast<uint32_t>(LoweringStatus::UNSUPPORTED);
-    result.reason = static_cast<uint32_t>(LoweringReason::NOT_A_RECORD);
+    result.status = std::to_underlying(LoweringStatus::UNSUPPORTED);
+    result.reason = std::to_underlying(LoweringReason::NOT_A_RECORD);
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
@@ -1655,13 +1658,13 @@ LoweringResult evaluate_pair(const ABIModule &module, Hash128 type_id, LoweringK
     // The v0.3.x two-field layouts are still accepted when reading an older
     // artifact; the caller can decide whether regeneration is required.
     const bool has_reserved = reserved_index >= 0;
-    const uint32_t expected_visible = has_reserved ? 3u : 2u;
+    const uint32_t expected_visible = has_reserved ? 3U : 2U;
     if (visible != expected_visible) {
-        result.reason = static_cast<uint32_t>(LoweringReason::FIELD_COUNT);
+        result.reason = std::to_underlying(LoweringReason::FIELD_COUNT);
         return result;
     }
     if (discriminant_index < 0 || payload_index < 0) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MISSING_DATA);
+        result.reason = std::to_underlying(LoweringReason::MISSING_DATA);
         return result;
     }
     result.pointer_field = static_cast<uint32_t>(discriminant_index);
@@ -1675,14 +1678,14 @@ LoweringResult evaluate_pair(const ABIModule &module, Hash128 type_id, LoweringK
                                    ? (byte_discriminant(discriminant_type) || integer_status(discriminant_type))
                                    : integer_status(discriminant_type);
     if (!discriminant_ok) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MISSING_DATA);
+        result.reason = std::to_underlying(LoweringReason::MISSING_DATA);
         return result;
     }
     if (has_reserved) {
         const auto &reserved_field = module.fields[type->field_begin + static_cast<uint32_t>(reserved_index)];
         const Type *reserved_type = find_type_by_id(module, reserved_field.type_id);
         if (!reserved_type || reserved_type->size != 4 || reserved_field.offset != 4) {
-            result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+            result.reason = std::to_underlying(LoweringReason::LAYOUT);
             return result;
         }
     }
@@ -1690,12 +1693,12 @@ LoweringResult evaluate_pair(const ABIModule &module, Hash128 type_id, LoweringK
     // Payload matches the declared element by TypeID (or, failing that, spelling).
     if (!(element_id == Hash128{})) {
         if (!(payload_field.type_id == element_id)) {
-            result.reason = static_cast<uint32_t>(LoweringReason::ELEMENT_MISMATCH);
+            result.reason = std::to_underlying(LoweringReason::ELEMENT_MISMATCH);
             return result;
         }
     } else if (!element_spelling.empty()) {
         if (!payload_type || normalise_spelling(payload_type->name) != normalise_spelling(element_spelling)) {
-            result.reason = static_cast<uint32_t>(LoweringReason::ELEMENT_MISMATCH);
+            result.reason = std::to_underlying(LoweringReason::ELEMENT_MISMATCH);
             return result;
         }
     }
@@ -1704,11 +1707,11 @@ LoweringResult evaluate_pair(const ABIModule &module, Hash128 type_id, LoweringK
                                        ? (8 + payload_align - 1) / payload_align * payload_align
                                        : (discriminant_type->size + payload_align - 1) / payload_align * payload_align;
     if (discriminant_field.offset == 0 && payload_field.offset == expected_offset) {
-        result.status = static_cast<uint32_t>(LoweringStatus::DIRECT);
-        result.reason = static_cast<uint32_t>(LoweringReason::OK);
+        result.status = std::to_underlying(LoweringStatus::DIRECT);
+        result.reason = std::to_underlying(LoweringReason::OK);
     } else {
-        result.status = static_cast<uint32_t>(LoweringStatus::NEEDS_ADAPTER);
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        result.status = std::to_underlying(LoweringStatus::NEEDS_ADAPTER);
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
     }
     return result;
 }
@@ -1729,9 +1732,9 @@ LoweringResult evaluate_owner(const ABIModule &module, Hash128 type_id) {
     LoweringResult result;
     result.type_id = type_id;
     result.contract_type = type_id;
-    result.kind = static_cast<uint32_t>(LoweringKind::OWNER);
-    result.status = static_cast<uint32_t>(LoweringStatus::UNSUPPORTED);
-    result.reason = static_cast<uint32_t>(LoweringReason::NOT_A_RECORD);
+    result.kind = std::to_underlying(LoweringKind::OWNER);
+    result.status = std::to_underlying(LoweringStatus::UNSUPPORTED);
+    result.reason = std::to_underlying(LoweringReason::NOT_A_RECORD);
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
@@ -1751,7 +1754,7 @@ LoweringResult evaluate_owner(const ABIModule &module, Hash128 type_id) {
     const Field *destroy = field_named("destroy");
     const Field *module_instance = field_named("module_instance");
     if (type->field_count != 5 || !object || !mode || !flags || !destroy || !module_instance) {
-        result.reason = static_cast<uint32_t>(LoweringReason::FIELD_COUNT);
+        result.reason = std::to_underlying(LoweringReason::FIELD_COUNT);
         return result;
     }
     const Type *object_type = find_type_by_id(module, object->type_id);
@@ -1769,7 +1772,7 @@ LoweringResult evaluate_owner(const ABIModule &module, Hash128 type_id) {
         || flags_type->size != 4
         || !module_type
         || module_type->size != 8) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MISSING_DATA);
+        result.reason = std::to_underlying(LoweringReason::MISSING_DATA);
         return result;
     }
     result.pointer_field = static_cast<uint32_t>(object - &module.fields[type->field_begin]);
@@ -1780,10 +1783,10 @@ LoweringResult evaluate_owner(const ABIModule &module, Hash128 type_id) {
         && module_instance->offset == layout.module_instance
         && type->size == layout.size
         && type->align == layout.align) {
-        result.status = static_cast<uint32_t>(LoweringStatus::DIRECT);
-        result.reason = static_cast<uint32_t>(LoweringReason::OK);
+        result.status = std::to_underlying(LoweringStatus::DIRECT);
+        result.reason = std::to_underlying(LoweringReason::OK);
     } else {
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
     }
     return result;
 }
@@ -1804,30 +1807,30 @@ LoweringResult evaluate_owned_view(const ABIModule &module, Hash128 type_id, Low
     result.type_id = type_id;
     result.contract_type = type_id;
     result.kind = static_cast<uint32_t>(kind);
-    result.status = static_cast<uint32_t>(LoweringStatus::UNSUPPORTED);
-    result.reason = static_cast<uint32_t>(LoweringReason::NOT_A_RECORD);
+    result.status = std::to_underlying(LoweringStatus::UNSUPPORTED);
+    result.reason = std::to_underlying(LoweringReason::NOT_A_RECORD);
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
     const Field *view = visible_field_named(module, *type, "view");
     const Field *owner = visible_field_named(module, *type, "owner");
     if (type->field_count != 2 || !view || !owner) {
-        result.reason = static_cast<uint32_t>(LoweringReason::FIELD_COUNT);
+        result.reason = std::to_underlying(LoweringReason::FIELD_COUNT);
         return result;
     }
     const Type *view_type = find_type_by_id(module, view->type_id);
     const Type *owner_type = find_type_by_id(module, owner->type_id);
     if (!view_type || !owner_type) {
-        result.reason = static_cast<uint32_t>(LoweringReason::MISSING_DATA);
+        result.reason = std::to_underlying(LoweringReason::MISSING_DATA);
         return result;
     }
     const LoweringResult view_result =
         string_view ? evaluate_string_view(module, view->type_id, element_id, element_spelling, false)
                     : evaluate_sequence_view(module, view->type_id, element_id, element_spelling, false);
     const LoweringResult owner_result = evaluate_owner(module, owner->type_id);
-    if (view_result.status != static_cast<uint32_t>(LoweringStatus::DIRECT)
-        || owner_result.status != static_cast<uint32_t>(LoweringStatus::DIRECT)) {
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+    if (view_result.status != std::to_underlying(LoweringStatus::DIRECT)
+        || owner_result.status != std::to_underlying(LoweringStatus::DIRECT)) {
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
         return result;
     }
     result.pointer_field = view_result.pointer_field;
@@ -1836,10 +1839,10 @@ LoweringResult evaluate_owned_view(const ABIModule &module, Hash128 type_id, Low
         && owner->offset == view_type->size
         && type->size == view_type->size + owner_type->size
         && type->align >= owner_type->align) {
-        result.status = static_cast<uint32_t>(LoweringStatus::DIRECT);
-        result.reason = static_cast<uint32_t>(LoweringReason::OK);
+        result.status = std::to_underlying(LoweringStatus::DIRECT);
+        result.reason = std::to_underlying(LoweringReason::OK);
     } else {
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
     }
     return result;
 }
@@ -1859,9 +1862,9 @@ LoweringResult evaluate_callback(const ABIModule &module, Hash128 type_id) {
     LoweringResult result;
     result.type_id = type_id;
     result.contract_type = type_id;
-    result.kind = static_cast<uint32_t>(LoweringKind::CALLBACK);
-    result.status = static_cast<uint32_t>(LoweringStatus::UNSUPPORTED);
-    result.reason = static_cast<uint32_t>(LoweringReason::NOT_A_RECORD);
+    result.kind = std::to_underlying(LoweringKind::CALLBACK);
+    result.status = std::to_underlying(LoweringStatus::UNSUPPORTED);
+    result.reason = std::to_underlying(LoweringReason::NOT_A_RECORD);
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
@@ -1890,11 +1893,11 @@ LoweringResult evaluate_callback(const ABIModule &module, Hash128 type_id) {
     const auto &first_field = module.fields[type->field_begin + static_cast<uint32_t>(first)];
     const auto &second_field = module.fields[type->field_begin + static_cast<uint32_t>(second)];
     if (first_field.offset == 0 && second_field.offset == 8) {
-        result.status = static_cast<uint32_t>(LoweringStatus::DIRECT);
-        result.reason = static_cast<uint32_t>(LoweringReason::OK);
+        result.status = std::to_underlying(LoweringStatus::DIRECT);
+        result.reason = std::to_underlying(LoweringReason::OK);
     } else {
-        result.status = static_cast<uint32_t>(LoweringStatus::NEEDS_ADAPTER);
-        result.reason = static_cast<uint32_t>(LoweringReason::LAYOUT);
+        result.status = std::to_underlying(LoweringStatus::NEEDS_ADAPTER);
+        result.reason = std::to_underlying(LoweringReason::LAYOUT);
     }
     return result;
 }
@@ -1903,15 +1906,15 @@ LoweringResult evaluate_opaque(const ABIModule &module, Hash128 type_id) {
     LoweringResult result;
     result.type_id = type_id;
     result.contract_type = type_id;
-    result.kind = static_cast<uint32_t>(LoweringKind::OPAQUE);
-    result.status = static_cast<uint32_t>(LoweringStatus::UNSUPPORTED);
-    result.reason = static_cast<uint32_t>(LoweringReason::NOT_A_RECORD);
+    result.kind = std::to_underlying(LoweringKind::OPAQUE);
+    result.status = std::to_underlying(LoweringStatus::UNSUPPORTED);
+    result.reason = std::to_underlying(LoweringReason::NOT_A_RECORD);
 
     const Type *type = find_type_by_id(module, type_id);
     if (!type || type->kind != TypeKind::RECORD) return result;
     // An opaque handle is used through accessors; its layout is not consumed.
-    result.status = static_cast<uint32_t>(LoweringStatus::DIRECT);
-    result.reason = static_cast<uint32_t>(LoweringReason::OK);
+    result.status = std::to_underlying(LoweringStatus::DIRECT);
+    result.reason = std::to_underlying(LoweringReason::OK);
     return result;
 }
 
@@ -2703,7 +2706,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         || !read_u32(bytes, header_offset, directory_offset, error))
         return false;
     if (version != kFormatVersion || hash_algorithm != kHashAlgorithm) {
-        error = fmt::format(
+        error = std::format(
             "unsupported ABIX format or hash algorithm "
             "(file version {:#x}, hash {}, supported version {:#x}, hash {})",
             version, hash_algorithm, kFormatVersion, kHashAlgorithm);
@@ -2728,7 +2731,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
             || !read_u32(bytes, entry_offset, entry.flags, error))
             return false;
         if (id == 0
-            || directory.count(id) != 0
+            || directory.contains(id)
             || !in_bounds(entry.offset, entry.byte_length, bytes.size())
             || !table_size_matches(entry.byte_length, entry.count, entry.entry_size)) {
             error = "invalid section directory entry";
@@ -2832,7 +2835,9 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
         result.assign(reinterpret_cast<const char *>(bytes.data() + string_base + offset), length);
         return true;
     };
-    module = {};
+    // mcpp scans a line that begins with `module =` as a module declaration; keep the
+    // assignment inside an expression so the scanner sees `(void)`.
+    (void)(module = {});
     size_t target_offset = target_table->offset;
     if (!read_u32(bytes, target_offset, module.arch, error)
         || !read_u32(bytes, target_offset, module.os, error)
@@ -3118,8 +3123,8 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
             || !read_u32(bytes, contract_offset, mode, error)
             || !read_u32(bytes, contract_offset, record.flags, error)
             || !read_hash(bytes, contract_offset, record.release, error)
-            || target > static_cast<uint32_t>(OwnershipTarget::RETURN)
-            || mode > static_cast<uint32_t>(OwnershipMode::COPY)) {
+            || target > std::to_underlying(OwnershipTarget::RETURN)
+            || mode > std::to_underlying(OwnershipMode::COPY)) {
             error = "invalid ownership contract record";
             return false;
         }
@@ -3143,7 +3148,7 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
             || !read_u32(bytes, error_offset, condition, error)
             || !read_hash(bytes, error_offset, record.error_set, error)
             || record.domain == 0
-            || status > static_cast<uint32_t>(StatusSource::RETURN_FIELD)) {
+            || status > std::to_underlying(StatusSource::RETURN_FIELD)) {
             error = "invalid error contract record";
             return false;
         }
@@ -3205,9 +3210,9 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
             || !read_u32(bytes, lowering_offset, record.reason, error)
             || !read_u32(bytes, lowering_offset, record.pointer_field, error)
             || !read_u32(bytes, lowering_offset, record.length_field, error)
-            || record.kind > static_cast<uint32_t>(LoweringKind::OWNED_SPAN)
-            || record.status > static_cast<uint32_t>(LoweringStatus::UNSUPPORTED)
-            || record.reason > static_cast<uint32_t>(LoweringReason::LAYOUT)) {
+            || record.kind > std::to_underlying(LoweringKind::OWNED_SPAN)
+            || record.status > std::to_underlying(LoweringStatus::UNSUPPORTED)
+            || record.reason > std::to_underlying(LoweringReason::LAYOUT)) {
             error = "invalid lowering record";
             return false;
         }

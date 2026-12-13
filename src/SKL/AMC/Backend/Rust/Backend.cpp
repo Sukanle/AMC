@@ -13,15 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Rust/Rust.h"
-#include "SKL/AMC/IR/Artifact.h"
-#include "SKL/AMC/IR/LoweringJson.h"
-#include "SKL/AMC/Lang/Lang.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/CodeIn.h"
-#include "SKL/AMC/Backend/Codegen.h"
-#include "SKL/AMC/Core/Generated.h"
-#include "SKL/AMC/Artifact/Metadata.h"
+import skl.amc.artifact;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include "SKL/AMC/Core/GeneratedMacros.h"
+#include <filesystem>
+#include <utility>
+
 
 #include <algorithm>
 #include <cctype>
@@ -34,7 +37,8 @@
 #include <set>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
@@ -94,13 +98,13 @@
 namespace skl::amc::lang::rust {
 namespace {
 
-// Thin wrapper over `fmt::memory_buffer` so the emit helpers read like a file
+// Thin wrapper over `std::string` so the emit helpers read like a file
 // stream while the projection is built in memory.
 struct Output {
-    fmt::memory_buffer &buffer;
+    std::string &buffer;
     template<typename... Args>
-    void print(fmt::format_string<Args...> format, Args &&...args) {
-        fmt::format_to(std::back_inserter(buffer), format, std::forward<Args>(args)...);
+    void print(std::format_string<Args...> format, Args &&...args) {
+        std::format_to(std::back_inserter(buffer), format, std::forward<Args>(args)...);
     }
 };
 
@@ -236,7 +240,7 @@ public:
         for (const auto &type : m.types) {
             std::string candidate = rust_ident(type.name);
             const auto count = used[candidate]++;
-            if (count != 0) candidate += fmt::format("_{}", count);
+            if (count != 0) candidate += std::format("_{}", count);
             names.push_back(std::move(candidate));
         }
         // Spelling -> type index for value types only. Pointers are excluded so
@@ -302,7 +306,7 @@ public:
             return "*mut core::ffi::c_void";
         }
         // A pointer-to-pointer (or any residual indirection) is not modelled.
-        if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
+        if (pointee.contains('*') || pointee.contains('&'))
             return is_const ? "*const core::ffi::c_void" : "*mut core::ffi::c_void";
         const std::string base = resolve_spelling(pointee);
         if (base.empty() || base == "()") return is_const ? "*const core::ffi::c_void" : "*mut core::ffi::c_void";
@@ -333,7 +337,7 @@ public:
         } else if (pointee.rfind("const ", 0) == 0) {
             pointee = pointee.substr(6);
         }
-        if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos) return {};
+        if (pointee.contains('*') || pointee.contains('&')) return {};
         const auto found = by_spelling.find(normalise_type_spelling(pointee));
         if (found == by_spelling.end()) return {};
         const amc::Type &target = m.types[static_cast<size_t>(found->second)];
@@ -358,8 +362,7 @@ public:
         } else {
             return "core::ffi::c_void";
         }
-        if (pointee.find('*') != std::string::npos || pointee.find('&') != std::string::npos)
-            return "core::ffi::c_void";
+        if (pointee.contains('*') || pointee.contains('&')) return "core::ffi::c_void";
         const std::string base = resolve_spelling(pointee);
         return base.empty() || base == "()" ? std::string("core::ffi::c_void") : base;
     }
@@ -394,7 +397,7 @@ public:
             if (candidate.owner_type == function.owner_type && rust_ident(candidate.name) == base) ++count;
         if (count <= 1) return base;
         const amc::Hash128 identity = amc::function_identity(function);
-        return base + fmt::format("_{:08x}", identity.lo);
+        return base + std::format("_{:08x}", identity.lo);
     }
 
     // A value can cross the generated API without the caller proving a raw
@@ -410,7 +413,7 @@ public:
         const amc::Type &result = m.types[static_cast<size_t>(return_index)];
         const bool returns_void =
             result.kind == amc::TypeKind::PRIMITIVE
-            && (result.primitive_abi & 0xffu) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+            && (result.primitive_abi & 0XFFU) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
         if (!returns_void && !is_safe_value(function.return_type)) return false;
         for (const auto &parameter : function.params)
             if (!is_safe_value(parameter.type_id)) return false;
@@ -426,7 +429,7 @@ private:
         if (!seen.emplace(id.lo, id.hi).second) return true;
         switch (type.kind) {
             case amc::TypeKind::PRIMITIVE:
-                return (type.primitive_abi & 0xffu) != static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+                return (type.primitive_abi & 0XFFU) != static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             case amc::TypeKind::ENUM: return true;
             case amc::TypeKind::RECORD:
                 for (uint32_t i = 0; i < type.field_count; ++i)
@@ -565,9 +568,9 @@ void emit_alias(Output &o, const Projector &p, const amc::Type &type) {
 // a guessed Rust struct. ABIX-STD boundary types (abix_*) are projected.
 static bool is_projectable_name(const std::string &name) {
     if (name.rfind("abix_", 0) == 0) return true;
-    if (name.find("std::") != std::string::npos) return false;
-    if (name.find('<') != std::string::npos) return false;
-    if (name.find('&') != std::string::npos) return false;
+    if (name.contains("std::")) return false;
+    if (name.contains('<')) return false;
+    if (name.contains('&')) return false;
     return true;
 }
 
@@ -647,18 +650,18 @@ void emit_functions(Output &o, const Projector &p) {
         for (size_t i = 0; i < function->params.size(); ++i) {
             const auto &parameter = function->params[i];
             const std::string parameter_name =
-                parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
+                parameter.name.empty() ? std::format("arg{}", i) : rust_field_ident(parameter.name);
             if (i != 0) {
                 signature.params += ", ";
                 signature.args += ", ";
             }
-            signature.params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
+            signature.params += std::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
             signature.args += parameter_name;
         }
         const int return_index = p.index_of(function->return_type);
         signature.returns_void = return_index >= 0
                               && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
-                              && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                              && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0XFFU)
                                      == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
         signature.safe = p.is_safe_function(*function);
         const std::string link_symbol = function->symbol.empty() ? function->name : function->symbol;
@@ -733,12 +736,12 @@ void emit_owned(Output &o, const Projector &p) {
             for (size_t i = 0; i < create->params.size(); ++i) {
                 const auto &parameter = create->params[i];
                 const std::string parameter_name =
-                    parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
+                    parameter.name.empty() ? std::format("arg{}", i) : rust_field_ident(parameter.name);
                 if (i != 0) {
                     params += ", ";
                     args += ", ";
                 }
-                params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
+                params += std::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
                 args += parameter_name;
             }
             o.print("    /// Call `{}` and take ownership of the result.\n", create->name);
@@ -770,20 +773,20 @@ void emit_owned(Output &o, const Projector &p) {
                     if (candidate.name == method.name) ++same_name;
                 if (same_name > 1) {
                     const amc::Hash128 identity = amc::function_identity(*function);
-                    method_name += fmt::format("_{:08x}", identity.lo);
+                    method_name += std::format("_{:08x}", identity.lo);
                 }
                 std::string params, args;
                 for (size_t i = 1; i < function->params.size(); ++i) {
                     const auto &parameter = function->params[i];
                     const std::string parameter_name =
-                        parameter.name.empty() ? fmt::format("arg{}", i - 1) : rust_field_ident(parameter.name);
-                    params += fmt::format(", {}: {}", parameter_name, p.field_type(parameter.type_id));
-                    args += fmt::format(", {}", parameter_name);
+                        parameter.name.empty() ? std::format("arg{}", i - 1) : rust_field_ident(parameter.name);
+                    params += std::format(", {}: {}", parameter_name, p.field_type(parameter.type_id));
+                    args += std::format(", {}", parameter_name);
                 }
                 const int return_index = p.index_of(function->return_type);
                 const bool returns_void = return_index >= 0
                                        && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
-                                       && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                                       && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0XFFU)
                                               == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
                 if (returns_void)
                     o.print("    pub fn {}(&mut self{}) {{ amc_ffi!({}(self.ptr{})); }}\n", method_name, params,
@@ -1638,7 +1641,7 @@ void emit_safe_facade(Output &o, const Projector &p) {
         for (size_t i = 0; i < function.params.size(); ++i) {
             const auto &parameter = function.params[i];
             const std::string parameter_name =
-                parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
+                parameter.name.empty() ? std::format("arg{}", i) : rust_field_ident(parameter.name);
             const std::string wrapper = safe_wrapper_name(
                 p, parameter.type_id, parameter_is_borrowed_owner(p, function, static_cast<uint32_t>(i)));
             if (!wrapper.empty()) {
@@ -1680,7 +1683,7 @@ void emit_safe_facade(Output &o, const Projector &p) {
                     prelude += ", "
                              + view.encoding_field
                              + ": "
-                             + fmt::to_string(view.encoding)
+                             + std::format("{}", view.encoding)
                              + ", "
                              + view.flags_field
                              + ": 0";
@@ -1707,7 +1710,7 @@ void emit_safe_facade(Output &o, const Projector &p) {
             const amc::Type &result = p.m.types[static_cast<size_t>(return_index)];
             entry.returns_void =
                 result.kind == amc::TypeKind::PRIMITIVE
-                && (result.primitive_abi & 0xffu) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+                && (result.primitive_abi & 0XFFU) == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
         }
         if (!entry.returns_void) {
             const std::string wrapper = safe_wrapper_name(p, function.return_type, returns_borrowed_owner(p, function));
@@ -1874,7 +1877,7 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
                                    && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
-                                   && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                                   && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0XFFU)
                                           == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             o.print("    {}: unsafe extern \"C\" fn({}){},\n", rust_field_ident(method->name), params,
                 returns_void ? "" : " -> " + p.field_type(method->return_type));
@@ -1925,7 +1928,7 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
                                    && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
-                                   && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                                   && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0XFFU)
                                           == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             o.print(
                 "            {}: core::mem::transmute::<usize, unsafe extern \"C\" fn({}){}>(entries[Self::{}_SLOT as "
@@ -1950,7 +1953,7 @@ void emit_interface_proxies(Output &o, const Projector &p) {
             const int return_index = p.index_of(method->return_type);
             const bool returns_void = return_index >= 0
                                    && p.m.types[static_cast<size_t>(return_index)].kind == amc::TypeKind::PRIMITIVE
-                                   && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0xffu)
+                                   && (p.m.types[static_cast<size_t>(return_index)].primitive_abi & 0XFFU)
                                           == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
             if (returns_void)
                 o.print("    pub fn {}(&self{}) {{ unsafe {{ (self.{})(self.object{}) }} }}\n",
@@ -2056,12 +2059,12 @@ void emit_errors(Output &o, const Projector &p) {
             for (size_t i = 0; i < function.params.size(); ++i) {
                 const auto &parameter = function.params[i];
                 const std::string parameter_name =
-                    parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
+                    parameter.name.empty() ? std::format("arg{}", i) : rust_field_ident(parameter.name);
                 if (i != 0) {
                     params += ", ";
                     call_args += ", ";
                 }
-                params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
+                params += std::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
                 call_args += parameter_name;
             }
             if (set == nullptr) {
@@ -2100,14 +2103,14 @@ void emit_errors(Output &o, const Projector &p) {
             const bool is_value = (i == record.value_parameter);
             const auto &parameter = function.params[i];
             const std::string parameter_name =
-                parameter.name.empty() ? fmt::format("arg{}", i) : rust_field_ident(parameter.name);
+                parameter.name.empty() ? std::format("arg{}", i) : rust_field_ident(parameter.name);
             if (!call_args.empty()) call_args += ", ";
             if (is_value) {
                 call_args += "&mut value";
                 continue;
             }
             if (!params.empty()) params += ", ";
-            params += fmt::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
+            params += std::format("{}: {}", parameter_name, p.field_type(parameter.type_id));
             call_args += parameter_name;
         }
 
@@ -2259,7 +2262,7 @@ std::string primitive_rust_type(const amc::Type &type) {
 }
 
 std::string primitive_rust_type(uint32_t primitive_abi) {
-    const uint32_t kind = primitive_abi & 0xffu;
+    const uint32_t kind = primitive_abi & 0XFFU;
     const uint32_t width = (primitive_abi & amc::primitive_width_mask) >> amc::primitive_width_shift;
     switch (static_cast<amc::PrimitiveABIKind>(kind)) {
         case amc::PrimitiveABIKind::AMC_VOID:           return "()";
@@ -2312,7 +2315,7 @@ std::string primitive_rust_type(uint32_t primitive_abi) {
 
 std::string generate_projection(const amc::ABIModule &module, const amc::ir::LoweringResult *lowering) {
     Projector projector(module, lowering);
-    fmt::memory_buffer buffer;
+    std::string buffer;
     Output o{buffer};
     o.print(AMC_GENERATED_FILE_WARNING("//"));
     o.print("// ABI: {} {} (arch={}, os={}, abi={})\n", module.package_name, module.package_version, module.arch,
@@ -2363,7 +2366,7 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     const bool omit_metadata = no_metadata != nullptr && *no_metadata != '\0' && std::string(no_metadata) != "0";
     if (!omit_metadata) {
         std::string error;
-        if (!emit_metadata_region(o, module, error)) fmt::print(stderr, "{}\n", error);
+        if (!emit_metadata_region(o, module, error)) std::print(stderr, "{}\n", error);
     }
 
     // A zero-allocation reader for the ABIX Metadata Region. The default
@@ -2373,7 +2376,7 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     // `--rust-shared-metadata`; `--rust-embedded-metadata` names the default.
     // `--rust-no-metadata` omits both the region bytes and the reader for a
     // minimal binding file.
-    if (omit_metadata) return fmt::to_string(buffer);
+    if (omit_metadata) return std::format("{}", buffer);
     const char *embedded_metadata = std::getenv("AMC_RUST_EMBEDDED_METADATA");
     const bool force_embedded =
         embedded_metadata != nullptr && *embedded_metadata != '\0' && std::string(embedded_metadata) != "0";
@@ -2387,7 +2390,7 @@ std::string generate_projection(const amc::ABIModule &module, const amc::ir::Low
     } else {
         o.print("{}", amc::backend::read_codein_text("Rust/MetaData.rs"));
     }
-    return fmt::to_string(buffer);
+    return std::format("{}", buffer);
 }
 
 int run_backend(const char *input, const char *output) {
@@ -2399,14 +2402,14 @@ int run_backend(const char *input, const char *output) {
     amc::ir::LoadOptions load_options;
     load_options.semantic = false;
     if (!amc::ir::load_artifact(input, artifact, error, load_options)) {
-        fmt::print(stderr, "{}\n", error);
+        std::print(stderr, "{}\n", error);
         return 1;
     }
     amc::ABIModule module = std::move(artifact.abi);
     amc::ir::LoweringResult lowering = std::move(artifact.lowering);
     std::string lowering_error;
     if (!amc::ir::apply_lowering_contracts(lowering, module, lowering_error)) {
-        fmt::print(stderr, "{}\n", lowering_error);
+        std::print(stderr, "{}\n", lowering_error);
         return 1;
     }
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
@@ -2416,17 +2419,17 @@ int run_backend(const char *input, const char *output) {
         std::error_code ec;
         llvm::raw_fd_ostream file(output, ec, llvm::sys::fs::OF_Text);
         if (ec) {
-            fmt::print(stderr, "cannot write {}: {}\n", output, ec.message());
+            std::print(stderr, "cannot write {}: {}\n", output, ec.message());
             return 1;
         }
         file << projection;
         file.close();
         if (file.has_error()) {
-            fmt::print(stderr, "cannot write {}: {}\n", output, file.error().message());
+            std::print(stderr, "cannot write {}: {}\n", output, file.error().message());
             return 1;
         }
     } catch (const std::exception &e) {
-        fmt::print(stderr, "cannot write {}: {}\n", output, e.what());
+        std::print(stderr, "cannot write {}: {}\n", output, e.what());
         return 1;
     }
     return 0;

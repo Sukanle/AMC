@@ -1,0 +1,25 @@
+[package]
+namespace = "amc"
+name = "bench"
+version = "0.7.0"
+description = "AMC performance baselines, run by mcpp test through mcpplibs.mtest"
+license = "Apache-2.0"
+standard = "c++23"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = []
+include_dirs = ["../../include", "../extern/include"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.artifact = { path = "../artifact" }
+amc.pass = { path = "../pass" }
+amc.query = { path = "../query" }
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.5"
+
+[test]
+discover = ["tests/bench/**/*.cpp"]

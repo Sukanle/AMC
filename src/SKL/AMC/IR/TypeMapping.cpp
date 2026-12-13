@@ -1,3 +1,6 @@
+#include <string>
+import skl.amc.core;
+
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,7 +16,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/IR/TypeMapping.h"
 
 namespace skl::amc::ir {
 

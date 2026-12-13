@@ -1,3 +1,4 @@
+#include <print>
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.core;
+
+#include <string>
+#include <utility>
 #include "SKL/AMC/Tool/MCP.h"
 
 namespace skl::amc::mcp {
@@ -41,7 +46,7 @@ amc::Json make_error(const amc::Json &id, long long code, const std::string &mes
 }
 
 void respond(amc::Json response) {
-    fmt::print("{}\n", response.dump());
+    std::print("{}\n", response.dump());
     std::fflush(stdout);
 }
 

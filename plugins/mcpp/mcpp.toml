@@ -1,0 +1,41 @@
+# skl.mplugin.amc — AMC as an mcpp build plugin.
+#
+# A build plugin's id is `<owner>.mplugin.<name>`; its module and C++ namespace
+# are the id. A project imports it from `build.mcpp`:
+#
+#   [build-dependencies]
+#   skl.mplugin.amc = { version = "0.7.0", host-module = true }
+#
+#   import mcpp;
+#   import skl.mplugin.amc;
+#   int main() {
+#       skl::mplugin::amc::options o;
+#       o.input.files   = { "include/math_api.hpp" };
+#       o.input.symbols = { "math::add", "math::Point" };
+#       return skl::mplugin::amc::configure(o) ? 0 : 1;
+#   }
+#
+# The plugin is a *tool* in mcpp's taxonomy: it runs the AMC interface compiler
+# as declared build edges. It does not compile a translation unit mcpp cannot
+# compile, and it does not link anything.
+[package]
+namespace = "skl.mplugin"
+name = "amc"
+version = "0.7.0"
+description = "AMC interface compiler as an mcpp build plugin: ABIX contracts, cross-language projections and ABI verification as build edges"
+license = "Apache-2.0"
+authors = ["Sukanle"]
+repo = "https://github.com/Sukanle/AMC"
+platforms = ["linux", "macos", "windows"]
+# `mcpp::self write` is how the managed manifest is emitted without doing
+# construction while `build.mcpp` runs (protocol 20).
+mcpp = ">=2026.11.19.1"
+
+[lib]
+path = "src/amc.cppm"
+
+[build]
+sources = ["src/*.cppm"]
+
+[targets.amc]
+kind = "lib"

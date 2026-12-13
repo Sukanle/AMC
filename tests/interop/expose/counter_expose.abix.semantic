@@ -1,0 +1,306 @@
+{
+	"schema":	"amc.semantic/2",
+	"rules_version":	1,
+	"package":	"cpp",
+	"version":	"",
+	"types":	[
+		{
+			"id":	"707c45f10263e1aa4741a19945d4fd8b",
+			"kind":	"record",
+			"name":	"Counter",
+			"const":	false,
+			"volatile":	false,
+			"abi_type":	"6934fedff52ddc975babbbff6e40bf44"
+		}, {
+			"id":	"e7c6906fc2a1aa1ef667d25650f8c583",
+			"kind":	"builtin",
+			"name":	"int",
+			"const":	false,
+			"volatile":	false,
+			"abi_type":	"53e367bfd4eefce89c3b34de737dfba0"
+		}, {
+			"id":	"c52a0c384ea6dc3b2dff30408df6c2d5",
+			"kind":	"builtin",
+			"name":	"void",
+			"const":	false,
+			"volatile":	false,
+			"abi_type":	"3f2cc66ffb32bc71e46ead803b73fdd0"
+		}, {
+			"id":	"913841c4816990fc8afe6ba63543c75b",
+			"kind":	"builtin",
+			"name":	"unsigned long",
+			"const":	false,
+			"volatile":	false,
+			"abi_type":	"a6009de9a74599c845cbdcb725b53eeb"
+		}, {
+			"id":	"82aad0b348863e3fad4302e741d9597d",
+			"kind":	"builtin",
+			"name":	"unsigned int",
+			"const":	false,
+			"volatile":	false,
+			"abi_type":	"a696dfffc0ff9eb20004fdfbc44e6176"
+		}, {
+			"id":	"5569c7837e9b6dd250f93e0388abe5ee",
+			"kind":	"pointer",
+			"name":	"Counter*",
+			"const":	false,
+			"volatile":	false,
+			"abi_type":	"b38bc8b47cbef282058fe108580547ea"
+		}
+	],
+	"records":	[
+		{
+			"type":	"707c45f10263e1aa4741a19945d4fd8b",
+			"polymorphic":	false,
+			"abstract":	false,
+			"template_primary":	false,
+			"bases":	[],
+			"fields":	[
+				{
+					"name":	"value_",
+					"type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+					"bit_offset":	0,
+					"bit_width":	0,
+					"visibility":	2,
+					"static":	false,
+					"mutable":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}
+	],
+	"functions":	[
+		{
+			"id":	"4594e9a4ec1abc847b4b565a87bc6acd",
+			"kind":	"member_function",
+			"name":	"Counter::Counter",
+			"unqualified_name":	"Counter",
+			"owner":	"707c45f10263e1aa4741a19945d4fd8b",
+			"return_type":	"c52a0c384ea6dc3b2dff30408df6c2d5",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"56bd364b6812bab438b79fa02a930787",
+			"parameters":	[
+				{
+					"name":	"initial",
+					"type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+					"category":	0,
+					"variadic":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}, {
+			"id":	"74679bea46ff8ecf6cc2913ef44f4b00",
+			"kind":	"member_function",
+			"name":	"Counter::get",
+			"unqualified_name":	"get",
+			"owner":	"707c45f10263e1aa4741a19945d4fd8b",
+			"return_type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"d70d1a8535dbc0d3518a826e931e07a2",
+			"parameters":	[],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}, {
+			"id":	"3a604a04e6ca3efd864a9e30cd91ec5e",
+			"kind":	"member_function",
+			"name":	"Counter::add",
+			"unqualified_name":	"add",
+			"owner":	"707c45f10263e1aa4741a19945d4fd8b",
+			"return_type":	"c52a0c384ea6dc3b2dff30408df6c2d5",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"570af6a042b9d1a579c6a36e3ca7d018",
+			"parameters":	[
+				{
+					"name":	"amount",
+					"type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+					"category":	0,
+					"variadic":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}, {
+			"id":	"c55aaa615f0357887e263b30cfeeb481",
+			"kind":	"free_function",
+			"name":	"abix_Counter_create",
+			"unqualified_name":	"abix_Counter_create",
+			"return_type":	"5569c7837e9b6dd250f93e0388abe5ee",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"fca58f15f00838a1b0eb8f371adeb46f",
+			"parameters":	[
+				{
+					"name":	"arg0",
+					"type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+					"category":	0,
+					"variadic":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}, {
+			"id":	"bb2bd9466dec212effbb50b18a73a242",
+			"kind":	"free_function",
+			"name":	"abix_Counter_destroy",
+			"unqualified_name":	"abix_Counter_destroy",
+			"return_type":	"c52a0c384ea6dc3b2dff30408df6c2d5",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"05308f34babc438b5e58061286e04c6a",
+			"parameters":	[
+				{
+					"name":	"self",
+					"type":	"5569c7837e9b6dd250f93e0388abe5ee",
+					"category":	0,
+					"variadic":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}, {
+			"id":	"ba536beeb8db1dc0308fd9517348aa7c",
+			"kind":	"free_function",
+			"name":	"abix_Counter_get",
+			"unqualified_name":	"abix_Counter_get",
+			"return_type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"64b8d1b4f0886e1d70acc46e9e0f5810",
+			"parameters":	[
+				{
+					"name":	"self",
+					"type":	"5569c7837e9b6dd250f93e0388abe5ee",
+					"category":	0,
+					"variadic":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}, {
+			"id":	"84fee9a9597217802bd9c66d47a9d12c",
+			"kind":	"free_function",
+			"name":	"abix_Counter_add",
+			"unqualified_name":	"abix_Counter_add",
+			"return_type":	"c52a0c384ea6dc3b2dff30408df6c2d5",
+			"variadic":	false,
+			"noexcept":	false,
+			"static":	false,
+			"virtual":	false,
+			"constexpr":	false,
+			"template_primary":	false,
+			"abi_signature":	"511dbdcb016c86d507f81947e8aad40c",
+			"parameters":	[
+				{
+					"name":	"self",
+					"type":	"5569c7837e9b6dd250f93e0388abe5ee",
+					"category":	0,
+					"variadic":	false
+				}, {
+					"name":	"amount",
+					"type":	"e7c6906fc2a1aa1ef667d25650f8c583",
+					"category":	0,
+					"variadic":	false
+				}
+			],
+			"source":	{
+				"file":	"",
+				"line":	0,
+				"column":	0
+			}
+		}
+	],
+	"ownership":	[],
+	"exposed":	[
+		{
+			"type":	"707c45f10263e1aa4741a19945d4fd8b",
+			"abi_type":	"6934fedff52ddc975babbbff6e40bf44",
+			"name":	"Counter",
+			"symbol":	"Counter",
+			"constructor":	true,
+			"opaque":	true,
+			"create":	"fca58f15f00838a1b0eb8f371adeb46f",
+			"destroy":	"05308f34babc438b5e58061286e04c6a",
+			"methods":	[
+				{
+					"name":	"get",
+					"symbol":	"abix_Counter_get",
+					"signature":	"64b8d1b4f0886e1d70acc46e9e0f5810"
+				}, {
+					"name":	"add",
+					"symbol":	"abix_Counter_add",
+					"signature":	"511dbdcb016c86d507f81947e8aad40c"
+				}
+			]
+		}
+	],
+	"templates":	[],
+	"instances":	[],
+	"rust":	{
+		"cargo":	{
+			"package_id":	"",
+			"manifest_path":	"",
+			"workspace_root":	"",
+			"target_directory":	"",
+			"workspace_members":	[],
+			"default_members":	[],
+			"dependencies":	[]
+		},
+		"generics":	[],
+		"traits":	[],
+		"errors":	[],
+		"lifetimes":	[],
+		"trait_objects":	[],
+		"async_functions":	[],
+		"containers":	[]
+	}
+}

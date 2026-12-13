@@ -1,0 +1,28 @@
+[package]
+namespace = "amc"
+name = "platform"
+version = "0.7.0"
+description = "AMC logical module platform"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/platform.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+abix.binary = { path = "../../../ABIX/packages/binary", linkage = "static" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+mics.macros = { path = "../../../ABIX/MICS/macros" }
+
+[targets.platform]
+kind = "lib"
+exports = ["*skl*"]

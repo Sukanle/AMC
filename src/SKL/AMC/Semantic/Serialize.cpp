@@ -13,20 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Semantic/Serialize.h"
+import skl.amc.core;
 
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/Json.h"
-#include "SKL/AMC/Semantic/Identity.h"
+
 
 #include <cerrno>
 #include <cstdlib>
 #include <string_view>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
-#include "SKL/AMC/Semantic/Reflect.h"
 
 namespace skl::amc::semantic {
 namespace {
@@ -36,7 +37,7 @@ constexpr std::string_view semantic_schema = "amc.semantic/2";
 using skl::amc::reflect::enum_name;
 using skl::amc::reflect::enum_value;
 
-std::string id_hex(Hash128 value) { return fmt::format("{:016x}{:016x}", value.hi, value.lo); }
+std::string id_hex(Hash128 value) { return std::format("{:016x}{:016x}", value.hi, value.lo); }
 
 bool parse_hex_u64(std::string_view text, uint64_t &value) {
     if (text.empty()) return false;
@@ -747,7 +748,11 @@ bool read_semantic_json(const std::string &path, SemanticModule &module, std::st
         return false;
     }
 
-    module = {};
+    // mcpp scans a line that begins with `module =` as a module declaration; keep the
+
+    // assignment inside an expression so the scanner sees `(void)`.
+
+    (void)(module = {});
     module.rules_version = static_cast<uint32_t>(number_field(root, "rules_version"));
     if (module.rules_version == 0) module.rules_version = semantic_rules_version;
     module.package_name = string_field(root, "package");

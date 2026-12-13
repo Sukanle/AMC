@@ -13,9 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Util/Json.h"
 
-#include <fmt/format.h>
+import skl.amc.core;
+
+#include <string>
+#include <format>
 
 namespace skl::amc::util {
 
@@ -31,8 +33,8 @@ std::string escape_json(const std::string &value) {
             case '\r': output += "\\r"; break;
             case '\t': output += "\\t"; break;
             default:
-                if (c < 0x20)
-                    output += fmt::format("\\u{:04x}", static_cast<unsigned>(c));
+                if (c < 0X20)
+                    output += std::format("\\u{:04x}", static_cast<unsigned>(c));
                 else
                     output += static_cast<char>(c);
         }

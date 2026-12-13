@@ -15,9 +15,8 @@
  */
 #pragma once
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/IR/Lowering.h"
 
+#include <cstdint>
 #include <string>
 
 namespace skl::amc::lang::rust {

@@ -1,7 +1,7 @@
 #pragma once
+#include "MICS.h"
 
 #include "SKL/AMC/CLI/CLI.h"
-#include "SKL/AMC/Support/EnumReflect.h"
 
 // Command spellings are the single source of truth for both LLVM subcommand
 // dispatch and `--help`. Keep `Command::NONE` unregistered so it is only used

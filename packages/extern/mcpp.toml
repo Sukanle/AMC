@@ -1,0 +1,40 @@
+[package]
+namespace = "amc"
+name = "extern"
+version = "0.0.0"
+description = "Host dependency adapter: LLVM/Clang, toml++, ABIX v0.6.0 and MICS headers plus their shared libraries"
+license = "Apache-2.0"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["src/anchor.c"]
+include_dirs = ["include"]
+c_standard = "c23"
+
+[targets.extern]
+kind = "lib"
+
+[runtime]
+libraries = [
+  "clang-cpp",
+  "LLVM",
+  "abix-binary",
+  "abix-interface-abi",
+  "abix-runtime-rcu",
+  "abix-runtime-pool",
+  "abix-runtime-search",
+]
+link_library_dirs = ["lib"]
+runtime_search_dirs = ["lib"]
+artifacts = [
+  { role = "library", path = "lib/libLLVM.so.23.1", provenance = "host" },
+  { role = "library", path = "lib/libclang-cpp.so.23.1", provenance = "host" },
+  { role = "library", path = "lib/libabix-runtime-rcu.so.0.6.0", provenance = "host" },
+  { role = "library", path = "lib/libabix-runtime-pool.so.0.6.0", provenance = "host" },
+  { role = "library", path = "lib/libabix-runtime-search.so.0.6.0", provenance = "host" },
+]
+
+[dependencies]
+# The host libLLVM is a libstdc++ build; the toolchain defaults to libc++.
+# This package supplies the libstdc++ headers, the std module and -stdlib.
+amc.libstdcxx = { path = "../../vendor/libstdcxx" }

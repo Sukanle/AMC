@@ -41,7 +41,7 @@ skl::amc::ABIModule make_module(size_t count) {
     skl::amc::Type int_type;
     int_type.name = "int";
     int_type.kind = skl::amc::TypeKind::PRIMITIVE;
-    int_type.id = skl::amc::hash_text("int", 0x54595045ULL);
+    int_type.id = skl::amc::hash_text("int", 0X54595045ULL);
     int_type.size = 4;
     int_type.align = 4;
     int_type.primitive_abi =
@@ -55,7 +55,7 @@ skl::amc::ABIModule make_module(size_t count) {
         skl::amc::Type type;
         type.name = name;
         type.kind = skl::amc::TypeKind::RECORD;
-        type.id = skl::amc::hash_text(name, 0x54595045ULL);
+        type.id = skl::amc::hash_text(name, 0X54595045ULL);
         type.size = 4;
         type.align = 4;
         type.field_begin = static_cast<uint32_t>(module.fields.size());
@@ -75,7 +75,7 @@ skl::amc::ABIModule make_module(size_t count) {
         const std::string name = "perf::fn" + std::to_string(i);
         skl::amc::Function function;
         function.name = name;
-        function.signature = skl::amc::hash_text(name + ":signature", 0x5349474eULL);
+        function.signature = skl::amc::hash_text(name + ":signature", 0X5349474EULL);
         function.return_type = int_type.id;
         skl::amc::Parameter parameter;
         parameter.name = "value";

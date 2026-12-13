@@ -13,20 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Cpp/Cpp.h"
-#include "SKL/AMC/Frontend/Cpp/Cpp.h"
-#include "SKL/AMC/Lang/Lang.h"
+import skl.amc.frontend;
 
-#include <fmt/format.h>
+import skl.amc.backend;
+
+import skl.amc.lang;
+
+import skl.amc.core;
+
+#include <string>
+#include "SKL/AMC/Macros.h"
+
+#include <format>
+#include <print>
 
 int main(int argc, char **argv) {
-#ifdef __APPLE__
-    if (!skl::amc::lang::cpp::kClangResourceDir[0]) {
-        fmt::print(stderr,
-            "warning: ABIX_CLANG_RESOURCE_DIR not set at build time; "
-            "built-in headers (stdarg.h, etc.) may not be found.\n");
+    if (const std::string problem = skl::amc::lang::cpp::clang_resource_dir_problem(); !problem.empty()) {
+        std::print(stderr, "amc-cpp: clang resource directory check failed: {}\n", problem);
+        return 2;
     }
-#endif
 
     static const skl::amc::lang::Provider provider{
         "cpp",

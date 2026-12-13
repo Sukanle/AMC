@@ -13,17 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Artifact/Metadata.h"
+import skl.amc.artifact;
+
+import skl.amc.platform;
+
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Platform/ELF.h"
-#include "SKL/AMC/Diagnostics/Error.h"
 
 #include <algorithm>
 #include <string.h>
 #include <string_view>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc {
 namespace {
@@ -50,7 +56,7 @@ constexpr size_t kOffsetHashSize = 104;
 constexpr size_t kOffsetNamesOffset = 112;
 constexpr size_t kOffsetNamesSize = 120;
 
-constexpr uint64_t kMetadataIdDomain = 0x4d45544144415441ULL;   // "METADATA"
+constexpr uint64_t kMetadataIdDomain = 0X4D45544144415441ULL;   // "METADATA"
 
 void append_record(std::vector<uint8_t> &bytes, const void *record, size_t size) {
     const auto *first = static_cast<const uint8_t *>(record);
@@ -93,7 +99,7 @@ Hash128 read_hash(const uint8_t *bytes, size_t offset) {
     return {read_u64(bytes, offset), read_u64(bytes, offset + 8)};
 }
 
-std::string hash_string(Hash128 value) { return fmt::format("0X{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_string(Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
 
 uint64_t expected_desc_size(const MetadataHeader &header) {
     return static_cast<uint64_t>(header.type_count) * sizeof(MetadataTypeRecord)
@@ -607,7 +613,7 @@ bool verify_metadata_region(const std::vector<uint8_t> &region, std::string &err
 }
 
 std::string metadata_header_to_json(const MetadataHeader &header) {
-    return fmt::format(
+    return std::format(
         "{{\"schema\":\"abix.metadata/1\",\"magic\":\"ABIX\""
         ",\"version\":{{\"major\":{}"
         ",\"minor\":{}"
@@ -645,7 +651,7 @@ std::string metadata_header_to_json(const MetadataHeader &header) {
 }
 
 std::string metadata_meta_document(const ABIModule &module, const MetadataHeader &header) {
-    return fmt::format(
+    return std::format(
         "[metadata]\n"
         "build_id = \"{}\"\n"
         "metadata_id = \"{}\"\n"
@@ -673,7 +679,8 @@ std::string metadata_meta_document(const ABIModule &module, const MetadataHeader
 
 bool module_from_region(const uint8_t *data, size_t size, ABIModule &module, std::string &error) {
     error.clear();
-    module = ABIModule{};
+    // mcpp scans a line that begins with `module =` as a module declaration.
+    (void)(module = ABIModule{});
     MetadataHeader header;
     if (!read_metadata_header(data, size, header, error)) return false;
 
@@ -879,7 +886,7 @@ bool read_ownership_contracts(
     for (uint32_t i = 0; i < count; ++i) {
         MetadataOwnershipRecord record{};
         memcpy(&record, records + static_cast<size_t>(i) * sizeof(record), sizeof(record));
-        if (record.target_kind > 1 || record.mode > static_cast<uint32_t>(OwnershipMode::COPY)) {
+        if (record.target_kind > 1 || record.mode > std::to_underlying(OwnershipMode::COPY)) {
             error = "invalid ownership contract record";
             return false;
         }
@@ -926,7 +933,7 @@ bool read_error_contracts(
     for (uint32_t i = 0; i < count; ++i) {
         MetadataErrorRecord record{};
         memcpy(&record, records + static_cast<size_t>(i) * sizeof(record), sizeof(record));
-        if (record.status_source > static_cast<uint32_t>(StatusSource::RETURN_FIELD) || record.domain == 0) {
+        if (record.status_source > std::to_underlying(StatusSource::RETURN_FIELD) || record.domain == 0) {
             error = "invalid error contract record";
             return false;
         }
@@ -981,9 +988,9 @@ bool read_lowering_contracts(
             error = "lowering contract type index is out of range";
             return false;
         }
-        if (record.kind > static_cast<uint32_t>(LoweringKind::OWNED_SPAN)
-            || record.status > static_cast<uint32_t>(LoweringStatus::UNSUPPORTED)
-            || record.reason > static_cast<uint32_t>(LoweringReason::LAYOUT)) {
+        if (record.kind > std::to_underlying(LoweringKind::OWNED_SPAN)
+            || record.status > std::to_underlying(LoweringStatus::UNSUPPORTED)
+            || record.reason > std::to_underlying(LoweringReason::LAYOUT)) {
             error = "invalid lowering contract record";
             return false;
         }
@@ -1381,7 +1388,7 @@ bool verify_target_abi(
         for (uint32_t i = 0; i < header.type_count; ++i) {
             MetadataTypeRecord record{};
             memcpy(&record, base + static_cast<size_t>(i) * sizeof(record), sizeof(record));
-            if (record.kind == static_cast<uint32_t>(TypeKind::POINTER) && record.size != pointer_bytes) {
+            if (record.kind == std::to_underlying(TypeKind::POINTER) && record.size != pointer_bytes) {
                 incompatible = true;
                 out.reasons.push_back("a pointer type is not pointer-sized");
                 break;
@@ -1464,7 +1471,7 @@ bool verify_abi(const uint8_t *data, size_t size, const TargetExpectation &expec
         for (uint32_t i = 0; i < header.type_count; ++i) {
             MetadataTypeRecord record{};
             memcpy(&record, base + static_cast<size_t>(i) * sizeof(record), sizeof(record));
-            if (record.kind != static_cast<uint32_t>(TypeKind::POINTER)) continue;
+            if (record.kind != std::to_underlying(TypeKind::POINTER)) continue;
             if (pointer_bytes == 0)
                 unverifiable = true;
             else if (record.size != pointer_bytes) {

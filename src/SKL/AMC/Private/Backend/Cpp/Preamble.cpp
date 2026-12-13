@@ -13,12 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include "SKL/AMC/Core/GeneratedMacros.h"
+#include <string>
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
-#include "SKL/AMC/Backend/CodeIn.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Core/Generated.h"
 
 namespace skl::amc::lang::backend::cpp {
 
@@ -34,7 +36,7 @@ int Emit::preamble(std::string &error) {
         "#include <stdint.h>\n"
         "#include <string.h>\n");
     // The interface contract constants and typed signature table below name
-    // `InterfaceId` / `mics::util::array`, so pull in those headers only when the
+    // `InterfaceId` / `mics::utils::array`, so pull in those headers only when the
     // module actually declares interfaces; the proxy API is added only when a
     // proxy class is actually generated.
     bool any_owner_handle = false;

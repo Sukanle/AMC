@@ -16,8 +16,8 @@
 #ifndef AMC_IR_CALL_ABI_H
 #define AMC_IR_CALL_ABI_H
 
+#include "SKL/AMC/Macros.h"
 #include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 #include <string>
@@ -141,24 +141,24 @@ struct CallAbiSignature {
 // primitive kinds are preserved. An array must carry an explicit element TypeID
 // (persisted through TYPE_ELEMENTS); a missing element identity makes the array
 // unsupported instead of guessing from the source spelling.
-SKL_AMC_API CallAbiTypeTable build_call_abi_types(const ABIModule &module);
+CallAbiTypeTable build_call_abi_types(const ABIModule &module);
 
 // Classify a call from type-table indices.
-SKL_AMC_API CallAbiSignature classify_call(const CallAbiTypeTable &table, CallAbiTarget target, uint32_t return_type,
+CallAbiSignature classify_call(const CallAbiTypeTable &table, CallAbiTarget target, uint32_t return_type,
     const std::vector<uint32_t> &parameters, const CallAbiOptions &options = {});
 
 // Select the call-ABI target from the module's recorded platform. Only
 // x86-64 SysV and Windows x64 are modeled; other targets return false.
-SKL_AMC_API bool call_abi_target_for_module(const ABIModule &module, CallAbiTarget &target);
+bool call_abi_target_for_module(const ABIModule &module, CallAbiTarget &target);
 
 // Per-function target. Explicit sysv64/win64 attributes override the module
 // default; vectorcall/regcall are rejected until their register rules exist.
-SKL_AMC_API bool call_abi_target_for_function(const ABIModule &module, const Function &function, CallAbiTarget &target);
+bool call_abi_target_for_function(const ABIModule &module, const Function &function, CallAbiTarget &target);
 
 // Convenience adapter for an AMC function. A non-zero owner type is treated as
 // an implicit `this` pointer; variadic must be supplied by the caller because
 // the artifact currently does not carry that flag in `Function::flags`.
-SKL_AMC_API CallAbiSignature classify_function(
+CallAbiSignature classify_function(
     const ABIModule &module, const Function &function, CallAbiTarget target, CallAbiOptions options = {});
 
 // Populate `module.call_abi` with one digest per function. Safe to call on a
@@ -166,19 +166,19 @@ SKL_AMC_API CallAbiSignature classify_function(
 // shapes leave no record.
 constexpr uint32_t call_abi_record_version = 2;
 
-SKL_AMC_API void recompute_call_abi(ABIModule &module);
+void recompute_call_abi(ABIModule &module);
 
 // Find the stored digest for a full function identity, or nullptr.
-SKL_AMC_API const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_identity);
+const CallAbiRecord *find_call_abi(const ABIModule &module, Hash128 function_identity);
 
 // Stable digest of the classified call shape (not the nominal function name).
 // The encoding is versioned, big-endian and intended for metadata/verify; it is
 // not part of `LayoutHash` or `signature_hash` yet.
-SKL_AMC_API Hash128 call_abi_hash(const CallAbiSignature &signature);
+Hash128 call_abi_hash(const CallAbiSignature &signature);
 
-SKL_AMC_API const char *call_abi_target_name(CallAbiTarget target);
-SKL_AMC_API const char *call_abi_class_name(AbiClass value);
-SKL_AMC_API const char *scalar_abi_class_name(ScalarAbiClass value);
+const char *call_abi_target_name(CallAbiTarget target);
+const char *call_abi_class_name(AbiClass value);
+const char *scalar_abi_class_name(ScalarAbiClass value);
 
 }   // namespace skl::amc::ir
 

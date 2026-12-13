@@ -13,15 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Compilation/Meta.h"
+import skl.amc.compilation;
+
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
 
-#include "SKL/AMC/Artifact/Metadata.h"
 
 #include <string_view>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
 #include <toml++/toml.h>
 
 namespace skl::amc::compilation {
@@ -75,7 +83,7 @@ bool read_abix_meta_identity(
 
     auto text = amc::support::read_text_file(path);
     if (!text) {
-        error = fmt::format("cannot read {}: {}", path, text.getError().message());
+        error = std::format("cannot read {}: {}", path, text.getError().message());
         return false;
     }
 
@@ -83,24 +91,24 @@ bool read_abix_meta_identity(
     try {
         document = toml::parse(std::string_view(*text));
     } catch (const toml::parse_error &parse_error) {
-        error = fmt::format("{} is not valid TOML: {}", path, parse_error.description());
+        error = std::format("{} is not valid TOML: {}", path, parse_error.description());
         return false;
     }
 
     const auto abi_text = document["package"]["abi_hash"].value<std::string>();
     const auto image_text = document["metadata"]["metadata_id"].value<std::string>();
     if (!abi_text || !image_text) {
-        error = fmt::format("{} is missing [package].abi_hash or [metadata].metadata_id", path);
+        error = std::format("{} is missing [package].abi_hash or [metadata].metadata_id", path);
         return false;
     }
 
     Hash128 parsed_abi{}, parsed_image{};
     if (!parse_hash128_hi_lo(*abi_text, parsed_abi)) {
-        error = fmt::format("{} has a malformed [package].abi_hash", path);
+        error = std::format("{} has a malformed [package].abi_hash", path);
         return false;
     }
     if (!parse_hash128_hi_lo(*image_text, parsed_image)) {
-        error = fmt::format("{} has a malformed [metadata].metadata_id", path);
+        error = std::format("{} has a malformed [metadata].metadata_id", path);
         return false;
     }
     abi_hash = parsed_abi;

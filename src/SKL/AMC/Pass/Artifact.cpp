@@ -13,9 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/Artifact.h"
+import skl.amc.pass;
 
-#include <fmt/format.h>
+import skl.amc.core;
+
+
+#include <format>
 
 namespace skl::amc::pass {
 
@@ -23,7 +26,7 @@ bool verify_artifact(ir::Module &module, Context &context, diagnostics::Diagnost
     (void)context;
     if (module.schema_version > ir::module_schema_version) {
         diagnostics::add_error(diagnostics, "artifact_schema_unsupported", "pass",
-            fmt::format(
+            std::format(
                 "IR schema version {} is newer than supported {}", module.schema_version, ir::module_schema_version));
         return false;
     }

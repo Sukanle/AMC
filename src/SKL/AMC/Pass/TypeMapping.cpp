@@ -13,9 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Pass/TypeMapping.h"
+import skl.amc.pass;
 
-#include "SKL/AMC/IR/TypeMapping.h"
+import skl.amc.core;
+
+#include <string>
+
 
 namespace skl::amc::pass {
 

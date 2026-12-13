@@ -13,16 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Platform/ELF.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/Platform/Symbol.h"
+import skl.amc.cli;
+
+import skl.amc.artifact;
+
+import skl.amc.platform;
+
+import skl.amc.core;
+
+#include <cstdint>
+#include "SKL/AMC/Private/Support/CommandLine.h"
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Util/Error.h"
 
 #include <filesystem>
 
@@ -33,7 +34,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -122,7 +124,7 @@ int cmd_symbols(bool publish) {
             std::string stored_path;
             if (!amc::publish_symbol(root.string(), key, artifact, meta, suffix.c_str(), stored_path, error))
                 return fail(amc::ErrorCategory::IO, "publish", error, input.string());
-            fmt::print("published key={} path={}\n", key, stored_path);
+            std::print("published key={} path={}\n", key, stored_path);
             return 0;
         }
 
@@ -151,13 +153,13 @@ int cmd_symbols(bool publish) {
         if (!amc::fetch_symbol(root.string(), key, artifact, path, error))
             return fail(amc::ErrorCategory::IO, "fetch", error);
         if (output.empty()) {
-            fmt::print("{}\n", path);
+            std::print("{}\n", path);
             return 0;
         }
         if (auto err = amc::support::write_binary_file(output.string(), artifact))
             return fail(amc::ErrorCategory::IO, "fetch", "cannot write output", output.string(),
                 amc::support::error_message(std::move(err)));
-        fmt::print("fetched {} -> {}\n", path, output.string());
+        std::print("fetched {} -> {}\n", path, output.string());
         return 0;
     }
 }

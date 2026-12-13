@@ -13,7 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Frontend/Zig/Zig.h"
+import skl.amc.frontend;
+
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <string_view>
 
 #include <cctype>
 #include <cstdint>
@@ -38,7 +43,7 @@ std::string spell_tokens(const std::vector<Token> &tokens, size_t begin, size_t 
     static const std::set<std::string> tight_before = {"]", ")", ",", ";", ".", "}", "("};
     std::string out;
     for (size_t i = begin; i < end; ++i) {
-        const std::string text = tokens[i].text.str();
+        const std::string text = std::string(tokens[i].text);
         if (!out.empty()) {
             const std::string previous(1, out.back());
             const bool space = !tight_after.count(previous) && !tight_before.count(text);
@@ -49,7 +54,7 @@ std::string spell_tokens(const std::vector<Token> &tokens, size_t begin, size_t 
     return out;
 }
 
-uint32_t parse_unsigned(llvm::StringRef text, uint32_t fallback = 0) {
+uint32_t parse_unsigned(std::string_view text, uint32_t fallback = 0) {
     std::string digits;
     for (const char c : text)
         if (c != '_') digits += c;
@@ -103,7 +108,7 @@ public:
                 // skipping it does not shrink the declared surface. Listing it
                 // in `symbols` still fails with the non-ABI reason.
                 if (peek(1).kind == TokenKind::IDENTIFIER) {
-                    const std::string name = peek(1).text.str();
+                    const std::string name = std::string(peek(1).text);
                     module.non_abi_symbols[name] = {
                         "a plain `fn` (`"
                             + name
@@ -125,7 +130,7 @@ public:
                 skip_declaration();
                 continue;
             }
-            error("unsupported top-level construct `" + peek().text.str() + "`");
+            error("unsupported top-level construct `" + std::string(peek().text) + "`");
             skip_declaration();
         }
     }
@@ -216,8 +221,8 @@ private:
         int parentheses = 0;
         while (!at_end()) {
             const Token &token = peek();
-            const std::string text = token.text.str();
-            if (brackets == 0 && parentheses == 0 && stops.count(text) != 0) break;
+            const std::string text = std::string(token.text);
+            if (brackets == 0 && parentheses == 0 && stops.contains(text)) break;
             if (text == "[")
                 ++brackets;
             else if (text == "]")
@@ -243,7 +248,7 @@ private:
             skip_declaration();
             return;
         }
-        const std::string name = peek().text.str();
+        const std::string name = std::string(peek().text);
         take();
         if (!accept("=")) {
             error("expected `=` in a top-level `const` declaration");
@@ -354,7 +359,7 @@ private:
                 continue;
             }
             FieldDecl field;
-            field.name = peek().text.str();
+            field.name = std::string(peek().text);
             field.location = peek().location;
             take();
             if (!accept(":")) {
@@ -429,7 +434,7 @@ private:
                 take();
                 continue;
             }
-            declaration.enumeration.enumerators.push_back(peek().text.str());
+            declaration.enumeration.enumerators.push_back(std::string(peek().text));
             take();
             if (accept("=")) {
                 // The ABI does not retain enumerator values; skip the expression
@@ -465,7 +470,7 @@ private:
         }
         Declaration declaration;
         declaration.kind = exported ? DeclarationKind::EXPORT_FN : DeclarationKind::EXTERN_FN;
-        declaration.name = peek().text.str();
+        declaration.name = std::string(peek().text);
         declaration.location = location;
         declaration.function.exported = exported;
         take();
@@ -487,7 +492,7 @@ private:
                 continue;
             }
             ParameterDecl parameter;
-            parameter.name = peek().text.str();
+            parameter.name = std::string(peek().text);
             parameter.location = peek().location;
             take();
             if (!accept(":")) {
@@ -537,7 +542,7 @@ private:
 
 }   // namespace
 
-SourceModule parse_source(llvm::StringRef source, llvm::StringRef file) {
+SourceModule parse_source(std::string_view source, std::string_view file) {
     LexResult lexed = lex_source(source, file);
     SourceModule module;
     for (const auto &error : lexed.errors)

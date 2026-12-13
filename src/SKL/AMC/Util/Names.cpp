@@ -1,3 +1,7 @@
+#include <string>
+#include <cstdint>
+import skl.amc.core;
+
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,9 +17,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Util/Names.h"
 
-#include "SKL/AMC/Core/Reflect.h"
 
 namespace skl::amc::util {
 
@@ -72,7 +74,7 @@ std::string function_calling_convention_name(uint32_t value) {
 }
 
 const char *primitive_kind_name(uint32_t kind) {
-    return skl::amc::reflect::enum_name(static_cast<amc::PrimitiveABIKind>(kind & 0xffu), "unknown");
+    return skl::amc::reflect::enum_name(static_cast<amc::PrimitiveABIKind>(kind & 0XFFU), "unknown");
 }
 
 const char *float_format_name(uint32_t format) {

@@ -52,7 +52,7 @@ skl::amc::ABIModule make_module(size_t count) {
     skl::amc::Type int_type;
     int_type.name = "int";
     int_type.kind = skl::amc::TypeKind::PRIMITIVE;
-    int_type.id = skl::amc::hash_text("int", 0x54595045ULL);
+    int_type.id = skl::amc::hash_text("int", 0X54595045ULL);
     int_type.size = 4;
     int_type.align = 4;
     int_type.primitive_abi =
@@ -66,7 +66,7 @@ skl::amc::ABIModule make_module(size_t count) {
         skl::amc::Type type;
         type.name = name;
         type.kind = skl::amc::TypeKind::RECORD;
-        type.id = skl::amc::hash_text(name, 0x54595045ULL);
+        type.id = skl::amc::hash_text(name, 0X54595045ULL);
         type.size = 4;
         type.align = 4;
         type.field_begin = static_cast<uint32_t>(module.fields.size());
@@ -119,7 +119,7 @@ skl::amc::semantic::SemanticModule make_semantic(const skl::amc::ABIModule &modu
 
     for (const auto &function : module.functions) {
         skl::amc::semantic::SemanticFunc item;
-        item.id = skl::amc::semantic::SemanticFuncId{skl::amc::hash_text(function.name + ":semantic", 0x53454e46ULL)};
+        item.id = skl::amc::semantic::SemanticFuncId{skl::amc::hash_text(function.name + ":semantic", 0X53454E46ULL)};
         item.kind = skl::amc::semantic::SemanticFuncKind::FREE;
         item.qualified = function.name;
         item.unqualified = function.name;
@@ -154,7 +154,7 @@ skl::amc::ir::LoweringResult make_lowering(const skl::amc::ABIModule &module) {
     for (const auto &function : module.functions) {
         skl::amc::ir::LoweredFunction lowered;
         lowered.semantic =
-            skl::amc::semantic::SemanticFuncId{skl::amc::hash_text(function.name + ":semantic", 0x53454e46ULL)};
+            skl::amc::semantic::SemanticFuncId{skl::amc::hash_text(function.name + ":semantic", 0X53454E46ULL)};
         lowered.abi = function.signature;
         lowered.name = function.name;
         lowered.status = skl::amc::ir::LoweringStatus::LOWERED;
@@ -191,7 +191,7 @@ public:
             throw std::runtime_error("write_lowering: " + error);
 
         skl::amc::MetadataOptions options;
-        options.build_id = skl::amc::hash_text("artifact-perf-build", 0x4255494cULL);
+        options.build_id = skl::amc::hash_text("artifact-perf-build", 0X4255494CULL);
         if (!skl::amc::build_metadata_region(module, options, region, error))
             throw std::runtime_error("build_metadata_region: " + error);
     }
@@ -298,7 +298,7 @@ BENCHMARK_REGISTER_F(ArtifactFixture, LoadWithLowering)->Arg(5'000)->Arg(10'000)
 
 BENCHMARK_DEFINE_F(ArtifactFixture, BuildMetadata)(benchmark::State &state) {
     skl::amc::MetadataOptions options;
-    options.build_id = skl::amc::hash_text("artifact-perf-build", 0x4255494cULL);
+    options.build_id = skl::amc::hash_text("artifact-perf-build", 0X4255494CULL);
     std::string error;
     for (auto _ : state) {
         std::vector<uint8_t> output;

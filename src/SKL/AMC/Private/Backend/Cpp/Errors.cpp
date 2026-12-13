@@ -13,10 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
-#include "SKL/AMC/Core/Core.h"
 
 #include <stdint.h>
 #include <set>
@@ -24,7 +26,7 @@
 namespace skl::amc::lang::backend::cpp {
 namespace {
 std::string parameter_name(const amc::Parameter &parameter, size_t index) {
-    return parameter.name.empty() ? fmt::format("arg{}", index) : cpp_name(parameter.name);
+    return parameter.name.empty() ? std::format("arg{}", index) : cpp_name(parameter.name);
 }
 }   // namespace
 void Emit::error_set(const amc::ErrorSet &set) {
@@ -100,7 +102,7 @@ void Emit::error_boundaries() {
             return {};
         };
         const auto parameter_name = [](const amc::Parameter &parameter, size_t index) {
-            return parameter.name.empty() ? fmt::format("arg{}", index) : cpp_name(parameter.name);
+            return parameter.name.empty() ? std::format("arg{}", index) : cpp_name(parameter.name);
         };
 
         const auto find_error_set = [&](amc::Hash128 id) -> const amc::ErrorSet * {

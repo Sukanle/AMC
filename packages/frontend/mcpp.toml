@@ -1,0 +1,33 @@
+[package]
+namespace = "amc"
+name = "frontend"
+version = "0.7.0"
+description = "AMC logical module frontend"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/frontend.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = [
+  "-stdlib=libstdc++",
+  "-DABIX_CLANG_RESOURCE_DIR=\\\"/usr/lib/clang/23\\\"",
+  "-Wno-nonnull",
+]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.lang = { path = "../lang" }
+amc.impl = { path = "../impl" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+mics.macros = { path = "../../../ABIX/MICS/macros" }
+
+[targets.frontend]
+kind = "lib"
+exports = ["*skl*"]

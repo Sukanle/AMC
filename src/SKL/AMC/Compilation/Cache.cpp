@@ -13,11 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Compilation/Cache.h"
+import skl.amc.compilation;
 
-#include "SKL/AMC/Compilation/Reflect.h"
+import skl.amc.core;
+
+import skl.mics;
+
+#include <string_view>
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstdint>
+
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/Process.h"
 
 #include <algorithm>
 #include <atomic>
@@ -28,7 +36,7 @@
 #include <string.h>
 #include <filesystem>
 
-#include <fmt/format.h>
+#include <format>
 
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -59,10 +67,10 @@ constexpr uint32_t kEntryMaxArtifacts = 4'096;
 // file and faults a page), but it avoids a full copy once the payload is large.
 constexpr uint64_t kMapThreshold = 64 * 1'024;
 constexpr const char *kManifestSchema = "abix.instantiation-cache/1";
-constexpr uint64_t kRequestDomain = 0x494e5354ULL;    // "INST"
-constexpr uint64_t kTemplateDomain = 0x54454d50ULL;   // "TEMP"
+constexpr uint64_t kRequestDomain = 0X494E5354ULL;    // "INST"
+constexpr uint64_t kTemplateDomain = 0X54454D50ULL;   // "TEMP"
 
-std::string hex_u64(uint64_t value) { return fmt::format("{:016x}", value); }
+std::string hex_u64(uint64_t value) { return std::format("{:016x}", value); }
 
 std::string hash_hex_plain(Hash128 value) { return hex_u64(value.hi) + hex_u64(value.lo); }
 
@@ -122,7 +130,7 @@ std::string normalise_spelling(const std::string &spelling) {
 
 bool valid_artifact_name(const std::string &name) {
     if (name.empty() || name == "." || name == "..") return false;
-    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) return false;
+    if (name.contains('/') || name.contains('\\')) return false;
     return true;
 }
 
@@ -135,12 +143,12 @@ bool read_file(const fs::path &path, std::string &out) {
 
 void put_u32(std::string &out, uint32_t value) {
     for (unsigned shift = 0; shift < 32; shift += 8)
-        out.push_back(static_cast<char>((value >> shift) & 0xff));
+        out.push_back(static_cast<char>((value >> shift) & 0XFF));
 }
 
 void put_u64(std::string &out, uint64_t value) {
     for (unsigned shift = 0; shift < 64; shift += 8)
-        out.push_back(static_cast<char>((value >> shift) & 0xff));
+        out.push_back(static_cast<char>((value >> shift) & 0XFF));
 }
 
 uint32_t get_u32(const char *data) {
@@ -188,7 +196,7 @@ std::string encode_hex(const std::string &value) {
     out.reserve(value.size() * 2);
     for (const unsigned char c : value) {
         out.push_back(digits[c >> 4]);
-        out.push_back(digits[c & 0xf]);
+        out.push_back(digits[c & 0XF]);
     }
     return out;
 }
@@ -464,7 +472,7 @@ EntryRead read_entry_file(const fs::path &file, EntryFile &out, std::string &err
         error = "cache entry header is malformed";
         return EntryRead::MALFORMED;
     }
-    const uint64_t table_size = 8ull * artifact_count;
+    const uint64_t table_size = 8ULL * artifact_count;
     uint64_t body_size = 0;
     if (add_overflows(table_size, manifest_size, body_size)) {
         error = "cache entry header is malformed";
@@ -484,7 +492,7 @@ EntryRead read_entry_file(const fs::path &file, EntryFile &out, std::string &err
     }
     const uint64_t payload_offset = total;
     for (uint32_t i = 0; i < artifact_count; ++i) {
-        sizes[i] = get_u64(body + 8ull * i);
+        sizes[i] = get_u64(body + 8ULL * i);
         if (add_overflows(total, sizes[i], total)) {
             error = "cache entry header is malformed";
             return EntryRead::MALFORMED;

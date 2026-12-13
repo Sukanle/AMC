@@ -13,16 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Backend/Wasm/TypeScriptGuest.h"
+import skl.amc.backend;
 
-#include "SKL/AMC/Backend/Wasm/Canonical.h"
+import skl.amc.lang;
+import skl.amc.core;
+
+#include <cstdint>
+
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <string_view>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::lang::wasm {
 namespace {
@@ -38,7 +42,7 @@ bool is_js_keyword(std::string_view name) {
         "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally",
         "for", "function", "if", "import", "in", "instanceof", "let", "new", "null", "return", "static", "super",
         "switch", "this", "throw", "true", "try"};
-    return std::find(keywords.begin(), keywords.end(), name) != keywords.end();
+    return std::ranges::contains(keywords, name);
 }
 
 std::string js_ident(std::string_view name) {
@@ -127,16 +131,16 @@ Shape shape_of(const ABIModule &module, Hash128 id) {
 void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std::string &code) {
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
-        case CanonicalKind::BOOL:   code += fmt::format("      w.bool({});\n", value); break;
+        case CanonicalKind::BOOL:   code += std::format("      w.bool({});\n", value); break;
         case CanonicalKind::I32:
-        case CanonicalKind::ENUM:   code += fmt::format("      w.i32({});\n", value); break;
-        case CanonicalKind::I64:    code += fmt::format("      w.i64({});\n", value); break;
-        case CanonicalKind::F32:    code += fmt::format("      w.f32({});\n", value); break;
-        case CanonicalKind::F64:    code += fmt::format("      w.f64({});\n", value); break;
-        case CanonicalKind::HANDLE: code += fmt::format("      w.u64({});\n", value); break;
-        case CanonicalKind::STRING: code += fmt::format("      w.string({});\n", value); break;
+        case CanonicalKind::ENUM:   code += std::format("      w.i32({});\n", value); break;
+        case CanonicalKind::I64:    code += std::format("      w.i64({});\n", value); break;
+        case CanonicalKind::F32:    code += std::format("      w.f32({});\n", value); break;
+        case CanonicalKind::F64:    code += std::format("      w.f64({});\n", value); break;
+        case CanonicalKind::HANDLE: code += std::format("      w.u64({});\n", value); break;
+        case CanonicalKind::STRING: code += std::format("      w.string({});\n", value); break;
         case CanonicalKind::SPAN:
-            code += fmt::format("      w.span({}, (w, value) => {{\n", value);
+            code += std::format("      w.span({}, (w, value) => {{\n", value);
             switch (canonical_type(module, shape.element).kind) {
                 case CanonicalKind::BOOL:   code += "        w.bool(value);\n"; break;
                 case CanonicalKind::I32:
@@ -148,7 +152,7 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
                 case CanonicalKind::RECORD:
                 case CanonicalKind::ARRAY:
                 case CanonicalKind::OPTIONAL:
-                    code += fmt::format("        write_{}(w, value);\n", record_name(module, shape.element));
+                    code += std::format("        write_{}(w, value);\n", record_name(module, shape.element));
                     break;
                 default: break;
             }
@@ -157,7 +161,7 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
         case CanonicalKind::RECORD:
         case CanonicalKind::ARRAY:
         case CanonicalKind::OPTIONAL:
-            code += fmt::format("      write_{}(w, {});\n", record_name(module, id), value);
+            code += std::format("      write_{}(w, {});\n", record_name(module, id), value);
             break;
         case CanonicalKind::VOID: break;
         default:                  break;
@@ -167,17 +171,17 @@ void emit_put(const ABIModule &module, Hash128 id, const std::string &value, std
 void emit_read(const ABIModule &module, Hash128 id, const std::string &out, std::string &code) {
     const Shape shape = shape_of(module, id);
     switch (shape.kind) {
-        case CanonicalKind::BOOL:   code += fmt::format("    const {} = r.bool();\n", out); break;
+        case CanonicalKind::BOOL:   code += std::format("    const {} = r.bool();\n", out); break;
         case CanonicalKind::I32:
-        case CanonicalKind::ENUM:   code += fmt::format("    const {} = r.i32();\n", out); break;
-        case CanonicalKind::I64:    code += fmt::format("    const {} = r.i64();\n", out); break;
-        case CanonicalKind::F32:    code += fmt::format("    const {} = r.f32();\n", out); break;
-        case CanonicalKind::F64:    code += fmt::format("    const {} = r.f64();\n", out); break;
-        case CanonicalKind::HANDLE: code += fmt::format("    const {} = r.u64();\n", out); break;
+        case CanonicalKind::ENUM:   code += std::format("    const {} = r.i32();\n", out); break;
+        case CanonicalKind::I64:    code += std::format("    const {} = r.i64();\n", out); break;
+        case CanonicalKind::F32:    code += std::format("    const {} = r.f32();\n", out); break;
+        case CanonicalKind::F64:    code += std::format("    const {} = r.f64();\n", out); break;
+        case CanonicalKind::HANDLE: code += std::format("    const {} = r.u64();\n", out); break;
         case CanonicalKind::RECORD:
         case CanonicalKind::ARRAY:
         case CanonicalKind::OPTIONAL:
-            code += fmt::format("    const {} = read_{}(r);\n", out, record_name(module, id));
+            code += std::format("    const {} = read_{}(r);\n", out, record_name(module, id));
             break;
         default: break;
     }
@@ -192,7 +196,7 @@ bool has_value_return(const ABIModule &module, const WasmFunction &function) {
 void emit_types(
     const ABIModule &module, const WasmContract &contract, const TypeScriptGuestOptions &options, std::string &code) {
     code += "// Generated by AMC. Do not edit.\n\n";
-    code += fmt::format("export const WASM_CONTRACT_ID: string;\n");
+    code += std::format("export const WASM_CONTRACT_ID: string;\n");
     code += "export const WASM_PROFILE_VERSION: number;\n";
     code += "export const WASM_CONTRACT_VERSION: number;\n";
     code += "export const WASM_FEATURES_MASK: number;\n";
@@ -219,11 +223,11 @@ void emit_types(
     for (const WasmType &type : contract.types) {
         const Type *abi_type = find_type(module, type.type_id);
         if (abi_type == nullptr) continue;
-        code += fmt::format("export interface {} {{\n", js_ident(abi_type->name));
+        code += std::format("export interface {} {{\n", js_ident(abi_type->name));
         for (const WasmField &field : type.fields) {
             const Shape shape = shape_of(module, field.type_id);
             if (shape.ts_type.empty()) continue;
-            code += fmt::format("  {}: {};\n", js_ident(field.name), shape.ts_type);
+            code += std::format("  {}: {};\n", js_ident(field.name), shape.ts_type);
         }
         code += "}\n\n";
     }
@@ -232,10 +236,10 @@ void emit_types(
     for (const WasmFunction &function : contract.functions) {
         const bool has_return = has_value_return(module, function);
         const std::string result = has_return ? shape_of(module, function.return_type).ts_type : "void";
-        code += fmt::format("  {}(\n", js_method_name(function));
+        code += std::format("  {}(\n", js_method_name(function));
         for (size_t i = 0; i < function.parameters.size(); ++i)
-            code += fmt::format("    arg{}: {},\n", i, shape_of(module, function.parameters[i]).ts_type);
-        code += fmt::format("  ): AmcResult<{}>;\n", result);
+            code += std::format("    arg{}: {},\n", i, shape_of(module, function.parameters[i]).ts_type);
+        code += std::format("  ): AmcResult<{}>;\n", result);
     }
     code += "}\n\n";
     code += "export function createAmcWasm(transport: AmcWasmTransport): AmcWasm;\n";
@@ -246,11 +250,11 @@ void emit_runtime(
     const ABIModule &module, const WasmContract &contract, const TypeScriptGuestOptions &options, std::string &code) {
     code += "// Generated by AMC. Do not edit.\n\n";
     code +=
-        fmt::format("export const WASM_CONTRACT_ID = {};\n", js_string(hash128_contract_string(contract.contract_id)));
-    code += fmt::format("export const WASM_PROFILE_VERSION = {};\n", contract.profile_version);
-    code += fmt::format("export const WASM_CONTRACT_VERSION = {};\n", contract.contract_version);
-    code += fmt::format("export const WASM_FEATURES_MASK = {};\n", wasm_features_mask(contract.features));
-    code += fmt::format("export const WASM_GUEST_POINTER_BITS = {};\n", contract.guest_pointer_bits);
+        std::format("export const WASM_CONTRACT_ID = {};\n", js_string(hash128_contract_string(contract.contract_id)));
+    code += std::format("export const WASM_PROFILE_VERSION = {};\n", contract.profile_version);
+    code += std::format("export const WASM_CONTRACT_VERSION = {};\n", contract.contract_version);
+    code += std::format("export const WASM_FEATURES_MASK = {};\n", wasm_features_mask(contract.features));
+    code += std::format("export const WASM_GUEST_POINTER_BITS = {};\n", contract.guest_pointer_bits);
     code += "export const WASM_FEATURES = [";
     for (size_t i = 0; i < contract.features.size(); ++i) {
         if (i != 0) code += ", ";
@@ -383,27 +387,27 @@ class Reader {
         const Type *abi_type = find_type(module, type.type_id);
         if (abi_type == nullptr) continue;
         const std::string name = js_ident(abi_type->name);
-        code += fmt::format("function write_{}(w, value) {{\n", name);
+        code += std::format("function write_{}(w, value) {{\n", name);
         for (const WasmField &field : type.fields)
             emit_put(module, field.type_id, "value." + js_ident(field.name), code);
         code += "}\n\n";
-        code += fmt::format("function read_{}(r) {{\n", name);
+        code += std::format("function read_{}(r) {{\n", name);
         code += "  return {\n";
         for (const WasmField &field : type.fields) {
             const Shape shape = shape_of(module, field.type_id);
             switch (shape.kind) {
-                case CanonicalKind::BOOL:   code += fmt::format("    {}: r.bool(),\n", js_ident(field.name)); break;
+                case CanonicalKind::BOOL:   code += std::format("    {}: r.bool(),\n", js_ident(field.name)); break;
                 case CanonicalKind::I32:
-                case CanonicalKind::ENUM:   code += fmt::format("    {}: r.i32(),\n", js_ident(field.name)); break;
-                case CanonicalKind::I64:    code += fmt::format("    {}: r.i64(),\n", js_ident(field.name)); break;
-                case CanonicalKind::F32:    code += fmt::format("    {}: r.f32(),\n", js_ident(field.name)); break;
-                case CanonicalKind::F64:    code += fmt::format("    {}: r.f64(),\n", js_ident(field.name)); break;
-                case CanonicalKind::HANDLE: code += fmt::format("    {}: r.u64(),\n", js_ident(field.name)); break;
+                case CanonicalKind::ENUM:   code += std::format("    {}: r.i32(),\n", js_ident(field.name)); break;
+                case CanonicalKind::I64:    code += std::format("    {}: r.i64(),\n", js_ident(field.name)); break;
+                case CanonicalKind::F32:    code += std::format("    {}: r.f32(),\n", js_ident(field.name)); break;
+                case CanonicalKind::F64:    code += std::format("    {}: r.f64(),\n", js_ident(field.name)); break;
+                case CanonicalKind::HANDLE: code += std::format("    {}: r.u64(),\n", js_ident(field.name)); break;
                 case CanonicalKind::RECORD:
                 case CanonicalKind::ARRAY:
                 case CanonicalKind::OPTIONAL:
                     code +=
-                        fmt::format("    {}: read_{}(r),\n", js_ident(field.name), record_name(module, field.type_id));
+                        std::format("    {}: read_{}(r),\n", js_ident(field.name), record_name(module, field.type_id));
                     break;
                 default: break;
             }
@@ -428,21 +432,21 @@ class Reader {
     code += "  return {\n";
     for (uint32_t index = 0; index < contract.functions.size(); ++index) {
         const WasmFunction &function = contract.functions[index];
-        code += fmt::format("    {}(\n", js_method_name(function));
+        code += std::format("    {}(\n", js_method_name(function));
         for (size_t i = 0; i < function.parameters.size(); ++i)
-            code += fmt::format("      arg{},\n", i);
+            code += std::format("      arg{},\n", i);
         code += "    ) {\n";
         code += "      try {\n";
-        code += fmt::format("        const r = invoke({}, (w) => {{\n", index);
+        code += std::format("        const r = invoke({}, (w) => {{\n", index);
         for (size_t i = 0; i < function.parameters.size(); ++i)
-            emit_put(module, function.parameters[i], fmt::format("arg{}", i), code);
+            emit_put(module, function.parameters[i], std::format("arg{}", i), code);
         code += "        });\n";
         if (!has_value_return(module, function)) {
             code += "        return ok(undefined);\n";
         } else {
             const Shape shape = shape_of(module, function.return_type);
             if (shape.kind == CanonicalKind::RECORD) {
-                code += fmt::format("        return ok(read_{}(r));\n", record_name(module, function.return_type));
+                code += std::format("        return ok(read_{}(r));\n", record_name(module, function.return_type));
             } else {
                 switch (shape.kind) {
                     case CanonicalKind::BOOL:   code += "        return ok(r.bool());\n"; break;
@@ -473,18 +477,18 @@ bool generate_typescript_guest(const ABIModule &module, const WasmContract &cont
     for (const WasmFunction &function : contract.functions) {
         for (const Hash128 parameter : function.parameters) {
             if (shape_of(module, parameter).ts_type.empty()) {
-                error = fmt::format("TypeScript guest generator: parameter of '{}' is not WASM-safe", function.name);
+                error = std::format("TypeScript guest generator: parameter of '{}' is not WASM-safe", function.name);
                 return false;
             }
         }
         if (!(function.return_type == Hash128{})) {
             const Shape shape = shape_of(module, function.return_type);
             if (shape.ts_type.empty()) {
-                error = fmt::format("TypeScript guest generator: return of '{}' is not WASM-safe", function.name);
+                error = std::format("TypeScript guest generator: return of '{}' is not WASM-safe", function.name);
                 return false;
             }
             if (shape.kind == CanonicalKind::STRING || shape.kind == CanonicalKind::SPAN) {
-                error = fmt::format(
+                error = std::format(
                     "TypeScript guest generator: '{}' returns a borrowed view, which v1 rejects", function.name);
                 return false;
             }
@@ -493,7 +497,7 @@ bool generate_typescript_guest(const ABIModule &module, const WasmContract &cont
 
     emit_types(module, contract, options, files.types);
     emit_runtime(module, contract, options, files.runtime);
-    files.package_json = fmt::format(
+    files.package_json = std::format(
         "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"private\": true,\n  \"type\": \"module\"\n}}\n",
         options.module_name, options.package_version);
     return true;

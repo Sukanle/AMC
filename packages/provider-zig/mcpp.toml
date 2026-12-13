@@ -1,0 +1,25 @@
+[package]
+namespace = "amc"
+name = "provider-zig"
+version = "0.7.0"
+description = "AMC logical module provider-zig"
+license = "Apache-2.0"
+standard = "c++23"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["../../src/SKL/AMC/Lang/Zig/Zig.cpp"]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.lang = { path = "../lang" }
+amc.frontend = { path = "../frontend" }
+amc.backend = { path = "../backend" }
+
+[targets.amc-zig]
+kind = "bin"
+main = "../../src/SKL/AMC/Lang/Zig/Zig.cpp"

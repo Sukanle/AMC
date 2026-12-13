@@ -1,3 +1,4 @@
+#include <print>
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,13 +14,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import skl.amc.lang;
+import skl.amc.core;
+
+#include "SKL/AMC/Core/GeneratedMacros.h"
+#include <utility>
 #include "SKL/AMC/Private/Backend/Cpp/Emitters.h"
 
 #include "SKL/AMC/Private/Support/File.h"
 
 #include "SKL/AMC/Private/Backend/Cpp/CppNames.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Core/Generated.h"
 
 #include <cstdint>
 #include <llvm/Support/raw_ostream.h>
@@ -80,7 +84,7 @@ int Emit::static_checks(const char *output) {
         // that includes this check may only see `struct Foo;`, so `sizeof`
         // and `alignof` are ill-formed here.
         if ((type.flags & amc::type_opaque) != 0) continue;
-        const std::string id = fmt::format("{}_ABIX", cpp_name(type.name));
+        const std::string id = std::format("{}_ABIX", cpp_name(type.name));
         check.print(
             "static_assert(sizeof({0}) == ::skl::amc::generated::{1}::{2}::size, "
             "\"ABIX ABI check: size mismatch for {0}\");\n",
@@ -136,7 +140,7 @@ int Emit::static_checks(const char *output) {
     }
     check_stream.flush();
     if (auto err = amc::support::write_text_file(check_path, check_text)) {
-        fmt::print(stderr, "cannot write {}: {}\n", check_path, amc::support::error_message(std::move(err)));
+        std::print(stderr, "cannot write {}: {}\n", check_path, amc::support::error_message(std::move(err)));
         return 1;
     }
     return 0;

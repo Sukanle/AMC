@@ -13,13 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/IR/LoweringJson.h"
 
-#include "SKL/AMC/IR/Reflect.h"
-#include "SKL/AMC/Semantic/Reflect.h"
 
+import skl.amc.core;
+
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Support/Json.h"
 
 #include <cerrno>
 #include <cstdlib>
@@ -29,14 +30,14 @@
 #include <unordered_set>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::ir {
 namespace {
 
 constexpr std::string_view lowering_schema = "amc.lowering/1";
 
-std::string id_hex(Hash128 value) { return fmt::format("{:016x}{:016x}", value.hi, value.lo); }
+std::string id_hex(Hash128 value) { return std::format("{:016x}{:016x}", value.hi, value.lo); }
 
 bool parse_hex_u64(std::string_view text, uint64_t &value) {
     if (text.empty()) return false;
@@ -419,11 +420,11 @@ bool validate_lowering_references(const LoweringResult &result, const ABIModule 
 
     const auto has_type = [&](Hash128 id) {
         const auto lo = type_ids.find(id.lo);
-        return lo != type_ids.end() && lo->second.count(id.hi) != 0;
+        return lo != type_ids.end() && lo->second.contains(id.hi);
     };
     const auto has_function = [&](Hash128 id) {
         const auto lo = function_ids.find(id.lo);
-        return lo != function_ids.end() && lo->second.count(id.hi) != 0;
+        return lo != function_ids.end() && lo->second.contains(id.hi);
     };
     const auto missing_type = [&](const std::string &what, Hash128 id) {
         error = "lowering sidecar references an ABI type missing from the artifact: " + what + " (" + id_hex(id) + ")";
@@ -483,11 +484,11 @@ bool apply_lowering_contracts(const LoweringResult &result, ABIModule &module, s
 
     const auto has_type = [&](Hash128 id) {
         const auto lo = type_ids.find(id.lo);
-        return lo != type_ids.end() && lo->second.count(id.hi) != 0;
+        return lo != type_ids.end() && lo->second.contains(id.hi);
     };
     const auto has_function = [&](Hash128 id) {
         const auto lo = function_ids.find(id.lo);
-        return lo != function_ids.end() && lo->second.count(id.hi) != 0;
+        return lo != function_ids.end() && lo->second.contains(id.hi);
     };
     if (!validate_lowering_references(result, module, error)) return false;
 

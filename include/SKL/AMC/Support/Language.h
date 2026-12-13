@@ -38,15 +38,16 @@ inline Capability capability_from(std::string_view name) {
 
 }   // namespace skl::amc::support
 
+
+SKL_RFS_ENUM(skl::amc::support::Capability)
+SKL_RFS_ENUM_VALUE(skl::amc::support::Capability::FRONTEND, "frontend")
+SKL_RFS_ENUM_VALUE(skl::amc::support::Capability::BACKEND, "backend")
+SKL_RFS_ENUM()
+
 SKL_RFS_ENUM(skl::amc::support::Language)
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::CPP, "cpp")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::LUA, "lua")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::RUST, "rust")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::ZIG, "zig")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Language::WASM, "wasm")
-SKL_RFS_ENUM()
-
-SKL_RFS_ENUM(skl::amc::support::Capability)
-SKL_RFS_ENUM_VALUE(skl::amc::support::Capability::FRONTEND, "frontend")
-SKL_RFS_ENUM_VALUE(skl::amc::support::Capability::BACKEND, "backend")
 SKL_RFS_ENUM()

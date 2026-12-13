@@ -13,14 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Diagnostics/Error.h"
 
-#include "SKL/AMC/Diagnostics/Reflect.h"
 
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
 #include <cctype>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc {
 
@@ -56,8 +58,8 @@ std::string json_escape(std::string_view value) {
             case '\r': output += "\\r"; break;
             case '\t': output += "\\t"; break;
             default:
-                if (c < 0x20)
-                    output += fmt::format("\\u{:04x}", static_cast<unsigned>(c));
+                if (c < 0X20)
+                    output += std::format("\\u{:04x}", static_cast<unsigned>(c));
                 else
                     output += static_cast<char>(c);
         }
@@ -91,7 +93,7 @@ std::string error_to_json(const Error &error) {
     output += '"';
     if (error.code.is_valid()) {
         output += ",\"domain\":\"0x";
-        output += fmt::format("{:016x}", error.code.domain);
+        output += std::format("{:016x}", error.code.domain);
         output += "\"";
         output += ",\"value\":";
         output += std::to_string(error.code.value);

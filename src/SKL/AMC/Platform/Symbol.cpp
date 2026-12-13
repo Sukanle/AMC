@@ -13,16 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Platform/Symbol.h"
+import skl.amc.platform;
+
+import skl.amc.core;
+
+#include <string_view>
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Platform/ELF.h"
 
 #include <cctype>
 #include <stdlib.h>
 #include <filesystem>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace fs = std::filesystem;
 
@@ -47,12 +53,12 @@ constexpr size_t kNoteHeaderSize = 12;
 constexpr size_t kNoteAlign = 4;
 
 // Mach-O load command constants (mirrors amc_elf.cpp).
-constexpr uint32_t kMachMagic64 = 0xFEEDFACFu;
+constexpr uint32_t kMachMagic64 = 0XFEEDFACFU;
 constexpr size_t kMachHeader64Size = 32;
 constexpr size_t kMachHeader32Size = 28;
 constexpr size_t kMachNcmdsOffset = 16;
 constexpr size_t kMachSizeofcmdsOffset = 20;
-constexpr uint32_t kLcUuid = 0x1B;
+constexpr uint32_t kLcUuid = 0X1B;
 constexpr size_t kLcUuidSize = 24;
 
 size_t align4(size_t value) { return (value + kNoteAlign - 1) & ~(kNoteAlign - 1); }
@@ -132,7 +138,7 @@ bool read_pe_debug_id(const uint8_t *data, size_t size, std::vector<uint8_t> &bu
     constexpr size_t kSectionHeaderSize = 40;
     constexpr uint32_t kDebugTypeCodeView = 2;   // IMAGE_DEBUG_TYPE_CODEVIEW
 
-    const uint32_t nt = read_u32(data, 0x3C);
+    const uint32_t nt = read_u32(data, 0X3C);
     const size_t coff = static_cast<size_t>(nt) + 4;
     if (!in_bounds(coff, kFileHeaderSize, size)) {
         error = "truncated PE header";
@@ -145,7 +151,7 @@ bool read_pe_debug_id(const uint8_t *data, size_t size, std::vector<uint8_t> &bu
         error = "PE optional header is out of bounds";
         return false;
     }
-    const bool pe32plus = read_u16(data, optional) == 0x20B;
+    const bool pe32plus = read_u16(data, optional) == 0X20B;
     const size_t data_directory = optional + (pe32plus ? 112 : 96);
     if (!in_bounds(data_directory, 7 * 8, size) || data_directory + 7 * 8 > optional + optional_size) {
         error = "PE has no debug data directory";
@@ -237,7 +243,7 @@ std::string hex_encode(const uint8_t *data, size_t size) {
     out.reserve(size * 2);
     for (size_t i = 0; i < size; ++i) {
         out.push_back(digits[data[i] >> 4]);
-        out.push_back(digits[data[i] & 0x0f]);
+        out.push_back(digits[data[i] & 0X0F]);
     }
     return out;
 }

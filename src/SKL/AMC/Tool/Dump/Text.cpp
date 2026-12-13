@@ -1,3 +1,5 @@
+#include "SKL/AMC/Macros.h"
+
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,15 +15,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Core/Core.h"
+import skl.amc.core;
+
+#include <cstdint>
 #include "SKL/AMC/Tool/Dump.h"
-#include "SKL/AMC/Version.h"
 
-#include "SKL/AMC/Util/Hex.h"
-#include "SKL/AMC/Util/Json.h"
-#include "SKL/AMC/Util/Names.h"
 
-#include <fmt/format.h>
+#include <format>
 
 #include <string>
 #include <vector>
@@ -32,7 +32,7 @@ using namespace skl::amc::util;
 
 void write_text(const amc::ABIModule &module, std::string &output) {
     output += "artifact: format_version=";
-    output += fmt::to_string(static_cast<unsigned>(SKL_ABIX_FORMAT_VERSION));
+    output += std::format("{}", static_cast<unsigned>(SKL_ABIX_FORMAT_VERSION));
     output +=
         " hash_algorithm=0 sections="
         "strings,identity,target,types,fields,functions,parameters,symbols,hash_descriptor,hash_table,"
@@ -45,40 +45,40 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += ")";
     }
     output += "\ntarget: arch=";
-    output += fmt::to_string(module.arch);
+    output += std::format("{}", module.arch);
     output += " os=";
-    output += fmt::to_string(module.os);
+    output += std::format("{}", module.os);
     output += " abi=";
-    output += fmt::to_string(module.target_abi);
+    output += std::format("{}", module.target_abi);
     output += " compiler=";
-    output += fmt::to_string(module.compiler);
+    output += std::format("{}", module.compiler);
     output += " calling_convention=";
-    output += fmt::to_string(module.calling_convention);
+    output += std::format("{}", module.calling_convention);
     output += "\n";
     output += "hash: algorithm=0 canonical_version=1 abi=";
     output += hash_hex(amc::abi_hash(module));
     output += " records=";
-    output += fmt::to_string(amc::hash_table(module).size());
+    output += std::format("{}", amc::hash_table(module).size());
     output += "\n";
     output += "layout: encoding_version=";
-    output += fmt::to_string(module.layout_encoding_version);
+    output += std::format("{}", module.layout_encoding_version);
     output += " validation=";
     output += module.validation == 0 ? "none" : (module.validation == 2 ? "debug" : "boundary");
     output += "\n";
     output += "runtime_descriptor: type_id_bits=128 registry=runtime::TypeRegistry types=";
-    output += fmt::to_string(module.types.size());
+    output += std::format("{}", module.types.size());
     output += " functions=";
-    output += fmt::to_string(module.functions.size());
+    output += std::format("{}", module.functions.size());
     output += " symbols=";
-    output += fmt::to_string(module.symbols.size());
+    output += std::format("{}", module.symbols.size());
     output += "\n";
     output += "types (";
-    output += fmt::to_string(module.types.size());
+    output += std::format("{}", module.types.size());
     output += "):\n";
     for (size_t i = 0; i < module.types.size(); ++i) {
         const auto &type = module.types[i];
         output += "  [";
-        output += fmt::to_string(i);
+        output += std::format("{}", i);
         output += "] ";
         output += type.name;
         output += " kind=";
@@ -86,35 +86,35 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += " id=";
         output += hash_hex(type.id);
         output += " size=";
-        output += fmt::to_string(type.size);
+        output += std::format("{}", type.size);
         output += " align=";
-        output += fmt::to_string(type.align);
+        output += std::format("{}", type.align);
         output += " layout_hash=";
         output += hash_hex(type.layout_hash);
         if (type.string_encoding != amc::string_encoding_absent) {
             output += " string_encoding=";
-            output += fmt::to_string(type.string_encoding);
+            output += std::format("{}", type.string_encoding);
             if (type.string_flags != 0) {
                 output += " string_flags=";
-                output += fmt::to_string(type.string_flags);
+                output += std::format("{}", type.string_flags);
             }
         }
         output += " flags=";
-        output += fmt::to_string(type.flags);
+        output += std::format("{}", type.flags);
         output += " fields=";
-        output += fmt::to_string(type.field_begin);
+        output += std::format("{}", type.field_begin);
         output += "+";
-        output += fmt::to_string(type.field_count);
+        output += std::format("{}", type.field_count);
         if (type.array_count) {
             output += " array_count=";
-            output += fmt::to_string(type.array_count);
+            output += std::format("{}", type.array_count);
         }
         if (type.kind == amc::TypeKind::PRIMITIVE) {
             const uint32_t width = (type.primitive_abi & amc::primitive_width_mask) >> amc::primitive_width_shift;
             output += " primitive_abi={kind=";
             output += primitive_kind_name(type.primitive_abi);
             output += " width=";
-            output += fmt::to_string(width);
+            output += std::format("{}", width);
             output += " signed=";
             output += ((type.primitive_abi & amc::primitive_signed_bit) != 0 ? "true" : "false");
             output += " float_format=";
@@ -124,12 +124,12 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += '\n';
     }
     output += "fields (";
-    output += fmt::to_string(module.fields.size());
+    output += std::format("{}", module.fields.size());
     output += "):\n";
     for (size_t i = 0; i < module.fields.size(); ++i) {
         const auto &field = module.fields[i];
         output += "  [";
-        output += fmt::to_string(i);
+        output += std::format("{}", i);
         output += "] ";
         output += field.name;
         output += " type=";
@@ -137,18 +137,18 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += " owner=";
         output += hash_hex(field.owner_type);
         output += " offset=";
-        output += fmt::to_string(field.offset);
+        output += std::format("{}", field.offset);
         output += " flags=";
-        output += fmt::to_string(field.flags);
+        output += std::format("{}", field.flags);
         output += '\n';
     }
     output += "functions (";
-    output += fmt::to_string(module.functions.size());
+    output += std::format("{}", module.functions.size());
     output += "):\n";
     for (size_t i = 0; i < module.functions.size(); ++i) {
         const auto &function = module.functions[i];
         output += "  [";
-        output += fmt::to_string(i);
+        output += std::format("{}", i);
         output += "] ";
         output += function.name;
         output += " signature=";
@@ -158,30 +158,30 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += " returns=";
         output += hash_hex(function.return_type);
         output += " calling_convention=";
-        output += fmt::to_string(function.calling_convention);
+        output += std::format("{}", function.calling_convention);
         output += " flags=";
-        output += fmt::to_string(function.flags);
+        output += std::format("{}", function.flags);
         output += '\n';
         for (size_t p = 0; p < function.params.size(); ++p) {
             const auto &parameter = function.params[p];
             output += "    (";
-            output += fmt::to_string(p);
+            output += std::format("{}", p);
             output += ") ";
             output += parameter.name;
             output += " type=";
             output += hash_hex(parameter.type_id);
             output += " flags=";
-            output += fmt::to_string(parameter.flags);
+            output += std::format("{}", parameter.flags);
             output += '\n';
         }
     }
     output += "symbols (";
-    output += fmt::to_string(module.symbols.size());
+    output += std::format("{}", module.symbols.size());
     output += "):\n";
     for (size_t i = 0; i < module.symbols.size(); ++i) {
         const auto &symbol = module.symbols[i];
         output += "  [";
-        output += fmt::to_string(i);
+        output += std::format("{}", i);
         output += "] ";
         output += symbol.name;
         output += " kind=";
@@ -189,11 +189,11 @@ void write_text(const amc::ABIModule &module, std::string &output) {
                    : symbol.kind == amc::SymbolKind::FIELD ? "field"
                                                            : "function");
         output += " target_index=";
-        output += fmt::to_string(symbol.target_index);
+        output += std::format("{}", symbol.target_index);
         output += '\n';
     }
     output += "compatibility (";
-    output += fmt::to_string(module.compatibility.size());
+    output += std::format("{}", module.compatibility.size());
     output += "):\n";
     for (const auto &record : module.compatibility) {
         output += "  ";
@@ -203,13 +203,13 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += " -> ";
         output += hash_hex(record.target_type);
         output += " map=";
-        output += fmt::to_string(record.map_index);
+        output += std::format("{}", record.map_index);
         output += " flags=";
-        output += fmt::to_string(record.flags);
+        output += std::format("{}", record.flags);
         output += '\n';
     }
     output += "maps (";
-    output += fmt::to_string(module.maps.size());
+    output += std::format("{}", module.maps.size());
     output += "):\n";
     for (const auto &map : module.maps) {
         output += "  ";
@@ -221,28 +221,28 @@ void write_text(const amc::ABIModule &module, std::string &output) {
         output += " (";
         output += hash_hex(map.target_type);
         output += ") begin=";
-        output += fmt::to_string(map.operation_begin);
+        output += std::format("{}", map.operation_begin);
         output += " operations=";
-        output += fmt::to_string(map.operations.size());
+        output += std::format("{}", map.operations.size());
         output += " flags=";
-        output += fmt::to_string(map.flags);
+        output += std::format("{}", map.flags);
         output += '\n';
         for (size_t i = 0; i < map.operations.size(); ++i) {
             const auto &operation = map.operations[i];
             output += "    (";
-            output += fmt::to_string(i);
+            output += std::format("{}", i);
             output += ") ";
             output += map_opcode_name(operation.opcode);
             output += " source_field=";
-            output += fmt::to_string(operation.source_field);
+            output += std::format("{}", operation.source_field);
             output += " target_field=";
-            output += fmt::to_string(operation.target_field);
+            output += std::format("{}", operation.target_field);
             output += " source_offset=";
-            output += fmt::to_string(operation.source_offset);
+            output += std::format("{}", operation.source_offset);
             output += " target_offset=";
-            output += fmt::to_string(operation.target_offset);
+            output += std::format("{}", operation.target_offset);
             output += " bytes=";
-            output += fmt::to_string(operation.byte_count);
+            output += std::format("{}", operation.byte_count);
             output += " auxiliary=";
             output += hash_hex(operation.auxiliary);
             output += '\n';

@@ -1,7 +1,7 @@
 #pragma once
+#include "MICS.h"
 
 #include "SKL/AMC/Compilation/Cache.h"
-#include "SKL/AMC/Support/EnumReflect.h"
 
 SKL_RFS_ENUM(skl::amc::CacheStatus)
 SKL_RFS_ENUM_VALUE(skl::amc::CacheStatus::HIT, "hit")

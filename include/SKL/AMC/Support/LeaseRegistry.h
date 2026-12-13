@@ -24,10 +24,10 @@
 #ifndef AMC_SUPPORT_LEASE_REGISTRY_H
 #define AMC_SUPPORT_LEASE_REGISTRY_H
 
+#include "SKL/AMC/Macros.h"
 #include "SKL/ABIX/Interface/Lease.h"
 #include "SKL/ABIX/Interface/ModuleTable.h"
 #include "SKL/ABIX/CABI/OwnerLease.h"
-#include "SKL/AMC/Export.h"
 
 #include <cstdint>
 #include <memory>
@@ -36,7 +36,7 @@
 
 namespace skl::amc::support {
 
-class SKL_AMC_API LeaseRegistry {
+class LeaseRegistry {
 public:
     LeaseRegistry() = default;
     ~LeaseRegistry();

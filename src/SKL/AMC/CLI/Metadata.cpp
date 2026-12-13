@@ -13,15 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Support/CommandLine.h"
-#include "SKL/AMC/CLI/Support.h"
-#include "SKL/AMC/Core/Adapter.h"
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Platform/ELF.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Artifact/Metadata.h"
+import skl.amc.cli;
+
+import skl.amc.artifact;
+
+import skl.amc.platform;
+
+import skl.amc.core;
+
+#include <cstdint>
+#include "SKL/AMC/Private/Support/CommandLine.h"
 #include "SKL/AMC/Private/Support/File.h"
-#include "SKL/AMC/Util/Error.h"
 
 #include <filesystem>
 #include <string>
@@ -30,7 +32,8 @@
 
 #include <llvm/Support/CommandLine.h>
 
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace fs = std::filesystem;
 using skl::amc::util::fail;
@@ -103,9 +106,9 @@ int cmd_metadata() {
             if (!amc::read_metadata_header(region, header, error) || !amc::verify_metadata_region(region, error))
                 return fail(amc::ErrorCategory::VALIDATION, "verify_metadata", error, input.string());
             if (format == "json") {
-                fmt::print("{}", amc::metadata_header_to_json(header));
+                std::print("{}", amc::metadata_header_to_json(header));
             } else {
-                fmt::print("metadata: valid metadata_id=0X{:x}{:x} types={} fields={} functions={} symbols={}\n",
+                std::print("metadata: valid metadata_id=0X{:x}{:x} types={} fields={} functions={} symbols={}\n",
                     header.metadata_id.hi, header.metadata_id.lo, header.type_count, header.field_count,
                     header.function_count, header.symbol_count);
             }
@@ -130,11 +133,11 @@ int cmd_metadata() {
             if (!amc::verify_metadata_region(region, error))
                 return fail(amc::ErrorCategory::VALIDATION, "verify_metadata", error, input.string());
             if (format == "json") {
-                fmt::print("{}", amc::metadata_header_to_json(header));
+                std::print("{}", amc::metadata_header_to_json(header));
                 return 0;
             }
             if (output.empty()) {
-                fmt::print("{}", fmt::string_view(reinterpret_cast<const char *>(region.data()), region.size()));
+                std::print("{}", std::string_view(reinterpret_cast<const char *>(region.data()), region.size()));
                 return 0;
             }
             int rc = 0;
@@ -163,7 +166,7 @@ int cmd_metadata() {
 
         if (format == "bin") {
             if (output.empty()) {
-                fmt::print("{}", fmt::string_view(reinterpret_cast<const char *>(region.data()), region.size()));
+                std::print("{}", std::string_view(reinterpret_cast<const char *>(region.data()), region.size()));
                 return 0;
             }
             int rc = 0;
@@ -174,7 +177,7 @@ int cmd_metadata() {
         const std::string rendered =
             format == "json" ? amc::metadata_header_to_json(header) : amc::metadata_meta_document(module, header);
         if (output.empty()) {
-            fmt::print("{}", rendered);
+            std::print("{}", rendered);
             return 0;
         }
         if (auto err = amc::support::write_text_file(output.string(), rendered))

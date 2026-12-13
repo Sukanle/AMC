@@ -18,21 +18,9 @@
 #include <string>
 #include <utility>
 
-#include <fmt/format.h>
+#include <format>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/raw_ostream.h>
-
-namespace skl::amc {
-struct ABIModule;
-struct ErrorSet;
-struct Hash128;
-struct Function;
-struct InterfaceRecord;
-namespace ir {
-struct LoweringResult;
-struct LoweredExposedType;
-}   // namespace ir
-}   // namespace skl::amc
 
 namespace skl::amc::lang::backend::cpp {
 
@@ -44,8 +32,8 @@ public:
         : _stream(stream) {}
 
     template<class... Args>
-    void print(fmt::format_string<Args...> format, Args &&...args) {
-        _stream << fmt::format(format, std::forward<Args>(args)...);
+    void print(std::format_string<Args...> format, Args &&...args) {
+        _stream << std::format(format, std::forward<Args>(args)...);
     }
 
 private:

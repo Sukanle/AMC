@@ -1,0 +1,29 @@
+[package]
+namespace = "amc"
+name = "mcp"
+version = "0.7.0"
+description = "AMC logical module mcp"
+license = "Apache-2.0"
+standard = "c++23"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = [
+  "../../src/SKL/AMC/Tool/MCP/MCP.cpp",
+  "../../src/SKL/AMC/Tool/MCP/State.cpp",
+  "../../src/SKL/AMC/Tool/MCP/Tools.cpp",
+  "../../src/SKL/AMC/Tool/MCP/Server.cpp",
+]
+include_dirs = ["../../include", "../extern/include"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.artifact = { path = "../artifact" }
+amc.query = { path = "../query" }
+
+[targets.amc-mcp]
+kind = "bin"
+main = "../../src/SKL/AMC/Tool/MCP/MCP.cpp"

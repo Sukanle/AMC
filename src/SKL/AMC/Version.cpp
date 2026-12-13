@@ -1,3 +1,6 @@
+#include "SKL/AMC/Macros.h"
+import skl.amc.core;
+
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,7 +16,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Version.h"
 
 namespace skl::amc {
 

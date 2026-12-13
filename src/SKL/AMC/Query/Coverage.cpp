@@ -13,9 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/Query/Coverage.h"
+import skl.amc.query;
 
-#include "SKL/AMC/Util/Json.h"
+import skl.amc.core;
+
+#include <memory>
+#include <cstdint>
+
 
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/DebugInfo/CodeView/CVTypeVisitor.h>
@@ -158,7 +162,7 @@ bool is_operator_new_or_delete(std::string_view name) {
 
 struct Hash128Hash {
     std::size_t operator()(Hash128 value) const noexcept {
-        return static_cast<std::size_t>(value.lo ^ (value.hi * 0x9e3779b97f4a7c15ULL));
+        return static_cast<std::size_t>(value.lo ^ (value.hi * 0X9E3779B97F4A7C15ULL));
     }
 };
 
@@ -694,7 +698,7 @@ void compare_one_layout(const Type &type, const LayoutType &observed, const ABIM
         const LayoutField &match = *found->second;
         observed_fields.erase(found);
         const uint32_t artifact_bit_size =
-            (field.flags & field_bitfield) != 0 ? ((field.flags >> field_bit_width_shift) & 0xFF) : 0;
+            (field.flags & field_bitfield) != 0 ? ((field.flags >> field_bit_width_shift) & 0XFF) : 0;
         if ((artifact_bit_size != 0) != (match.bit_size != 0)) {
             comparison.issues.push_back("field " + field.name + ": bit-field shape differs");
             continue;
@@ -711,7 +715,7 @@ void compare_one_layout(const Type &type, const LayoutType &observed, const ABIM
                                             + std::to_string(match.bit_size));
             }
             const uint64_t artifact_bit_offset =
-                static_cast<uint64_t>(field.offset) * 8 + ((field.flags >> field_bit_offset_shift) & 0xFF);
+                static_cast<uint64_t>(field.offset) * 8 + ((field.flags >> field_bit_offset_shift) & 0XFF);
             if (match.has_bit_offset && artifact_bit_offset != match.bit_offset) {
                 comparison.issues.push_back("field "
                                             + field.name
@@ -1200,8 +1204,8 @@ bool compare_surface(
 
         if (item.kind == SurfaceKind::FUNCTION) {
             ++report.binary_functions;
-            const bool known = declared_functions.count(item.symbol) != 0
-                            || declared_functions.count(item.name) != 0
+            const bool known = declared_functions.contains(item.symbol)
+                            || declared_functions.contains(item.name)
                             || covered_by_declared_type(item.name);
             if (known) {
                 ++report.covered_functions;
@@ -1212,7 +1216,7 @@ bool compare_surface(
             }
         } else {
             ++report.binary_types;
-            if (declared_types.count(item.name) != 0) {
+            if (declared_types.contains(item.name)) {
                 ++report.covered_types;
             } else {
                 report.undeclared_types.push_back(item);
@@ -1222,8 +1226,8 @@ bool compare_surface(
 
     std::set<std::string> missing;
     for (const Function &function : module.functions) {
-        if (!function.symbol.empty() && matched_functions.count(function.symbol) != 0) continue;
-        if (matched_functions.count(function.name) != 0) continue;
+        if (!function.symbol.empty() && matched_functions.contains(function.symbol)) continue;
+        if (matched_functions.contains(function.name)) continue;
         if (!missing.insert(function.name).second) continue;
         report.missing_functions.push_back({SurfaceKind::FUNCTION, {}, function.name, report.artifact_path});
     }
@@ -1257,16 +1261,14 @@ bool compare_surface(
         const auto belongs_to_undeclared_type = [&type_names](const std::string &name) {
             std::size_t separator = name.rfind("::");
             while (separator != std::string::npos) {
-                if (type_names.count(name.substr(0, separator)) != 0) return true;
+                if (type_names.contains(name.substr(0, separator))) return true;
                 if (separator == 0) break;
                 separator = name.rfind("::", separator - 1);
             }
             return false;
         };
-        report.undeclared_functions.erase(
-            std::remove_if(report.undeclared_functions.begin(), report.undeclared_functions.end(),
-                [&](const SurfaceItem &item) { return belongs_to_undeclared_type(item.name); }),
-            report.undeclared_functions.end());
+        std::erase_if(report.undeclared_functions,
+            [&](const SurfaceItem &item) { return belongs_to_undeclared_type(item.name); });
     }
     return true;
 }
@@ -1298,7 +1300,7 @@ bool compare_layouts(
 
     for (const Type &type : module.types) {
         if (type.kind != TypeKind::RECORD && type.kind != TypeKind::ALIAS && type.kind != TypeKind::ENUM) continue;
-        if (have_sources && sourced_types.count(type.id) == 0) continue;
+        if (have_sources && !sourced_types.contains(type.id)) continue;
         ++report.declared_layouts;
         std::vector<const LayoutType *> matches;
         const auto exact = by_name.find(type.name);

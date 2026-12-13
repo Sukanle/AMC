@@ -13,19 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "SKL/AMC/CLI/Support.h"
+import skl.amc.cli;
 
-#include "SKL/AMC/Core/Core.h"
-#include "SKL/AMC/Diagnostics/Error.h"
-#include "SKL/AMC/Support/Json.h"
-#include "SKL/AMC/Artifact/Metadata.h"
-#include "SKL/AMC/IR/Verify.h"
-#include "SKL/AMC/Diagnostics/Verify.h"
+import skl.amc.artifact;
+
+import skl.amc.core;
+
+
 
 #include <cctype>
 #include <string>
 
-#include <fmt/format.h>
+#include <format>
 
 namespace skl::amc::cli {
 
@@ -46,7 +45,7 @@ bool parse_hash128(const std::string &text, amc::Hash128 &value) {
 
 // Renders a 128-bit value as 32 lowercase hex digits (hi then lo), matching
 // the symbol-server key format derived from ELF build ids.
-std::string hash_key(amc::Hash128 value) { return fmt::format("{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_key(amc::Hash128 value) { return std::format("{:016x}{:016x}", value.hi, value.lo); }
 
 // Minimal `.abix.meta` for a region extracted from a binary: the package/abi
 // hash are not carried by the manifest, so only identity + counts are emitted.
@@ -60,25 +59,25 @@ std::string elf_meta_document(const std::string &key, const amc::MetadataHeader 
     out += hash_key(header.metadata_id);
     out += "\"\n";
     out += "abi_version = ";
-    out += fmt::to_string(header.version_major);
+    out += std::format("{}", header.version_major);
     out += "\n";
     out += "hash_algorithm = ";
-    out += fmt::to_string(header.hash_algorithm);
+    out += std::format("{}", header.hash_algorithm);
     out += "\n";
     out += "type_count = ";
-    out += fmt::to_string(header.type_count);
+    out += std::format("{}", header.type_count);
     out += "\n";
     out += "field_count = ";
-    out += fmt::to_string(header.field_count);
+    out += std::format("{}", header.field_count);
     out += "\n";
     out += "function_count = ";
-    out += fmt::to_string(header.function_count);
+    out += std::format("{}", header.function_count);
     out += "\n";
     out += "parameter_count = ";
-    out += fmt::to_string(header.parameter_count);
+    out += std::format("{}", header.parameter_count);
     out += "\n";
     out += "symbol_count = ";
-    out += fmt::to_string(header.symbol_count);
+    out += std::format("{}", header.symbol_count);
     out += "\n";
     out += "source = \"elf\"\n";
     return out;
@@ -93,10 +92,10 @@ std::string abi_diagnostics(const amc::ABIModule &reference, const amc::VerifyRe
             output += diagnostic.file;
             if (diagnostic.line != 0) {
                 output += ":";
-                output += fmt::to_string(diagnostic.line);
+                output += std::format("{}", diagnostic.line);
                 if (diagnostic.column != 0) {
                     output += ":";
-                    output += fmt::to_string(diagnostic.column);
+                    output += std::format("{}", diagnostic.column);
                 }
             }
             output += ": ";
