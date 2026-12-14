@@ -2,6 +2,12 @@
 // that header is the system's <zlib.h> -- not an AMC-generated projection.
 // The generated `amc_abi_check.hpp` then asserts that the header's z_stream_s
 // layout matches the contract, so a host whose zlib drifted fails the build.
+// A projection is module-aware: its descriptors are ABIX module types, so the
+// translation unit imports them before including the generated header.
+import skl.abix.model;
+import skl.abix.metadata;
+import skl.abix.runtime;
+
 #include <zlib.h>
 
 #include "amc_abi_check.hpp"

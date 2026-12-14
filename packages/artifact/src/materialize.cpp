@@ -16,11 +16,9 @@ module;
  * limitations under the License.
  */
 
-
 #include <string>
 #include <vector>
 #include <cstdint>
-
 
 module skl.amc.artifact:materialize;
 import skl.amc.artifact;

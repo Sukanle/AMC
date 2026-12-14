@@ -189,9 +189,12 @@ def main() -> int:
             else:
                 check(False, f"{case.name}: unknown expectation {case.expectation}")
 
-    output = Path.cwd() / "hostile-corpus.json"
-    output.write_text(json.dumps({"cases": rows}, indent=2), encoding="utf-8")
-    print(f"  matrix: {output}")
+    # The runner starts every case at the checkout root, so the report is
+    # written only where it was asked for; a test run leaves no file behind.
+    report = os.environ.get("AMC_CORPUS_REPORT")
+    if report:
+        Path(report).write_text(json.dumps({"cases": rows}, indent=2), encoding="utf-8")
+        print(f"  matrix: {report}")
     for row in rows:
         print(f"  {row['name']:<15} {row['status']:<10} {row['note']}")
     print(f"  {passed} passed, {failed} failed, {skipped} skipped")

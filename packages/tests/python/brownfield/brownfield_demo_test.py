@@ -27,6 +27,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from buildenv import (  # noqa: E402
+    abix_libraries,
+    abix_objects,
+    compiler_env,
+    module_flags,
+    workspace_flags,
+    workspace_ldflags,
+    zlib_include,
+)
+
 
 def exe(name):
     return name + ".exe" if sys.platform == "win32" else name
@@ -36,12 +47,17 @@ def include_roots(source_root: Path) -> list[Path]:
     configured = os.environ.get("ABIX_INCLUDE_DIRS")
     if configured:
         return [Path(path) for path in configured.split(os.pathsep) if path]
-    return [
-        source_root / "include",
-        source_root / "dependencies" / "ABIX" / "include",
-        source_root / "dependencies" / "ABIX" / "MICS" / "include",
-        source_root / "dependencies" / "ABIX" / "MICS" / "HLMD",
-    ]
+    # ABIX, MICS and EPCD are path packages beside the checkout; their headers
+    # live under each package's include/.
+    roots: list[Path] = []
+    for tree in (source_root.parent / "ABIX", source_root.parent / "EPCD"):
+        if (tree / "packages").is_dir():
+            roots += sorted((tree / "packages").glob("*/include"))
+        if (tree / "MICS" / "packages").is_dir():
+            roots += sorted((tree / "MICS" / "packages").glob("*/include"))
+    if (source_root.parent / "ABIX" / "MICS" / "macros").is_dir():
+        roots.append(source_root.parent / "ABIX" / "MICS" / "macros")
+    return roots
 
 
 def env_for(*directories: Path) -> dict:
@@ -149,7 +165,9 @@ def main() -> int:
     amc = bin_dir / exe("amc")
     cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
     rustc = shutil.which("rustc")
-    zig = shutil.which("zig")
+    # Resolve `zig` in the environment the compiler runs in: a toolchain
+    # manager's shim may shadow the system binary and abort on a libc probe.
+    zig = shutil.which("zig", path=compiler_env()["PATH"])
     luajit = shutil.which("luajit")
     if not amc.is_file() or not cxx:
         print("  [SKIP] amc or a C++ compiler is unavailable")
@@ -262,6 +280,8 @@ def main() -> int:
         (link_dir / "libz.so").symlink_to(library)
 
         includes = [f"-I{root}" for root in include_roots(source_root)]
+        # The workspace compiler targets the mcpp sysroot, which ships no zlib.
+        includes += zlib_include(work, header)
         run_env = env_for(work, link_dir, library.parent)
 
         # 1. C++ includes the system header; the generated check asserts its
@@ -270,8 +290,10 @@ def main() -> int:
         compile_cpp = run(
             [
                 cxx,
-                "-std=c++17",
+                "-std=c++23",
                 "-O2",
+                *module_flags(),
+                *workspace_flags(),
                 work / "cpp_consumer.cpp",
                 *includes,
                 f"-I{gen / 'cpp'}",
@@ -279,6 +301,9 @@ def main() -> int:
                 "-lz",
                 f"-Wl,-rpath,{link_dir}",
                 f"-Wl,-rpath,{library.parent}",
+                *workspace_ldflags(),
+                *abix_objects(),
+                *abix_libraries(),
                 "-o",
                 cpp_bin,
             ]
@@ -345,6 +370,9 @@ def main() -> int:
                     "-femit-bin=" + str(zig_bin),
                 ],
                 cwd=work,
+                # Zig probes the host libc while linking; a loader path meant
+                # for `amc` makes that probe read the wrong glibc and abort.
+                env=compiler_env(),
             )
             if check(result.returncode == 0, "Zig consumer compiles from the projection alone", failure(result)):
                 result = run([zig_bin], env=run_env, cwd=work)

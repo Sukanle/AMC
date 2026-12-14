@@ -19,7 +19,9 @@ keeping a second table.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shlex
 import re
 import shutil
 import subprocess
@@ -62,6 +64,156 @@ def stage(amc_dir: Path, build_bin: Path) -> Path:
     return dest
 
 
+def workspace_compiler(build: Path) -> str | None:
+    """The compiler the build used: the fixtures compile generated C++ with it."""
+    version = ""
+    resolution = build / "resolution.json"
+    if resolution.is_file():
+        spec = json.loads(resolution.read_text(encoding="utf-8")).get("toolchain", {}).get("spec", "")
+        found = re.search(r"clang ([0-9.]+)", spec)
+        version = found.group(1) if found else ""
+    candidates = sorted((Path.home() / ".mcpp" / "registry" / "data" / "xpkgs").glob("xim-x-llvm/*/bin/clang++"))
+    for candidate in candidates:
+        if version and version in str(candidate):
+            return str(candidate)
+    return str(candidates[-1]) if candidates else None
+
+
+def workspace_flags(build: Path) -> list[str]:
+    """The compile flags the workspace used for a C++ unit of a path package.
+
+    A consumer of generated code must see the same standard library and system
+    headers as the modules it imports; the build already stated them.
+    """
+    commands = build / "compile_commands.json"
+    if not commands.is_file():
+        return []
+    try:
+        entries = json.loads(commands.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return []
+    for entry in entries:
+        source = entry.get("file", "")
+        if "/ABIX/" not in source or not source.endswith((".cpp", ".cppm")):
+            continue
+        arguments = entry.get("arguments") or shlex.split(entry.get("command", ""))
+        flags = [
+            argument
+            for argument in arguments
+            if argument.startswith(("-I", "-isystem", "-nostdinc++", "-nostdlibinc", "-std="))
+        ]
+        return flags
+    return []
+
+
+def workspace_ldflags(flags: list[str]) -> list[str]:
+    """The link flags that match those include flags: the same C++ runtime."""
+    vendor = next(
+        (argument[len("-I") :] for argument in flags if argument.startswith("-I") and argument.endswith("/cxx")), ""
+    )
+    glibc = next(
+        (
+            argument[len("-isystem") :]
+            for argument in flags
+            if argument.startswith("-isystem") and "xim-x-glibc" in argument and argument.endswith("/include")
+        ),
+        "",
+    )
+    ldflags = ["-stdlib=libstdc++"]
+    if vendor:
+        ldflags.append(f"-L{Path(vendor).parent / 'lib'}")
+    if glibc:
+        root = Path(glibc).parent
+        ldflags.append(f"-L{root / 'lib64'}")
+        ldflags.append(f"-Wl,--dynamic-linker={root / 'lib64' / 'ld-linux-x86-64.so.2'}")
+    return ldflags
+
+
+MODULES_FOR_GENERATED = (
+    "skl.abix.model",
+    "skl.abix.metadata",
+    "skl.abix.runtime",
+    "skl.abix.std",
+    "skl.abix.interface",
+    "skl.mics",
+)
+
+
+def pinned_modules(build: Path) -> list[tuple[str, Path]]:
+    """The BMI the build pinned for each module it imported.
+
+    A build writes a `.modmap` per importing unit: one `-fmodule-file=<name>=<path>`
+    line per module. That list is the only authoritative answer for a hand-built
+    consumer. `pcm.cache` alone is not enough, because the same module name can
+    exist more than once there, built against a different standard library, and
+    mixing the two corrupts the import.
+    """
+    cache = build / "pcm.cache"
+    if not cache.is_dir():
+        return []
+    best, best_score = None, -1
+    for candidate in sorted((build / "modmap").glob("*.modmap")):
+        text = candidate.read_text(encoding="utf-8")
+        score = sum(f"-fmodule-file={name}=" in text for name in MODULES_FOR_GENERATED)
+        if score > best_score:
+            best, best_score = candidate, score
+    pinned: dict[str, Path] = {}
+    if best is not None:
+        for line in best.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("-fmodule-file="):
+                continue
+            _, name, path = line.split("=", 2)
+            pinned[name] = Path(path)
+    for name in ("std", "std.compat"):
+        pcm = cache / f"{name}.pcm"
+        if name not in pinned and pcm.is_file():
+            pinned[name] = pcm
+    for name in MODULES_FOR_GENERATED:
+        if name in pinned:
+            continue
+        found = next(iter(sorted(cache.rglob(f"{name}.pcm"))), None)
+        if found is not None:
+            pinned[name] = found
+    return list(pinned.items())
+
+
+def module_flags(build_bin: Path) -> list[str]:
+    """The `-fmodule-file` flags a hand-built consumer of generated code needs."""
+    return [f"-fmodule-file={name}={path}" for name, path in pinned_modules(build_bin.parent)]
+
+
+def abix_objects(build: Path) -> list[str]:
+    """The module objects a hand-built consumer must link.
+
+    A module compiled into a shared library is reached through that library; one
+    that only exists as objects (model, metadata, ...) has to be linked
+    directly. Only the package revision the build pinned counts: `obj/` also
+    keeps superseded revisions whose symbols would collide.
+    """
+    build = build.resolve()
+    bin_dir = build / "bin"
+    directories: set[Path] = set()
+    for _, pcm in pinned_modules(build):
+        package = pcm.parent.resolve()
+        if package.parent.parent != build / "pcm.cache":
+            continue
+        if (bin_dir / f"lib{package.parent.name}.so").exists():
+            continue
+        directories.add(build / "obj" / package.parent.name / package.name)
+    return [str(path) for directory in sorted(directories) for path in sorted(directory.rglob("*.o"))]
+
+
+def abix_libraries(build: Path) -> list[str]:
+    """The ABIX shared libraries that the module objects reference."""
+    bin_dir = build / "bin"
+    return [
+        str(path)
+        for pattern in ("libabix*.so", "libepcd*.so")
+        for path in sorted(bin_dir.glob(pattern))
+        if path.is_file()
+    ]
+
+
 def search_path(build_bin: Path) -> dict[str, str]:
     """The build's shared libraries reach the staged `amc` through the loader."""
     env = os.environ.copy()
@@ -72,7 +224,9 @@ def search_path(build_bin: Path) -> dict[str, str]:
 
 
 def newest(pattern: str) -> Path | None:
-    matches = sorted(ROOT.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+    """The newest directory matching `pattern`; `target/*/*` also has files."""
+    matches = [path for path in ROOT.glob(pattern) if path.is_dir()]
+    matches.sort(key=lambda path: path.stat().st_mtime, reverse=True)
     return matches[0] if matches else None
 
 
@@ -106,15 +260,32 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     amc = args.amc or newest("target/*/*/bin/cli")
-    build = args.build or newest("target/*/*")
+    build = args.build or (amc.parent.parent if amc else None)
     if not args.list and amc is None:
         print("run.py: no target/*/bin/cli; build first or pass --amc", file=sys.stderr)
         return 2
 
-    build_bin = build / "bin" if build else None
+    build_bin = build / "bin" if build else (amc.parent if amc else None)
     if not args.no_stage and amc and build_bin and (amc / "amc").exists():
         amc = stage(amc, build_bin)
     env = search_path(build_bin) if build_bin else os.environ.copy()
+    # Cases import `buildenv` for the flags the build exported.
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(PYTHON), env.get("PYTHONPATH", "")]))
+    if build_bin:
+        modules = module_flags(build_bin)
+        if modules:
+            env["AMC_MODULE_FLAGS"] = json.dumps(modules)
+        compiler = workspace_compiler(build_bin.parent)
+        if compiler:
+            env["CXX"] = compiler
+        flags = workspace_flags(build_bin.parent)
+        if flags:
+            env["AMC_WORKSPACE_FLAGS"] = json.dumps(flags)
+            env["AMC_WORKSPACE_LDFLAGS"] = json.dumps(workspace_ldflags(flags))
+        objects = abix_objects(build_bin.parent)
+        if objects:
+            env["AMC_ABIX_OBJECTS"] = json.dumps(objects)
+            env["AMC_ABIX_LIBS"] = json.dumps(abix_libraries(build_bin.parent))
 
     values = {
         "amc_bin_dir": str(amc) if amc else "",

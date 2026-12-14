@@ -1,0 +1,56 @@
+// The projection is a build edge: `amc build` produces the artifact and
+// `amc generate -l cpp` writes `generated/api/cpp/amc_generated.hpp`, which
+// `src/main.cpp` includes. mcpp then compiles and links the consumer against
+// the ABIX packages, so "generated C++ can be consumed" is checked by the
+// build graph itself.
+import std;
+import mcpp;
+import skl.mplugin.amc;
+
+namespace fs = std::filesystem;
+
+// The workspace builds `amc` and its providers itself; `$AMC` names one when
+// the fixture is built outside it. The driver resolves its providers and its
+// shared libraries from its own directory, so the two are staged together.
+static std::string stage_tool() {
+    if (const char *named = std::getenv("AMC"); named && *named) return named;
+    const char *manifest = std::getenv("MCPP_MANIFEST_DIR");
+    fs::path root = manifest ? fs::path(manifest) / ".." / ".." / ".." : fs::current_path();
+    std::error_code error;
+    fs::path newest;
+    for (const auto &triple : fs::directory_iterator(root / "target", error)) {
+        if (error || !triple.is_directory()) continue;
+        for (const auto &hash : fs::directory_iterator(triple.path(), error)) {
+            if (error || !hash.is_directory()) continue;
+            const fs::path candidate = hash.path() / "bin" / "cli" / "amc";
+            if (!fs::exists(candidate, error)) continue;
+            if (newest.empty() || fs::last_write_time(candidate, error) > fs::last_write_time(newest, error))
+                newest = candidate;
+        }
+    }
+    if (newest.empty()) return "";
+
+    const fs::path bin = newest.parent_path().parent_path();
+    const fs::path stage = bin / "amc-fixture";
+    fs::create_directories(stage, error);
+    fs::copy_file(newest, stage / "amc", fs::copy_options::overwrite_existing, error);
+    for (const auto &provider : fs::directory_iterator(bin / "provider", error)) {
+        if (error || !provider.is_regular_file()) continue;
+        const auto name = provider.path().filename().string();
+        if (name.starts_with("amc-") && !name.ends_with(".lock"))
+            fs::copy_file(provider.path(), stage / name, fs::copy_options::overwrite_existing, error);
+    }
+    fs::copy_file(root / "providers.toml", stage / "amc-providers.toml", fs::copy_options::overwrite_existing, error);
+    return (stage / "amc").string();
+}
+
+int main() {
+    skl::mplugin::amc::options o;
+    o.tool               = stage_tool();
+    o.input.files        = {"include/api.hpp"};
+    o.input.symbols      = {"Point", "point_sum"};
+    o.input.include_dirs = {"include"};
+    o.projections        = {{.language = "cpp"}};
+    o.projection_dir     = "generated";
+    return skl::mplugin::amc::configure(o) ? 0 : 1;
+}

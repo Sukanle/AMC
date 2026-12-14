@@ -16,8 +16,6 @@ module;
  * limitations under the License.
  */
 
-
-
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -29,7 +27,6 @@ module;
 #include <utility>
 
 #include <format>
-
 
 module skl.amc.artifact:metadata;
 import skl.amc.artifact;

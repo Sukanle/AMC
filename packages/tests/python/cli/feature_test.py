@@ -27,6 +27,16 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from buildenv import (  # noqa: E402
+    abix_libraries,
+    abix_objects,
+    compiler_env,
+    module_flags,
+    workspace_flags,
+    workspace_ldflags,
+)
+
 # `--keep-artifacts`, or KEEP_ARTIFACTS=1 in the environment (set by the CMake
 # option SKL_ABIX_KEEP_TEST_ARTIFACTS), retains the temporary working directory
 # instead of deleting it at the end of the run.
@@ -503,29 +513,32 @@ def main() -> int:
                 report.skip("C++ binding compile check (no C++ compiler)")
             else:
                 src = work / "binding_check.cpp"
-                src.write_text(f'#include "{header.name}"\nint main() {{ return 0; }}\n', encoding="utf-8")
+                src.write_text(
+                    "// The projection's descriptors are ABIX module types.\n"
+                    "import skl.abix.model;\n"
+                    "import skl.abix.metadata;\n"
+                    "import skl.abix.runtime;\n"
+                    f'#include "{header.name}"\n'
+                    "int main() { return 0; }\n",
+                    encoding="utf-8",
+                )
                 abix_includes = os.environ.get("ABIX_INCLUDE_DIRS")
                 if abix_includes:
                     include_flags = [f"-I{path}" for path in abix_includes.split(os.pathsep) if path]
                 else:
-                    include_flags = [
-                        f"-I{source_root / 'include'}",
-                        f"-I{source_root}",
-                        f"-I{source_root / 'dependencies' / 'ABIX' / 'include'}",
-                        f"-I{source_root / 'dependencies' / 'ABIX' / 'MICS' / 'include'}",
-                        f"-I{source_root / 'dependencies' / 'ABIX' / 'MICS' / 'HLMD'}",
-                        f"-I{source_root / 'MICS' / 'include'}",
-                        f"-I{source_root / 'MICS' / 'HLMD'}",
-                    ]
+                    include_flags = [f"-I{source_root}"] + workspace_flags()
+                # The claim is that the projection compiles. Linking it needs
+                # the ABIX module objects, which only a package graph can supply;
+                # `packages/fixtures/cpp-consumer` is the fixture that does that.
                 compile_result = run(
                     [
                         cxx,
-                        "-std=c++17",
+                        "-std=c++23",
+                        "-fsyntax-only",
+                        *module_flags(),
                         f"-I{header.parent}",
                         *include_flags,
                         str(src),
-                        "-o",
-                        str(work / "binding_check"),
                     ]
                 )
                 if compile_result.returncode == 0:

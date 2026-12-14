@@ -28,6 +28,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from buildenv import (  # noqa: E402
+    abix_libraries,
+    abix_objects,
+    compiler_env,
+    find_zlib_library,
+    module_flags,
+    workspace_flags,
+    workspace_ldflags,
+    zlib_include,
+)
+
 
 def exe(name):
     return name + ".exe" if sys.platform == "win32" else name
@@ -37,12 +49,17 @@ def include_roots(source_root: Path) -> list[Path]:
     configured = os.environ.get("ABIX_INCLUDE_DIRS")
     if configured:
         return [Path(path) for path in configured.split(os.pathsep) if path]
-    return [
-        source_root / "include",
-        source_root / "dependencies" / "ABIX" / "include",
-        source_root / "dependencies" / "ABIX" / "MICS" / "include",
-        source_root / "dependencies" / "ABIX" / "MICS" / "HLMD",
-    ]
+    # ABIX, MICS and EPCD are path packages beside the checkout; their headers
+    # live under each package's include/.
+    roots: list[Path] = []
+    for tree in (source_root.parent / "ABIX", source_root.parent / "EPCD"):
+        if (tree / "packages").is_dir():
+            roots += sorted((tree / "packages").glob("*/include"))
+        if (tree / "MICS" / "packages").is_dir():
+            roots += sorted((tree / "MICS" / "packages").glob("*/include"))
+    if (source_root.parent / "ABIX" / "MICS" / "macros").is_dir():
+        roots.append(source_root.parent / "ABIX" / "MICS" / "macros")
+    return roots
 
 
 def module_path(work: Path, base: str) -> Path:
@@ -87,7 +104,9 @@ def main() -> int:
     amc = bin_dir / exe("amc")
     cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
     rustc = shutil.which("rustc")
-    zig = shutil.which("zig")
+    # Resolve `zig` in the environment the compiler runs in: a toolchain
+    # manager's shim may shadow the system binary and abort on a libc probe.
+    zig = shutil.which("zig", path=compiler_env()["PATH"])
     luajit = shutil.which("luajit")
     if not amc.is_file() or not cxx:
         print("  [SKIP] amc or a C++ compiler is unavailable")
@@ -138,6 +157,10 @@ def main() -> int:
 
         includes = [f"-I{root}" for root in include_roots(source_root)]
         includes.append(f"-I{work}")
+        # The workspace compiler targets the mcpp sysroot, which ships no zlib.
+        includes += zlib_include(work)
+        zlib_library = find_zlib_library(cxx)
+        zlib_rpath = [f"-Wl,-rpath,{zlib_library.parent}"] if zlib_library else []
         config = work / "api.abic.toml"
         config_text = config.read_text(encoding="utf-8")
         toml_flags = ", ".join(json.dumps(flag.replace("\\", "/")) for flag in includes)
@@ -214,7 +237,8 @@ def main() -> int:
         compile_provider = run(
             [
                 cxx,
-                "-std=c++17",
+                "-std=c++23",
+                *module_flags(),
                 "-shared",
                 "-fPIC",
                 "-O2",
@@ -222,7 +246,11 @@ def main() -> int:
                 str(work / "metadata.cpp"),
                 *includes,
                 f"-I{gen}",
+                *workspace_ldflags(),
+                *abix_objects(),
+                *abix_libraries(),
                 "-lz",
+                *zlib_rpath,
                 "-o",
                 str(lib),
             ]
@@ -237,7 +265,8 @@ def main() -> int:
         compile_cpp = run(
             [
                 cxx,
-                "-std=c++17",
+                "-std=c++23",
+                *module_flags(),
                 "-O2",
                 str(work / "cpp_consumer.cpp"),
                 *includes,
@@ -247,6 +276,10 @@ def main() -> int:
                 "-lkiller",
                 "-lz",
                 f"-Wl,-rpath,{work}",
+                *workspace_ldflags(),
+                *abix_objects(),
+                *abix_libraries(),
+                *zlib_rpath,
                 "-o",
                 str(cpp_bin),
             ]
@@ -285,6 +318,7 @@ def main() -> int:
                     "dylib=killer",
                     "-C",
                     f"link-arg=-Wl,-rpath,{work}",
+                    *(["-C", f"link-arg=-Wl,-rpath,{zlib_library.parent}"] if zlib_library else []),
                 ],
                 env=cargo_env,
             )
@@ -313,9 +347,11 @@ def main() -> int:
                     "-lkiller",
                     "-rpath",
                     str(work),
+                    *(["-rpath", str(zlib_library.parent)] if zlib_library else []),
                     "-femit-bin=" + str(zig_bin),
                 ],
                 cwd=work,
+                env=compiler_env(),
             )
             if check(result.returncode == 0, "Zig consumer compiles", failure(result)):
                 result = run([str(zig_bin)], env=env_for(work), cwd=work)
@@ -363,7 +399,8 @@ def main() -> int:
         result = run(
             [
                 cxx,
-                "-std=c++17",
+                "-std=c++23",
+                *module_flags(),
                 "-fsyntax-only",
                 str(bad_layout_src),
                 *includes,
@@ -420,7 +457,8 @@ def main() -> int:
         bad_compile = run(
             [
                 cxx,
-                "-std=c++17",
+                "-std=c++23",
+                *module_flags(),
                 "-shared",
                 "-fPIC",
                 "-O2",

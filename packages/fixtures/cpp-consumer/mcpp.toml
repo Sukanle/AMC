@@ -1,0 +1,32 @@
+[package]
+namespace = "amc.fixtures"
+name = "cpp-consumer"
+version = "0.7.0"
+description = "Fixture: the C++ projection of an ABIX contract, compiled and linked by mcpp"
+license = "Apache-2.0"
+standard = "c++23"
+
+[build-dependencies]
+skl.mplugin.amc = { path = "../../../plugins/mcpp", host-module = true }
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["src/*.cpp"]
+include_dirs = ["include", "generated/cpp-consumer/cpp"]
+defines = ["AMC_MCPP_MODULES"]
+cxxflags = ["-stdlib=libstdc++"]
+
+[dependencies]
+abix.model = { path = "../../../../ABIX/packages/model" }
+abix.metadata = { path = "../../../../ABIX/packages/metadata" }
+abix.runtime = { path = "../../../../ABIX/packages/runtime" }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.5"
+
+[test]
+discover = ["tests/**/*.cpp"]

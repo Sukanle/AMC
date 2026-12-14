@@ -24,6 +24,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from buildenv import (  # noqa: E402
+    abix_libraries,
+    abix_objects,
+    module_flags,
+    workspace_flags,
+    workspace_ldflags,
+)
+
 SECTION_METADATA = ".abix.metadata"
 SECTION_NAMES = ".abix.names"
 
@@ -160,7 +169,14 @@ def test_amc_generate(abix_file: Path, workdir: Path, amc: Path) -> tuple[Path, 
 def test_compile_native(header: Path, workdir: Path, include_dirs: list[str]) -> tuple[Path, TestResult]:
     result = TestResult()
     main_cpp = workdir / "main.cpp"
-    main_cpp.write_text('#include "amc_generated.hpp"\nint main() { return 0; }\n')
+    main_cpp.write_text(
+        "// The projection's descriptors are ABIX module types.\n"
+        "import skl.abix.model;\n"
+        "import skl.abix.metadata;\n"
+        "import skl.abix.runtime;\n"
+        '#include "amc_generated.hpp"\n'
+        "int main() { return 0; }\n"
+    )
 
     binary = workdir / ("test_abix.exe" if IS_WINDOWS else "test_abix")
     cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
@@ -168,18 +184,22 @@ def test_compile_native(header: Path, workdir: Path, include_dirs: list[str]) ->
         result.fail("C++ compiler", "CXX is not set and no clang++/c++ was found")
         return binary, result
 
-    if not include_dirs:
-        result.fail("ABIX include roots", "ABIX_INCLUDE_DIRS or --abix-include-dirs is required")
-        return binary, result
-
+    # The projection imports ABIX modules, so the compile needs the BMIs the
+    # build pinned and the link needs the module objects beside them; the
+    # runner exported both.
     r = run_cmd(
         [
             cxx,
-            "-std=c++17",
+            "-std=c++23",
+            *module_flags(),
+            *workspace_flags(),
             "-I",
             str(workdir),
             *include_args(include_dirs),
             str(main_cpp),
+            *workspace_ldflags(),
+            *abix_objects(),
+            *abix_libraries(),
             "-o",
             str(binary),
         ],

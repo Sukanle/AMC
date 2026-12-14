@@ -18,6 +18,16 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from buildenv import (  # noqa: E402
+    abix_libraries,
+    abix_objects,
+    compiler_env,
+    module_flags,
+    workspace_flags,
+    workspace_ldflags,
+)
+
 HEADER = """\
 struct Shared { int value; };
 int shared_value(const Shared *value);
@@ -112,8 +122,14 @@ def main() -> int:
                 )
 
         consumer = work / "consumer.cpp"
+        imports = (
+            "// The projection's descriptors are ABIX module types.\n"
+            "import skl.abix.model;\n"
+            "import skl.abix.metadata;\n"
+            "import skl.abix.runtime;\n"
+        )
         consumer.write_text(
-            '#include "pkg_a/gen/amc_generated.hpp"\n'
+            imports + '#include "pkg_a/gen/amc_generated.hpp"\n'
             '#include "my-lib/gen/amc_generated.hpp"\n'
             "static_assert(skl::amc::generated::pkg_a::Shared_ABIX::size == 4);\n"
             "static_assert(skl::amc::generated::my_lib::Shared_ABIX::size == 4);\n"
@@ -121,7 +137,18 @@ def main() -> int:
             encoding="utf-8",
         )
         flags = [f"-I{root}" for root in include_roots(source_root)]
-        compiled = run([cxx, "-std=c++17", "-fsyntax-only", str(consumer), f"-I{work}", *flags])
+        compiled = run(
+            [
+                cxx,
+                "-std=c++23",
+                "-fsyntax-only",
+                *module_flags(),
+                *workspace_flags(),
+                str(consumer),
+                f"-I{work}",
+                *flags,
+            ]
+        )
         check(
             compiled.returncode == 0,
             "two artifacts with the same type name compile in one TU",
@@ -132,12 +159,14 @@ def main() -> int:
         # the package namespace is inline.
         legacy = work / "legacy.cpp"
         legacy.write_text(
-            '#include "pkg_a/gen/amc_generated.hpp"\n'
+            imports + '#include "pkg_a/gen/amc_generated.hpp"\n'
             "static_assert(skl::amc::generated::Shared_ABIX::size == 4);\n"
             "int main() { return 0; }\n",
             encoding="utf-8",
         )
-        compiled = run([cxx, "-std=c++17", "-fsyntax-only", str(legacy), f"-I{work}", *flags])
+        compiled = run(
+            [cxx, "-std=c++23", "-fsyntax-only", *module_flags(), *workspace_flags(), str(legacy), f"-I{work}", *flags]
+        )
         check(
             compiled.returncode == 0,
             "the single-artifact historical namespace remains valid",

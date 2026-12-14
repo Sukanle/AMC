@@ -2,7 +2,19 @@
 
 #include <stdint.h>
 
-#include "SKL/ABIX/STD/Span.h"
+// ABIX-STD borrowed view. ABIX publishes `abix_span` as the C++23 module
+// `skl.abix.std`; a C header cannot import a module, and the contract only
+// needs the shape the boundary sees. Spell the canonical layout here: data
+// first, element count second, no ownership.
+namespace abix_std {
+
+template<class T>
+struct abix_span {
+    const T *data;
+    uint64_t len;
+};
+
+}   // namespace abix_std
 
 #if defined(_WIN32)
 #  define KILLER_API __declspec(dllexport)

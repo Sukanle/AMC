@@ -29,3 +29,7 @@ vendor/libstdcxx/lib
 /*.abix
 *.amc/
 *.mcpp/
+hostile-corpus.json
+
+# `amc generate` output: the build edge writes it before compiling
+packages/fixtures/*/generated/

@@ -2,7 +2,17 @@
 
 #include <stdint.h>
 
-#include "SKL/ABIX/STD/Span.h"
+// ABIX publishes `abix_span` as the C++23 module `skl.abix.std`; the negative
+// fixture spells the same canonical layout so only the signature differs.
+namespace abix_std {
+
+template<class T>
+struct abix_span {
+    const T *data;
+    uint64_t len;
+};
+
+}   // namespace abix_std
 
 #if defined(_WIN32)
 #  define KILLER_API __declspec(dllexport)

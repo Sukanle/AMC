@@ -10,6 +10,7 @@ capability gating, EPCD errors and bounds checks.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,9 @@ def main() -> int:
         print(f"amc binary not found: {amc}", file=sys.stderr)
         return 2
 
-    compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+    # The generated bridge is C++23 (AMC's contracts are), and the workspace
+    # compiler is the one that can build it.
+    compiler = os.environ.get("CXX") or shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
     if compiler is None:
         print("  [SKIP] no C++ compiler is installed")
         return 0
@@ -109,7 +112,7 @@ def main() -> int:
         run(
             [
                 compiler,
-                "-std=c++17",
+                "-std=c++23",
                 "-Wall",
                 "-Wextra",
                 "-Werror",
