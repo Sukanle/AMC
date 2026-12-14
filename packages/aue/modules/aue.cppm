@@ -13,17 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#ifndef AUE_H
-#define AUE_H
-
-// Aue: Lua syntax + an ABIX boundary layer (plan direction 4).
-//
-// L0 Default and L1 Meta share one native module contract. L0 registers the
-// module's C functions directly as Lua closures (the golden reference); L1
-// registers an empty module table whose `__index` metamethod resolves each
-// function through the ABIX contract at call time. The two layers differ only
-// in dispatch, so their observable behaviour must be byte-identical — that is
-// the semantic guarantee `abix-conformance` enforces.
+// The Aue boundary layer: one native module contract, dispatched through L0
+// (direct), L1 (contract `__index`) or the opt-in L2 (native hash index).
+module;
 
 extern "C" {
 #include <lua.h>
@@ -34,7 +26,9 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
-namespace skl::aue {
+export module skl.aue;
+
+export namespace skl::aue {
 
 // A Lua-callable native function: returns the number of results pushed.
 using Function = int (*)(lua_State *state);
@@ -165,5 +159,3 @@ void register_counter_types(lua_State *state);
 const Contract &counter_contract();
 
 }   // namespace skl::aue
-
-#endif

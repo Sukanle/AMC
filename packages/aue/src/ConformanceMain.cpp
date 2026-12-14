@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 // abix-conformance: the command line around `skl::aue::run_conformance`.
-#include "Aue/Aue.h"
+import skl.aue;
+
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
 
 #include <print>
 #include <string>

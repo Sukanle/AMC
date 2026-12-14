@@ -16,7 +16,7 @@
 // The Aue conformance runner as an mtest case: the same script under L0 and L1
 // must produce byte-identical observable output, and requesting L2 on an L1
 // build must degrade rather than upgrade.
-#include "Aue/Aue.h"
+import skl.aue;
 
 import mcpplibs.mtest;
 

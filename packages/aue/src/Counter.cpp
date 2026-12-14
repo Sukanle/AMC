@@ -13,6 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+module;
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
+#include <cstdint>
+
+module skl.aue:counter;
+import skl.aue;
+
 // The demo native module for the Aue conformance prototype.
 //
 // It is an ordinary C++ module with a Lua-visible contract: both the L0
@@ -22,7 +33,6 @@
 // When AMC is available the build generates the contract from
 // `counter.abic.toml` and feeds it in (AUE_HAVE_GENERATED_CONTRACT); otherwise
 // a hand-written contract with the same entries is used.
-#include "Aue/Aue.h"
 
 #ifdef AUE_HAVE_GENERATED_CONTRACT
 #  include "counter_contract.hpp"

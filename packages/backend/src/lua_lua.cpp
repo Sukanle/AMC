@@ -177,7 +177,8 @@ std::string generate_lua_contract(const ABIModule &module, std::string &error) {
     out += hash_literal(abi_hash(module));
     out += "\n";
     out += "#pragma once\n";
-    out += "#include \"Aue/Aue.h\"\n";
+    out += "#include <lua.h>\n";
+    out += "import skl.aue;\n";
     out += "\n";
     out += "namespace skl::amc::generated {\n";
     out += "inline namespace ";

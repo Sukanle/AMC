@@ -6,10 +6,13 @@ description = "Aue: Lua 5.4 L0/L1 differential conformance and benchmark prototy
 license = "Apache-2.0"
 standard = "c++23"
 
+[lib]
+path = "modules/aue.cppm"
+
 [build]
 cxx_runtime = { shared = "self-contained" }
-include_dirs = ["include"]
-sources = ["src/Layers.cpp", "src/Counter.cpp", "src/RunConformance.cpp"]
+include_dirs = ["../macros/include", "../core/include", "../extern/include"]
+sources = ["modules/*.cppm", "src/*.cpp"]
 defines = ["AUE_ENABLE_L1=1"]
 # The host LLVM is a libstdc++ build and the workspace provider is libstdc++;
 # libc++ headers would be a different std::string in every LLVM signature.

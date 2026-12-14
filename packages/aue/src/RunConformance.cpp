@@ -13,19 +13,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+module;
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
+#include <cstdint>
+#include <stdio.h>
+#include <string>
+#include <format>
+#include <print>
+
+module skl.aue:run_conformance;
+import skl.aue;
+
 // abix-conformance: run one Lua script under the L0 Default and L1 Meta
 // boundary layers and require byte-identical observable behaviour.
 //
 // This turns "is the ABIX boundary layer semantically transparent?" into an
 // automatically checked proposition (plan AI-P3): the same standard Lua runs
 // unchanged; only the dispatch backend differs.
-#include "Aue/Aue.h"
 
-#include <stdio.h>
-#include <string>
 
-#include <format>
-#include <print>
 
 namespace {
 

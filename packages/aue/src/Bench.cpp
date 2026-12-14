@@ -23,7 +23,13 @@
 //
 // Timing is inherently noisy and this runs as a smoke test that must simply
 // succeed; the numbers are printed for comparison, not asserted.
-#include "Aue/Aue.h"
+import skl.aue;
+
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
 
 #include <chrono>
 #include <stdint.h>

@@ -13,11 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "Aue/Aue.h"
-
+module;
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <string>
+
+module skl.aue:layers;
+import skl.aue;
+
+
 
 namespace skl::aue {
 namespace {
