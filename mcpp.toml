@@ -26,9 +26,3 @@ members = [
 # parse them with modules, and the flags are clang's.
 [workspace.toolchain]
 linux = "llvm@23"
-
-# Iteration profile: no debug information, no debug-section compression.
-[workspace.profile.fast]
-opt = 0
-debug = false
-split_debuginfo = "off"

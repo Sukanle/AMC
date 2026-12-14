@@ -1,6 +1,6 @@
 [package]
 namespace = "amc"
-name = "bench"
+name = "perf"
 version = "0.7.0"
 description = "AMC performance baselines, run by mcpp test through mcpplibs.mtest"
 license = "Apache-2.0"

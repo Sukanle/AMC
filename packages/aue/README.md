@@ -57,7 +57,7 @@ The conformance runner checks that L2 does not eagerly bind and that a rawget st
 `packages/aue` is an mcpp member; `compat.lua` supplies Lua 5.4:
 
 ```bash
-mcpp build -p amc.aue --profile fast
+mcpp build -p amc.aue
 target/*/bin/aue/abix-conformance packages/aue/Conformance.lua
 target/*/bin/aue/abix-conformance packages/aue/Edges.lua
 target/*/bin/aue/abix-conformance packages/aue/Conformance.lua --requested l2

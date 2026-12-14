@@ -3,10 +3,10 @@
 Performance baselines run by `mcpp test` through `mcpplibs.mtest`:
 
 ```bash
-mcpp test -p amc.bench --profile release
+mcpp test -p amc.perf --profile release
 ```
 
-Each file under `tests/bench/` is one `Bench` case. A measurement is named `<case>/<size>` (for example `query/type_exact/20000`), so `mtest analyze bench` keeps sizes apart. The suite keeps its sample budget small (three samples of 2 ms) because it is part of the workspace test run; use `mcpp test -p amc.bench --profile release` for a baseline worth comparing.
+Each file under `tests/bench/` is one `Bench` case. A measurement is named `<case>/<size>` (for example `query/type_exact/20000`), so `mtest analyze bench` keeps sizes apart. The suite keeps its sample budget small (three samples of 2 ms) because it is part of the workspace test run; use `mcpp test -p amc.perf --profile release` for a baseline worth comparing.
 
 | File                       | Measures                                                                               |
 | -------------------------- | -------------------------------------------------------------------------------------- |
