@@ -4,7 +4,7 @@ version = "0.1"
 
 [[import]]
 language = "cpp"
-flags = ["-std=c++17"]
+flags = ["-std=c++23"]
 files = ["hello.hpp"]
 symbols = ["HelloPoint", "hello_add", "hello_make_point"]
 

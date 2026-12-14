@@ -4,7 +4,7 @@ version = "1.0"
 
 [[import]]
 language = "cpp"
-flags = ["-std=c++17"]
+flags = ["-std=c++23"]
 files = ["Counter.api.hpp"]
 symbols = ["counter_new", "counter_add", "counter_get", "counter_live_count"]
 

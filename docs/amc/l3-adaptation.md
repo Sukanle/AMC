@@ -19,7 +19,7 @@ L3 is the explicit adaptation layer: the producer/library owns semantics that ca
 
 ## Example: M7 fixture
 
-`tests/interop/m7/` is a self-contained L3 example with one native library and one `.abix` contract:
+`packages/tests/python/interop/m7/` is a self-contained L3 example with one native library and one `.abix` contract:
 
 - `l3_session_create` / `l3_session_destroy` are recorded as `[[owned]]`;
 - `l3_session_div` has a named `M7Errors` error set and a typed `Result`;
@@ -30,7 +30,7 @@ L3 is the explicit adaptation layer: the producer/library owns semantics that ca
 Run it directly:
 
 ```bash
-python3 tests/interop/m7/m7_test.py build/Release/bin .
+python3 packages/tests/python/interop/m7/m7_test.py target/*/bin/cli .
 ```
 
 The script also covers negative cases:
@@ -42,15 +42,11 @@ The script also covers negative cases:
 - cross-artifact interface version drift is reported by `amc verify`;
 - the generated proxy releases its `InterfaceLease` on drop/deinit.
 
-## Example: real project (cmdly)
+## Example: real projects
 
-`tests/interop/cmdly/` wraps the C++-only cmdly line editor in a thin C ABI facade, then declares:
+`packages/tests/python/interop/opencv/` wraps OpenCV's C++ API in a thin shim, declares the contract, and drives it from a `#![deny(unsafe_code)]` Rust consumer through the AMC-generated safe facade. The consumer never sees OpenCV's C++ classes, templates or STL layout; it sees only the recorded contracts.
 
-- an owned terminal handle;
-- a borrowed output string;
-- a cross-language key callback with caller-owned context.
-
-The Rust consumer never sees cmdly's C++ classes, `std::shared_ptr`, templates or STL layout; it sees only the recorded contracts.
+`packages/tests/python/killer/` is the broader story: one zlib provider, one `.abix` artifact and C++/Rust/Zig/Lua consumers, plus the failure modes — field-width drift rejected by the generated `static_assert`, signature drift reported by `amc diff`, and a stale lowering.
 
 ## Design rule
 

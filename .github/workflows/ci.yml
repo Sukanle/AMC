@@ -99,7 +99,7 @@ jobs:
       - name: Materialize dependency headers
         env:
           AMC_TOML_PREFIX: ${{ runner.temp }}/tomlplusplus
-        run: sh tools/bootstrap-deps.sh
+        run: python3 tools/bootstrap_deps.py
 
       - name: Build
         run: mcpp build --toolchain llvm@${LLVM_VERSION}
@@ -121,7 +121,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/amc-bin"
           cp target/*/bin/cli/amc "$RUNNER_TEMP/amc-bin/"
-          cp target/*/bin/provider-cpp/amc-cpp "$RUNNER_TEMP/amc-bin/"
+          cp target/*/*/bin/provider/amc-cpp "$RUNNER_TEMP/amc-bin/"
           cp providers.toml "$RUNNER_TEMP/amc-bin/amc-providers.toml"
 
       - name: Smoke
@@ -319,7 +319,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .zig-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'packages/backend/src/**', 'packages/frontend/src/**', 'tests/providers/zig/**', 'tools/zig-helper/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'packages/backend/src/**', 'packages/frontend/src/**', 'packages/tests/python/providers/zig/**', 'tools/zig-helper/**') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
             ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-

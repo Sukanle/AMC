@@ -16,7 +16,7 @@ provider 在普通的 Rust 代码中声明 `Box<Widget>` 所有权。AMC 会生�
 ## 运行
 
 ```bash
-./run.sh
+python3 run.py
 ```
 
 该脚本的执行流程如下：

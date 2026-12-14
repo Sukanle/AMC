@@ -23,7 +23,7 @@ ctest --test-dir build -R amc-brownfield-demo-test --output-on-failure
 or directly:
 
 ```bash
-python3 tests/brownfield/brownfield_demo_test.py build/Release/bin .
+python3 packages/tests/python/brownfield/brownfield_demo_test.py target/*/bin/cli .
 ```
 
 `BROWNFIELD_ZLIB_HEADER` and `BROWNFIELD_ZLIB_LIBRARY` override discovery; `BROWNFIELD_DEMO_DIR` chooses the workspace (kept after the run).
@@ -110,14 +110,14 @@ The `drift` in the full report is the function-surface drift (83 exports are not
 
 ## Files
 
-| File                                       | Role                                              |
-| ------------------------------------------ | ------------------------------------------------- |
-| `tests/brownfield/zlib.abic.toml`          | contract template; the test rewrites the header   |
-| `tests/brownfield/cpp_consumer.cpp`        | C++ consumer: system `<zlib.h>` + generated check |
-| `tests/brownfield/rust_consumer.rs`        | Rust consumer: generated projection only          |
-| `tests/brownfield/zig_consumer.zig`        | Zig consumer: generated projection only           |
-| `tests/brownfield/lua_consumer.lua`        | LuaJIT consumer: generated FFI module only        |
-| `tests/brownfield/brownfield_demo_test.py` | two-stage orchestration and coverage assertions   |
+| File                                                       | Role                                              |
+| ---------------------------------------------------------- | ------------------------------------------------- |
+| `packages/tests/python/brownfield/zlib.abic.toml`          | contract template; the test rewrites the header   |
+| `packages/tests/python/brownfield/cpp_consumer.cpp`        | C++ consumer: system `<zlib.h>` + generated check |
+| `packages/tests/python/brownfield/rust_consumer.rs`        | Rust consumer: generated projection only          |
+| `packages/tests/python/brownfield/zig_consumer.zig`        | Zig consumer: generated projection only           |
+| `packages/tests/python/brownfield/lua_consumer.lua`        | LuaJIT consumer: generated FFI module only        |
+| `packages/tests/python/brownfield/brownfield_demo_test.py` | two-stage orchestration and coverage assertions   |
 
 ## Relation to the killer demo
 

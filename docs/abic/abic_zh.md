@@ -268,13 +268,13 @@ condition = "permission_denied"
 
 ### `[[expose]]` — 自动能力生成
 
-| 字段          | 类型     | 说明                                          |
-| ------------- | -------- | --------------------------------------------- |
-| `type`        | string   | 要暴露的具体类型（如 `cmdly::MemoryHistory`） |
-| `methods`     | string[] | 要暴露的成员函数名（含继承自基类的方法）      |
-| `constructor` | string[] | 构造函数参数拼写（省略/为空 = 默认构造）      |
-| `destructor`  | bool     | 是否生成销毁入口（默认 `true`）               |
-| `opaque`      | bool     | 消费者视为不透明句柄（默认 `true`）           |
+| 字段          | 类型     | 说明                                           |
+| ------------- | -------- | ---------------------------------------------- |
+| `type`        | string   | 要暴露的具体类型（如 `widget::MemoryHistory`） |
+| `methods`     | string[] | 要暴露的成员函数名（含继承自基类的方法）       |
+| `constructor` | string[] | 构造函数参数拼写（省略/为空 = 默认构造）       |
+| `destructor`  | bool     | 是否生成销毁入口（默认 `true`）                |
+| `opaque`      | bool     | 消费者视为不透明句柄（默认 `true`）            |
 
 C++ 前端生成 `abix_<Type>_create/_destroy/_<method>` **thunk** 并登记为 ABI 实体，生产者与消费者都无需手写适配器。仅支持 public 成员，且只接受桥接能表达的表示：无法确定的参数/返回类型会被拒绝（`... needs a contract`）而不是猜测。签名里出现 ABIX-STD 边界类型（`abix_span_*`、`abix_str_*`、`abix_result_*`）时会自动记录对应契约；原生 STL 参数类型需要显式的 `[[adapt]]` 映射。`abix_result_*` 返回值会自动绑定错误边界（见 `[[error]]`）。
 

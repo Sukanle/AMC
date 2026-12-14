@@ -130,7 +130,7 @@ cmake -S . -B build/cprofile -G Ninja \
 
 AMC 自动拉取 ABIX 时，该选项会转发为 `ABIX_RUNTIME_PROFILE`。如果使用已安装的 ABIX package，则该 package 必须已经用同一 profile 构建。AMC 同时为自己的 target 定义 `SKL_ABIX_PROFILE_C=1`，因为 `ModuleControl` 只保存 runtime wait state 的指针：所有构造或操作该 control 的翻译单元必须对 wait state 布局达成一致。
 
-`tests/corpus/freestanding_generated_test.py` 是 consumer 门禁：
+`packages/tests/python/corpus/freestanding_generated_test.py` 是 consumer 门禁：
 
 - 构建小 artifact 并生成 C++ 投影；
 - 用 `-ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -nostdlib++` 编译生成头文件与 lease/module smoke；
@@ -195,7 +195,7 @@ C++ guard 直接使用 ABIX 的 `CABI/OwnerLease.h`。Rust 投影会生成一份
 - `tests/unit/lease_interleaving_test.cpp`：上面的状态 × 事件表，以及协作式穷举交错器。对真实 `ModuleControl` / `ModuleTable` / `LeaseRegistry` 代码重放 3 线程 × 5 事件模块程序的全部 756,756 种顺序，以及 3 线程 × 4 事件 registry 程序的全部 34,650 种顺序。每一步都检查 lease 计数、idle 谓词、pin/unpin 平衡和 draining/unloading 不变量。
 - `tests/unit/lease_host_test.cpp`：真实线程配合阻塞 pin/unpin hook、busy unregister、pin 期间 registry CLOSING、pin 失败扇出和 snapshot reservation。
 - `tests/interop/lease/lease_test.py`：Host registry 生命周期、draining、重复 release、并发，以及 C++/Rust/Zig consumer。
-- `tests/providers/rust/box_adapt_test.py`：对真实 Rust provider 使用生成的 C++ `LeaseGuard` 和 Rust `LeaseGuard`（acquire、create 失败、adopt、 module instance 校验、先 destroy 后 release、无效 API 拒绝）。
+- `packages/tests/python/providers/rust/box_adapt_test.py`：对真实 Rust provider 使用生成的 C++ `LeaseGuard` 和 Rust `LeaseGuard`（acquire、create 失败、adopt、 module instance 校验、先 destroy 后 release、无效 API 拒绝）。
 
 ThreadSanitizer 门禁：
 

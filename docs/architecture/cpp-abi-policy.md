@@ -128,17 +128,17 @@ io ──► format ──► abi ──► metadata ──► tools
 
 ## Enforcement
 
-| Gate                     | What it checks                                                  |
-| ------------------------ | --------------------------------------------------------------- |
-| `amc-version-test`       | packing round-trip plus the runtime version/ABI accessors       |
-| `amc-abi-export-test`    | the dynamic symbol set matches `tests/abi/exported_symbols.txt` |
-| `amc-boundary-contracts` | module dependency direction is unchanged                        |
-| `ctest`                  | both build modes keep the full suite green                      |
+| Gate                     | What it checks                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| `amc-version-test`       | packing round-trip plus the runtime version/ABI accessors                       |
+| `amc-abi-export-test`    | the dynamic symbol set matches `packages/tests/python/abi/exported_symbols.txt` |
+| `amc-boundary-contracts` | module dependency direction is unchanged                                        |
+| `ctest`                  | both build modes keep the full suite green                                      |
 
 `amc-abi-export-test` only runs when shared libraries are present; a static build reports `SKIP`. After an intentional ABI change, regenerate the snapshot:
 
 ```sh
-python3 tests/abi/export_surface_test.py build/Shared --update
+python3 packages/tests/python/abi/export_surface_test.py build/Shared --update
 ```
 
 ## Windows

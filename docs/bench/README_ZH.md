@@ -22,20 +22,18 @@
 
 ## 方法
 
-- Release 构建，Google Benchmark，`--benchmark_min_time=0.2s`；原始 Pass/Artifact/Query 表格使用 3 次重复，cache 复测与 Windows 对照使用 5 次。
-- CPU 亲和性限制在 P-core 集合（`tools/run_bench.py --pin p`）。
+- Release 构建，`mcpplibs.mtest` bench（`mcpp test -p amc.bench --profile release`）；原始 Pass/Artifact/Query 表格使用 3 次重复，cache 复测与 Windows 对照使用 5 次。
+- CPU 亲和性限制在 P-core 集合。
 - 使用 **wall time**（`real_time`）。多线程/多进程场景不使用 `cpu_time`，因为它只统计调用线程。
 - 输入由 fixture 确定性生成；page cache 是热的，测的是 AMC 而不是冷磁盘 I/O。
-- `ctest -L perf` 运行每个套件的 0.05s 短冒烟版本。
+- `mcpp test -p amc.bench` 随工作区测试运行；那里每次测量取 3 个 2 ms 样本。
 - 2026-11-07 的 Linux 复测中 Pass、Artifact、Query、Multifile 均在 ±3% 内，因此这些表格保留 2026-11-06 数据；只有 Cache 更新。绝对值仍会随编译器、CPU 和 governor 漂移。
 
 复现：
 
 ```bash
-cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release -DAMC_BUILD_BENCHMARKS=ON
-cmake --build build/Release --parallel
+mcpp test -p amc.bench --profile release
 
-python tools/run_bench.py --pin p --repetitions 5 --out build/bench
 python tools/run_multiprocess_bench.py \
   --artifact <build-dir>/counter.abix   # from: amc build -c packages/aue/Counter.abic.toml \
   --instances 1 2 4 8 16
@@ -329,13 +327,13 @@ Linux 的 `LookupMiss/1000` 在直接打开 entry 后曾从 1.415 ms 变为稳�
 
 性能改动只有满足以下条件才接受：
 
-- `ctest` 通过（当前 52/52）且 `boundary --strict` 通过；
+- `mcpp test` 通过；
 - Pass 4x 输入增长 ≤ 6x；
 - FullPipeline 4x 增长 ≤ 8x；
 - Compatibility 4x 增长 ≤ 8x；
 - Cache miss 5x 增长 ≤ 8x；POSIX `stat` 快速路径把 1000 条目 miss 控制在 +1.5%（1.437 ms vs 1.415 ms），hit 仍比重构前快 10%；
 - Artifact load 和 query 渲染保持接近线性；
-- `tools/run_bench.py` 无新增失败；
+- `mcpp test -p amc.bench` 无新增失败；
 - 外部多进程吞吐不退化；
 - 共享 cache 并发构建输出 digest 一致；
 - Windows 上同样满足上述斜率门槛（见「Windows 基线（2026-12-03）」）。

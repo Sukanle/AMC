@@ -55,17 +55,7 @@ types_or = ["python"]
 priority = 10
 require_serial = true
 
-# 3. Shell.
-[[repos.hooks]]
-id = "shfmt"
-name = "shfmt"
-entry = "shfmt -w -i 4 -ci"
-language = "system"
-types = ["shell"]
-priority = 10
-require_serial = true
-
-# 4. TOML.
+# 3. TOML.
 [[repos.hooks]]
 id = "taplo-fmt"
 name = "taplo fmt"
@@ -75,17 +65,7 @@ types = ["toml"]
 priority = 10
 require_serial = true
 
-# 5. CMake list files.
-[[repos.hooks]]
-id = "cmakefmt"
-name = "cmakefmt"
-entry = "cmakefmt --in-place"
-language = "system"
-files = '(^|/)CMakeLists\.txt$|\.cmake$'
-priority = 10
-require_serial = true
-
-# 6. C and C++ sources.
+# 4. C and C++ sources.
 [[repos.hooks]]
 id = "clang-format"
 name = "clang-format"
@@ -95,7 +75,7 @@ types_or = ["c", "c++"]
 priority = 10
 require_serial = true
 
-# 7. Rust sources. `skip_children` keeps rustfmt from resolving the generated
+# 5. Rust sources. `skip_children` keeps rustfmt from resolving the generated
 #    `#[path = "gen/amc_generated.rs"]` module, which only exists after
 #    `amc generate` has run.
 [[repos.hooks]]

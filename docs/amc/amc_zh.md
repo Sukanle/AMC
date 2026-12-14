@@ -330,12 +330,12 @@ AMC 能从源码证明哪些能力、从已编译模块能发现哪些信息，�
 
 ## 其他工具
 
-| 工具               | 用途                                                                                                                                            |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `amc-cpp`          | C++ 前端/后端 provider（JSON-lines IPC）                                                                                                        |
-| `amc-rust`         | Rust 前端/后端 provider（JSON-lines IPC）；链接 LLVM Support 处理文件系统/IO，但不使用 Clang AST                                                |
-| `amc-zig`          | Zig 仅后端 provider（JSON-lines IPC）；消费同一份 IR，链接 LLVM Support 处理文件系统/IO                                                         |
-| `amc-dump`         | `.abix` 原始 dump（text/JSON）                                                                                                                  |
-| `amc-mcp`          | MCP server；可把多个 artifact 索引成 ABI 知识库（见 [MCP_zh.md](../ai/MCP_zh.md)）                                                              |
-| `libabix_lldb.so`  | 原生 LLDB 命令插件（`abix ...`），直接链接 `libabix-*`（[`tools/lldb_abix.cpp`](https://github.com/Sukanle/AMC/blob/main/tools/lldb_abix.cpp)） |
-| `abix-conformance` | Aue L0/L1 差分运行器（有 Lua 时构建）                                                                                                           |
+| 工具                        | 用途                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `amc-cpp`                   | C++ 前端/后端 provider（JSON-lines IPC）                                                         |
+| `amc-rust`                  | Rust 前端/后端 provider（JSON-lines IPC）；链接 LLVM Support 处理文件系统/IO，但不使用 Clang AST |
+| `amc-zig`                   | Zig 仅后端 provider（JSON-lines IPC）；消费同一份 IR，链接 LLVM Support 处理文件系统/IO          |
+| `amc-dump`                  | `.abix` 原始 dump（text/JSON）                                                                   |
+| `amc-mcp`                   | MCP server；可把多个 artifact 索引成 ABI 知识库（见 [MCP_zh.md](../ai/MCP_zh.md)）               |
+| `plugins/LLDB/lldb_abix.py` | LLDB 的 `abix` 命令；转调 `amc`，调试器里不再有第二份 `.abix` 解析器                             |
+| `abix-conformance`          | Aue L0/L1 差分运行器（有 Lua 时构建）                                                            |

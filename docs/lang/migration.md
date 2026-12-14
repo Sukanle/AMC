@@ -6,7 +6,7 @@
 
 This page lists the source files **you write** and the files **AMC generates**. AMC compiles the interface surface, not the whole program, so migration means describing and adapting the boundary, not porting the implementation.
 
-## 1. Migrating your own source (cmdly-style)
+## 1. Migrating your own source
 
 Use this path when you own the provider source and its build system. The provider keeps its implementation; you only expose the ABI surface.
 

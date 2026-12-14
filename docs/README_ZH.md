@@ -72,8 +72,7 @@ AMC/
 │   ├── dump/ mcp/ provider-*  程序
 │   └── tests/ bench/         mtest 套件
 ├── CodeIn/                   运行时加载的静态模板（C++、Rust 等）
-├── tools/                    依赖引导、边界检查、基准运行器
-├── tests/                    Python 套件（unit、conformance、interop、e2e）
+├── tools/                    依赖引导、边界检查、辅助脚本
 └── docs/                     本文档
 ```
 
@@ -131,19 +130,12 @@ AMC/
 ## 构建、测试与基准
 
 ```bash
-sh tools/bootstrap-deps.sh        # 每个检出执行一次
+python3 tools/bootstrap_deps.py        # 每个检出执行一次
 mcpp build --profile fast         # 构建全部工作区成员
 mcpp test  --profile fast         # mtest 套件，含 bench 用例
 ```
 
-更长的基准运行使用辅助脚本：
-
-```bash
-python tools/run_bench.py --pin p --repetitions 5 --out build/bench
-python tools/run_multiprocess_bench.py \
-  --artifact <build-dir>/counter.abix   # 来自: amc build -c packages/aue/Counter.abic.toml \
-  --instances 1 2 4 8 16
-```
+`mcpp test -p amc.bench --profile release` 以优化构建运行基准套件。依赖外部工具链的 Python 集成套件在 `packages/tests/python/`，不属于 `mcpp test`。
 
 ## 设计约束
 

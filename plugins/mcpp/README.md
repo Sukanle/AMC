@@ -155,14 +155,14 @@ plugins/mcpp/
 ├── mcpp.toml              package skl.mplugin.amc (module = id)
 ├── src/amc.cppm           options, plan, submit, configure
 └── tests/
-    ├── run.sh             end-to-end fixture (needs AMC=… and mcpp)
+    ├── run.py             end-to-end fixture (needs AMC=… and mcpp)
     └── consumer/          an ordinary mcpp project using the plugin
 ```
 
 Build the plugin alone with `mcpp build` in this directory. Run the fixture with:
 
 ```bash
-AMC=/path/to/staged/amc sh tests/run.sh
+AMC=/path/to/staged/amc python3 tests/run.py
 ```
 
 ## Publishing to mcpp-index

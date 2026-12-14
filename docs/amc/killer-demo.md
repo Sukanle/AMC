@@ -28,7 +28,7 @@ ctest --test-dir build -R amc-killer-demo-test --output-on-failure
 or directly:
 
 ```bash
-python3 tests/killer/killer_demo_test.py build/Release/bin .
+python3 packages/tests/python/killer/killer_demo_test.py target/*/bin/cli .
 ```
 
 ## What the demo proves
@@ -111,7 +111,7 @@ Rust and Zig are skipped when `rustc` / `zig` are unavailable; Lua is skipped wh
 The default is `<build>/tmp/killer-demo` (or `AMC_ARTIFACT_DIR/killer-demo` when the test harness sets it). Set `KILLER_DEMO_DIR` to choose a location:
 
 ```bash
-KILLER_DEMO_DIR=/tmp/killer-demo python3 tests/killer/killer_demo_test.py build/Release/bin .
+KILLER_DEMO_DIR=/tmp/killer-demo python3 packages/tests/python/killer/killer_demo_test.py target/*/bin/cli .
 ```
 
 The Rust consumer is compiled against the **shared metadata crate** (`tools/skl-abix-metadata`), which is the ecosystem path that keeps the projection small while still exposing the full metadata module. The demo also generates the self-contained and metadata-free forms so the hidden cost and the lean binding are both inspectable:
@@ -143,12 +143,12 @@ The workspace contains:
 
 ## Files
 
-| File                               | Role                             |
-| ---------------------------------- | -------------------------------- |
-| `tests/killer/api.hpp`             | the public C ABI over zlib       |
-| `tests/killer/api.cpp`             | the provider                     |
-| `tests/killer/api.abic.toml`       | the AMC contract                 |
-| `tests/killer/api_bad_sig.hpp`     | signature-drift fixture          |
-| `tests/killer/api_bad_layout.hpp`  | field-width-drift fixture        |
-| `tests/killer/*_consumer.*`        | C++ / Rust / Zig / Lua consumers |
-| `tests/killer/killer_demo_test.py` | orchestration and assertions     |
+| File                                               | Role                             |
+| -------------------------------------------------- | -------------------------------- |
+| `packages/tests/python/killer/api.hpp`             | the public C ABI over zlib       |
+| `packages/tests/python/killer/api.cpp`             | the provider                     |
+| `packages/tests/python/killer/api.abic.toml`       | the AMC contract                 |
+| `packages/tests/python/killer/api_bad_sig.hpp`     | signature-drift fixture          |
+| `packages/tests/python/killer/api_bad_layout.hpp`  | field-width-drift fixture        |
+| `packages/tests/python/killer/*_consumer.*`        | C++ / Rust / Zig / Lua consumers |
+| `packages/tests/python/killer/killer_demo_test.py` | orchestration and assertions     |

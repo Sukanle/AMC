@@ -130,7 +130,7 @@ cmake -S . -B build/cprofile -G Ninja \
 
 When AMC fetches ABIX, the option is forwarded as `ABIX_RUNTIME_PROFILE`. When ABIX is an installed package, the package must already have been built with the same profile. AMC also defines `SKL_ABIX_PROFILE_C=1` for its own targets, because `ModuleControl` stores a pointer to its runtime wait state: every translation unit that constructs or manipulates the control must agree on the wait-state layout.
 
-`tests/corpus/freestanding_generated_test.py` is the consumer gate:
+`packages/tests/python/corpus/freestanding_generated_test.py` is the consumer gate:
 
 - it builds a small artifact and generates the C++ projection;
 - it compiles the generated header plus a lease/module smoke with `-ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -nostdlib++`;
@@ -195,7 +195,7 @@ The C++ guard uses ABIX's `CABI/OwnerLease.h` directly. The Rust projection emit
 - `tests/unit/lease_interleaving_test.cpp`: the state x event table above, plus a cooperative exhaustive interleaver. It replays all 756,756 orderings of a 3-thread x 5-event module program and all 34,650 orderings of a 3-thread x 4-event registry program against the real `ModuleControl` / `ModuleTable` / `LeaseRegistry` code. The interleaver checks the lease count, idle predicate, pin/unpin balance and the draining/unloading invariants after every step.
 - `tests/unit/lease_host_test.cpp`: real threads through blocking pin/unpin hooks, busy unregister, registry CLOSING during a pin, failed-pin fan-out and snapshot reservations.
 - `tests/interop/lease/lease_test.py`: Host registry lifecycle, draining, duplicate release, concurrency and C++/Rust/Zig consumers.
-- `tests/providers/rust/box_adapt_test.py`: generated C++ `LeaseGuard` and Rust `LeaseGuard` against a real Rust provider (`acquire`, create failure, adopt, module-instance check, destroy then release, invalid API rejection).
+- `packages/tests/python/providers/rust/box_adapt_test.py`: generated C++ `LeaseGuard` and Rust `LeaseGuard` against a real Rust provider (`acquire`, create failure, adopt, module-instance check, destroy then release, invalid API rejection).
 
 ThreadSanitizer gate:
 

@@ -128,17 +128,17 @@ io ──► format ──► abi ──► metadata ──► tools
 
 ## 强制手段
 
-| 门禁                     | 检查内容                                             |
-| ------------------------ | ---------------------------------------------------- |
-| `amc-version-test`       | 打包往返，以及运行时 version/ABI 访问器              |
-| `amc-abi-export-test`    | 动态符号集合与 `tests/abi/exported_symbols.txt` 一致 |
-| `amc-boundary-contracts` | 模块依赖方向未变化                                   |
-| `ctest`                  | 两种构建模式的全量测试保持通过                       |
+| 门禁                     | 检查内容                                                             |
+| ------------------------ | -------------------------------------------------------------------- |
+| `amc-version-test`       | 打包往返，以及运行时 version/ABI 访问器                              |
+| `amc-abi-export-test`    | 动态符号集合与 `packages/tests/python/abi/exported_symbols.txt` 一致 |
+| `amc-boundary-contracts` | 模块依赖方向未变化                                                   |
+| `ctest`                  | 两种构建模式的全量测试保持通过                                       |
 
 `amc-abi-export-test` 仅在存在共享库时运行；静态构建输出 `SKIP`。有意变更 ABI 后重新生成快照：
 
 ```sh
-python3 tests/abi/export_surface_test.py build/Shared --update
+python3 packages/tests/python/abi/export_surface_test.py build/Shared --update
 ```
 
 ## Windows

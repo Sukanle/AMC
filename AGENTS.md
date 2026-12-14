@@ -101,11 +101,11 @@ LLVM ADT is not mandatory. Keep the standard type when it is clearer, when the c
 
 ## Build and test expectations
 
-- The build is mcpp (`mcpp.toml` + `packages/`); CMake and its package export are retired. Run `sh tools/bootstrap-deps.sh` once per checkout to materialize the ABIX/MICS/EPCD headers and the host adapter.
+- The build is mcpp (`mcpp.toml` + `packages/`); CMake and its package export are retired. Run `python3 tools/bootstrap_deps.py` once per checkout to materialize the host adapter (LLVM/Clang, toml++, the libstdc++ provider). ABIX/MICS/EPCD are path packages beside the checkout.
 - Targets that use LLVM link the **LLVM shared library**. The host `libLLVM`/`clang-cpp` are libstdc++ builds, so the workspace depends on `gcc.libstdcxx`; the mcpp toolchain must be `llvm@<same major as the host LLVM>`, and GCC cannot compile the Clang headers with modules at all.
 - The LLVM major version is a runtime dependency of any dynamically linked target; do not assume cross-major ABI compatibility.
 
 - Keep `mcpp build` and `mcpp test` green; the boundary gates run as `module_boundaries_test` inside `mcpp test`.
-- Do not add a forbidden module edge without a staged `tools/module_boundary_allowlist.txt` entry naming the removal stage.
+- The module graph is the boundary: mcpp refuses an import whose package is not declared in `mcpp.toml` and refuses an import cycle. IR/Pass/Backend must not gain a dependency on a specific frontend or on a CLI command.
 - Generated code templates live in `CodeIn/`; the build passes the directory as the `AMC_CODEIN_DIR` compile definition rather than through a generated header.
 - Prefer LLVM ADT/Support where it improves clarity, allocation or interoperability; standard C++17 types remain valid where they are clearer or a target does not link LLVM.

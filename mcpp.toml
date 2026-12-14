@@ -14,11 +14,9 @@ members = [
   "packages/query",
   "packages/compilation",
   "packages/cli",
+  "packages/provider",
   "packages/dump",
   "packages/mcp",
-  "packages/provider-cpp",
-  "packages/provider-rust",
-  "packages/provider-zig",
   "packages/tests",
   "packages/bench",
 ]

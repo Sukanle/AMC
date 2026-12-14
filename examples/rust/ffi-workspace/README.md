@@ -16,7 +16,7 @@ The provider declares `Box<Widget>` ownership in ordinary Rust. AMC generates th
 ## Run
 
 ```bash
-./run.sh
+python3 run.py
 ```
 
 The script:

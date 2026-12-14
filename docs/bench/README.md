@@ -22,20 +22,19 @@ This section records AMC's performance baselines, scaling behaviour and regressi
 
 ## Method
 
-- Release build, Google Benchmark, `--benchmark_min_time=0.2s`; the original pass/artifact/query tables use 3 repetitions, the cache retest and the 2026-12-03 Windows baseline use 5.
-- CPU affinity restricted to the P-core set (`tools/run_bench.py --pin p`).
+- Release build, `mcpplibs.mtest` bench (`mcpp test -p amc.bench --profile release`); the original pass/artifact/query tables use 3 repetitions, the cache retest and the 2026-12-03 Windows baseline use 5.
+- CPU affinity restricted to the P-core set.
 - Values are **wall time** (`real_time`). `cpu_time` is not used for multi-threaded or multi-process cases because it only counts the calling thread.
 - Inputs are generated deterministically by each fixture. Page cache is warm; this measures AMC, not cold disk I/O.
-- `ctest -L perf` runs a short 0.05s smoke version of every suite.
+- The tables below were measured with 5k/20k entities; `packages/bench` runs the same cases at 2k/8k so the workspace test stays cheap.
+- `mcpp test -p amc.bench` runs the suite as part of the workspace test; each measurement takes three 2 ms samples there.
 - The 2026-11-07 Linux retest kept Pass, Artifact, Query and Multifile within ±3%, so those tables keep the 2026-11-06 values; only Cache is updated. Absolute values still drift with compiler, CPU and governor.
 
 Reproduce:
 
 ```bash
-cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release -DAMC_BUILD_BENCHMARKS=ON
-cmake --build build/Release --parallel
+mcpp test -p amc.bench --profile release
 
-python tools/run_bench.py --pin p --repetitions 5 --out build/bench
 python tools/run_multiprocess_bench.py \
   --artifact <build-dir>/counter.abix   # from: amc build -c packages/aue/Counter.abic.toml \
   --instances 1 2 4 8 16
@@ -329,13 +328,13 @@ The large wins came from removing quadratic scans, then from loading only the si
 
 A performance change is accepted only when:
 
-- `ctest` passes (currently 52/52) and `boundary --strict` passes;
+- `mcpp test` passes;
 - Pass 4x input growth stays ≤ 6x;
 - FullPipeline 4x growth stays ≤ 8x;
 - Compatibility 4x growth stays ≤ 8x;
 - Cache miss 5x growth stays ≤ 8x; the POSIX `stat` fast path keeps 1000-entry miss at +1.5% (1.437 ms vs 1.415 ms), while hit remains 10% faster than pre-rework;
 - Artifact load and query rendering stay near linear;
-- no new failures in `tools/run_bench.py`;
+- no new failures in `mcpp test -p amc.bench`;
 - external multi-process throughput does not regress;
 - shared-cache concurrent builds keep identical output digests;
 - Windows meets the same growth gates (see "Windows baseline (2026-12-03)").

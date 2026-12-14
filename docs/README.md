@@ -72,8 +72,7 @@ AMC/
 │   ├── dump/ mcp/ provider-*/  programs
 │   └── tests/ bench/         mtest suites
 ├── CodeIn/                   runtime-loaded static templates (C++, Rust, ...)
-├── tools/                    bootstrap, boundary checks, benchmark runners
-├── tests/                    Python suites (unit, conformance, interop, e2e)
+├── tools/                    bootstrap, boundary checks, helper scripts
 └── docs/                     this documentation
 ```
 
@@ -132,19 +131,12 @@ Private implementation is a set of module partitions: `skl.amc.impl` carries the
 ## Build, test and benchmark
 
 ```bash
-sh tools/bootstrap-deps.sh        # once per checkout
+python3 tools/bootstrap_deps.py        # once per checkout
 mcpp build --profile fast         # every workspace member
 mcpp test  --profile fast         # mtest suites, including the bench cases
 ```
 
-Longer benchmark runs use the helper scripts:
-
-```bash
-python tools/run_bench.py --pin p --repetitions 5 --out build/bench
-python tools/run_multiprocess_bench.py \
-  --artifact <build-dir>/counter.abix   # from: amc build -c packages/aue/Counter.abic.toml \
-  --instances 1 2 4 8 16
-```
+`mcpp test -p amc.bench --profile release` runs the benchmark suite with optimisation on. The Python integration suites (external toolchains) live in `packages/tests/python/` and are not part of `mcpp test`.
 
 ## Design invariants
 

@@ -44,9 +44,9 @@ python tools/run.py --interop               # build + interop tests
 python tools/run.py --mcp --host h.abix --plugin p.abix
 ```
 
-- `tests/cli/elf_pe_metadata_test.py` verifies the ABIX metadata section in a native binary (CTest: `amc-elf-pe-metadata-test`).
-- `tests/cli/bootstrap_test.py` verifies AMC's own metadata bootstrap through `amc_add_abi` (CTest: `amc-bootstrap-test`).
-- `tests/cli/mcp_compat_test.py` drives `amc-mcp` over JSON-RPC for an ABI compatibility verdict.
+- `packages/tests/python/cli/elf_pe_metadata_test.py` verifies the ABIX metadata section in a native binary (CTest: `amc-elf-pe-metadata-test`).
+- `packages/tests/python/cli/bootstrap_test.py` verifies AMC's own metadata bootstrap through `amc_add_abi` (CTest: `amc-bootstrap-test`).
+- `packages/tests/python/cli/mcp_compat_test.py` drives `amc-mcp` over JSON-RPC for an ABI compatibility verdict.
 - `scripts/abix_token_cost.py` compares the source and `amc context --format llm` token costs.
 
 ## Build
@@ -54,29 +54,28 @@ python tools/run.py --mcp --host h.abix --plugin p.abix
 AMC is built with [mcpp](https://github.com/mcpp-community/mcpp) (C++23 modules). The workspace manifest is `mcpp.toml`; the packages under `packages/` mirror the logical modules (`core`, `platform`, `lang`, `artifact`, `frontend`, `backend`, `pass`, `query`, `compilation`, `cli`, `dump`, `mcp`, and the three provider programs).
 
 ```bash
-sh tools/bootstrap-deps.sh          # materialize ABIX/MICS/EPCD headers + the host adapter
+python3 tools/bootstrap_deps.py     # host adapter + libstdc++ provider links
 mcpp build --toolchain llvm@23      # build the workspace
 mcpp test                           # unit tests + benchmarks (mcpplibs.mtest)
 ```
 
-`tools/bootstrap-deps.sh` creates the untracked `tmp/` snapshots the `amc.extern` package points at (ABIX v0.6.0, MICS, EPCD), plus the host symlink farm for LLVM/Clang, fmt, toml++ and the ABIX runtime libraries. Set `AMC_FMT_PREFIX`, `AMC_TOML_PREFIX` and `AMC_ABIX_LIB_DIR` when those live outside `/usr` and `build/Release/lib`.
+`tools/bootstrap_deps.py` creates the gitignored symlink farm the `amc.extern` package points at: LLVM/Clang and toml++ headers, the host shared libraries, and the `vendor/libstdcxx` provider. Set `AMC_LLVM_DEV_PREFIX`, `AMC_TOML_PREFIX` and `AMC_GCC_PREFIX` when those live outside `/usr` and the mcpp store; `tools/check_llvm.py` reports what is missing.
 
 The providers are separate executables (`amc-cpp`, `amc-rust`, `amc-zig`) that `amc` resolves beside itself, so a runnable layout puts them in one directory:
 
 ```bash
 mkdir -p stage
-cp target/*/bin/cli/amc stage/
-cp target/*/bin/provider-cpp/amc-cpp stage/
+cp target/*/*/bin/cli/amc stage/
+cp target/*/*/bin/provider/amc-cpp stage/
 cp providers.toml stage/amc-providers.toml
 stage/amc --list-languages
 ```
 
 Required packages:
 
-- ABIX 0.6.0 runtime and MICS (materialized by `tools/bootstrap-deps.sh`)
-- EPCD Core/Interface (materialized by the same script)
+- ABIX, MICS and EPCD as path packages beside this checkout (`../ABIX`, `../EPCD`)
 - LLVM and Clang (`clang-cpp`); the provider links shared `libLLVM`
-- fmt 11.2 or newer, toml++ 3.4 or newer
+- toml++ 3.4 or newer
 - LJSON (`skl.ljson`, pinned by `mcpp.lock` to the `v5.0.6` tag of `github.com/Sukanle/LJSON`; mcpp fetches it, no checkout needed)
 - a C++23 toolchain: `mcpp build --toolchain llvm@<major>` (GCC cannot compile the Clang headers together with modules)
 

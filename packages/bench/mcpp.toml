@@ -18,6 +18,7 @@ amc.core = { path = "../core" }
 amc.artifact = { path = "../artifact" }
 amc.pass = { path = "../pass" }
 amc.query = { path = "../query" }
+amc.compilation = { path = "../compilation" }
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.5"

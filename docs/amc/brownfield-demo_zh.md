@@ -23,7 +23,7 @@ ctest --test-dir build -R amc-brownfield-demo-test --output-on-failure
 或直接运行：
 
 ```bash
-python3 tests/brownfield/brownfield_demo_test.py build/Release/bin .
+python3 packages/tests/python/brownfield/brownfield_demo_test.py target/*/bin/cli .
 ```
 
 `BROWNFIELD_ZLIB_HEADER`、`BROWNFIELD_ZLIB_LIBRARY` 可覆盖查找结果；`BROWNFIELD_DEMO_DIR` 用于指定 workspace（运行后保留）。
@@ -110,14 +110,14 @@ layouts: declared=2 compared=0 matched=0 mismatched=0 missing-debug=2
 
 ## 文件
 
-| 文件                                       | 作用                                   |
-| ------------------------------------------ | -------------------------------------- |
-| `tests/brownfield/zlib.abic.toml`          | 契约模板；测试会重写 header 路径       |
-| `tests/brownfield/cpp_consumer.cpp`        | C++ 消费者：系统 `<zlib.h>` + 生成校验 |
-| `tests/brownfield/rust_consumer.rs`        | Rust 消费者：仅生成的投影              |
-| `tests/brownfield/zig_consumer.zig`        | Zig 消费者：仅生成的投影               |
-| `tests/brownfield/lua_consumer.lua`        | LuaJIT 消费者：仅生成的 FFI 模块       |
-| `tests/brownfield/brownfield_demo_test.py` | 两阶段编排与 coverage 断言             |
+| 文件                                                       | 作用                                   |
+| ---------------------------------------------------------- | -------------------------------------- |
+| `packages/tests/python/brownfield/zlib.abic.toml`          | 契约模板；测试会重写 header 路径       |
+| `packages/tests/python/brownfield/cpp_consumer.cpp`        | C++ 消费者：系统 `<zlib.h>` + 生成校验 |
+| `packages/tests/python/brownfield/rust_consumer.rs`        | Rust 消费者：仅生成的投影              |
+| `packages/tests/python/brownfield/zig_consumer.zig`        | Zig 消费者：仅生成的投影               |
+| `packages/tests/python/brownfield/lua_consumer.lua`        | LuaJIT 消费者：仅生成的 FFI 模块       |
+| `packages/tests/python/brownfield/brownfield_demo_test.py` | 两阶段编排与 coverage 断言             |
 
 ## 与 killer demo 的关系
 

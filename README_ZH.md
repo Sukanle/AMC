@@ -44,9 +44,9 @@ python tools/run.py --interop               # 构建 + 互操作性测试
 python tools/run.py --mcp --host h.abix --plugin p.abix
 ```
 
-- `tests/cli/elf_pe_metadata_test.py` 用于验证原生二进制文件中的 ABIX 元数据部分（CTest：`amc-elf-pe-metadata-test`）。
-- `tests/cli/bootstrap_test.py` 通过 `amc_add_abi` 验证 AMC 自身的元数据引导机制（CTest：`amc-bootstrap-test`）。
-- `tests/cli/mcp_compat_test.py` 通过 JSON-RPC 调用 `amc-mcp` 来判断 ABI 兼容性。
+- `packages/tests/python/cli/elf_pe_metadata_test.py` 用于验证原生二进制文件中的 ABIX 元数据部分（CTest：`amc-elf-pe-metadata-test`）。
+- `packages/tests/python/cli/bootstrap_test.py` 通过 `amc_add_abi` 验证 AMC 自身的元数据引导机制（CTest：`amc-bootstrap-test`）。
+- `packages/tests/python/cli/mcp_compat_test.py` 通过 JSON-RPC 调用 `amc-mcp` 来判断 ABI 兼容性。
 - `scripts/abix_token_cost.py` 用于比较源代码与 `amc context --format llm` 的 Token 消耗情况。
 
 ## 独立构建

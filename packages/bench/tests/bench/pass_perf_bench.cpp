@@ -19,6 +19,7 @@ import skl.amc.pass;
 
 import skl.amc.core;
 
+#include <chrono>
 #include <cstdint>
 #include <utility>
 
@@ -32,7 +33,11 @@ namespace bench = mcpplibs::mtest::bench;
 
 namespace {
 
-constexpr std::size_t kCounts[] = {5'000, 20'000};
+constexpr std::size_t kCounts[] = {2'000, 8'000};
+
+// `mcpp test` runs the whole workspace, so a baseline must stay cheap: three
+// samples of 2 ms each is enough to catch a regression without adding minutes.
+constexpr bench::options kQuick{.samples = 3, .warmup = 1, .sample_time = std::chrono::milliseconds{2}};
 
 skl::amc::ir::Module make_module(size_t count) {
     skl::amc::ir::Module module;
@@ -91,12 +96,15 @@ skl::amc::ir::Module make_module(size_t count) {
 
 void run_pipeline_case(const char *name, const skl::amc::pass::PipelineOptions &options) {
     for (const std::size_t count : kCounts) {
-        bench::measure(std::string(name) + "/" + std::to_string(count), [&] {
-            auto module = make_module(count);
-            skl::amc::diagnostics::DiagnosticList diagnostics;
-            const bool ok = skl::amc::pass::run_default_pipeline(module, diagnostics, options);
-            bench::keep(ok);
-        });
+        bench::measure(
+            std::string(name) + "/" + std::to_string(count),
+            [&] {
+                auto module = make_module(count);
+                skl::amc::diagnostics::DiagnosticList diagnostics;
+                const bool ok = skl::amc::pass::run_default_pipeline(module, diagnostics, options);
+                bench::keep(ok);
+            },
+            kQuick);
     }
 }
 
@@ -138,13 +146,17 @@ Bench full_pipeline{
 
 Bench compatibility{"pass/compatibility", [] {
                         for (const std::size_t count : kCounts) {
-                            bench::measure("compatibility/" + std::to_string(count), [&] {
-                                const auto module = make_module(count);
-                                const auto other = make_module(count);
-                                skl::amc::ir::CompatibilityResult result;
-                                std::string error;
-                                const bool ok = skl::amc::ir::compare_contracts(module.abi, other.abi, result, error);
-                                bench::keep(ok);
-                            });
+                            bench::measure(
+                                "compatibility/" + std::to_string(count),
+                                [&] {
+                                    const auto module = make_module(count);
+                                    const auto other = make_module(count);
+                                    skl::amc::ir::CompatibilityResult result;
+                                    std::string error;
+                                    const bool ok =
+                                        skl::amc::ir::compare_contracts(module.abi, other.abi, result, error);
+                                    bench::keep(ok);
+                                },
+                                kQuick);
                         }
                     }};

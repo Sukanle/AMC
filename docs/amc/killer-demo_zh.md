@@ -28,7 +28,7 @@ ctest --test-dir build -R amc-killer-demo-test --output-on-failure
 或直接运行：
 
 ```bash
-python3 tests/killer/killer_demo_test.py build/Release/bin .
+python3 packages/tests/python/killer/killer_demo_test.py target/*/bin/cli .
 ```
 
 ## 演示内容
@@ -111,7 +111,7 @@ mismatched .so is rejected before dlopen
 默认是 `<build>/tmp/killer-demo`（测试框架设置 `AMC_ARTIFACT_DIR` 时为 `AMC_ARTIFACT_DIR/killer-demo`）。可用 `KILLER_DEMO_DIR` 指定位置：
 
 ```bash
-KILLER_DEMO_DIR=/tmp/killer-demo python3 tests/killer/killer_demo_test.py build/Release/bin .
+KILLER_DEMO_DIR=/tmp/killer-demo python3 packages/tests/python/killer/killer_demo_test.py target/*/bin/cli .
 ```
 
 Rust consumer 改用 **共享 metadata crate**（`tools/skl-abix-metadata`）编译，这是既保持投影精简、又完整暴露 metadata 模块的生态路径。Demo 同时生成自包含和去 metadata 两种形式，便于对比隐形成本与精简绑定：
@@ -143,12 +143,12 @@ amc generate out/killer.abix -l rust --rust-embedded-metadata -o gen-embedded
 
 ## 文件
 
-| 文件                               | 作用                          |
-| ---------------------------------- | ----------------------------- |
-| `tests/killer/api.hpp`             | zlib 之上的公开 C ABI         |
-| `tests/killer/api.cpp`             | provider                      |
-| `tests/killer/api.abic.toml`       | AMC 契约                      |
-| `tests/killer/api_bad_sig.hpp`     | 签名漂移夹具                  |
-| `tests/killer/api_bad_layout.hpp`  | 字段宽度漂移夹具              |
-| `tests/killer/*_consumer.*`        | C++ / Rust / Zig / Lua 消费者 |
-| `tests/killer/killer_demo_test.py` | 编排与断言                    |
+| 文件                                               | 作用                          |
+| -------------------------------------------------- | ----------------------------- |
+| `packages/tests/python/killer/api.hpp`             | zlib 之上的公开 C ABI         |
+| `packages/tests/python/killer/api.cpp`             | provider                      |
+| `packages/tests/python/killer/api.abic.toml`       | AMC 契约                      |
+| `packages/tests/python/killer/api_bad_sig.hpp`     | 签名漂移夹具                  |
+| `packages/tests/python/killer/api_bad_layout.hpp`  | 字段宽度漂移夹具              |
+| `packages/tests/python/killer/*_consumer.*`        | C++ / Rust / Zig / Lua 消费者 |
+| `packages/tests/python/killer/killer_demo_test.py` | 编排与断言                    |

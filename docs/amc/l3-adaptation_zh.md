@@ -19,7 +19,7 @@ L3 是一个显式的适配层：生产者/库拥有那些无法通过普通的 
 
 ## 示例：M7 fixture
 
-`tests/interop/m7/` 是一个自包含的 L3 示例，包含一个本地库以及一个 `.abix` contract：
+`packages/tests/python/interop/m7/` 是一个自包含的 L3 示例，包含一个本地库以及一个 `.abix` contract：
 
 - `l3_session_create` / `l3_session_destroy` 会被记录为 `[[owned]]`；
 - `l3_session_div` 拥有命名的 `M7Errors` 错误集以及类型化的 `Result`；
@@ -30,7 +30,7 @@ L3 是一个显式的适配层：生产者/库拥有那些无法通过普通的 
 可直接运行该示例：
 
 ```bash
-python3 tests/interop/m7/m7_test.py build/Release/bin .
+python3 packages/tests/python/interop/m7/m7_test.py target/*/bin/cli .
 ```
 
 该脚本还涵盖了各种异常情况：
@@ -42,15 +42,11 @@ python3 tests/interop/m7/m7_test.py build/Release/bin .
 - 不同构建产物之间的接口版本差异会由 `amc verify` 报告；
 - 生成的代理对象在释放或销毁时会释放其持有的 `InterfaceLease`。
 
-## 示例：实际项目（cmdly）
+## 示例：真实项目
 
-`tests/interop/cmdly/` 为仅支持 C++ 的 cmdly 行编辑器封装了一层轻量级的 C ABI 接口，随后声明了以下内容：
+`packages/tests/python/interop/opencv/` 为 OpenCV 的 C++ API 封装了一层轻量 shim，声明契约，并用一个 `#![deny(unsafe_code)]` 的 Rust consumer 通过 AMC 生成的安全门面调用。 consumer 永远看不到 OpenCV 的 C++ 类、模板或 STL 布局，只能看到已记录的 contract。
 
-- 一个属于自身的终端 handle；
-- 一个借用的输出字符串；
-- 一个带有调用方自有上下文的跨语言按键回调函数。
-
-Rust 侧的 consumer 永远无法看到 cmdly 的 C++ 类、`std::shared_ptr`、模板或 STL 结构；它只能看到已记录的 contract。
+`packages/tests/python/killer/` 是更完整的故事：一个 zlib provider、一个 `.abix` artifact、 C++/Rust/Zig/Lua 四个 consumer，以及几种失败模式——字段宽度漂移被生成的 `static_assert` 拒绝、签名漂移由 `amc diff` 报告、lowering 过期。
 
 ## 设计规则
 

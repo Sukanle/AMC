@@ -271,7 +271,7 @@ Exposes a non-contiguous container as an iterable range (length + indexed access
 
 | Field         | Type     | Description                                                        |
 | ------------- | -------- | ------------------------------------------------------------------ |
-| `type`        | string   | Concrete type to expose (e.g. `cmdly::MemoryHistory`)              |
+| `type`        | string   | Concrete type to expose (e.g. `widget::MemoryHistory`)             |
 | `methods`     | string[] | Member function names to expose (inherited methods included)       |
 | `constructor` | string[] | Constructor parameter spellings (omit/empty = default constructor) |
 | `destructor`  | bool     | Emit a destroy entry (default `true`)                              |

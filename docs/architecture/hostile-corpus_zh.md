@@ -53,7 +53,7 @@ ctest --test-dir build -R amc-hostile-corpus-test --output-on-failure
 
 ## 新增语料
 
-在 `tests/corpus/hostile_corpus_test.py` 的 `Case` 列表中加入：
+在 `packages/tests/python/corpus/hostile_corpus_test.py` 的 `Case` 列表中加入：
 
 - 使用真实安装的头文件和明确的 `symbols`；
 - 按观察结果选择 `supported`、`rejected` 或 `ignored`；

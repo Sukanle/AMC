@@ -155,14 +155,14 @@ plugins/mcpp/
 ├── mcpp.toml              包 skl.mplugin.amc（module = id）
 ├── src/amc.cppm           options、plan、submit、configure
 └── tests/
-    ├── run.sh             端到端夹具（需要 AMC=… 和 mcpp）
+    ├── run.py             端到端夹具（需要 AMC=… 和 mcpp）
     └── consumer/          一个普通 mcpp 项目，使用该插件
 ```
 
 在本目录执行 `mcpp build` 可以单独构建插件。运行夹具：
 
 ```bash
-AMC=/path/to/staged/amc sh tests/run.sh
+AMC=/path/to/staged/amc python3 tests/run.py
 ```
 
 ## 发布到 mcpp-index

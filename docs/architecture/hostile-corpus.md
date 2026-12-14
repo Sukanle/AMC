@@ -53,7 +53,7 @@ The matrix is a support statement, not a compatibility promise: a header that is
 
 ## Adding a case
 
-Add a `Case` to `tests/corpus/hostile_corpus_test.py`:
+Add a `Case` to `packages/tests/python/corpus/hostile_corpus_test.py`:
 
 - use a real installed header and an explicit `symbols` list;
 - choose `supported`, `rejected`, or `ignored` from observed behavior;

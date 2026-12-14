@@ -415,12 +415,12 @@ See [capability-discovery.md](capability-discovery.md) for what AMC can prove fr
 
 ## Other tools
 
-| Tool               | Purpose                                                                                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `amc-cpp`          | C++ frontend/backend provider (JSON-lines IPC)                                                                                                             |
-| `amc-rust`         | Rust frontend/backend provider (JSON-lines IPC); links LLVM Support for filesystem/IO, but does not use Clang AST                                          |
-| `amc-zig`          | Zig backend-only provider (JSON-lines IPC); consumes the same IR and links LLVM Support for filesystem/IO                                                  |
-| `amc-dump`         | raw `.abix` dump (text / JSON)                                                                                                                             |
-| `amc-mcp`          | MCP server exposing ABIX tools; indexes multiple artifacts as a knowledge base ([MCP.md](../ai/MCP.md))                                                    |
-| `libabix_lldb.so`  | native LLDB command plugin (`abix ...`) linked against `libabix-*` ([`tools/lldb_abix.cpp`](https://github.com/Sukanle/AMC/blob/main/tools/lldb_abix.cpp)) |
-| `abix-conformance` | Aue L0/L1 differential runner (when Lua is present)                                                                                                        |
+| Tool                        | Purpose                                                                                                           |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `amc-cpp`                   | C++ frontend/backend provider (JSON-lines IPC)                                                                    |
+| `amc-rust`                  | Rust frontend/backend provider (JSON-lines IPC); links LLVM Support for filesystem/IO, but does not use Clang AST |
+| `amc-zig`                   | Zig backend-only provider (JSON-lines IPC); consumes the same IR and links LLVM Support for filesystem/IO         |
+| `amc-dump`                  | raw `.abix` dump (text / JSON)                                                                                    |
+| `amc-mcp`                   | MCP server exposing ABIX tools; indexes multiple artifacts as a knowledge base ([MCP.md](../ai/MCP.md))           |
+| `plugins/LLDB/lldb_abix.py` | LLDB `abix` command; it shells out to `amc`, so the debugger never grows a second `.abix` parser                  |
+| `abix-conformance`          | Aue L0/L1 differential runner (when Lua is present)                                                               |

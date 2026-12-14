@@ -27,3 +27,5 @@ vendor/libstdcxx/lib
 
 # artifacts the unit tests write when run from the repository root
 /*.abix
+*.amc/
+*.mcpp/
