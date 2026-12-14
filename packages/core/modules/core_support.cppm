@@ -85,23 +85,8 @@ enum class Command : unsigned {
     COUNT,
 };
 
-using CommandHandler = int (*)(const std::filesystem::path &executable_dir);
-
-inline std::array<CommandHandler, static_cast<size_t>(Command::COUNT)> &command_handlers() {
-    static std::array<CommandHandler, static_cast<size_t>(Command::COUNT)> handlers{};
-    return handlers;
-}
-
-inline bool register_command_handler(Command command, CommandHandler handler) {
-    if (command == Command::NONE || command == Command::COUNT) return false;
-    command_handlers()[static_cast<size_t>(command)] = handler;
-    return true;
-}
-
-inline CommandHandler command_handler(Command command) {
-    if (command == Command::NONE || command == Command::COUNT) return nullptr;
-    return command_handlers()[static_cast<size_t>(command)];
-}
+// The command tree is declared in `skl.amc.cli`; this enum only names the
+// commands (the embedded skill sheets are keyed by them).
 
 }   // namespace skl::amc::support
 

@@ -19,3 +19,9 @@ version = "5.4.7"
 source  = "index+compat@5.4.7"
 hash    = "fnv1a:62ff6fb178577847"
 
+[package."mcpplibs.cmdline"]
+namespace = "mcpplibs"
+version = "0.5.0"
+source  = "index+mcpplibs@0.5.0"
+hash    = "fnv1a:c4218d99b9e4330a"
+

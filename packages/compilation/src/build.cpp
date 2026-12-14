@@ -25,7 +25,6 @@ module;
 #include <cstdint>
 #include "SKL/AMC/Private/Support/File.h"
 
-#include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
 
 #include <algorithm>
@@ -878,33 +877,17 @@ bool write_bytes(const fs::path &to, const std::string &bytes, std::string &erro
 
 }   // namespace
 
-namespace {
+namespace {}   // namespace
 
-llvm::cl::SubCommand build_subcommand("build", "Compile a .abic.toml configuration");
-llvm::cl::opt<std::string> build_config("c", llvm::cl::desc("Configuration file"),
-    llvm::cl::value_desc("file.abic.toml"), llvm::cl::cat(amc::support::cli_category()),
-    llvm::cl::sub(build_subcommand));
-llvm::cl::opt<std::string> build_config_positional(llvm::cl::Positional, llvm::cl::desc("[file.abic.toml]"),
-    llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
-llvm::cl::opt<std::string> build_build_dir("B", llvm::cl::desc("Build directory"), llvm::cl::value_desc("dir"),
-    llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
-llvm::cl::opt<std::string> build_cache_dir("cache", llvm::cl::desc("Instantiation cache directory"),
-    llvm::cl::value_desc("dir"), llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
-llvm::cl::opt<std::string> build_deps("deps", llvm::cl::desc("Comma-separated dependency files"),
-    llvm::cl::value_desc("files"), llvm::cl::cat(amc::support::cli_category()), llvm::cl::sub(build_subcommand));
-
-}   // namespace
-
-int build_command(const fs::path &provider) {
-    if (!build_config.empty() && !build_config_positional.empty())
+int build_command(const fs::path &provider, const BuildOptions &options) {
+    if (!options.config.empty() && !options.positional.empty())
         return usage_error("build accepts either -c <config> or one positional config");
-    const fs::path config_path =
-        !build_config.empty() ? fs::path(build_config.getValue()) : fs::path(build_config_positional.getValue());
-    const fs::path build_dir = build_build_dir.empty() ? fs::path{} : fs::absolute(build_build_dir.getValue());
-    fs::path cache_dir = build_cache_dir.empty() ? fs::path{} : fs::absolute(build_cache_dir.getValue());
+    const fs::path config_path = !options.config.empty() ? fs::path(options.config) : fs::path(options.positional);
+    const fs::path build_dir = options.build_dir.empty() ? fs::path{} : fs::absolute(options.build_dir);
+    fs::path cache_dir = options.cache_dir.empty() ? fs::path{} : fs::absolute(options.cache_dir);
     std::vector<std::string> cli_deps;
     {
-        std::string list = build_deps;
+        std::string list = options.deps;
         size_t start = 0;
         while (start <= list.size()) {
             const size_t comma = list.find(',', start);

@@ -30,7 +30,6 @@ module;
 #include <string>
 #include <thread>
 
-#include <llvm/Support/CommandLine.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <format>
@@ -56,8 +55,11 @@ module;
 module skl.amc.lang:lang_impl;
 import skl.amc.lang;
 import skl.amc.core;
+import mcpplibs.cmdline;
 
 namespace skl::amc::lang {
+
+namespace cmd = mcpplibs::cmdline;
 
 namespace {
 std::atomic<CancellationToken *> g_current_cancellation{nullptr};
@@ -406,15 +408,6 @@ std::string json_value(const std::string &line, const char *key) {
 
 namespace {
 
-llvm::cl::opt<bool> provider_ipc(
-    "ipc", llvm::cl::desc("Run the JSONL IPC protocol"), llvm::cl::cat(amc::support::cli_category()));
-llvm::cl::opt<std::string> provider_capability(
-    llvm::cl::Positional, llvm::cl::desc("<capability>"), llvm::cl::cat(amc::support::cli_category()));
-llvm::cl::opt<std::string> provider_input(
-    llvm::cl::Positional, llvm::cl::desc("<input>"), llvm::cl::cat(amc::support::cli_category()));
-llvm::cl::opt<std::string> provider_output(
-    llvm::cl::Positional, llvm::cl::desc("<output>"), llvm::cl::cat(amc::support::cli_category()));
-
 std::string provider_capability_names(const Provider &provider) {
     std::string names;
     for (const auto &capability : provider.capabilities) {
@@ -431,35 +424,34 @@ void print_provider_usage(const Provider &provider) {
 }   // namespace
 
 int run_provider(int argc, char **argv, const Provider &provider) {
-    llvm::cl::HideUnrelatedOptions(amc::support::cli_category());
-    llvm::cl::SetVersionPrinter(
-        [&provider](llvm::raw_ostream &out) { out << "amc-" << provider.language << " " << provider.version << "\n"; });
-    std::string error;
-    llvm::raw_string_ostream stream(error);
-    const std::string overview = "AMC " + provider.language + " provider";
-    const bool parsed = llvm::cl::ParseCommandLineOptions(argc, argv, overview, &stream);
-    stream.flush();
-    if (!parsed) {
-        std::print(stderr, "{}", error);
-        return 2;
-    }
-    if (provider_ipc) {
-        if (!provider_capability.empty() || !provider_input.empty() || !provider_output.empty()) {
+    cmd::App app("amc-" + provider.language);
+    app.version(provider.version).description("AMC " + provider.language + " provider");
+    app.option(cmd::Option("ipc").help("Run the JSONL IPC protocol"));
+    app.arg(cmd::Arg("capability").help(provider_capability_names(provider)));
+    app.arg(cmd::Arg("input"));
+    app.arg(cmd::Arg("output"));
+    app.action([&provider](const cmd::ParsedArgs &args) {
+        const std::string capability = args.positional(0);
+        const std::string input = args.positional(1);
+        const std::string output = args.positional(2);
+        if (args.is_flag_set("ipc")) {
+            if (!capability.empty() || !input.empty() || !output.empty()) {
+                print_provider_usage(provider);
+                return 2;
+            }
+            return ipc(provider);
+        }
+        if (capability.empty() || input.empty() || output.empty()) {
             print_provider_usage(provider);
             return 2;
         }
-        return ipc(provider);
-    }
-    if (provider_capability.empty() || provider_input.empty() || provider_output.empty()) {
-        print_provider_usage(provider);
+        const amc::support::Capability requested = amc::support::capability_from(capability);
+        for (const auto &candidate : provider.capabilities)
+            if (candidate.kind == requested) return candidate.run(input.c_str(), output.c_str());
+        std::print(stderr, "unknown capability\n");
         return 2;
-    }
-    const amc::support::Capability requested = amc::support::capability_from(provider_capability);
-    for (const auto &candidate : provider.capabilities)
-        if (candidate.kind == requested)
-            return candidate.run(provider_input.getValue().c_str(), provider_output.getValue().c_str());
-    std::print(stderr, "unknown capability\n");
-    return 2;
+    });
+    return app.run(argc, argv);
 }
 
 namespace {

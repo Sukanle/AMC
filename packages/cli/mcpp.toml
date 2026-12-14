@@ -26,6 +26,7 @@ amc.backend = { path = "../backend" }
 amc.compilation = { path = "../compilation" }
 amc.pass = { path = "../pass" }
 amc.query = { path = "../query" }
+mcpplibs.cmdline = "0.5.0"
 abix.macros = { path = "../../../ABIX/packages/macros" }
 mics.macros = { path = "../../../ABIX/MICS/macros" }
 

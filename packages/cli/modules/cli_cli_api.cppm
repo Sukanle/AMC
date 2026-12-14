@@ -34,29 +34,13 @@ using amc::util::read_error_category;
 using amc::util::usage_error;
 
 // Top-level commands and aliases. The command-to-spelling table lives in
-// `SKL/AMC/CLI/Reflect.h`; each command registers its handler with
-// `support::register_command_handler` next to its implementation.
+// `SKL/AMC/CLI/Reflect.h`; the command tree itself is built in `run()`.
 using support::Command;
-using support::command_handler;
-using support::CommandHandler;
-using support::register_command_handler;
 
 
 // Parse the argument vector and execute the selected command.
 // `executable_dir` is where the language providers live.
 int run(int argc, char **argv, const fs::path &executable_dir);
 
-int cmd_context();
-int cmd_metadata();
-int cmd_adapter();
-int cmd_query();
-int cmd_symbols(bool publish);
-int cmd_verify(const fs::path &provider);
-int cmd_target();
-int cmd_diff(bool compatibility);
-int cmd_cache();
-int cmd_generate(bool backend, const fs::path &provider);
-int cmd_frontend(const fs::path &provider);
-int cmd_inspect(bool validate);
 
 }   // namespace skl::amc::cli

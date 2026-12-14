@@ -13,4 +13,3 @@ export import :support;
 export import :diagnostics;
 export import :model;
 export import :util;
-export import :cli;
