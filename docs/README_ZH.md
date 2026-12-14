@@ -64,19 +64,8 @@ v0.4.0 与 ABIX v0.4 同步：进程级运行时 C ABI、CLE v2 结构化布局�
 
 ```text
 AMC/
-├── include/SKL/AMC/          公共头文件
-│   ├── Frontend/             语言前端
-│   ├── IR/                   IR、身份系统、artifact loader
-│   ├── Pass/                 验证、lowering、兼容性
-│   ├── Backend/              C++/Rust/Zig/Lua 后端 + 共享 CodeIn/Codegen
-│   ├── Compilation/          配置、provider、构建流水线、缓存
-│   ├── Query/                查询引擎、context 渲染
-│   ├── Artifact/             metadata region 与 materialize
-│   ├── Diagnostics/          诊断模型与 JSON
-│   ├── Platform/             ELF/Mach-O/PE section 访问
-│   ├── Support/              JSON、进程辅助
-│   └── Private/              内部实现头文件（默认不安装）
 ├── packages/                 mcpp 工作区成员（C++23 模块）
+│   ├── macros/               amc.macros：宏接口（C 与 C++）
 │   ├── core/ impl/           skl.amc.core、skl.amc.impl（私有分区）
 │   ├── platform/ query/ artifact/ pass/ lang/
 │   ├── frontend/ backend/ compilation/ cli/

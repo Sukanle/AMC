@@ -69,7 +69,7 @@ ABI 数值无法发现这类不匹配：两个构建可以都报 `500000`，却�
 
 | 数字                  | 来源                                          | 含义                                                |
 | --------------------- | --------------------------------------------- | --------------------------------------------------- |
-| `SKL_AMC_ABI_VERSION` | `include/SKL/AMC/Version.h`                   | C++ ABI 代数，运行时由 `skl_amc_abi_version()` 报告 |
+| `SKL_AMC_ABI_VERSION` | `packages/macros/include/SKL/AMC/Macros.h`    | C++ ABI 代数，运行时由 `skl_amc_abi_version()` 报告 |
 | `SOVERSION`           | `PROJECT_VERSION_MAJOR.PROJECT_VERSION_MINOR` | SONAME 后缀，例如 `libabix-format.so.0.5`           |
 
 1.0 之前，ABI 在**同一个 minor 版本内**稳定：`0.5.0` 与 `0.5.4` 兼容，`0.6.0` 可以不再兼容。这与 `AMCConfigVersion.cmake` 既有的 `SameMinorVersion` 一致。

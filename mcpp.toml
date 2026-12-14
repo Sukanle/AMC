@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "packages/extern",
+  "packages/macros",
   "packages/impl",
   "packages/core",
   "packages/platform",

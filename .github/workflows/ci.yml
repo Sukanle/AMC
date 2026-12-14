@@ -104,14 +104,13 @@ jobs:
       - name: Build
         run: mcpp build --toolchain llvm@${LLVM_VERSION}
 
-      - name: Public headers do not leak LLVM
+      - name: Module interfaces do not name LLVM types
         run: |
-          if grep -rE '#include [<"](llvm|clang)/' include/SKL/AMC --include='*.h' | grep -v '/Private/'; then
-            echo "public headers must not include LLVM or Clang; move the dependency into a private header" >&2
-            exit 1
-          fi
-          if grep -rn 'llvm::\|clang::' include/SKL/AMC --include='*.h' | grep -v '/Private/'; then
-            echo "public headers must not name LLVM or Clang types" >&2
+          # `skl.amc.impl` is the internal module and `skl.amc.core:cli` is the
+          # llvm::cl option surface; every other interface stays LLVM-free.
+          if grep -rn 'llvm::\|clang::' packages/*/modules/*.cppm \
+               | grep -vE '^packages/impl/|^packages/core/modules/cli\.cppm' ; then
+            echo "module interfaces must not name LLVM or Clang types" >&2
             exit 1
           fi
 

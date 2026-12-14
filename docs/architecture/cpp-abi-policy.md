@@ -69,7 +69,7 @@ Two numbers move together:
 
 | Number                | Source                                        | Meaning                                                         |
 | --------------------- | --------------------------------------------- | --------------------------------------------------------------- |
-| `SKL_AMC_ABI_VERSION` | `include/SKL/AMC/Version.h`                   | numeric C++ ABI generation, reported by `skl_amc_abi_version()` |
+| `SKL_AMC_ABI_VERSION` | `packages/macros/include/SKL/AMC/Macros.h`    | numeric C++ ABI generation, reported by `skl_amc_abi_version()` |
 | `SOVERSION`           | `PROJECT_VERSION_MAJOR.PROJECT_VERSION_MINOR` | SONAME suffix, e.g. `libabix-format.so.0.5`                     |
 
 While the project is pre-1.0 the ABI is stable **within one minor version**. `0.5.0` and `0.5.4` are ABI-compatible; `0.6.0` may not be. This mirrors the existing `SameMinorVersion` compatibility of `AMCConfigVersion.cmake`.
@@ -79,9 +79,9 @@ The number uses the shared packed scheme from `SKL/ABIX/Util/Version.h` (`major 
 A consumer that ships its own copy of the headers can verify at startup:
 
 ```cpp
-#include "SKL/AMC/Version.h"
+import skl.amc.core;   // skl_amc_abi_version()
 
-if (skl::amc::skl_amc_abi_version() != SKL_AMC_ABI_VERSION) {
+if (skl::amc::skl_amc_abi_version() != SKL_AMC_ABI_VERSION) {   // macro: amc.macros
     // headers and shared library come from different ABI generations
 }
 ```

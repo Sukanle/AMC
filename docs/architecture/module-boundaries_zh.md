@@ -35,26 +35,28 @@ AMC **不负责**语言实际编译、机器码生成、优化和链接；这些
 
 ## 私有实现与 CodeIn
 
-安装的公共接口是 `include/SKL/AMC/<module>/`。语言相关实现放在平行的私有目录，避免公共头文件泄漏 Clang、后端内部结构或生成代码辅助：
+公共接口就是模块接口 `packages/<pkg>/modules/*.cppm`。语言相关实现是模块分区，任何接口都不会出现 Clang、后端内部结构或生成代码辅助：
 
-| 路径                                | 职责                                                           |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `packages/impl/modules/`            | C++ emitter 声明（`Emitters.h`、`CppNames.h`）                 |
-| `packages/impl/modules/`            | `Native`、`Extractor`、`ThunkEmitter` 声明                     |
-| `packages/impl/src/`                | C++ emitter 实现                                               |
-| `packages/impl/src/`                | Clang extractor 与 thunk 实现                                  |
-| `include/SKL/AMC/Backend/CodeIn.h`  | 共享 CodeIn 运行时加载器                                       |
-| `include/SKL/AMC/Backend/Codegen.h` | 共享标识符/字面量辅助                                          |
-| `CodeIn/`                           | 运行时加载的静态模板（`Cpp/Prologue.hpp`、`Rust/MetaData.rs`） |
+| 路径                                                   | 职责                                                            |
+| ------------------------------------------------------ | --------------------------------------------------------------- |
+| `packages/impl/modules/private_emitters.cppm`          | C++ emitter 声明（`Emit`、`Output`）                            |
+| `packages/impl/modules/private_cppnames.cppm`          | C++ 名字映射                                                    |
+| `packages/impl/modules/private_native.cppm`            | `NativeAdapt` 与 native-kind 辅助                               |
+| `packages/impl/modules/private_extractor.cppm`         | Clang AST extractor                                             |
+| `packages/impl/modules/private_thunks.cppm`            | thunk emitter                                                   |
+| `packages/impl/src/`                                   | 它们的实现                                                      |
+| `packages/macros/include/SKL/AMC/`                     | 宏接口（`Macros.h`、`ErrorMacros.h`、`OwnerLayoutMacros.h` 等） |
+| `packages/core/include/SKL/AMC/Private/Support/File.h` | 文件辅助；定义在普通 TU，所以保持文本包含                       |
+| `packages/cli/modules/private_commandline.cppm`        | CLI 解析入口，不导出                                            |
+| `CodeIn/`                                              | 运行时加载的静态模板（`Cpp/Prologue.hpp`、`Rust/MetaData.rs`）  |
 
 规则：
 
-- 私有头文件可以包含 Clang/LLVM 和实现依赖；公共头文件不得包含。
-- 私有头文件只有在 `-DAMC_INSTALL_PRIVATE_HEADERS=ON` 时才安装。
+- 命名模块自有类型的私有头是 `skl.amc.impl` 的分区；`skl.amc.impl` 重新导出这些分区，一次 `import skl.amc.impl;` 就能拿到全部。
+- 分区的 include 留在全局模块片段；导入分区的单元要自己重新包含它需要的第三方头。
+- 宏放在 `amc.macros`，在全局模块片段里文本包含：宏不跨模块边界。
 - CodeIn 保存稳定骨架；动态循环和条件仍留在 C++。
-- `amc-llvm` 是 LLVM/Clang include、定义和动态/静态链接选择的唯一接口目标。
-- `include/SKL/AMC/Export.h` 是唯一的导出/可见性契约，`include/SKL/AMC/Version.h` 是唯一的版本系统（与 ABIX 共享的打包数值 major.minor.patch）；共享库选项、SONAME 与 C++ ABI 规则见 [cpp-abi-policy_zh.md](cpp-abi-policy_zh.md)。
-- 性能基线与回归门槛见[基准测试](../bench/README_ZH.md)。
+- `packages/extern` 是 LLVM/Clang、toml++ 与 ABIX 共享库的唯一适配层。
 
 ## 依赖规则
 
@@ -103,14 +105,14 @@ Result + Diagnostics
 
 ## A0 契约头文件
 
-| 头文件                                      | 契约                                       |
-| ------------------------------------------- | ------------------------------------------ |
-| `include/SKL/AMC/IR/Module.h`               | `amc::ir::Module`、schema version          |
-| `include/SKL/AMC/Diagnostics/Diagnostics.h` | `Diagnostic`、`Severity`、`DiagnosticList` |
-| `include/SKL/AMC/Frontend/Frontend.h`       | `Request`、`Result`、`Frontend`            |
-| `include/SKL/AMC/Pass/Pass.h`               | `Context`、`Pass`、`Pipeline`              |
-| `include/SKL/AMC/Backend/Backend.h`         | `Artifact`、`Request`、`Result`、`Backend` |
-| `include/SKL/AMC/Compilation/Compilation.h` | `Request`、`Result`、`Compiler`            |
+| 头文件                                                          | 契约                                       |
+| --------------------------------------------------------------- | ------------------------------------------ |
+| `packages/core/modules/core_model.cppm`                         | `amc::ir::Module`、schema version          |
+| `packages/core/modules/core_diagnostics.cppm`                   | `Diagnostic`、`Severity`、`DiagnosticList` |
+| `packages/frontend/modules/frontend_frontend_api.cppm`          | `Request`、`Result`、`Frontend`            |
+| `packages/pass/modules/pass_pass_api.cppm`                      | `Context`、`Pass`、`Pipeline`              |
+| `packages/backend/modules/backend_backend_api.cppm`             | `Artifact`、`Request`、`Result`、`Backend` |
+| `packages/compilation/modules/compilation_compilation_api.cppm` | `Request`、`Result`、`Compiler`            |
 
 A0 的 `ir::Module` 暂时聚合现有 ABI 模块和 Semantic Model，等 A2 再合并数据布局。
 

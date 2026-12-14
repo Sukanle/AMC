@@ -12,11 +12,12 @@ path = "modules/artifact.cppm"
 [build]
 cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
-include_dirs = ["../../include", "../extern/include"]
+include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
+amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
 amc.core = { path = "../core" }
 amc.platform = { path = "../platform" }

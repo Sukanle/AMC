@@ -64,19 +64,8 @@ See [Benchmarks](bench/README.md) for the current P-core baseline and scaling an
 
 ```text
 AMC/
-├── include/SKL/AMC/          public headers
-│   ├── Frontend/             language frontends
-│   ├── IR/                   IR, identities, artifact loader
-│   ├── Pass/                 validation, lowering, compatibility
-│   ├── Backend/              C++/Rust/Zig/Lua backends + shared CodeIn/Codegen
-│   ├── Compilation/          config, providers, build pipeline, cache
-│   ├── Query/                query engine, context rendering
-│   ├── Artifact/             metadata region and materialization
-│   ├── Diagnostics/          diagnostics model and JSON
-│   ├── Platform/             ELF/Mach-O/PE section access
-│   ├── Support/              JSON, process helpers
-│   └── Private/              internal implementation headers (not installed by default)
 ├── packages/                 mcpp workspace members (C++23 modules)
+│   ├── macros/               amc.macros: the macro surface (C and C++)
 │   ├── core/ impl/           skl.amc.core, skl.amc.impl (private partitions)
 │   ├── platform/ query/ artifact/ pass/ lang/
 │   ├── frontend/ backend/ compilation/ cli/

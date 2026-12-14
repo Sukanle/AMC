@@ -1,0 +1,14 @@
+[package]
+namespace = "amc"
+name = "macros"
+version = "0.7.0"
+description = "AMC macro surface (C and C++)"
+license = "Apache-2.0"
+
+[build]
+sources = ["src/anchor.c"]
+include_dirs = ["include"]
+c_standard = "c23"
+
+[targets.macros]
+kind = "lib"

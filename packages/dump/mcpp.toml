@@ -9,11 +9,17 @@ standard = "c++23"
 [build]
 cxx_runtime = { shared = "self-contained" }
 sources = ["src/*.cpp"]
-include_dirs = ["../../include", "../extern/include"]
+include_dirs = [
+  "include",
+  "../macros/include",
+  "../core/include",
+  "../extern/include",
+]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
+amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
 amc.core = { path = "../core" }
 amc.artifact = { path = "../artifact" }

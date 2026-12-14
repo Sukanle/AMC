@@ -35,26 +35,28 @@ Support modules: `Artifact`, `Diagnostics`, `Platform`, `Serialization`, `Query`
 
 ## Private implementation and CodeIn
 
-The installed public surface is `include/SKL/AMC/<module>/`. Language-specific implementation details live in a parallel private tree so public headers do not leak Clang, backend internals or generated-code helpers:
+The public surface is the module interface `packages/<pkg>/modules/*.cppm`. Language-specific implementation details are module partitions, so no interface names Clang, backend internals or generated-code helpers:
 
-| Path                                | Responsibility                                                              |
-| ----------------------------------- | --------------------------------------------------------------------------- |
-| `packages/impl/modules/`            | C++ emitter declarations (`Emitters.h`, `CppNames.h`)                       |
-| `packages/impl/modules/`            | `Native`, `Extractor`, `ThunkEmitter` declarations                          |
-| `packages/impl/src/`                | C++ emitter implementations                                                 |
-| `packages/impl/src/`                | Clang extractor and thunk implementation                                    |
-| `include/SKL/AMC/Backend/CodeIn.h`  | shared runtime CodeIn loader                                                |
-| `include/SKL/AMC/Backend/Codegen.h` | shared identifier/literal helpers                                           |
-| `CodeIn/`                           | static templates loaded at runtime (`Cpp/Prologue.hpp`, `Rust/MetaData.rs`) |
+| Path                                                   | Responsibility                                                              |
+| ------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `packages/impl/modules/private_emitters.cppm`          | C++ emitter declarations (`Emit`, `Output`)                                 |
+| `packages/impl/modules/private_cppnames.cppm`          | C++ name mapping                                                            |
+| `packages/impl/modules/private_native.cppm`            | `NativeAdapt` and native-kind helpers                                       |
+| `packages/impl/modules/private_extractor.cppm`         | Clang AST extractor                                                         |
+| `packages/impl/modules/private_thunks.cppm`            | thunk emitter                                                               |
+| `packages/impl/src/`                                   | their definitions                                                           |
+| `packages/macros/include/SKL/AMC/`                     | the macro surface (`Macros.h`, `ErrorMacros.h`, `OwnerLayoutMacros.h`, ...) |
+| `packages/core/include/SKL/AMC/Private/Support/File.h` | file helpers, textual because their definitions live in a plain TU          |
+| `packages/cli/modules/private_commandline.cppm`        | CLI parsing entry, not exported                                             |
+| `CodeIn/`                                              | static templates loaded at runtime (`Cpp/Prologue.hpp`, `Rust/MetaData.rs`) |
 
 Rules:
 
-- Private headers may include Clang/LLVM and implementation-only dependencies; public headers must not.
-- Private partitions are exported by `skl.amc.impl` only, never by a package primary.
+- A private header that names a module-owned type is a partition of `skl.amc.impl`; `skl.amc.impl` re-exports its partitions, so `import skl.amc.impl;` reaches all of them.
+- A partition's includes stay in the global module fragment; a unit that imports a partition re-includes the third-party headers it needs itself.
+- Macros live in `amc.macros` and are included textually in the global module fragment: a macro does not cross a module boundary.
 - CodeIn holds stable skeletons; dynamic loops and conditionals stay in C++.
-- `amc-llvm` is the single interface target for LLVM/Clang include paths, definitions and dynamic/static link selection.
-- `include/SKL/AMC/Export.h` is the single export/visibility contract and `include/SKL/AMC/Version.h` the single version system (packed numeric major.minor.patch, shared with ABIX); the shared library option, SONAME and C++ ABI rules live in [cpp-abi-policy.md](cpp-abi-policy.md).
-- Performance baselines and regression gates live in [Benchmarks](../bench/README.md).
+- `packages/extern` is the single adapter for LLVM/Clang, toml++ and the ABIX shared libraries.
 
 ## Dependency Rules
 
@@ -103,16 +105,16 @@ Result + Diagnostics
 
 ## Contract Headers
 
-A0 freezes these headers:
+A0 freezes these interfaces:
 
-| Header                                      | Contract                                   |
-| ------------------------------------------- | ------------------------------------------ |
-| `include/SKL/AMC/IR/Module.h`               | `amc::ir::Module`, schema version          |
-| `include/SKL/AMC/Diagnostics/Diagnostics.h` | `Diagnostic`, `Severity`, `DiagnosticList` |
-| `include/SKL/AMC/Frontend/Frontend.h`       | `Request`, `Result`, `Frontend`            |
-| `include/SKL/AMC/Pass/Pass.h`               | `Context`, `Pass`, `Pipeline`              |
-| `include/SKL/AMC/Backend/Backend.h`         | `Artifact`, `Request`, `Result`, `Backend` |
-| `include/SKL/AMC/Compilation/Compilation.h` | `Request`, `Result`, `Compiler`            |
+| Interface                                                       | Contract                                   |
+| --------------------------------------------------------------- | ------------------------------------------ |
+| `packages/core/modules/core_model.cppm`                         | `amc::ir::Module`, schema version          |
+| `packages/core/modules/core_diagnostics.cppm`                   | `Diagnostic`, `Severity`, `DiagnosticList` |
+| `packages/frontend/modules/frontend_frontend_api.cppm`          | `Request`, `Result`, `Frontend`            |
+| `packages/pass/modules/pass_pass_api.cppm`                      | `Context`, `Pass`, `Pipeline`              |
+| `packages/backend/modules/backend_backend_api.cppm`             | `Artifact`, `Request`, `Result`, `Backend` |
+| `packages/compilation/modules/compilation_compilation_api.cppm` | `Request`, `Result`, `Compiler`            |
 
 The A0 `ir::Module` aggregates the existing ABI module and semantic model so the boundary can be frozen before A2 merges their data layout.
 

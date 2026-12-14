@@ -23,15 +23,15 @@ provider 保留自己的 class、虚函数与布局。适配器是唯一的桥�
 
 provider 按职责拆分，避免 Clang 前端和 emitter 后端重新变成单文件：
 
-| 路径                                 | 职责                                            |
-| ------------------------------------ | ----------------------------------------------- |
-| `include/SKL/AMC/Frontend/Cpp/Cpp.h` | 公共前端入口（`run_frontend`）                  |
-| `include/SKL/AMC/Backend/Cpp/Cpp.h`  | 公共后端入口（`run_backend`）                   |
-| `packages/impl/modules/`             | `Native`、`Extractor`、`ThunkEmitter` 声明      |
-| `packages/impl/src/`                 | Clang visitor 与 thunk 实现                     |
-| `packages/impl/modules/`             | emitter 声明                                    |
-| `packages/impl/src/`                 | projection/interface/handle/error/check emitter |
-| `CodeIn/Cpp/Prologue.hpp`            | 运行时加载的生成 prologue                       |
+| 路径                                                  | 职责                                            |
+| ----------------------------------------------------- | ----------------------------------------------- |
+| `packages/frontend/modules/frontend_cpp_cpp_api.cppm` | 公共前端入口（`run_frontend`）                  |
+| `packages/backend/modules/backend_cpp_cpp_api.cppm`   | 公共后端入口（`run_backend`）                   |
+| `packages/impl/modules/`                              | `Native`、`Extractor`、`ThunkEmitter` 声明      |
+| `packages/impl/src/`                                  | Clang visitor 与 thunk 实现                     |
+| `packages/impl/modules/`                              | emitter 声明                                    |
+| `packages/impl/src/`                                  | projection/interface/handle/error/check emitter |
+| `CodeIn/Cpp/Prologue.hpp`                             | 运行时加载的生成 prologue                       |
 
 `Extractor` 是不持有资源的 Clang visitor；`ThunkEmitter` 是不持有资源的操作类。 C++ backend 入口只负责加载 artifact、应用 lowering 并调用 emitter。私有头文件只有在 `-DAMC_INSTALL_PRIVATE_HEADERS=ON` 时才会安装。
 

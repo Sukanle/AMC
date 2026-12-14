@@ -12,11 +12,12 @@ path = "modules/core.cppm"
 [build]
 cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
-include_dirs = ["../../include", "../extern/include"]
+include_dirs = ["include", "../macros/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
+amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
 skl.ljson = { git = "https://github.com/Sukanle/LJSON.git", tag = "v5.0.6", features = [
   "json5-comments",

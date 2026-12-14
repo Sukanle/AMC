@@ -4,7 +4,7 @@ Agent-facing documentation that ships inside the `amc` binary.
 
 ## What these files are
 
-`docs/skills/*.md` is compiled into `SKL/AMC/SkillDocs.h` by `tools/gen_skill_docs.py`, and printed by:
+`docs/skills/*.md` is embedded into `packages/core/modules/core_base.cppm` by `tools/gen_skill_docs.py`, and printed by:
 
 ```
 amc --agent-skill-doc              # 00-overview
@@ -12,7 +12,7 @@ amc build --agent-skill-doc        # 01-build
 amc --list-skills                  # the names, one per line
 ```
 
-The header is checked in so neither build system needs Python at build time. CI runs `python3 tools/gen_skill_docs.py --check` and fails on drift.
+The block is checked in, so the build needs no Python. CI runs `python3 tools/gen_skill_docs.py --check` and fails on drift.
 
 ## Rules
 
@@ -27,5 +27,5 @@ The header is checked in so neither build system needs Python at build time. CI 
 ## Adding a sheet
 
 1. Write `docs/skills/NN-<topic>.md`.
-2. Run `python3 tools/gen_skill_docs.py` to refresh `include/SKL/AMC/SkillDocs.h`.
+2. Run `python3 tools/gen_skill_docs.py` to refresh the sheet block in `core_base.cppm`.
 3. `amc <topic> --agent-skill-doc` prints it; `amc --list-skills` lists it.
