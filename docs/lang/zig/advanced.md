@@ -1,7 +1,7 @@
 # Zig advanced topics
 
 <p align="center">
-  <a href="advanced_ZH.md">中文</a> · English
+  <a href="advanced_zh.md">中文</a> · English
 </p>
 
 Layout verification, cross-language interop and current limits.

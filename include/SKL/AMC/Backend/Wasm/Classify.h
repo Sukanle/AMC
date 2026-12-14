@@ -32,6 +32,9 @@ struct ClassifyOptions {
     // non-strict mode is diagnostic only: unsafe entities are skipped with a
     // warning and the safe subset still produces a contract.
     bool strict = true;
+    // `nested-records` feature: allow nested POD records, fixed arrays and
+    // abix_optional<T> fields. Pointers and dynamic views stay rejected.
+    bool nested_records = false;
 };
 
 // Filter an ABIX module down to the WASM-safe contract. The exported surface is

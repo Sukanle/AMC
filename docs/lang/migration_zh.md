@@ -115,4 +115,4 @@ my-bridge/
 | 自有源码 | 标注导出、编写 `.abic.toml`、接入消费者 | 接口变化后重新生成       |
 | 已有 DLL | 编写 C shim 与 Rust bridge、映射所有权  | 原生 API 变化时维护 shim |
 
-从 [Rust 快速开始](rust/quickstart_ZH.md) 或对应语言的[快速开始](cpp/quickstart_ZH.md) / [Zig 快速开始](zig/quickstart_ZH.md)开始。
+从 [Rust 快速开始](rust/quickstart_zh.md) 或对应语言的[快速开始](cpp/quickstart_zh.md) / [Zig 快速开始](zig/quickstart_zh.md)开始。

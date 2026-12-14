@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.6.0 — 2026-12-14
+
+### Added
+
+- WAMC-10: C and AssemblyScript guest SDKs. `--wasm-guest` is repeatable (`rust`, `c`, `assemblyscript`, `typescript`, `all`). The C SDK is freestanding (`<stdint.h>`/`<stdbool.h>` only, fixed static buffers) and compiles with Clang `--target=wasm32`. The AssemblyScript SDK emits typed record classes, canonical codecs and the same `on_event` entry. Both use the same `.wasmcontract` identity, function ids and EPCD errors as the Rust SDK.
+- WAMC-11: TypeScript declarations plus an ESM JavaScript helper. `guest/typescript/amc_wasm.d.ts` describes the records, function signatures and `AmcResult<T>`; `amc_wasm.js` provides the canonical codec and a transport-agnostic `createAmcWasm(transport)` facade. It is a host-side/AI helper, not a JavaScript guest runtime.
+- WAMC-12: async events and the bridge task queue. `--wasm-feature async-events` selects the feature; the guest keeps `on_event` and gains `abix_wasm_on_event_ex` / `on_async` / `on_cancel` entries. The generated bridge exposes `submit_event` / `poll_event` / `cancel_task` / `expire_tasks` with timeout isolation and cancellation.
+- WAMC-13: shared memory. `--wasm-feature shared-memory` selects the feature; `abix_wasm_shared_span` is a 16-byte record with an offset/len/flags/generation descriptor. The bridge owns `create_shared` / `validate_shared` / `shared_data` / `release_shared`; `Memory::data` provides the zero-copy view and shared spans fail closed when the runtime cannot expose one.
+
+- WAMC-14: nested records, fixed arrays and optional fields. `--wasm-feature nested-records` selects the feature. Nested POD records encode inline, `T[N]` encodes N packed elements with no header, and `abix_optional<T>` encodes a `u32` discriminant, a required-zero reserved word and the value at offset 8. The sidecar keeps its existing `type_id`/`canonical_size`/`fields` schema via synthetic fields; pointers, strings and spans inside records stay rejected.
+
+- WAMC-15: wasm64 evaluation. `--wasm-feature wasm64` sets `guest_pointer_bits = 64` and adds the feature to `wasm_contract_id`; it is not an ABIX target and `target.pointer_bits` stays `64`. Canonical offsets/lengths remain `u32` and regions stay `UINT32_MAX`-bounded. The C SDK builds for `wasm64-unknown-unknown`; Rust target availability depends on the toolchain; generation emits `wasm.wasm64.experimental`.
+
+- WAMC-16/17: Python/JS and Component Model/WIT evaluation reports. `docs/lang/wasm/python-js-paths.md` compares Pyodide, MicroPython, RustPython, QuickJS, Javy and sidecar paths; `docs/lang/wasm/component-model-wit.md` compares the AMC canonical ABI with WIT and recommends keeping `wasm_contract_id` as the gate with WIT as a future adapter projection.
+
 ## v0.5.2 — 2026-12-06 (rebuilt 2026-12-07)
 
 ### Breaking (2026-12-07 rebuild)

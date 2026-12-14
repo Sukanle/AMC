@@ -73,9 +73,9 @@ llvm::cl::opt<bool> generate_rust_no_metadata("rust-no-metadata",
 llvm::cl::opt<bool> generate_lua_ffi("lua-ffi",
     llvm::cl::desc("Emit a LuaJIT FFI binding module (ffi.cdef + loader) instead of the Aue contract"),
     llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
-llvm::cl::opt<std::string> generate_wasm_guest("wasm-guest",
-    llvm::cl::desc("WASM guest SDK language (v0.5.x supports rust)"), llvm::cl::value_desc("rust"),
-    llvm::cl::init("rust"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
+llvm::cl::list<std::string> generate_wasm_guest("wasm-guest",
+    llvm::cl::desc("WASM guest SDK to emit (repeatable): rust, c, assemblyscript, typescript or all"),
+    llvm::cl::value_desc("name"), llvm::cl::cat(support::cli_category()), llvm::cl::sub(generate_group));
 llvm::cl::opt<std::string> generate_wasm_runtime("wasm-runtime",
     llvm::cl::desc("Host runtime adapter (user = runtime-agnostic; wamr = reference adapter)"),
     llvm::cl::value_desc("user|wamr"), llvm::cl::init("user"), llvm::cl::cat(support::cli_category()),
@@ -240,12 +240,11 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     options.strict = generate_wasm_strict.getValue() && !generate_wasm_no_strict.getValue();
     options.contract_only = generate_wasm_contract_only.getValue();
     options.emit_bridge = !generate_wasm_no_bridge.getValue();
-    options.guest = generate_wasm_guest.getValue();
+    if (!generate_wasm_guest.empty()) options.guests.assign(generate_wasm_guest.begin(), generate_wasm_guest.end());
     options.runtime = generate_wasm_runtime.getValue();
     options.capabilities.assign(generate_wasm_capability.begin(), generate_wasm_capability.end());
     if (!generate_wasm_feature.empty())
         options.features.assign(generate_wasm_feature.begin(), generate_wasm_feature.end());
-    if (options.guest != "rust") return usage_error("--wasm-guest accepts only rust");
     if (options.runtime != "user" && options.runtime != "wamr")
         return usage_error("--wasm-runtime accepts only user or wamr");
     if (!generate_wasm_profile.getValue().empty()) {
@@ -301,6 +300,56 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
         if (auto err = amc::support::write_text_file((guest_dir / "Cargo.toml").string(), wasm_output.guest_cargo))
             return fail(amc::ErrorCategory::IO, "generate", "cannot write guest manifest",
                 (guest_dir / "Cargo.toml").string(), amc::support::error_message(std::move(err)));
+    }
+
+    if (!wasm_output.guest_c_header.empty()) {
+        const fs::path guest_dir = output_dir / "guest" / "c";
+        if (auto err = amc::support::make_directories(guest_dir.string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create guest directory", guest_dir.string(),
+                amc::support::error_message(std::move(err)));
+        if (auto err = amc::support::write_text_file((guest_dir / "amc_wasm.h").string(), wasm_output.guest_c_header))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write C guest header",
+                (guest_dir / "amc_wasm.h").string(), amc::support::error_message(std::move(err)));
+        if (auto err = amc::support::write_text_file((guest_dir / "amc_wasm.c").string(), wasm_output.guest_c_source))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write C guest source",
+                (guest_dir / "amc_wasm.c").string(), amc::support::error_message(std::move(err)));
+    }
+
+    if (!wasm_output.guest_as_source.empty()) {
+        const fs::path guest_dir = output_dir / "guest" / "assemblyscript";
+        if (auto err = amc::support::make_directories(guest_dir.string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create guest directory", guest_dir.string(),
+                amc::support::error_message(std::move(err)));
+        if (auto err = amc::support::write_text_file((guest_dir / "amc_wasm.ts").string(), wasm_output.guest_as_source))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write AssemblyScript guest",
+                (guest_dir / "amc_wasm.ts").string(), amc::support::error_message(std::move(err)));
+        if (auto err =
+                amc::support::write_text_file((guest_dir / "asconfig.json").string(), wasm_output.guest_as_config))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write AssemblyScript config",
+                (guest_dir / "asconfig.json").string(), amc::support::error_message(std::move(err)));
+        if (auto err =
+                amc::support::write_text_file((guest_dir / "package.json").string(), wasm_output.guest_as_package))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write AssemblyScript package",
+                (guest_dir / "package.json").string(), amc::support::error_message(std::move(err)));
+    }
+
+    if (!wasm_output.guest_ts_types.empty()) {
+        const fs::path guest_dir = output_dir / "guest" / "typescript";
+        if (auto err = amc::support::make_directories(guest_dir.string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create guest directory", guest_dir.string(),
+                amc::support::error_message(std::move(err)));
+        if (auto err =
+                amc::support::write_text_file((guest_dir / "amc_wasm.d.ts").string(), wasm_output.guest_ts_types))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write TypeScript declarations",
+                (guest_dir / "amc_wasm.d.ts").string(), amc::support::error_message(std::move(err)));
+        if (auto err =
+                amc::support::write_text_file((guest_dir / "amc_wasm.js").string(), wasm_output.guest_ts_runtime))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write JavaScript runtime helper",
+                (guest_dir / "amc_wasm.js").string(), amc::support::error_message(std::move(err)));
+        if (auto err =
+                amc::support::write_text_file((guest_dir / "package.json").string(), wasm_output.guest_ts_package))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot write TypeScript package",
+                (guest_dir / "package.json").string(), amc::support::error_message(std::move(err)));
     }
 
     if (!wasm_output.bridge_header.empty()) {

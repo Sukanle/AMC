@@ -45,5 +45,5 @@ int main() {
 
 ## 下一步
 
-- [高级特性：接口、实现与限制](advanced_ZH.md)
+- [高级特性：接口、实现与限制](advanced_zh.md)
 - [C++ 概览](README_ZH.md)

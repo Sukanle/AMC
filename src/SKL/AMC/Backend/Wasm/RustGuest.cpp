@@ -79,6 +79,7 @@ struct Shape {
     CanonicalKind kind = CanonicalKind::UNSUPPORTED;
     std::string rust;
     Hash128 element{};
+    uint32_t count = 0;
 };
 
 Shape shape_of(const ABIModule &module, Hash128 id) {
@@ -100,6 +101,19 @@ Shape shape_of(const ABIModule &module, Hash128 id) {
         case CanonicalKind::RECORD: {
             const Type *type = find_type(module, id);
             shape.rust = type != nullptr ? rust_ident(type->name) : "Record";
+            break;
+        }
+        case CanonicalKind::ARRAY: {
+            const Shape element = shape_of(module, canonical.element);
+            if (!element.rust.empty()) shape.rust = fmt::format("[{}; {}]", element.rust, canonical.count);
+            shape.element = canonical.element;
+            shape.count = canonical.count;
+            break;
+        }
+        case CanonicalKind::OPTIONAL: {
+            const Shape element = shape_of(module, canonical.element);
+            if (!element.rust.empty()) shape.rust = fmt::format("Option<{}>", element.rust);
+            shape.element = canonical.element;
             break;
         }
         default: shape.rust.clear(); break;
@@ -180,6 +194,17 @@ void emit_encode(const ABIModule &module, Hash128 id, const std::string &value, 
         case CanonicalKind::RECORD:
             put_line(code, indent, fmt::format("put_{}({}, {});", shape.rust, out, value));
             break;
+        case CanonicalKind::ARRAY: {
+            const std::string encode = put_function(module, shape.element);
+            put_line(code, indent, fmt::format("put_array({}, &{}, {}, {});", out, value, shape.count, encode));
+            break;
+        }
+        case CanonicalKind::OPTIONAL: {
+            const CanonicalType element = canonical_type(module, shape.element);
+            const std::string encode = put_function(module, shape.element);
+            put_line(code, indent, fmt::format("put_optional({}, {}, {}, {});", out, value, element.size, encode));
+            break;
+        }
         default: put_line(code, indent, fmt::format("{}({}, {});", put_function(module, id), out, value)); break;
     }
 }
@@ -192,7 +217,15 @@ std::string decode_expression(const ABIModule &module, Hash128 id, const std::st
         case CanonicalKind::SPAN:
             return fmt::format("read_span({}, {})?", reader, read_function(module, shape.element));
         case CanonicalKind::RECORD: return fmt::format("read_{}({})?", shape.rust, reader);
-        default:                    return fmt::format("{}({})?", read_function(module, id), reader);
+        case CanonicalKind::ARRAY:
+            return fmt::format("read_array({}, {}, {})?.try_into().map_err(|_| bridge_error(-2))?", reader, shape.count,
+                read_function(module, shape.element));
+        case CanonicalKind::OPTIONAL: {
+            const CanonicalType element = canonical_type(module, shape.element);
+            return fmt::format(
+                "read_optional({}, {}, {})?", reader, element.size, read_function(module, shape.element));
+        }
+        default: return fmt::format("{}({})?", read_function(module, id), reader);
     }
 }
 
@@ -304,6 +337,61 @@ bool generate_rust_guest(const ABIModule &module, const WasmContract &contract, 
         code += rust_string(contract.features[i]);
     }
     code += "];\n\n";
+
+    if (wasm_has_feature(contract, kWasmFeatureSharedMemory)) {
+        code += R"RUST(pub const AMC_WASM_SHARED_SPAN_FLAG_SHARED: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmSharedSpan {
+    pub offset: u32,
+    pub len: u32,
+    pub flags: u32,
+    pub generation: u32,
+}
+
+impl AmcWasmSharedSpan {
+    pub fn shared(offset: u32, len: u32, generation: u32) -> Self {
+        Self { offset, len, flags: AMC_WASM_SHARED_SPAN_FLAG_SHARED, generation }
+    }
+}
+
+)RUST";
+    }
+
+    if (wasm_has_feature(contract, kWasmFeatureAsyncEvents)) {
+        code += R"RUST(#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmAsyncToken {
+    pub id: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmAsyncCompletion {
+    pub token: AmcWasmAsyncToken,
+    pub state: u32,
+    pub status: u32,
+    pub payload_offset: u32,
+    pub payload_len: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmcWasmEventEx {
+    pub event_id: u32,
+    pub flags: u32,
+    pub task_id: u64,
+    pub state: u32,
+    pub timeout_ms: u32,
+    pub payload_offset: u32,
+    pub payload_len: u32,
+}
+
+)RUST";
+    }
 
     code += R"RUST(#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmcError {
@@ -417,6 +505,11 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
+    fn skip(&mut self, len: usize) -> AmcResult<()> {
+        let _ = self.take(len)?;
+        Ok(())
+    }
+
     fn u32(&mut self) -> AmcResult<u32> {
         let bytes = self.take(4)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
@@ -493,6 +586,37 @@ fn read_span<T>(reader: &mut Reader, decode: fn(&mut Reader) -> AmcResult<T>) ->
     Ok(values)
 }
 
+fn put_array<T: Copy>(out: &mut Vec<u8>, values: &[T], count: usize, encode: fn(&mut Vec<u8>, T)) {
+    for value in values.iter().take(count) { encode(out, *value); }
+}
+
+fn put_optional<T: Copy>(out: &mut Vec<u8>, value: Option<T>, element_size: usize,
+    encode: fn(&mut Vec<u8>, T)) {
+    match value {
+        Some(value) => { put_u32(out, 1); put_u32(out, 0); encode(out, value); }
+        None => { put_u32(out, 0); put_u32(out, 0); out.resize(out.len() + element_size, 0); }
+    }
+}
+
+fn read_array<T>(reader: &mut Reader, count: usize,
+    decode: fn(&mut Reader) -> AmcResult<T>) -> AmcResult<Vec<T>> {
+    let mut values = Vec::with_capacity(count);
+    for _ in 0..count { values.push(decode(reader)?); }
+    Ok(values)
+}
+
+fn read_optional<T>(reader: &mut Reader, element_size: usize,
+    decode: fn(&mut Reader) -> AmcResult<T>) -> AmcResult<Option<T>> {
+    let discriminant = reader.u32()?;
+    let reserved = reader.u32()?;
+    if reserved != 0 { return Err(bridge_error(-7)); }
+    match discriminant {
+        0 => { reader.skip(element_size)?; Ok(None) }
+        1 => Ok(Some(decode(reader)?)),
+        _ => Err(bridge_error(-7)),
+    }
+}
+
 )RUST";
 
     for (uint32_t index = 0; index < contract.functions.size(); ++index) {
@@ -526,6 +650,28 @@ pub extern "C" fn on_event(event_id: u32, payload_ptr: u32, payload_len: u32) ->
     0
 }
 )RUST";
+
+    if (wasm_has_feature(contract, kWasmFeatureAsyncEvents)) {
+        code += R"RUST(
+#[no_mangle]
+pub extern "C" fn abix_wasm_on_event_ex(event_ptr: u32) -> i32 {
+    let _ = event_ptr;
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn abix_wasm_on_async(completion_ptr: u32) -> i32 {
+    let _ = completion_ptr;
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn abix_wasm_on_cancel(task_id: u64) -> i32 {
+    let _ = task_id;
+    0
+}
+)RUST";
+    }
     return true;
 }
 

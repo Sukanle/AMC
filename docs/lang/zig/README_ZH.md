@@ -37,7 +37,7 @@ symbols = ["Point", "add"]
 amc build -c api.abic.toml -B build/
 ```
 
-parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array、extern struct、packed struct/union 与 extern union 的 C ABI size/align/offset。`packed struct` 字段记录为 bitfield，并由各 backend 投影为精确字节 blob；packed/extern union 保留 size/align 并投影为 blob。非 ABI 项目声明（普通 `fn`/`struct`、`test`、`comptime`、全局变量、`@import`）会被跳过且不进入导出面；被 `symbols` 选中或被引用的非 ABI 声明仍会带原因失败。tagged union、泛型、`anytype`、slice 与 optional value 仍 fail closed。`[[zig.expose]]` 为 `comptime @export` 或导入模块符号记录显式 C 签名。完整契约见[源码子集](subset_ZH.md)。
+parser 能发现 `extern struct`、`opaque`、`enum`、alias、`extern fn` 与 `export fn`；layout 引擎计算 primitive、pointer、array、extern struct、packed struct/union 与 extern union 的 C ABI size/align/offset。`packed struct` 字段记录为 bitfield，并由各 backend 投影为精确字节 blob；packed/extern union 保留 size/align 并投影为 blob。非 ABI 项目声明（普通 `fn`/`struct`、`test`、`comptime`、全局变量、`@import`）会被跳过且不进入导出面；被 `symbols` 选中或被引用的非 ABI 声明仍会带原因失败。tagged union、泛型、`anytype`、slice 与 optional value 仍 fail closed。`[[zig.expose]]` 为 `comptime @export` 或导入模块符号记录显式 C 签名。完整契约见[源码子集](subset_zh.md)。
 
 ## 生成的投影
 
@@ -60,7 +60,7 @@ amc generate build/package.abix -l zig -o gen/
 
 ## 下一步
 
-- [源码子集契约](subset_ZH.md)
-- [快速开始](quickstart_ZH.md)
-- [高级特性：布局检查与限制](advanced_ZH.md)
-- [用户迁移成本预览](../migration_ZH.md)
+- [源码子集契约](subset_zh.md)
+- [快速开始](quickstart_zh.md)
+- [高级特性：布局检查与限制](advanced_zh.md)
+- [用户迁移成本预览](../migration_zh.md)

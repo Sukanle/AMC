@@ -1,7 +1,7 @@
 # Migration cost preview
 
 <p align="center">
-  <a href="migration_ZH.md">中文</a> · English
+  <a href="migration_zh.md">中文</a> · English
 </p>
 
 This page lists the source files **you write** and the files **AMC generates**. AMC compiles the interface surface, not the whole program, so migration means describing and adapting the boundary, not porting the implementation.

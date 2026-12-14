@@ -344,6 +344,12 @@ std::string render_wasm_contract_json(const WasmContract &contract) {
     }
     root.set("events", std::move(events));
 
+    // Optional feature descriptors. AMC has no source-level buffer/task
+    // inventory yet, so the arrays are present but empty; the feature mask is
+    // what enters `wasm_contract_id`.
+    if (wasm_has_feature(sorted, kWasmFeatureSharedMemory)) root.set("shared_spans", amc::Json::array());
+    if (wasm_has_feature(sorted, kWasmFeatureAsyncEvents)) root.set("tasks", amc::Json::array());
+
     return root.dump_pretty(2) + "\n";
 }
 
@@ -462,7 +468,12 @@ struct HashKeyLess {
 };
 
 bool types_equal(const WasmType &lhs, const WasmType &rhs) {
-    if (lhs.canonical_size != rhs.canonical_size || lhs.fields.size() != rhs.fields.size()) return false;
+    if (lhs.kind != rhs.kind
+        || lhs.canonical_size != rhs.canonical_size
+        || lhs.element_count != rhs.element_count
+        || !(lhs.element_type == rhs.element_type)
+        || lhs.fields.size() != rhs.fields.size())
+        return false;
     for (size_t i = 0; i < lhs.fields.size(); ++i)
         if (!(lhs.fields[i].type_id == rhs.fields[i].type_id)
             || lhs.fields[i].name != rhs.fields[i].name
@@ -546,6 +557,10 @@ bool parse_wasm_contract_json(std::string_view text, WasmContract &contract, std
     std::string feature_error;
     if (!normalize_wasm_features(feature_names, feature_mask, feature_error)) {
         error = "wasm.unsupported.feature: " + feature_error;
+        return false;
+    }
+    if ((feature_mask & kWasmFeatureCopyInOut) == 0) {
+        error = "wasm.invalid.features: 'features' must include the base copy-in-out feature";
         return false;
     }
     if (feature_names != declared_features) {

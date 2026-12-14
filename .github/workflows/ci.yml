@@ -176,10 +176,18 @@ jobs:
         id: abix-ref
         run: |
           set -euo pipefail
-          if [ "$ABIX_REF" = "devel" ]; then
-            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git refs/heads/devel | cut -f1)
+          if [ "$ABIX_REF" = "devel" ] || [ "$ABIX_REF" = "main" ]; then
+            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/heads/$ABIX_REF" | cut -f1)
           else
-            ref="$ABIX_REF"
+            # A tag name is not a stable cache key: the v0.6.0 tag was rebuilt
+            # after the WASM feature mask landed. Resolve the peeled commit so a
+            # stale dependency cache cannot hide the new tag content, then fall
+            # back to a branch of the same name.
+            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/tags/${ABIX_REF}^{*}" \
+              | awk '/\^\{\}$/ {print $1; exit}')
+            if [ -z "$ref" ]; then
+              ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/heads/${ABIX_REF}" | cut -f1)
+            fi
           fi
           if [ -z "$ref" ]; then
             echo "could not resolve ABIX_REF=$ABIX_REF" >&2
@@ -453,10 +461,18 @@ jobs:
         id: abix-ref
         run: |
           set -euo pipefail
-          if [ "$ABIX_REF" = "devel" ]; then
-            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git refs/heads/devel | cut -f1)
+          if [ "$ABIX_REF" = "devel" ] || [ "$ABIX_REF" = "main" ]; then
+            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/heads/$ABIX_REF" | cut -f1)
           else
-            ref="$ABIX_REF"
+            # A tag name is not a stable cache key: the v0.6.0 tag was rebuilt
+            # after the WASM feature mask landed. Resolve the peeled commit so a
+            # stale dependency cache cannot hide the new tag content, then fall
+            # back to a branch of the same name.
+            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/tags/${ABIX_REF}^{*}" \
+              | awk '/\^\{\}$/ {print $1; exit}')
+            if [ -z "$ref" ]; then
+              ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/heads/${ABIX_REF}" | cut -f1)
+            fi
           fi
           if [ -z "$ref" ]; then
             echo "could not resolve ABIX_REF=$ABIX_REF" >&2

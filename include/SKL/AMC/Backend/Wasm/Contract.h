@@ -47,10 +47,19 @@ struct WasmField {
     uint32_t canonical_offset = 0;
 };
 
+enum class WasmTypeKind : uint32_t {
+    RECORD = 0,
+    ARRAY = 1,
+    OPTIONAL = 2,
+};
+
 struct WasmType {
     Hash128 type_id{};
+    WasmTypeKind kind = WasmTypeKind::RECORD;
+    Hash128 element_type{};       // array/optional element TypeID
+    uint32_t element_count = 0;   // fixed-array count
     uint32_t canonical_size = 0;
-    std::vector<WasmField> fields;   // declaration order
+    std::vector<WasmField> fields;   // declaration order; synthetic for array/optional
 };
 
 struct WasmFunction {
@@ -99,6 +108,9 @@ struct WasmContract {
 SKL_AMC_API uint32_t wasm_feature_mask(std::string_view name);
 SKL_AMC_API const char *wasm_feature_name(uint32_t bit);
 SKL_AMC_API uint32_t wasm_features_mask(const std::vector<std::string> &features);
+inline bool wasm_has_feature(const WasmContract &contract, uint32_t feature) {
+    return (wasm_features_mask(contract.features) & feature) != 0;
+}
 SKL_AMC_API bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask, std::string &error);
 
 // Canonical body from `docs/abix/wasm-contract.md` §2: big-endian integers,

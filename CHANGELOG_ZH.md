@@ -1,5 +1,20 @@
 # 变更记录
 
+## v0.6.0 — 2026-12-14
+
+### 新增
+
+- WAMC-10：C / AssemblyScript guest SDK。`--wasm-guest` 可重复（`rust`、`c`、`assemblyscript`、`typescript`、`all`）。C SDK 为 freestanding（仅 `<stdint.h>`/`<stdbool.h>`，固定静态缓冲），可用 Clang `--target=wasm32` 编译；AssemblyScript SDK 生成类型化 record class、canonical codec 与同一个 `on_event` 入口。两者与 Rust SDK 共享 `.wasmcontract` 身份、function id 与 EPCD 错误。
+- WAMC-11：TypeScript 声明 + ESM JavaScript helper。`guest/typescript/amc_wasm.d.ts` 描述 record、函数签名与 `AmcResult<T>`；`amc_wasm.js` 提供 canonical codec 与 transport-agnostic 的 `createAmcWasm(transport)` facade。它是宿主侧/AI helper，不是 JavaScript guest runtime。
+- WAMC-12：异步事件与 bridge 任务队列。`--wasm-feature async-events` 选择该 feature；guest 保留 `on_event`，新增 `abix_wasm_on_event_ex` / `on_async` / `on_cancel`。生成的 bridge 提供 `submit_event` / `poll_event` / `cancel_task` / `expire_tasks`，带超时隔离与取消。
+- WAMC-13：共享内存。`--wasm-feature shared-memory` 选择该 feature；`abix_wasm_shared_span` 是 16 字节 record（offset/len/flags/generation）。bridge 提供 `create_shared` / `validate_shared` / `shared_data` / `release_shared`；`Memory::data` 提供零拷贝视图，运行时无法暴露指针时 shared span fail-closed。
+
+- WAMC-14：嵌套 record、固定数组与 optional 字段。`--wasm-feature nested-records` 选择该 feature。嵌套 POD record 内联编码；`T[N]` 编码为 N 个 packed 元素且无 header；`abix_optional<T>` 编码为 `u32` discriminant、必须为 0 的 reserved，以及 offset 8 处的 value。sidecar 通过合成字段保持现有 `type_id`/`canonical_size`/`fields` schema；record 内的指针、字符串与 span 仍拒绝。
+
+- WAMC-15：wasm64 评估。`--wasm-feature wasm64` 将 `guest_pointer_bits` 设为 `64`，并把 feature 纳入 `wasm_contract_id`；它不是 ABIX target，`target.pointer_bits` 仍为 `64`。canonical offset/length 仍为 `u32`，region 仍受 `UINT32_MAX` 限制。C SDK 可用 `wasm64-unknown-unknown` 编译；Rust target 取决于工具链；生成时输出 `wasm.wasm64.experimental`。
+
+- WAMC-16/17：Python/JS 与 Component Model/WIT 评估报告。`docs/lang/wasm/python-js-paths.md` 对比 Pyodide、MicroPython、RustPython、QuickJS、Javy 与 sidecar 路径；`docs/lang/wasm/component-model-wit.md` 对比 AMC canonical ABI 与 WIT，并建议保留 `wasm_contract_id` 门禁、把 WIT 作为未来的 adapter 投影。
+
 ## v0.5.2 — 2026-12-06（2026-12-07 重建）
 
 ### 破坏性变更（2026-12-07 重建）
@@ -87,8 +102,8 @@
 - `amc coverage <artifact.abix> --binary <path> --dwarf --layouts` 把源码声明的 record/alias/enum 布局与 DWARF 定义比较：字节 size、字段 offset、字段宽度、bit-field 宽度与绝对 bit offset，以及存在时的 `DW_AT_alignment`。不一致返回 `1`；没有调试类型信息的二进制报告为 `missing-debug`，结果保持 `covered (layouts unverified)`，除非使用 `--strict`。`--layouts` 隐含 `--dwarf`，`module.sources` 会把合成的支撑类型排除在比较之外。JSON 报告新增 `layouts` 对象（`abix.surface/1`），包含每类型的 `header`/`dwarf` 记录与 issues。`amc-layout-coverage-test` 覆盖匹配 provider、header/二进制漂移（size、offset、width、bit-field）与 stripped 二进制。
 - `amc coverage --pdb [--pdb-path <file>]` 为 `amc coverage` 增加 Windows PDB（CodeView）调试信息来源，使用 LLVM 原生 PDB reader：`S_PUB32` public symbol 构成函数面，TPI 类型流提供 record/union/enum 布局（字节 size、字段 offset、字段宽度、bit-field 宽度与 offset）。`--layouts` 现在同时隐含 `--dwarf` 与 `--pdb`；每个 reader 只处理自己认识的格式，因此同一条 `--layouts` 命令在 ELF 与 PE/COFF 上都可用。观测到的 size 按来源标注（`dwarf=` / `pdb=`），没有 PDB 的镜像报告 `missing-debug`（不是 compatible），显式 `--pdb-path` 缺失属于 I/O 错误；`amc-pdb-coverage-test` 交叉编译 DLL + PDB，覆盖匹配布局、漂移与无 PDB 场景。静态 LLVM 回退现在链接 `debuginfopdb`。
 - C++ 前端默认 fail-closed。union record、packed record（`__attribute__((packed))`、`#pragma pack`）、匿名 struct/union 成员、字段名冲突和 flexible array member 都会带 `file:line:column` 与原因报告，`amc build` 返回非零，而不是写出静默遗漏它们的 artifact。`.abic.toml` 的 `[[ignore]] declaration = "<record>"` 是显式逃生口；匹配不到任何诊断的签字会产生警告。`[[ignore]]` 列表进入实例化缓存键，删除签字后不会复用当初接受该构造的 artifact。STL、模板与引用拼写仍按 opaque blob 处理，不进入该门禁。
-- C++ 与 Lua/Aue 投影现在位于 `skl::amc::generated::<package>`，使用 inline namespace：单个 artifact 保留历史的 `skl::amc::generated::Foo` 拼写，两个都定义 `Foo` 的 artifact 可以在同一个翻译单元中包含。`amc_abi_check.hpp` 使用 package 限定拼写。Rust/Zig 依赖各自的 module/import namespace。见 [C++ 投影](docs/lang/cpp/advanced_ZH.md)。
-- `amc generate -l rust --rust-no-metadata` 同时省略内嵌 ABIX Metadata Region 与 reader，只保留类型声明、raw extern 与包装函数。zlib killer demo 默认让 Rust consumer 使用共享 `skl-abix-metadata` crate，并同时保留 embedded / shared / no-metadata 三种投影（4 函数夹具分别为 1,243 / 319 / 114 行）。见 [Rust 投影](docs/lang/rust/advanced_ZH.md)。
+- C++ 与 Lua/Aue 投影现在位于 `skl::amc::generated::<package>`，使用 inline namespace：单个 artifact 保留历史的 `skl::amc::generated::Foo` 拼写，两个都定义 `Foo` 的 artifact 可以在同一个翻译单元中包含。`amc_abi_check.hpp` 使用 package 限定拼写。Rust/Zig 依赖各自的 module/import namespace。见 [C++ 投影](docs/lang/cpp/advanced_zh.md)。
+- `amc generate -l rust --rust-no-metadata` 同时省略内嵌 ABIX Metadata Region 与 reader，只保留类型声明、raw extern 与包装函数。zlib killer demo 默认让 Rust consumer 使用共享 `skl-abix-metadata` crate，并同时保留 embedded / shared / no-metadata 三种投影（4 函数夹具分别为 1,243 / 319 / 114 行）。见 [Rust 投影](docs/lang/rust/advanced_zh.md)。
 - `amc-killer-demo-test` 是 zlib 端到端演示：一个 C++ provider + C++/Rust/Zig/Lua 四个消费者，字段宽度漂移由生成的 `static_assert` 拒绝，函数签名漂移由 `amc diff` 报告，不匹配的 `.so` 在 `dlopen` 前按内嵌 metadata 身份拒绝。Rust consumer 使用生成的 `safe` facade 和 `&[u8]` span 参数，没有 `unsafe` 块；裸指针包装仍保留给高级调用者。Lua consumer 加载生成的 LuaJIT 绑定模块，不再手写 `ffi.cdef`；陈旧布局条目会在模块加载时失败。工作目录保留在 `<build>/tmp/killer-demo`（或 `KILLER_DEMO_DIR`），可查看生成包装与 artifact。见 [killer demo](docs/amc/killer-demo_zh.md)。
 - `amc-brownfield-demo-test` 是 killer demo 的无源码对照面。阶段 1 从系统 `/usr/include/zlib.h` 构建契约；阶段 2 删除生产侧配置，用 C++/Rust/Zig/Lua 对系统 `libz.so` 消费该 artifact。测试断言消费者 workspace 中不存在 `api.hpp`、`api.cpp` 或 header 副本，并用 `amc coverage` 报告声明面与导出面的差集（常见 Linux zlib 上 5 个声明 vs 88 个导出）。见 [棕地 demo](docs/amc/brownfield-demo_zh.md)。
 - `amc generate -l lua --lua-ffi` 写出 `amc_lua_ffi.lua`：面向消费者不拥有的 C ABI 的 LuaJIT FFI 绑定模块，是 Rust/Zig 投影在 Lua 侧的对应物。它包含 `ffi.cdef` 文本、把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的加载期校验、为每个 `abix_span_*` 记录生成的借用 helper，以及会拒绝缺少已声明符号的库的 `load(path)`；FFI 无法精确描述的聚合保留为字节块。Aue `lua_State` 契约（`-l lua -o *.hpp`）不变。见 [Lua 投影](docs/amc/amc_zh.md)。

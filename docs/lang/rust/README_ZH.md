@@ -32,11 +32,11 @@ let owner = box_widget_make(7)?;
 assert_eq!(box_widget_value(owner), 7);
 ```
 
-裸指针、`from_raw` / `into_raw` 和 `LeaseGuard::acquire` 仍作为显式逃生口保留。lease host、容器契约与完整生成表面见[高级特性](advanced_ZH.md)。
+裸指针、`from_raw` / `into_raw` 和 `LeaseGuard::acquire` 仍作为显式逃生口保留。lease host、容器契约与完整生成表面见[高级特性](advanced_zh.md)。
 
 ## 下一步
 
-- [快速开始](quickstart_ZH.md)
-- [高级特性：前端、契约与安全包装](advanced_ZH.md)
+- [快速开始](quickstart_zh.md)
+- [高级特性：前端、契约与安全包装](advanced_zh.md)
 - [真实 Cargo workspace 示例](../../../examples/rust/ffi-workspace/README.md)
-- [用户迁移成本预览](../migration_ZH.md)
+- [用户迁移成本预览](../migration_zh.md)

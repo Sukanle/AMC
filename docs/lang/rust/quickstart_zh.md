@@ -82,5 +82,5 @@ AMC=/path/to/amc ./run.sh
 
 ## 下一步
 
-- [高级特性：前端、契约与安全包装](advanced_ZH.md)
+- [高级特性：前端、契约与安全包装](advanced_zh.md)
 - [Rust 概览](README_ZH.md)

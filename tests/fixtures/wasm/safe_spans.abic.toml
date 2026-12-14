@@ -1,0 +1,12 @@
+[package]
+name = "wasm_spans"
+version = "1.0"
+
+[[import]]
+language = "cpp"
+flags = ["-std=c++17"]
+files = ["safe_spans.hpp"]
+symbols = ["abix_span_i32", "wasm_sum", "wasm_reset"]
+
+[[export]]
+output = "wasm_spans.abix"

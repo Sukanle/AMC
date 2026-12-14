@@ -1,5 +1,9 @@
 # Capability Discovery
 
+<p align="center">
+  <a href="capability-discovery_zh.md">中文</a> · English
+</p>
+
 AMC records capabilities in the artifact and in the generated language bindings. Discovery never guesses at private C++ details: only entities that a frontend could prove and record are exposed.
 
 ## Source is available

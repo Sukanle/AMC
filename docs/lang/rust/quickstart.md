@@ -1,7 +1,7 @@
 # Rust quick start
 
 <p align="center">
-  <a href="quickstart_ZH.md">中文</a> · English
+  <a href="quickstart_zh.md">中文</a> · English
 </p>
 
 This walkthrough turns an ordinary Rust source file into an ABIX artifact and a safe Rust consumer.

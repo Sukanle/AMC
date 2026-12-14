@@ -32,8 +32,8 @@
 #include "SKL/AMC/Export.h"
 
 #define SKL_AMC_VERSION_MAJOR 0
-#define SKL_AMC_VERSION_MINOR 5
-#define SKL_AMC_VERSION_PATCH 2
+#define SKL_AMC_VERSION_MINOR 6
+#define SKL_AMC_VERSION_PATCH 0
 
 #define SKL_AMC_VERSION_NUMBER(major, minor, patch) SKL_ABIX_VERSION_NUMBER(major, minor, patch)
 

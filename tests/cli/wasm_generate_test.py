@@ -92,6 +92,8 @@ def main() -> int:
         check((out3 / "guest" / "rust" / "amc_wasm.rs").is_file(), "default generate writes the guest SDK")
         check((out3 / "bridge" / "amc_wasm_bridge.h").is_file(), "default generate writes the bridge")
         check(not (out / "guest").exists(), "--wasm-contract-only omits the guest")
+        check(not (out3 / "guest" / "c").exists(), "default guest selection stays Rust-only")
+        check(not (out3 / "guest" / "typescript").exists(), "default guest selection does not emit TypeScript")
 
         out_features = work / "out-features"
         run(
@@ -110,7 +112,8 @@ def main() -> int:
         feature_contract = json.loads((out_features / "wasm_safe.wasmcontract.json").read_text())
         check(feature_contract["features"] == ["copy-in-out"], "--wasm-feature keeps the canonical feature set")
 
-        proc = run(
+        shared_out = work / "feature-shared"
+        run(
             [
                 "generate",
                 abix,
@@ -120,12 +123,119 @@ def main() -> int:
                 "--wasm-feature",
                 "shared-memory",
                 "-o",
-                work / "bad-f",
+                shared_out,
+            ]
+        )
+        shared_contract = json.loads((shared_out / "wasm_safe.wasmcontract.json").read_text())
+        check(shared_contract["features"] == ["copy-in-out", "shared-memory"], "shared-memory feature is selected")
+        check(shared_contract.get("shared_spans") == [], "shared-memory sidecar carries the shared_spans array")
+        check(
+            shared_contract["wasm_contract_id"] != data["wasm_contract_id"], "feature selection changes the contract id"
+        )
+
+        async_out = work / "feature-async"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                async_out,
+            ]
+        )
+        async_contract = json.loads((async_out / "wasm_safe.wasmcontract.json").read_text())
+        check(async_contract["features"] == ["copy-in-out", "async-events"], "async-events feature is selected")
+        check(async_contract.get("tasks") == [], "async-events sidecar carries the tasks array")
+
+        both_out = work / "feature-both"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "shared-memory",
+                "--wasm-feature",
+                "async-events",
+                "-o",
+                both_out,
+            ]
+        )
+        both_contract = json.loads((both_out / "wasm_safe.wasmcontract.json").read_text())
+        check(
+            both_contract["features"] == ["copy-in-out", "shared-memory", "async-events"],
+            "combined features are sorted and keep the base feature",
+        )
+
+        nested_out = work / "feature-nested"
+        run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                nested_out,
+            ]
+        )
+        nested_contract = json.loads((nested_out / "wasm_safe.wasmcontract.json").read_text())
+        check(nested_contract["features"] == ["copy-in-out", "nested-records"], "nested-records feature is selected")
+
+        records_work = work / "records"
+        run(["build", "-c", fixtures / "safe_records.abic.toml", "-B", records_work])
+        records_abix = next(records_work.rglob("wasm_records.abix"))
+        records_out = work / "records-out"
+        run(
+            [
+                "generate",
+                records_abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "nested-records",
+                "-o",
+                records_out,
+            ]
+        )
+        records_contract = json.loads((records_out / "wasm_records.wasmcontract.json").read_text())
+        sizes = {entry["canonical_size"] for entry in records_contract["types"]}
+        check({8, 12, 32}.issubset(sizes), "nested record, array and optional canonical sizes")
+        outer = next(entry for entry in records_contract["types"] if entry["canonical_size"] == 32)
+        check(
+            [field["name"] for field in outer["fields"]] == ["inner", "values", "maybe"],
+            "nested record fields keep declaration order",
+        )
+
+        wasm64_out = work / "feature-wasm64"
+        proc = run(
+            [
+                "generate",
+                abix,
+                "-l",
+                "wasm",
+                "--wasm-contract-only",
+                "--wasm-feature",
+                "wasm64",
+                "-o",
+                wasm64_out,
             ],
             expect=None,
         )
-        check(proc.returncode != 0, "an unimplemented feature fails closed")
-        check("wasm.unsupported.feature" in proc.stderr, "unimplemented feature diagnostic id")
+        wasm64_contract = json.loads((wasm64_out / "wasm_safe.wasmcontract.json").read_text())
+        check(wasm64_contract["features"] == ["copy-in-out", "wasm64"], "wasm64 feature is selected")
+        check(wasm64_contract["guest_pointer_bits"] == 64, "wasm64 sets guest_pointer_bits to 64")
+        check(wasm64_contract["wasm_contract_id"] != data["wasm_contract_id"], "wasm64 changes the contract id")
+        check("wasm.wasm64.experimental" in proc.stderr, "wasm64 emits the experimental warning")
 
         proc = run(
             ["generate", abix, "-l", "wasm", "--wasm-contract-only", "--wasm-feature", "bogus", "-o", work / "bad-f2"],
@@ -138,8 +248,24 @@ def main() -> int:
         check(proc.returncode != 0, "unknown profile version fails")
         check("wasm.mismatch.profile_version" in proc.stderr + proc.stdout, "unknown profile diagnostic id")
 
-        proc = run(["generate", abix, "-l", "wasm", "--wasm-guest", "c", "-o", work / "bad-c"], expect=None)
-        check(proc.returncode != 0, "unsupported guest fails closed")
+        c_out = work / "guest-c"
+        run(["generate", abix, "-l", "wasm", "--wasm-guest", "c", "-o", c_out])
+        check((c_out / "guest" / "c" / "amc_wasm.h").is_file(), "C guest SDK is emitted on request")
+        check((c_out / "guest" / "c" / "amc_wasm.c").is_file(), "C guest source is emitted on request")
+
+        all_out = work / "guest-all"
+        run(["generate", abix, "-l", "wasm", "--wasm-guest", "all", "-o", all_out])
+        for name, file in (
+            ("rust", "amc_wasm.rs"),
+            ("c", "amc_wasm.h"),
+            ("assemblyscript", "amc_wasm.ts"),
+            ("typescript", "amc_wasm.d.ts"),
+        ):
+            check((all_out / "guest" / name / file).is_file(), f"--wasm-guest all emits the {name} SDK")
+
+        proc = run(["generate", abix, "-l", "wasm", "--wasm-guest", "bogus", "-o", work / "bad-c"], expect=None)
+        check(proc.returncode != 0, "unknown guest fails closed")
+        check("wasm guest" in proc.stderr, "unknown guest diagnostic")
         proc = run(["generate", abix, "-l", "wasm", "--wasm-runtime", "wasmtime", "-o", work / "bad-r"], expect=None)
         check(proc.returncode != 0, "unsupported runtime fails closed")
 

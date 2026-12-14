@@ -60,12 +60,42 @@ struct Error {
     uint32_t reserved = 0;
 };
 
+struct Event {
+    uint32_t event_id = 0;
+    uint32_t payload_offset = 0;
+    uint32_t payload_len = 0;
+    uint32_t flags = 0;
+};
+
+struct SharedSpan {
+    uint32_t offset = 0;
+    uint32_t len = 0;
+    uint32_t flags = 0;
+    uint32_t generation = 0;
+};
+
+enum AsyncState : uint32_t {
+    kAsyncPending = 0,
+    kAsyncReady = 1,
+    kAsyncCancelled = 2,
+    kAsyncFailed = 3,
+};
+
+constexpr uint32_t kSharedSpanFlagShared = 1;
+
 class Memory {
 public:
     virtual ~Memory() = default;
     virtual bool read(uint32_t ptr, uint32_t len, std::vector<uint8_t>& out) = 0;
     virtual bool write(uint32_t ptr, const uint8_t* data, uint32_t len) = 0;
     virtual bool write_u32(uint32_t ptr, uint32_t value) = 0;
+    // Optional zero-copy view for shared spans. A runtime that cannot expose a
+    // stable guest-memory pointer returns nullptr and shared spans fail closed.
+    virtual const uint8_t* data(uint32_t ptr, uint32_t len) {
+        (void)ptr;
+        (void)len;
+        return nullptr;
+    }
 };
 
 using Dispatch = int (*)(void* user, uint32_t function_id, const uint8_t* input, size_t input_size,
@@ -86,6 +116,19 @@ public:
     bool release_handle(uint64_t id);
     int call(uint32_t function_id, const std::vector<uint8_t>& input, std::vector<uint8_t>& output, Error& error) const;
 
+    // Async task queue (async-events).
+    uint64_t submit_event(uint32_t event_id, const uint8_t* payload, uint32_t payload_len, uint32_t timeout_ms,
+        uint64_t now_ms);
+    bool poll_event(Event& event, std::vector<uint8_t>& payload, uint64_t now_ms);
+    bool cancel_task(uint64_t task_id);
+    uint32_t expire_tasks(uint64_t now_ms);
+
+    // Shared buffer table (shared-memory). Generation 0 is invalid.
+    uint32_t create_shared(uint32_t offset, uint32_t len);
+    bool release_shared(uint32_t generation);
+    bool validate_shared(const SharedSpan& span, uint32_t& len) const;
+    const uint8_t* shared_data(Memory& memory, const SharedSpan& span, uint32_t& len) const;
+
 private:
     struct Slot {
         uint64_t owner = 0;
@@ -93,10 +136,29 @@ private:
         uint32_t capability_mask = 0;
         bool alive = false;
     };
+    struct SharedSlot {
+        uint32_t offset = 0;
+        uint32_t len = 0;
+        uint32_t generation = 0;
+        bool alive = false;
+    };
+    struct TaskSlot {
+        uint64_t id = 0;
+        uint32_t state = kAsyncReady;
+        uint32_t timeout_ms = 0;
+        uint64_t deadline_ms = 0;
+        uint32_t event_id = 0;
+        std::vector<uint8_t> payload;
+        bool alive = false;
+    };
     HostApi api_;
     std::vector<Slot> slots_;
     std::vector<std::string> required_capabilities_;
     std::unordered_set<std::string> capabilities_;
+    std::vector<SharedSlot> shared_slots_;
+    uint32_t next_shared_generation_ = 1;
+    std::vector<TaskSlot> tasks_;
+    uint64_t next_task_id_ = 1;
 };
 
 class GuestAbi {
@@ -191,6 +253,117 @@ bool Bridge::release_handle(uint64_t id) {
     slot.owner = 0;
     slot.capability_mask = 0;
     return true;
+}
+
+uint64_t Bridge::submit_event(uint32_t event_id, const uint8_t* payload, uint32_t payload_len, uint32_t timeout_ms,
+    uint64_t now_ms) {
+    if (payload_len != 0 && payload == nullptr) return 0;
+    TaskSlot* task = nullptr;
+    for (TaskSlot& slot : tasks_) {
+        if (!slot.alive) {
+            task = &slot;
+            break;
+        }
+    }
+    if (task == nullptr) {
+        tasks_.push_back(TaskSlot{});
+        task = &tasks_.back();
+    }
+    if (next_task_id_ == 0) next_task_id_ = 1;
+    task->id = next_task_id_++;
+    task->state = kAsyncReady;
+    task->timeout_ms = timeout_ms;
+    task->deadline_ms = timeout_ms == 0 ? 0 : now_ms + timeout_ms;
+    task->event_id = event_id;
+    if (payload_len == 0) task->payload.clear();
+    else task->payload.assign(payload, payload + payload_len);
+    task->alive = true;
+    return task->id;
+}
+
+bool Bridge::poll_event(Event& event, std::vector<uint8_t>& payload, uint64_t now_ms) {
+    (void)expire_tasks(now_ms);
+    for (TaskSlot& task : tasks_) {
+        if (!task.alive || task.state != kAsyncReady) continue;
+        event = Event{task.event_id, 0, static_cast<uint32_t>(task.payload.size()), 0};
+        payload = std::move(task.payload);
+        task.payload.clear();
+        task.alive = false;
+        return true;
+    }
+    return false;
+}
+
+bool Bridge::cancel_task(uint64_t task_id) {
+    for (TaskSlot& task : tasks_) {
+        if (!task.alive || task.id != task_id) continue;
+        task.state = kAsyncCancelled;
+        task.alive = false;
+        return true;
+    }
+    return false;
+}
+
+uint32_t Bridge::expire_tasks(uint64_t now_ms) {
+    uint32_t expired = 0;
+    for (TaskSlot& task : tasks_) {
+        if (!task.alive || task.state != kAsyncReady) continue;
+        if (task.deadline_ms == 0 || now_ms < task.deadline_ms) continue;
+        task.state = kAsyncFailed;
+        task.alive = false;
+        ++expired;
+    }
+    return expired;
+}
+
+uint32_t Bridge::create_shared(uint32_t offset, uint32_t len) {
+    SharedSlot* slot = nullptr;
+    for (SharedSlot& candidate : shared_slots_) {
+        if (!candidate.alive) {
+            slot = &candidate;
+            break;
+        }
+    }
+    if (slot == nullptr) {
+        shared_slots_.push_back(SharedSlot{});
+        slot = &shared_slots_.back();
+    }
+    if (next_shared_generation_ == 0) next_shared_generation_ = 1;
+    slot->offset = offset;
+    slot->len = len;
+    slot->generation = next_shared_generation_++;
+    slot->alive = true;
+    return slot->generation;
+}
+
+bool Bridge::release_shared(uint32_t generation) {
+    if (generation == 0) return false;
+    for (SharedSlot& slot : shared_slots_) {
+        if (!slot.alive || slot.generation != generation) continue;
+        slot.alive = false;
+        return true;
+    }
+    return false;
+}
+
+bool Bridge::validate_shared(const SharedSpan& span, uint32_t& len) const {
+    if (span.flags != kSharedSpanFlagShared || span.generation == 0) return false;
+    for (const SharedSlot& slot : shared_slots_) {
+        if (!slot.alive || slot.generation != span.generation) continue;
+        if (slot.offset != span.offset || slot.len != span.len) return false;
+        len = slot.len;
+        return true;
+    }
+    return false;
+}
+
+const uint8_t* Bridge::shared_data(Memory& memory, const SharedSpan& span, uint32_t& len) const {
+    uint32_t checked_len = 0;
+    if (!validate_shared(span, checked_len)) return nullptr;
+    const uint8_t* data = memory.data(span.offset, span.len);
+    if (data == nullptr) return nullptr;
+    len = checked_len;
+    return data;
 }
 
 int Bridge::call(uint32_t function_id, const std::vector<uint8_t>& input, std::vector<uint8_t>& output,
@@ -369,6 +542,11 @@ struct WamrMemory final : amc_wasm::Memory {
     }
 
     bool write_u32(uint32_t ptr, uint32_t value) override { return write(ptr, reinterpret_cast<const uint8_t*>(&value), 4); }
+
+    const uint8_t* data(uint32_t ptr, uint32_t len) override {
+        if (!wasm_runtime_validate_app_addr(instance, ptr, len)) return nullptr;
+        return static_cast<const uint8_t*>(wasm_runtime_addr_app_to_native(instance, ptr));
+    }
 };
 
 amc_wasm::Bridge* g_bridge = nullptr;

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <fmt/format.h>
@@ -49,6 +50,23 @@ const Type *find_type(const ABIModule &module, Hash128 id) {
     for (const auto &type : module.types)
         if (type.id == id) return &type;
     return nullptr;
+}
+
+const Field *find_field(const ABIModule &module, const Type &type, std::string_view name) {
+    for (uint32_t i = 0; i < type.field_count; ++i) {
+        const Field &field = module.fields[type.field_begin + i];
+        if (field.name == name) return &field;
+    }
+    return nullptr;
+}
+
+bool is_optional_type(const Type &type) {
+    return type.kind == TypeKind::RECORD
+        && (type.name.rfind("abix_optional_", 0) == 0 || type.name.find("abix_optional<") != std::string::npos);
+}
+
+bool is_aggregate_kind(CanonicalKind kind) {
+    return kind == CanonicalKind::RECORD || kind == CanonicalKind::ARRAY || kind == CanonicalKind::OPTIONAL;
 }
 
 Hash128 function_signature(const Function &function) {
@@ -91,6 +109,8 @@ private:
     void collect_interface_signatures();
     Analysis analyze(Hash128 type_id, ValuePosition position);
     Analysis analyze_record(const Type &type);
+    Analysis analyze_optional(const Type &type);
+    void add_shape_type(const Type &type, const CanonicalType &canonical);
     void add_type(WasmType type);
     bool is_interface_method_function(const Function &function) const;
     bool is_pointer_receiver(const Function &function) const;
@@ -341,13 +361,31 @@ Analysis Analyzer::analyze(Hash128 type_id, ValuePosition position) {
                 {CanonicalKind::ENUM, 4, {}},
                 nullptr, type_id, {}
             };
-        case TypeKind::RECORD: return analyze_record(*type);
+        case TypeKind::RECORD:
+            if (is_optional_type(*type)) return analyze_optional(*type);
+            return analyze_record(*type);
         case TypeKind::POINTER:
             return Analysis{{}, "wasm.unsupported.pointer", type_id,
                 fmt::format("host pointer '{}' cannot cross the WASM boundary", type->name)};
-        case TypeKind::ARRAY:
-            return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
-                fmt::format("fixed array '{}' is a v0.6.0 record shape", type->name)};
+        case TypeKind::ARRAY: {
+            if (!m_options.nested_records)
+                return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
+                    fmt::format("fixed array '{}' requires --wasm-feature nested-records", type->name)};
+            if (type->array_count == 0 || type->element_type == Hash128{})
+                return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
+                    fmt::format("fixed array '{}' does not record its element type or count", type->name)};
+            const Analysis element = analyze(type->element_type, ValuePosition::FIELD);
+            if (!element.ok()) return element;
+            if (!is_scalar_kind(element.canonical.kind) && element.canonical.kind != CanonicalKind::RECORD)
+                return Analysis{{}, "wasm.unsupported.non_pod_record", type_id,
+                    fmt::format("fixed array '{}' has a non-POD element", type->name)};
+            const CanonicalType canonical = canonical_type(m_module, type_id);
+            if (canonical.kind != CanonicalKind::ARRAY)
+                return Analysis{{}, "wasm.unsupported.fixed_array", type_id,
+                    fmt::format("fixed array '{}' has no canonical form", type->name)};
+            add_shape_type(*type, canonical);
+            return Analysis{canonical, nullptr, type_id, {}};
+        }
         case TypeKind::FUNC:
             return Analysis{{}, "wasm.unsupported.function_pointer", type_id,
                 fmt::format("function pointer '{}' cannot cross the WASM boundary", type->name)};
@@ -399,15 +437,14 @@ Analysis Analyzer::analyze_record(const Type &type) {
         if (is_string_view(*field_type) || is_span_view(*field_type))
             return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
                 fmt::format("record '{}' field '{}' is a dynamic view; v1 records are flat", type.name, field.name)};
-        if (field_type->kind == TypeKind::RECORD && (field_type->flags & type_opaque) == 0)
-            return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
-                fmt::format("record '{}' field '{}' is a nested record; v1 records are flat", type.name, field.name)};
-
         const Analysis field_analysis = analyze(field.type_id, ValuePosition::FIELD);
         if (!field_analysis.ok()) return field_analysis;
-        if (!is_scalar_kind(field_analysis.canonical.kind))
+        if (!m_options.nested_records && is_aggregate_kind(field_analysis.canonical.kind))
             return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
-                fmt::format("record '{}' field '{}' is not a flat scalar", type.name, field.name)};
+                fmt::format("record '{}' field '{}' requires --wasm-feature nested-records", type.name, field.name)};
+        if (!is_scalar_kind(field_analysis.canonical.kind) && !is_aggregate_kind(field_analysis.canonical.kind))
+            return Analysis{{}, "wasm.unsupported.non_pod_record", field.type_id,
+                fmt::format("record '{}' field '{}' is not a POD value", type.name, field.name)};
 
         out.fields.push_back({field.name, field.type_id, offset});
         offset += field_analysis.canonical.size;
@@ -419,6 +456,53 @@ Analysis Analyzer::analyze_record(const Type &type) {
         {CanonicalKind::RECORD, offset, {}},
         nullptr, type.id, {}
     };
+}
+
+Analysis Analyzer::analyze_optional(const Type &type) {
+    if (!m_options.nested_records)
+        return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
+            fmt::format("optional '{}' requires --wasm-feature nested-records", type.name)};
+    const Field *value = find_field(m_module, type, "value");
+    const Field *discriminant = find_field(m_module, type, "discriminant");
+    const Field *reserved = find_field(m_module, type, "reserved");
+    if (value == nullptr || discriminant == nullptr || reserved == nullptr)
+        return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
+            fmt::format("optional '{}' is missing its canonical fields", type.name)};
+    const Analysis element = analyze(value->type_id, ValuePosition::FIELD);
+    if (!element.ok()) return element;
+    if (!is_scalar_kind(element.canonical.kind) && element.canonical.kind != CanonicalKind::RECORD)
+        return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
+            fmt::format("optional '{}' has a non-POD value", type.name)};
+    const CanonicalType canonical = canonical_type(m_module, type.id);
+    if (canonical.kind != CanonicalKind::OPTIONAL)
+        return Analysis{{}, "wasm.unsupported.non_pod_record", type.id,
+            fmt::format("optional '{}' has no canonical form", type.name)};
+    add_shape_type(type, canonical);
+    return Analysis{canonical, nullptr, type.id, {}};
+}
+
+void Analyzer::add_shape_type(const Type &type, const CanonicalType &canonical) {
+    WasmType out;
+    out.type_id = type.id;
+    out.canonical_size = canonical.size;
+    if (canonical.kind == CanonicalKind::ARRAY) {
+        out.kind = WasmTypeKind::ARRAY;
+        out.element_type = type.element_type;
+        out.element_count = type.array_count;
+        const CanonicalType element = canonical_type(m_module, type.element_type);
+        for (uint32_t i = 0; i < type.array_count; ++i)
+            out.fields.push_back({fmt::format("[{}]", i), type.element_type, i * element.size});
+    } else if (canonical.kind == CanonicalKind::OPTIONAL) {
+        out.kind = WasmTypeKind::OPTIONAL;
+        out.element_type = canonical.element;
+        out.element_count = 1;
+        const Field *discriminant = find_field(m_module, type, "discriminant");
+        const Field *reserved = find_field(m_module, type, "reserved");
+        out.fields.push_back({"discriminant", discriminant->type_id, 0});
+        out.fields.push_back({"reserved", reserved->type_id, 4});
+        out.fields.push_back({"value", canonical.element, 8});
+    }
+    add_type(std::move(out));
 }
 
 void Analyzer::add_type(WasmType type) {
