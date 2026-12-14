@@ -211,14 +211,19 @@ std::string describe_provider(const ProviderManifestEntry &provider) {
 }
 
 fs::path provider_executable(const fs::path &base_provider, const std::string &language) {
-    if (language.empty() || amc::support::language_from(language) == amc::support::Language::CPP) return base_provider;
+    // The manifest is the authority: it may name a provider that lives outside
+    // the driver's directory, which is how a package that publishes the driver
+    // and the provider as separate tools wires them together. An absolute
+    // `executable` wins over the directory (`path::operator/` replaces).
     ProviderManifest manifest;
     std::string manifest_error;
     if (load_provider_manifest(base_provider.parent_path(), manifest, manifest_error)) {
-        if (const auto *entry = find_provider_manifest(manifest, language);
+        const std::string wanted = language.empty() ? "cpp" : language;
+        if (const auto *entry = find_provider_manifest(manifest, wanted);
             entry != nullptr && !entry->executable.empty())
             return base_provider.parent_path() / entry->executable;
     }
+    if (language.empty() || amc::support::language_from(language) == amc::support::Language::CPP) return base_provider;
     return base_provider.parent_path() / ("amc-" + language);
 }
 

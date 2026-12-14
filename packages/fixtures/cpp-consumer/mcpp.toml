@@ -8,11 +8,15 @@ standard = "c++23"
 
 [build-dependencies]
 skl.mplugin.amc = { path = "../../../plugins/mcpp", host-module = true }
+# The tools this fixture runs are built for this machine before its build
+# program starts: the ordering is the graph's, not a scan of `target/`.
+amc.cli = { path = "../../cli", tools = ["amc"] }
+amc.provider = { path = "../../provider", tools = ["amc-cpp"] }
 
 [build]
 cxx_runtime = { shared = "self-contained" }
 sources = ["src/*.cpp"]
-include_dirs = ["include", "generated/cpp-consumer/cpp"]
+include_dirs = ["include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 

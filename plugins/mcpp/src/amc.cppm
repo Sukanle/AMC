@@ -796,6 +796,13 @@ inline std::optional<plan> make_plan(const options &o, std::string &error) {
 }
 
 inline void submit(const plan &p) {
+    // A C++ projection is a header the package's own translation units include.
+    // `include-dir` is private to those units, which is exactly the scope of a
+    // generated header, and the projection lives under `mcpp::out_dir()` unless
+    // the caller named a directory, so nothing has to be written beside the
+    // manifest.
+    for (const auto &projection : p.projections)
+        if (projection.language == "cpp") mcpp::include_dir(projection.directory.c_str());
     for (const auto &edge : p.edges) {
         mcpp::action action;
         action.id = edge.id.c_str();
