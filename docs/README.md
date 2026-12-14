@@ -132,18 +132,17 @@ Private implementation is a set of module partitions: `skl.amc.impl` carries the
 ## Build, test and benchmark
 
 ```bash
-cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release -G Ninja
-cmake --build build/Release --parallel
-ctest --test-dir build/Release --output-on-failure
-python tools/check_module_boundaries.py --strict
+sh tools/bootstrap-deps.sh        # once per checkout
+mcpp build --profile fast         # every workspace member
+mcpp test  --profile fast         # mtest suites, including the bench cases
 ```
 
-Benchmarks are optional and use Google Benchmark:
+Longer benchmark runs use the helper scripts:
 
 ```bash
 python tools/run_bench.py --pin p --repetitions 5 --out build/bench
 python tools/run_multiprocess_bench.py \
-  --artifact build/Release/Aue/generated/build/build/counter.abix \
+  --artifact <build-dir>/counter.abix   # from: amc build -c packages/aue/Counter.abic.toml \
   --instances 1 2 4 8 16
 ```
 

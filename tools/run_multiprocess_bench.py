@@ -8,7 +8,7 @@ processes at once and measuring wall-clock throughput.
 
 Usage:
     python tools/run_multiprocess_bench.py \
-        --artifact build/Release/Aue/generated/build/build/counter.abix \
+        --artifact <build-dir>/counter.abix   # from: amc build -c packages/aue/Counter.abic.toml \
         --instances 1 2 4 8 16 --repetitions 3
 
 The benchmark intentionally does not use a product process pool; `subprocess`

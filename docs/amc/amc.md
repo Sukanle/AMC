@@ -282,7 +282,7 @@ amc generate file.abix -l lua  -o conformance.lua  # generated Lua test case
 amc generate file.abix -l lua --lua-ffi -o gen-lua # LuaJIT FFI binding module
 ```
 
-The Lua projection emits an `aue::Contract` consumed by Aue (`Aue/README.md`): function entries plus record field descriptors. L1 pre-builds the name → entry index once at registration, and record metatables resolve fields through a pre-built offset index; unsupported field kinds stay inaccessible instead of being guessed.
+The Lua projection emits an `aue::Contract` consumed by Aue (`packages/aue/README.md`): function entries plus record field descriptors. L1 pre-builds the name → entry index once at registration, and record metatables resolve fields through a pre-built offset index; unsupported field kinds stay inaccessible instead of being guessed.
 
 `--lua-ffi` emits `amc_lua_ffi.lua` instead: a module a LuaJIT consumer loads directly (`dofile`/`require`) for a C ABI it does not own, the Lua analogue of the Rust and Zig projections. It contains the `ffi.cdef` text for the declared records and free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout (the runtime counterpart of the generated C++ `static_assert` header), a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library missing a declared symbol. Aggregates the FFI cannot describe exactly (bit-fields, a vptr, an unmodelled field) are kept as byte blobs, and functions with a non-C calling convention or an unspellable parameter are skipped with a comment rather than guessed.
 

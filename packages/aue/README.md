@@ -54,23 +54,16 @@ The conformance runner checks that L2 does not eagerly bind and that a rawget st
 
 ## Running
 
-From an AMC build with Lua available:
+`packages/aue` is an mcpp member; `compat.lua` supplies Lua 5.4:
 
 ```bash
-cmake --build <build-dir> --target abix-conformance abix-bench
-<b>bin/abix-conformance Aue/Conformance.lua
-<b>bin/abix-conformance Aue/Edges.lua
-<b>bin/abix-bench
+mcpp build -p amc.aue --profile fast
+target/*/bin/aue/abix-conformance packages/aue/Conformance.lua
+target/*/bin/aue/abix-conformance packages/aue/Edges.lua
+target/*/bin/aue/abix-conformance packages/aue/Conformance.lua --requested l2
+target/*/bin/aue/abix-bench
 ```
 
-Standalone, without the AMC driver or generated contract (requires installed ABIX runtime, fmt and Lua 5.4):
+`AUE_ENABLE_L2` is opt-in: add `"AUE_ENABLE_L2=1"` to `defines` in `packages/aue/mcpp.toml`.
 
-```bash
-cmake -S Aue/standalone -B build/aue -DABIX_DIR=<abix-package>
-cmake --build build/aue --parallel
-ctest --test-dir build/aue --output-on-failure
-cmake --install build/aue --prefix <install-prefix>
-(cd build/aue && cpack)   # Aue-<version>-<system>.tar.gz
-```
-
-The installed layout is `bin/abix-conformance`, `bin/abix-bench` and `share/aue/{README.md,Conformance.lua,Edges.lua}`. The standalone path uses the checked-in fallback contract in `Aue/src/Counter.cpp`; the AMC build generates the contract from `Counter.abic.toml` instead. The conformance runner executes the same Lua script under L0 and L1 and fails if the output differs. The benchmark is a smoke test that reports per-call overhead; its numbers are not asserted.
+The build uses the checked-in fallback contract in `src/Counter.cpp`. `Counter.abic.toml` still describes the same interface for `amc build` + `amc generate -l lua`, which is how a generated contract can be wired in (a `build.mcpp` step); nothing depends on it yet. The conformance runner executes the same Lua script under L0 and L1 and fails if the output differs. The benchmark is a smoke test that reports per-call overhead; its numbers are not asserted.

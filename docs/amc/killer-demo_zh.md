@@ -62,7 +62,7 @@ local crc = lib.killer_crc32(amc.span_u8(input, 10))
 
 该模块包含 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。因此陈旧或被手改的 cdef 会在模块加载时失败，而不是在第一次调用时读错 offset。
 
-本 demo 执行的是 **LuaJIT FFI** 投影。Aue 的 Lua 5.4 契约（`amc_lua_contract.hpp`）由同一个 artifact 生成，并对相同入口做检查，但这里不运行 Aue conformance 路径；见 [`Aue/README.md`](../../Aue/README.md)。
+本 demo 执行的是 **LuaJIT FFI** 投影。Aue 的 Lua 5.4 契约（`amc_lua_contract.hpp`）由同一个 artifact 生成，并对相同入口做检查，但这里不运行 Aue conformance 路径；见 [`Aue/README.md`](../../packages/aue/README.md)。
 
 ### 2. 字段宽度漂移是编译错误
 

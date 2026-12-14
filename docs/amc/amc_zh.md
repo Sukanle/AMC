@@ -242,7 +242,7 @@ amc generate file.abix -l lua  -o conformance.lua
 amc generate file.abix -l lua --lua-ffi -o gen-lua
 ```
 
-Lua projection 生成 Aue 消费的 `aue::Contract`（见 `Aue/README.md`）：函数 entry 与 record field descriptor。L1 在注册时一次性预构建 name → entry 索引，record metatable 通过预构建的 offset 索引访问字段；不支持的字段类型保持不可访问，而不是猜测编码。
+Lua projection 生成 Aue 消费的 `aue::Contract`（见 `packages/aue/README.md`）：函数 entry 与 record field descriptor。L1 在注册时一次性预构建 name → entry 索引，record metatable 通过预构建的 offset 索引访问字段；不支持的字段类型保持不可访问，而不是猜测编码。
 
 `--lua-ffi` 改为写出 `amc_lua_ffi.lua`：供 LuaJIT 消费者直接 `dofile`/`require` 的模块，面向消费者不拥有的 C ABI，是 Rust / Zig 投影在 Lua 侧的对应物。它包含已声明 record 与自由函数的 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验（C++ 生成的 `static_assert` 头在运行时的对应物）、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。FFI 无法精确描述的聚合（位域、vptr、未建模字段）保留为字节块；非 C 调用约定或参数类型无法拼写时，函数被跳过并留下注释，而不是猜测。
 

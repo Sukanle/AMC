@@ -138,21 +138,7 @@ IR 还承载 Type/Interface/Method Identity、所有权、生命周期、错误�
 
 A1 在 provider 迁移期间使用过显式标记的转发头。现在所有 provider 都直接包含目标头文件，**已无兼容转发头**。
 
-未来如再引入转发头，必须带 `AMC_COMPAT_FORWARD` 标记、写明目标头文件，并在 `tools/check_module_boundaries.py` 报告没有 include 用户后删除。
-
-使用：
-
-```bash
-python3 tools/check_module_boundaries.py            # report-only
-python3 tools/check_module_boundaries.py --strict   # 未登记禁止边失败
-python3 tools/check_module_boundaries.py --contracts-only
-```
-
-临时例外记录在 `tools/module_boundary_allowlist.txt`，每行格式为 `file|from|to|until|reason`。`until` 指定移除该边的阶段；过期条目会在报告中提示，避免 allowlist 腐化。`--strict` 接受已登记例外，只对未登记的禁止边失败。
-
-当前例外：无。allowlist 文件刻意保持为空。
-
-CTest 同时运行 `--contracts-only` 和 `--strict`：`amc-boundary-contracts`、`amc-boundary-edges`。
+边界现在就是模块图：mcpp 会拒绝导入未在 `mcpp.toml` 中声明的包，也会拒绝导入环，因此 A0/A1 的 `tools/check_module_boundaries.py` 遍历脚本随 `include/` 与 `src/` 一起退役。
 
 ## M4 进度
 
@@ -238,12 +224,12 @@ CTest 同时运行 `--contracts-only` 和 `--strict`：`amc-boundary-contracts`�
 
 ## A6 进度
 
-- A6.0/A6.4：`Aue/README.md` 记录 Lua VM / ABIX Contract / Native Execution 三层、L0/L1/L2 降级规则，以及 conformance/benchmark 入口
+- A6.0/A6.4：`packages/aue/README.md` 记录 Lua VM / ABIX Contract / Native Execution 三层、L0/L1/L2 降级规则，以及 conformance/benchmark 入口
 - A6.1：L1 在注册时一次性预构建 name -> entry 索引；冷派发从线性扫描变为单次 table lookup
 - A6.2：Lua generator 输出 record/field descriptor；record metatable 提供直接 `__index`/`__newindex` 访问，显式映射 ABI 宽度/类型，并拒绝不支持的写入
 - A6.3：type metatable 安装默认 `__gc` hook；`register_type_destroy` 用原生 destructor 覆盖。demo `Counter` 维护 live count，conformance 释放临时对象并执行 `collectgarbage`，验证 destructor 在 userdata 释放前运行
 - `Core/Lua.*` 迁移到 `Backend/Lua/Lua.*`，generator 归入 Backend，未新增边界边
-- A6.4：`Aue/standalone/CMakeLists.txt` 提供不依赖 AMC driver 的 conformance/benchmark 入口，安装 `bin/abix-conformance`、`bin/abix-bench` 与 `share/aue/*`，并通过 `cpack` 生成版本化 `Aue-<version>-<system>.tar.gz`；已用安装后的 ABIX runtime 验证
+- A6.4：`packages/aue` 用 mcpp 构建两个入口（`abix-conformance`、`abix-bench`）；独立 CMake 工程随 CMake 一起退役
 - A6.5：`-DAUE_ENABLE_L2=ON` 构建 opt-in 的 L2 native-dispatch prototype。它使用 C 侧开放寻址 contract index，不做 memoization；这是研究原型，不是 Lua VM patch。默认构建仍只提供 L0/L1
 - A6.6：field descriptor 现在区分 scalar、pointer、record、array、opaque。 record/array 字段返回非拥有 view，通过 Lua uservalue 1 保持 parent 存活； array 元素访问使用 `type_index` 或 `element_kind`/`element_size`，不支持的写入会明确拒绝
 

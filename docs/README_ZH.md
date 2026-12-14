@@ -131,18 +131,17 @@ AMC/
 ## 构建、测试与基准
 
 ```bash
-cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release -G Ninja
-cmake --build build/Release --parallel
-ctest --test-dir build/Release --output-on-failure
-python tools/check_module_boundaries.py --strict
+sh tools/bootstrap-deps.sh        # 每个检出执行一次
+mcpp build --profile fast         # 构建全部工作区成员
+mcpp test  --profile fast         # mtest 套件，含 bench 用例
 ```
 
-基准测试可选，使用 Google Benchmark：
+更长的基准运行使用辅助脚本：
 
 ```bash
 python tools/run_bench.py --pin p --repetitions 5 --out build/bench
 python tools/run_multiprocess_bench.py \
-  --artifact build/Release/Aue/generated/build/build/counter.abix \
+  --artifact <build-dir>/counter.abix   # 来自: amc build -c packages/aue/Counter.abic.toml \
   --instances 1 2 4 8 16
 ```
 

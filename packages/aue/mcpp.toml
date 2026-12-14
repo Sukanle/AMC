@@ -1,0 +1,24 @@
+[package]
+namespace = "amc"
+name = "aue"
+version = "0.7.0"
+description = "Aue: Lua 5.4 L0/L1 differential conformance and benchmark prototype"
+license = "Apache-2.0"
+standard = "c++23"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+include_dirs = ["include"]
+sources = ["src/Layers.cpp", "src/Counter.cpp"]
+defines = ["AUE_ENABLE_L1=1"]
+
+[dependencies]
+compat.lua = "5.4.7"
+
+[targets.abix-conformance]
+kind = "bin"
+main = "src/Conformance.cpp"
+
+[targets.abix-bench]
+kind = "bin"
+main = "src/Bench.cpp"

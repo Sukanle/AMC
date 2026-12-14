@@ -140,21 +140,7 @@ It also carries type/interface/method identity, ownership, lifetime, error contr
 
 A1 used explicitly marked forwarders while providers migrated. All providers now include their target headers directly, so **no compatibility forwarders remain**.
 
-Any future forwarder must carry the `AMC_COMPAT_FORWARD` marker, name its target and be removed once `tools/check_module_boundaries.py` reports no include sites.
-
-Run:
-
-```bash
-python3 tools/check_module_boundaries.py            # report-only
-python3 tools/check_module_boundaries.py --strict   # fail on unlisted edges
-python3 tools/check_module_boundaries.py --contracts-only
-```
-
-Temporary exceptions live in `tools/module_boundary_allowlist.txt`, one `file|from|to|until|reason` entry per line. The `until` column names the stage that removes the edge; stale entries are reported so the allowlist does not rot. `--strict` accepts allowlisted edges and fails only on unlisted ones.
-
-Current exceptions: none. The allowlist file is intentionally empty.
-
-CTest runs both `--contracts-only` and `--strict` as `amc-boundary-contracts` and `amc-boundary-edges`.
+The boundary is now the module graph: mcpp refuses an import whose package is not declared in `mcpp.toml` and refuses an import cycle, so the A0/A1 `tools/check_module_boundaries.py` walker retired together with `include/` and `src/`.
 
 ## M4 Progress
 
@@ -240,12 +226,12 @@ CTest runs both `--contracts-only` and `--strict` as `amc-boundary-contracts` an
 
 ## A6 Progress
 
-- A6.0/A6.4: `Aue/README.md` records the Lua VM / ABIX Contract / Native Execution layering, the L0/L1/L2 downgrade rule, and the conformance/benchmark entry points
+- A6.0/A6.4: `packages/aue/README.md` records the Lua VM / ABIX Contract / Native Execution layering, the L0/L1/L2 downgrade rule, and the conformance/benchmark entry points
 - A6.1: L1 pre-builds its name -> entry index once at registration; cold dispatch is a single table lookup instead of a linear contract scan
 - A6.2: the Lua generator emits record/field descriptors; record metatables provide direct `__index`/`__newindex` access with explicit ABI width/kind mapping and reject unsupported writes
 - A6.3: type metatables install a default `__gc` hook; `register_type_destroy` overrides it with a native destructor. The demo `Counter` maintains a live count, and conformance drops a temporary object and runs `collectgarbage` to prove the destructor runs before release
 - `Core/Lua.*` moved to `Backend/Lua/Lua.*`; the generator now lives in the Backend module and adds no new boundary edge
-- A6.4: `Aue/standalone/CMakeLists.txt` provides a driver-independent conformance/benchmark entry point. It installs `bin/abix-conformance`, `bin/abix-bench` and `share/aue/*`, and `cpack` produces a versioned `Aue-<version>-<system>.tar.gz`; the install was validated against an installed ABIX runtime
+- A6.4: `packages/aue` builds both entry points with mcpp (`abix-conformance`, `abix-bench`); the standalone CMake project retired with CMake
 - A6.5: `-DAUE_ENABLE_L2=ON` builds the opt-in L2 native-dispatch prototype. It uses a C-side open-addressed contract index without memoization; it is a research step, not a Lua VM patch. Default builds remain L0/L1
 - A6.6: field descriptors now distinguish scalar, pointer, record, array and opaque fields. Record/array fields return non-owning views that retain their parent through Lua uservalue 1; array element access uses `type_index` or `element_kind`/`element_size`, and unsupported writes are rejected
 

@@ -24,7 +24,8 @@
 #include <stdio.h>
 #include <string>
 
-#include <fmt/base.h>
+#include <format>
+#include <print>
 
 namespace {
 
@@ -142,18 +143,18 @@ int main(int argc, char **argv) {
             else if (value == "l2")
                 requested = skl::aue::Level::L2;
             else {
-                fmt::print(stderr, "abix-conformance: unknown level '{}'\n", value);
+                std::print(stderr, "abix-conformance: unknown level '{}'\n", value);
                 return 2;
             }
         } else if (script == nullptr) {
             script = argv[i];
         } else {
-            fmt::print(stderr, "usage: abix-conformance <script.lua> [--requested l0|l1|l2]\n");
+            std::print(stderr, "usage: abix-conformance <script.lua> [--requested l0|l1|l2]\n");
             return 2;
         }
     }
     if (script == nullptr) {
-        fmt::print(stderr, "usage: abix-conformance <script.lua> [--requested l0|l1|l2]\n");
+        std::print(stderr, "usage: abix-conformance <script.lua> [--requested l0|l1|l2]\n");
         return 2;
     }
 
@@ -163,19 +164,19 @@ int main(int argc, char **argv) {
     std::string actual;
     std::string error;
     if (!run_layer(script, skl::aue::Level::L0, golden_level, golden, error)) {
-        fmt::print(stderr, "abix-conformance: L0 failed: {}\n", error);
+        std::print(stderr, "abix-conformance: L0 failed: {}\n", error);
         return 1;
     }
     if (!run_layer(script, requested, selected, actual, error)) {
-        fmt::print(stderr, "abix-conformance: {} failed: {}\n", skl::aue::level_name(requested), error);
+        std::print(stderr, "abix-conformance: {} failed: {}\n", skl::aue::level_name(requested), error);
         return 1;
     }
     if (golden != actual) {
-        fmt::print(stderr, "abix-conformance: L0 != {}\n--- L0 ---\n{}--- {} ---\n{}", skl::aue::level_name(selected),
+        std::print(stderr, "abix-conformance: L0 != {}\n--- L0 ---\n{}--- {} ---\n{}", skl::aue::level_name(selected),
             golden, skl::aue::level_name(selected), actual);
         return 1;
     }
-    fmt::print("abix-conformance: l0 == {} (requested={} selected={}{}) ({} bytes)\n{}", skl::aue::level_name(selected),
+    std::print("abix-conformance: l0 == {} (requested={} selected={}{}) ({} bytes)\n{}", skl::aue::level_name(selected),
         skl::aue::level_name(requested), skl::aue::level_name(selected), selected != requested ? ", degraded" : "",
         golden.size(), golden.c_str());
     return 0;

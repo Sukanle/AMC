@@ -27,7 +27,8 @@
 
 #include <chrono>
 #include <stdint.h>
-#include <fmt/format.h>
+#include <format>
+#include <print>
 
 namespace {
 
@@ -179,7 +180,7 @@ int main() {
 
     lua_State *l0 = nullptr, *l1 = nullptr;
     if (!prepare(Mode::L0, &l0) || !prepare(Mode::L1, &l1)) {
-        fmt::print(stderr, "abix-bench: could not initialise the Lua state\n");
+        std::print(stderr, "abix-bench: could not initialise the Lua state\n");
         return 1;
     }
 
@@ -196,7 +197,7 @@ int main() {
     lua_close(l0);
     lua_close(l1);
 
-    fmt::print(
+    std::print(
         "abix-bench: l0_call={:.1f}ns l1_call_warm={:.1f}ns l1_call_cold={:.1f}ns"
         " field_get={:.1f}ns field_set={:.1f}ns child_access={:.1f}ns"
         " array_len={:.1f}ns array_get={:.1f}ns gc_alloc={:.1f}ns",
@@ -205,14 +206,14 @@ int main() {
 #if defined(AUE_ENABLE_L2)
     lua_State *l2 = nullptr;
     if (!prepare(Mode::l2, &l2)) {
-        fmt::print(stderr, "\nabix-bench: could not initialise the L2 Lua state\n");
+        std::print(stderr, "\nabix-bench: could not initialise the L2 Lua state\n");
         return 1;
     }
     const double l2_call = call_nanoseconds(l2, Mode::l2, false, kIterations);
     lua_close(l2);
-    fmt::print(" l2_call={:.1f}ns", l2_call);
+    std::print(" l2_call={:.1f}ns", l2_call);
 #endif
 
-    fmt::print("\n");
+    std::print("\n");
     return 0;
 }

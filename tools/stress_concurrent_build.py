@@ -10,7 +10,7 @@ outputs while sharing the project cache. It checks that:
 
 Usage:
     python tools/stress_concurrent_build.py \
-        --config Aue/Counter.abic.toml --instances 8 --cold-rounds 2 --warm-rounds 4
+        --config packages/aue/Counter.abic.toml --instances 8 --cold-rounds 2 --warm-rounds 4
 """
 
 from __future__ import annotations

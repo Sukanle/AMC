@@ -13,3 +13,9 @@ version = "v5.0.6"
 source  = "git+https://github.com/Sukanle/LJSON.git#tag=v5.0.6"
 hash    = "fnv1a:1a206f89456672bd"
 
+[package."compat.lua"]
+namespace = "compat"
+version = "5.4.7"
+source  = "index+compat@5.4.7"
+hash    = "fnv1a:62ff6fb178577847"
+

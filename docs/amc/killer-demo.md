@@ -62,7 +62,7 @@ local crc = lib.killer_crc32(amc.span_u8(input, 10))
 
 The module carries the `ffi.cdef` text, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout, a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library that is missing a declared symbol. A stale or hand-edited cdef therefore fails when the module loads, before the first call.
 
-This demo executes the **LuaJIT FFI** projection. The Aue Lua 5.4 contract (`amc_lua_contract.hpp`) is generated from the same artifact and checked for the same entry points, but the Aue conformance path is not run here; see [`Aue/README.md`](../../Aue/README.md).
+This demo executes the **LuaJIT FFI** projection. The Aue Lua 5.4 contract (`amc_lua_contract.hpp`) is generated from the same artifact and checked for the same entry points, but the Aue conformance path is not run here; see [`Aue/README.md`](../../packages/aue/README.md).
 
 ### 2. Field-width drift is a compile error
 
