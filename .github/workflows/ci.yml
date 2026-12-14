@@ -134,6 +134,9 @@ jobs:
       - name: Skill sheets are current
         run: python3 tools/gen_skill_docs.py --check
 
+      - name: Shell completions are current
+        run: python3 tools/gen_completions.py --check
+
       # Retired together with CMake, to be re-added on mcpp:
       #   - ctest (unit tests, e2e, interop, conformance)
       #   - ThreadSanitizer lease gate and the ABIX C-profile smoke
