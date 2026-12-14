@@ -33,7 +33,7 @@ lite 系列指：
 2026-12-01 调研记录的实现代价：
 
 - 非 LLVM 文件 I/O 层（`amc-io-lite`），让 `libabix-format` 不再依赖 `llvm::MemoryBuffer` / `llvm::raw_fd_ostream` / `llvm::sys::fs`；
-- 用更小的解析器替换 CLI 与语言 provider 里的 `llvm::cl`；
+- ~~用更小的解析器替换 CLI 与语言 provider 里的 `llvm::cl`~~——已完成：`mcpplibs.cmdline` 0.5.0；
 - 替换 Rust/Zig backend 和 `CodeIn` 里的 `llvm::raw_fd_ostream`；
 - 拆分命令可执行文件，或新增独立的 `amc-verify` / `amc-dump` lite 二进制；当前单体 `amc` 还包含依赖 LLVM Object/DWARF/PDB 的 `coverage`；
 - 把 `find_package(LLVM)` 改为可选，并处理安装 export、provider discovery 和 CI 矩阵；

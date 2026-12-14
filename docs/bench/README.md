@@ -22,18 +22,18 @@ This section records AMC's performance baselines, scaling behaviour and regressi
 
 ## Method
 
-- Release build, `mcpplibs.mtest` bench (`mcpp test -p amc.bench --profile release`); the original pass/artifact/query tables use 3 repetitions, the cache retest and the 2026-12-03 Windows baseline use 5.
+- Release build, `mcpplibs.mtest` bench (`mcpp test -p amc.perf --profile release`); the original pass/artifact/query tables use 3 repetitions, the cache retest and the 2026-12-03 Windows baseline use 5.
 - CPU affinity restricted to the P-core set.
 - Values are **wall time** (`real_time`). `cpu_time` is not used for multi-threaded or multi-process cases because it only counts the calling thread.
 - Inputs are generated deterministically by each fixture. Page cache is warm; this measures AMC, not cold disk I/O.
-- The tables below were measured with 5k/20k entities; `packages/bench` runs the same cases at 2k/8k so the workspace test stays cheap.
-- `mcpp test -p amc.bench` runs the suite as part of the workspace test; each measurement takes three 2 ms samples there.
+- The tables below were measured with 5k/20k entities; `packages/perf` runs the same cases at 2k/8k so the workspace test stays cheap.
+- `mcpp test -p amc.perf` runs the suite as part of the workspace test; each measurement takes three 2 ms samples there.
 - The 2026-11-07 Linux retest kept Pass, Artifact, Query and Multifile within ±3%, so those tables keep the 2026-11-06 values; only Cache is updated. Absolute values still drift with compiler, CPU and governor.
 
 Reproduce:
 
 ```bash
-mcpp test -p amc.bench --profile release
+mcpp test -p amc.perf --profile release
 
 python tools/run_multiprocess_bench.py \
   --artifact <build-dir>/counter.abix   # from: amc build -c packages/aue/Counter.abic.toml \
@@ -334,7 +334,7 @@ A performance change is accepted only when:
 - Compatibility 4x growth stays ≤ 8x;
 - Cache miss 5x growth stays ≤ 8x; the POSIX `stat` fast path keeps 1000-entry miss at +1.5% (1.437 ms vs 1.415 ms), while hit remains 10% faster than pre-rework;
 - Artifact load and query rendering stay near linear;
-- no new failures in `mcpp test -p amc.bench`;
+- no new failures in `mcpp test -p amc.perf`;
 - external multi-process throughput does not regress;
 - shared-cache concurrent builds keep identical output digests;
 - Windows meets the same growth gates (see "Windows baseline (2026-12-03)").

@@ -69,14 +69,15 @@ AMC/
 │   ├── core/ impl/           skl.amc.core、skl.amc.impl（私有分区）
 │   ├── platform/ query/ artifact/ pass/ lang/
 │   ├── frontend/ backend/ compilation/ cli/
-│   ├── dump/ mcp/ provider-*  程序
-│   └── tests/ bench/         mtest 套件
+│   ├── dump/ mcp/ provider/  程序
+│   └── tests/ perf/          mtest 套件与基准
 ├── CodeIn/                   运行时加载的静态模板（C++、Rust 等）
+├── scripts/                  shell 补全适配脚本（bash、zsh、fish、pwsh）
 ├── tools/                    依赖引导、边界检查、辅助脚本
 └── docs/                     本文档
 ```
 
-私有实现是一组模块分区：`skl.amc.impl` 承载 Clang extractor、thunk emitter 与 C++ emitter，`skl.amc.core:cli` 承载共享的选项分类。公共 include surface 保持收敛；`CodeIn/` 资源通过 `amc::backend::read_codein_text` 在运行时加载。
+私有实现是一组模块分区：`skl.amc.impl` 承载 Clang extractor、thunk emitter 与 C++ emitter。公共 include surface 保持收敛；`CodeIn/` 资源通过 `amc::backend::read_codein_text` 在运行时加载。
 
 ## 文档地图
 
@@ -130,12 +131,12 @@ AMC/
 ## 构建、测试与基准
 
 ```bash
-python3 tools/bootstrap_deps.py        # 每个检出执行一次
-mcpp build --profile fast         # 构建全部工作区成员
-mcpp test  --profile fast         # mtest 套件，含 bench 用例
+python3 tools/bootstrap_deps.py   # 每个检出执行一次
+mcpp build                        # 构建全部工作区成员
+mcpp test                         # mtest 套件，含基准用例
 ```
 
-`mcpp test -p amc.bench --profile release` 以优化构建运行基准套件。依赖外部工具链的 Python 集成套件在 `packages/tests/python/`，不属于 `mcpp test`。
+`mcpp test -p amc.perf --profile release` 以优化构建运行基准套件。依赖外部工具链的 Python 集成套件在 `packages/tests/python/`，不属于 `mcpp test`。
 
 ## 设计约束
 

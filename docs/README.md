@@ -69,14 +69,15 @@ AMC/
 │   ├── core/ impl/           skl.amc.core, skl.amc.impl (private partitions)
 │   ├── platform/ query/ artifact/ pass/ lang/
 │   ├── frontend/ backend/ compilation/ cli/
-│   ├── dump/ mcp/ provider-*/  programs
-│   └── tests/ bench/         mtest suites
+│   ├── dump/ mcp/ provider/  programs
+│   └── tests/ perf/          mtest suites and benchmarks
 ├── CodeIn/                   runtime-loaded static templates (C++, Rust, ...)
+├── scripts/                  shell completion adapters (bash, zsh, fish, pwsh)
 ├── tools/                    bootstrap, boundary checks, helper scripts
 └── docs/                     this documentation
 ```
 
-Private implementation is a set of module partitions: `skl.amc.impl` carries the Clang extractor, the thunk emitter and the C++ emitters, and `skl.amc.core:cli` carries the shared option category. The public include surface stays small; `CodeIn/` assets are loaded at runtime through `amc::backend::read_codein_text`.
+Private implementation is a set of module partitions: `skl.amc.impl` carries the Clang extractor, the thunk emitter and the C++ emitters. The public include surface stays small; `CodeIn/` assets are loaded at runtime through `amc::backend::read_codein_text`.
 
 ## Documentation map
 
@@ -131,12 +132,12 @@ Private implementation is a set of module partitions: `skl.amc.impl` carries the
 ## Build, test and benchmark
 
 ```bash
-python3 tools/bootstrap_deps.py        # once per checkout
-mcpp build --profile fast         # every workspace member
-mcpp test  --profile fast         # mtest suites, including the bench cases
+python3 tools/bootstrap_deps.py   # once per checkout
+mcpp build                        # every workspace member
+mcpp test                         # mtest suites, including the benchmarks
 ```
 
-`mcpp test -p amc.bench --profile release` runs the benchmark suite with optimisation on. The Python integration suites (external toolchains) live in `packages/tests/python/` and are not part of `mcpp test`.
+`mcpp test -p amc.perf --profile release` runs the benchmark suite with optimisation on. The Python integration suites (external toolchains) live in `packages/tests/python/` and are not part of `mcpp test`.
 
 ## Design invariants
 
