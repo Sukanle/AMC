@@ -816,7 +816,7 @@ mcpplibs::mtest::UTest core_test{
             std::string error;
             const std::string contract = skl::amc::generate_lua_contract(m, error);
             check(error.empty(), "lua generation succeeds");
-            check(contains(contract, "#include \"Aue/Aue.h\""), "lua contract includes Aue");
+            check(contains(contract, "import skl.aue;"), "lua contract imports Aue");
             check(contains(contract, "skl::aue::Contract"), "lua contract type");
             check(contains(contract, "\"add\", 2, counter_add"), "lua entry name/arity/symbol");
             check(contains(contract, "\"counter\""), "lua module name");
@@ -951,6 +951,8 @@ mcpplibs::mtest::UTest core_test{
                                     std::vector<std::tuple<std::string, skl::amc::Hash128, uint32_t>> fields) {
                 skl::amc::ABIModule module;
                 module.package_name = "matrix";
+                module.arch = 1;   // ABIX wire encoding: x86_64
+                module.os = 0;
                 module.types.push_back(make_type("Widget", size, align));
                 module.types[0].layout_hash = skl::amc::hash_text("Widget", 0X4C41594F);
                 module.types.push_back(primitive("i32", i32, 4));

@@ -565,7 +565,7 @@ void test_abix_roundtrip_call_abi(TestResult &r) {
 
     skl::amc::ABIModule m;
     m.package_name = "call_abi";
-    m.arch = 0;
+    m.arch = 1;   // ABIX wire encoding: x86_64
     m.os = 0;
     m.calling_convention = 0;
     const auto i32 = make_primitive("int", 4, 4);

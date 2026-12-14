@@ -328,6 +328,8 @@ mcpplibs::mtest::UTest sysv_x86_64_return_sret_this_and_variadic{
 
         {
             ABIModule module;
+            // ABIX wire encoding: a real artifact always names its target.
+            module.arch = 1;
             Type int_type;
             int_type.name = "int";
             int_type.kind = TypeKind::PRIMITIVE;
@@ -549,7 +551,8 @@ mcpplibs::mtest::UTest win64_x64_scalar_aggregate_sret_this_and_variadic{
 mcpplibs::mtest::UTest module_target_selection_is_explicit_and_conservative{
     "module target selection is explicit and conservative", [] {
         ABIModule module;
-        module.arch = 0;
+        // ABIX wire encoding: a real artifact always names its target.
+        module.arch = 1;   // ABIX wire encoding: x86_64
         module.os = 0;
         module.calling_convention = 0;
         CallAbiTarget target;
@@ -565,7 +568,7 @@ mcpplibs::mtest::UTest module_target_selection_is_explicit_and_conservative{
         expect(skl::amc::ir::call_abi_target_for_module(module, target));
         expect(target == CallAbiTarget::Win64_x64);
 
-        module.arch = 1;   // aarch64: not modeled by this classifier
+        module.arch = 2;   // aarch64: not modeled by this classifier
         expect(!(skl::amc::ir::call_abi_target_for_module(module, target)));
     }};
 
@@ -595,6 +598,8 @@ mcpplibs::mtest::UTest call_abi_digest_is_stable_and_shape_sensitive{
 mcpplibs::mtest::UTest amc_module_adapter_resolves_types_and_fields{
     "AMC module adapter resolves types and fields", [] {
         ABIModule module;
+        // ABIX wire encoding: a real artifact always names its target.
+        module.arch = 1;
         Type int_type;
         int_type.name = "int";
         int_type.kind = TypeKind::PRIMITIVE;
@@ -673,6 +678,8 @@ mcpplibs::mtest::UTest amc_module_adapter_resolves_types_and_fields{
 mcpplibs::mtest::UTest amc_module_adapter_reads_bitfield_flags_and_rejects_polymorphic_values{
     "AMC module adapter reads bitfield flags and rejects polymorphic values", [] {
         ABIModule module;
+        // ABIX wire encoding: a real artifact always names its target.
+        module.arch = 1;
         Type int_type;
         int_type.name = "unsigned int";
         int_type.kind = TypeKind::PRIMITIVE;
@@ -739,6 +746,8 @@ mcpplibs::mtest::UTest amc_module_adapter_reads_bitfield_flags_and_rejects_polym
 mcpplibs::mtest::UTest array_call_abi_requires_an_explicit_element_identity{
     "array call ABI requires an explicit element identity", [] {
         ABIModule module;
+        // ABIX wire encoding: a real artifact always names its target.
+        module.arch = 1;
         Type int_type;
         int_type.name = "int";
         int_type.kind = TypeKind::PRIMITIVE;

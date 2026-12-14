@@ -578,10 +578,17 @@ CallAbiSignature classify_call(const CallAbiTypeTable &table, CallAbiTarget targ
     return classify_sysv(table, return_type, parameters, options);
 }
 
+namespace {
+
+// The ABIX wire encoding of `skl.amc.lang::TargetArch::X86_64`. Core is
+// language-neutral and does not import `skl.amc.lang`, so the value is spelled
+// here; every other architecture is out of scope for these two classifiers.
+constexpr uint32_t target_arch_x86_64 = 1;
+
+}   // namespace
+
 bool call_abi_target_for_module(const ABIModule &module, CallAbiTarget &target) {
-    // AMC arch encoding: 0 = x86_64. Other architectures are out of scope for
-    // these two classifiers.
-    if (module.arch != 0) return false;
+    if (module.arch != target_arch_x86_64) return false;
     if (module.calling_convention == 1) {   // ms_abi
         target = CallAbiTarget::Win64_x64;
         return true;
@@ -595,7 +602,7 @@ bool call_abi_target_for_module(const ABIModule &module, CallAbiTarget &target) 
 }
 
 bool call_abi_target_for_function(const ABIModule &module, const Function &function, CallAbiTarget &target) {
-    if (module.arch != 0) return false;
+    if (module.arch != target_arch_x86_64) return false;
     switch (function.calling_convention) {
         case function_cc_sysv64:     target = CallAbiTarget::SysV_x86_64; return true;
         case function_cc_win64:      target = CallAbiTarget::Win64_x64; return true;

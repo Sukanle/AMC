@@ -44,6 +44,10 @@ ARCH_TRIPLES = {
     2: "riscv64-unknown-linux-gnu",
 }
 
+# The ABIX wire encoding of `TargetArch`: unspecified=0, x86_64=1, aarch64=2,
+# riscv64=3. The diagnostic names the artifact's value, not the fixture index.
+ARCH_VALUES = {0: 1, 1: 2, 2: 3}
+
 
 def exe(name):
     return name + ".exe" if sys.platform == "win32" else name
@@ -98,7 +102,7 @@ def main() -> int:
             r = run([str(amc), "verify", str(artifact), str(artifact)])
             check(r.returncode != 0, f"arch={arch} verify fails by default")
             check("call_abi_unsupported" in r.stdout, f"arch={arch} verify reports call_abi_unsupported", r.stdout)
-            check(f"arch {arch}" in r.stdout, f"arch={arch} diagnostic names the target arch")
+            check(f"arch {ARCH_VALUES[arch]}" in r.stdout, f"arch={arch} diagnostic names the target arch")
 
             r = run([str(amc), "verify", "--allow-unsupported-call-abi", str(artifact), str(artifact)])
             check(
