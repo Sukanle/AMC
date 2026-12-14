@@ -1,0 +1,13 @@
+// The Agent Skills convention of `--agent-skill-doc`: the sheets under
+// `docs/skills/dump/` are rendered into a C++ module at build time, so the
+// binary carries its own documentation and reads no file at run time.
+import mcpplibs.mplugin.cmdline;
+
+int main() {
+    mcpplibs::mplugin::cmdline::options o;
+    o.app         = "dump";
+    o.root        = "../../docs/skills/dump";
+    o.module_name = "dump.skills";
+    o.name_space  = "dump::skills";
+    return mcpplibs::mplugin::cmdline::embed(o) ? 0 : 1;
+}

@@ -8,13 +8,8 @@ standard = "c++23"
 
 [build]
 cxx_runtime = { shared = "self-contained" }
-sources = ["src/*.cpp"]
-include_dirs = [
-  "include",
-  "../macros/include",
-  "../core/include",
-  "../extern/include",
-]
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
@@ -24,7 +19,9 @@ amc.extern = { path = "../extern" }
 amc.core = { path = "../core" }
 amc.artifact = { path = "../artifact" }
 amc.query = { path = "../query" }
+# The command line and the embedded agent sheets.
+mcpplibs.cmdline = { version = "0.5.0", features = ["agent-skills"] }
 
 [targets.amc-dump]
 kind = "bin"
-main = "src/Dump.cpp"
+main = "src/dump.cpp"

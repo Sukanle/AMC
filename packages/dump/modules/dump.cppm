@@ -13,13 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#ifndef AMC_DUMP_H
-#define AMC_DUMP_H
-
+module;
 #include <string>
 
+export module skl.amc.dump;
 
-namespace skl::amc::dump {
+import skl.amc.core;
+
+export namespace skl::amc::dump {
 
 void write_json(const amc::ABIModule &module, std::string &output);
 void write_text(const amc::ABIModule &module, std::string &output);
@@ -29,5 +30,3 @@ void write_diff_json(
     const amc::ABIModule &source, const amc::ABIModule &target, const amc::ABIModule &report, std::string &output);
 
 }   // namespace skl::amc::dump
-
-#endif   // AMC_DUMP_H

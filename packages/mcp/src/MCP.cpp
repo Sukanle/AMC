@@ -1,4 +1,3 @@
-#include <print>
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -18,31 +17,31 @@
 //
 // Speaks the Model Context Protocol over stdio (newline-delimited JSON-RPC
 // 2.0) and exposes ABIX Metadata queries as MCP tools. The tools are thin
-// wrappers over the shared `AMC/src/Core/Query.cpp` engine, so the CLI, the MCP
-// server and any future consumer answer from exactly one implementation.
-//
-// Usage:
-//   amc-mcp [<file.abix|libfoo.so>...]  index one or more artifacts
-//   amc-mcp --index <path>              add an artifact to the knowledge base
-//   amc-mcp --abix <file.abix>          serve one module by default
-//   amc-mcp --list-tools                print the tool catalogue and exit
+// wrappers over the shared query engine, so the CLI, the MCP server and any
+// future consumer answer from exactly one implementation.
 //
 // With more than one artifact the server becomes a small ABI knowledge base:
 // `abix.list_modules` and `abix.search_type` span every indexed module, and
 // `abix.find_compatible` can decide compatibility across the whole index.
 import skl.amc.artifact;
 import skl.amc.core;
+import mcp.skills;
+import mcpplibs.cmdline;
+import mcpplibs.cmdline.agent_skills;
 
+// `MCP.h` names types the imports above bring in, so it follows them.
+#include <iostream>
+#include <print>
 #include <string>
-#include <vector>
 #include <utility>
+#include <vector>
+
+#include "SKL/AMC/Macros.h"
 #include "SKL/AMC/Tool/MCP.h"
 
-void print_usage() {
-    std::print(stderr,
-        "usage: amc-mcp [<file.abix|libfoo.so>...] [--index <path>] "
-        "[--abix <file.abix>] [--list-tools]\n");
-}
+namespace cmd = mcpplibs::cmdline;
+
+namespace {
 
 bool load_index(const std::vector<std::string> &paths, std::string &error) {
     for (const auto &path : paths) {
@@ -57,29 +56,20 @@ bool load_index(const std::vector<std::string> &paths, std::string &error) {
     return true;
 }
 
-int main(int argc, char **argv) {
-    std::vector<std::string> paths;
-    std::string explicit_default;
-    for (int i = 1; i < argc; ++i) {
-        const std::string argument = argv[i];
-        if ((argument == "--abix" || argument == "-m") && i + 1 < argc) {
-            explicit_default = argv[++i];
-            paths.push_back(explicit_default);
-        } else if (argument == "--index" && i + 1 < argc) {
-            paths.push_back(argv[++i]);
-        } else if (argument == "--list-tools") {
-            std::print("{}\n", skl::amc::mcp::tools_catalogue().dump_pretty());
-            return 0;
-        } else if (argument == "--help" || argument == "-h") {
-            print_usage();
-            return 0;
-        } else if (!argument.empty() && argument[0] != '-') {
-            paths.push_back(argument);
-        } else {
-            print_usage();
-            return 2;
-        }
+int run_server(const cmd::ParsedArgs &args) {
+    if (args.is_flag_set("list-tools")) {
+        std::print("{}\n", skl::amc::mcp::tools_catalogue().dump_pretty());
+        return 0;
     }
+
+    std::vector<std::string> paths;
+    for (std::size_t index = 0; index < args.positional_count(); ++index)
+        paths.push_back(args.positional(index));
+    if (const auto indexed = args.option("index"))
+        for (const auto &path : indexed->get().values)
+            paths.push_back(path);
+    const std::string explicit_default = args.value("abix").value_or("");
+    if (!explicit_default.empty()) paths.push_back(explicit_default);
 
     std::string load_error;
     if (!load_index(paths, load_error)) {
@@ -102,4 +92,21 @@ int main(int argc, char **argv) {
         skl::amc::mcp::handle_request(request);
     }
     return 0;
+}
+
+}   // namespace
+
+int main(int argc, char **argv) {
+    cmd::App app("amc-mcp");
+    app.version(SKL_AMC_VERSION_STRING).description("Serve ABIX artifacts as an MCP knowledge base over stdio");
+    app.help_options({.layout = cmd::HelpLayout::compact});
+    app.arg(cmd::Arg("artifact").repeatable().help("artifact or binary to index"));
+    app.option(cmd::Option("index").takes_value().multiple().help("add an artifact to the knowledge base"));
+    app.option(cmd::Option('m').long_opt("abix").takes_value().help("serve this module when no name is given"));
+    app.option(cmd::Option("list-tools").help("print the tool catalogue and exit"));
+    app.action(run_server);
+
+    app.completion();
+    mcpplibs::cmdline::agent_skills::install_default(app, mcp::skills::sheets);
+    return app.run(argc, argv);
 }

@@ -1,0 +1,13 @@
+// The Agent Skills convention of `--agent-skill-doc`: the sheet under
+// `docs/mcp-skills/` is rendered into a C++ module at build time, so the
+// binary carries its own documentation and reads no file at run time.
+import mcpplibs.mplugin.cmdline;
+
+int main() {
+    mcpplibs::mplugin::cmdline::options o;
+    o.app         = "mcp";
+    o.root        = "../../docs/skills/mcp";
+    o.module_name = "mcp.skills";
+    o.name_space  = "mcp::skills";
+    return mcpplibs::mplugin::cmdline::embed(o) ? 0 : 1;
+}

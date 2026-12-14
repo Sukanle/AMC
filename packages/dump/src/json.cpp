@@ -1,5 +1,3 @@
-#include "SKL/AMC/Macros.h"
-
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -15,16 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import skl.amc.core;
 
-#include <cstdint>
-#include "SKL/AMC/Tool/Dump.h"
+// A module unit's textual includes live in the global module fragment: the
+// `module` declaration has to be the first thing in the module purview, so the
+// includes come before it, under `module;`.
+module;
 
+#include "SKL/AMC/Macros.h"
+
+#include <stdint.h>
 
 #include <format>
-
 #include <string>
 #include <vector>
+
+module skl.amc.dump;
+import skl.amc.core;
 
 namespace skl::amc::dump {
 
