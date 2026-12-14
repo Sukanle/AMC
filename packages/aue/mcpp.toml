@@ -9,16 +9,28 @@ standard = "c++23"
 [build]
 cxx_runtime = { shared = "self-contained" }
 include_dirs = ["include"]
-sources = ["src/Layers.cpp", "src/Counter.cpp"]
+sources = ["src/Layers.cpp", "src/Counter.cpp", "src/RunConformance.cpp"]
 defines = ["AUE_ENABLE_L1=1"]
+# The host LLVM is a libstdc++ build and the workspace provider is libstdc++;
+# libc++ headers would be a different std::string in every LLVM signature.
+cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 compat.lua = "5.4.7"
+# The workspace's C++ ABI provider: the toolchain row defaults to libc++, and
+# importing a libstdc++-built module (mtest) into a libc++ unit crashes clang.
+amc.libstdcxx = { path = "../../vendor/libstdcxx" }
 
 [targets.abix-conformance]
 kind = "bin"
-main = "src/Conformance.cpp"
+main = "src/ConformanceMain.cpp"
 
 [targets.abix-bench]
 kind = "bin"
 main = "src/Bench.cpp"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.5"
+
+[test]
+discover = ["tests/**/*.cpp"]

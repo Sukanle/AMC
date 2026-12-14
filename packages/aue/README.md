@@ -66,4 +66,6 @@ target/*/bin/aue/abix-bench
 
 `AUE_ENABLE_L2` is opt-in: add `"AUE_ENABLE_L2=1"` to `defines` in `packages/aue/mcpp.toml`.
 
+`mcpp test -p amc.aue` runs the same checks through `tests/aue_test.cpp` (mtest): both scripts under L1, plus the L2 downgrade.
+
 The build uses the checked-in fallback contract in `src/Counter.cpp`. `Counter.abic.toml` still describes the same interface for `amc build` + `amc generate -l lua`, which is how a generated contract can be wired in (a `build.mcpp` step); nothing depends on it yet. The conformance runner executes the same Lua script under L0 and L1 and fails if the output differs. The benchmark is a smoke test that reports per-call overhead; its numbers are not asserted.

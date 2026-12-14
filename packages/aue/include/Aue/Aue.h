@@ -130,6 +130,11 @@ constexpr Level select_level(Level requested) noexcept {
 
 const char *level_name(Level level) noexcept;
 
+// Run one Lua script under L0 and under `requested`, requiring byte-identical
+// observable behaviour. Returns 0 when they agree, 1 when they differ or a
+// layer fails; shared by `abix-conformance` and the mtest wrapper.
+int run_conformance(const char *script, Level requested);
+
 // L0 Default: eagerly copy every function into the module table.
 void register_direct(lua_State *state, const Contract &contract);
 

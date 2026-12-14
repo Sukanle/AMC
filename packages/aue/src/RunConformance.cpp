@@ -129,35 +129,12 @@ bool run_layer(const std::string &script, skl::aue::Level requested, skl::aue::L
 
 }   // namespace
 
-int main(int argc, char **argv) {
-    const char *script = nullptr;
-    auto requested = skl::aue::compiled_level;
-    for (int i = 1; i < argc; ++i) {
-        const std::string argument = argv[i];
-        if (argument == "--requested" && i + 1 < argc) {
-            const std::string value = argv[++i];
-            if (value == "l0")
-                requested = skl::aue::Level::L0;
-            else if (value == "l1")
-                requested = skl::aue::Level::L1;
-            else if (value == "l2")
-                requested = skl::aue::Level::L2;
-            else {
-                std::print(stderr, "abix-conformance: unknown level '{}'\n", value);
-                return 2;
-            }
-        } else if (script == nullptr) {
-            script = argv[i];
-        } else {
-            std::print(stderr, "usage: abix-conformance <script.lua> [--requested l0|l1|l2]\n");
-            return 2;
-        }
-    }
-    if (script == nullptr) {
-        std::print(stderr, "usage: abix-conformance <script.lua> [--requested l0|l1|l2]\n");
-        return 2;
-    }
+namespace skl::aue {
 
+// Run one Lua script under L0 and under `requested`, requiring byte-identical
+// observable behaviour. Returns 0 when they agree, 1 when they differ or a
+// layer fails. The CLI (`abix-conformance`) and the mtest wrapper share it.
+int run_conformance(const char *script, Level requested) {
     auto golden_level = skl::aue::Level::L0;
     auto selected = skl::aue::Level::L0;
     std::string golden;
@@ -181,3 +158,4 @@ int main(int argc, char **argv) {
         golden.size(), golden.c_str());
     return 0;
 }
+}   // namespace skl::aue
