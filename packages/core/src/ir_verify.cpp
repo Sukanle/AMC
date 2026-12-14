@@ -83,7 +83,7 @@ TypeKey key(Hash128 value) { return {value.lo, value.hi}; }
 
 std::string hash_string(Hash128 value) {
     if (value == Hash128{}) return "0X0";
-    return std::format("0X{:016x}{:016x}", value.hi, value.lo);
+    return std::format("0X{:016X}{:016X}", value.hi, value.lo);
 }
 
 using TypeMap = std::map<TypeKey, const Type *>;

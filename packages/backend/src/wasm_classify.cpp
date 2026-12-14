@@ -45,7 +45,7 @@ namespace {
 using diagnostics::Diagnostic;
 using diagnostics::Severity;
 
-std::string hash_string(Hash128 value) { return std::format("0x{:016x}:0x{:016x}", value.lo, value.hi); }
+std::string hash_string(Hash128 value) { return std::format("0X{:016X}:0X{:016X}", value.lo, value.hi); }
 
 bool is_scalar_kind(CanonicalKind kind) {
     switch (kind) {

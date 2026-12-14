@@ -41,7 +41,7 @@ import skl.amc.core;
 namespace skl::amc {
 namespace {
 
-std::string hash_literal(Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_literal(Hash128 value) { return std::format("0X{:016X}{:016X}", value.hi, value.lo); }
 
 std::string package_namespace(const std::string &package) {
     const std::string source = package.empty() ? std::string("abix_module") : package;

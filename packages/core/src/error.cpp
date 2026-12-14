@@ -110,7 +110,7 @@ std::string error_message(const ::skl::epcd::Error &code) {
         return std::make_error_code(static_cast<std::errc>(code.value)).message();
     }
 
-    return std::format("error domain 0x{:016x} code {}", code.domain, static_cast<int>(code.value));
+    return std::format("error domain 0x{:016X} code {}", code.domain, static_cast<int>(code.value));
 }
 
 bool register_errors() noexcept {

@@ -1062,7 +1062,7 @@ bool validate(const ABIModule &module, std::string &error) {
         // true duplicate (same owner, signature and call shape) is rejected.
         const Hash128 identity = function_identity(function);
         const std::string identity_key = std::format(
-            "{:016x}{:016x}:{:016x}{:016x}", function.owner_type.lo, function.owner_type.hi, identity.lo, identity.hi);
+            "{:016X}{:016X}:{:016X}{:016X}", function.owner_type.lo, function.owner_type.hi, identity.lo, identity.hi);
         if (!function_identities.insert(identity_key).second) {
             error = "duplicate function identity: "
                   + function.name

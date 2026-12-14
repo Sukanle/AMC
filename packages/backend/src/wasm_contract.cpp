@@ -168,7 +168,7 @@ bool normalize_wasm_features(std::vector<std::string> &features, uint32_t &mask,
 void sort_wasm_contract(WasmContract &contract) { sort_contract(contract); }
 
 std::string hash128_contract_string(const Hash128 &value) {
-    return std::format("0x{:016x}:0x{:016x}", value.lo, value.hi);
+    return std::format("0X{:016X}:0X{:016X}", value.lo, value.hi);
 }
 
 std::vector<uint8_t> canonical_contract_body(const WasmContract &contract) {

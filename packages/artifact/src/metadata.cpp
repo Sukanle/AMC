@@ -101,7 +101,7 @@ Hash128 read_hash(const uint8_t *bytes, size_t offset) {
     return {read_u64(bytes, offset), read_u64(bytes, offset + 8)};
 }
 
-std::string hash_string(Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_string(Hash128 value) { return std::format("0X{:016X}{:016X}", value.hi, value.lo); }
 
 uint64_t expected_desc_size(const MetadataHeader &header) {
     return static_cast<uint64_t>(header.type_count) * sizeof(MetadataTypeRecord)

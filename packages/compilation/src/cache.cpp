@@ -82,7 +82,7 @@ constexpr const char *kManifestSchema = "abix.instantiation-cache/1";
 constexpr uint64_t kRequestDomain = 0X494E5354ULL;    // "INST"
 constexpr uint64_t kTemplateDomain = 0X54454D50ULL;   // "TEMP"
 
-std::string hex_u64(uint64_t value) { return std::format("{:016x}", value); }
+std::string hex_u64(uint64_t value) { return std::format("{:016X}", value); }
 
 std::string hash_hex_plain(Hash128 value) { return hex_u64(value.hi) + hex_u64(value.lo); }
 

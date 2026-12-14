@@ -84,7 +84,7 @@ namespace {
 
 constexpr std::string_view lowering_schema = "amc.lowering/1";
 
-std::string id_hex(Hash128 value) { return std::format("{:016x}{:016x}", value.hi, value.lo); }
+std::string id_hex(Hash128 value) { return std::format("{:016X}{:016X}", value.hi, value.lo); }
 
 bool parse_hex_u64(std::string_view text, uint64_t &value) {
     if (text.empty()) return false;

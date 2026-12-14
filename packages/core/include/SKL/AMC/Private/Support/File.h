@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #pragma once
 #include <filesystem>
 #include "SKL/AMC/Macros.h"
@@ -25,7 +26,6 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-
 
 namespace skl::amc::support {
 

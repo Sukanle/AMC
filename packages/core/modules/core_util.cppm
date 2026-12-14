@@ -86,10 +86,10 @@ export namespace skl::amc::util {
 
 // Canonical lowercase hex rendering of a 128-bit identity (hi then lo), with
 // the project-wide "0X" prefix used for BuildID / TypeID display.
-inline std::string hash_hex(amc::Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
+inline std::string hash_hex(amc::Hash128 value) { return std::format("0X{:016X}{:016X}", value.hi, value.lo); }
 
 // A fixed-width lowercase hex rendering of one 64-bit value.
-inline std::string u64_hex(uint64_t value) { return std::format("{:016x}", value); }
+inline std::string u64_hex(uint64_t value) { return std::format("{:016X}", value); }
 
 }   // namespace skl::amc::util
 

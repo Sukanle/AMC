@@ -41,7 +41,7 @@ namespace {
 
 using TypeKey = std::pair<uint64_t, uint64_t>;
 
-std::string hash_string(Hash128 value) { return std::format("0X{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_string(Hash128 value) { return std::format("0X{:016X}{:016X}", value.hi, value.lo); }
 
 bool is_hex_digit(char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }
 

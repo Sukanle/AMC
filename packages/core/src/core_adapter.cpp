@@ -77,11 +77,11 @@ import skl.abix.utils;
 namespace skl::amc {
 namespace {
 
-std::string hash_literal(Hash128 value) { return std::format("0x{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_literal(Hash128 value) { return std::format("0X{:016X}{:016X}", value.hi, value.lo); }
 
 // A 128-bit identity as two 64-bit C literal halves (a single 128-bit integer
 // literal does not exist in C++).
-std::string id_literal(Hash128 value) { return std::format("{{0x{:016x}ULL, 0x{:016x}ULL}}", value.lo, value.hi); }
+std::string id_literal(Hash128 value) { return std::format("{{0X{:016X}ULL, 0x{:016X}ULL}}", value.lo, value.hi); }
 
 std::string cpp_string(const std::string &value) {
     std::string result = "\"";

@@ -57,7 +57,7 @@ bool parse_hash128(const std::string &text, amc::Hash128 &value) {
 
 // Renders a 128-bit value as 32 lowercase hex digits (hi then lo), matching
 // the symbol-server key format derived from ELF build ids.
-std::string hash_key(amc::Hash128 value) { return std::format("{:016x}{:016x}", value.hi, value.lo); }
+std::string hash_key(amc::Hash128 value) { return std::format("{:016X}{:016X}", value.hi, value.lo); }
 
 // Minimal `.abix.meta` for a region extracted from a binary: the package/abi
 // hash are not carried by the manifest, so only identity + counts are emitted.

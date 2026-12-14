@@ -44,7 +44,7 @@ std::string parameter_name(const amc::Parameter &parameter, size_t index) {
 void Emit::error_set(const amc::ErrorSet &set) {
     const std::string name = cpp_name(set.name);
     _o.print(
-        "\n// Named error set `{0}` (domain 0x{1:016x}).\n"
+        "\n// Named error set `{0}` (domain 0x{1:016X}).\n"
         "struct {2} {{\n"
         "    int value = 0;\n"
         "    constexpr {2}() = default;\n"

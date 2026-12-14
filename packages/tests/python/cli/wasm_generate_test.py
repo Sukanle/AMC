@@ -76,7 +76,7 @@ def main() -> int:
         )
         check(data["interfaces"] == [] and data["events"] == [], "no interfaces or events")
         for key in ("host_abi_id", "host_image_id", "wasm_contract_id"):
-            check(re.fullmatch(r"0x[0-9a-f]{16}:0x[0-9a-f]{16}", data[key]) is not None, f"{key} uses lo:hi spelling")
+            check(re.fullmatch(r"0X[0-9A-F]{16}:0X[0-9A-F]{16}", data[key]) is not None, f"{key} uses lo:hi spelling")
         check(data["host_image_id"] != "0x0000000000000000:0x0000000000000000", "host_image_id comes from .abix.meta")
 
         out2 = work / "out2"

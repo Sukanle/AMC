@@ -143,7 +143,7 @@ std::string error_to_json(const Error &error) {
     output += '"';
     if (error.code.is_valid()) {
         output += ",\"domain\":\"0x";
-        output += std::format("{:016x}", error.code.domain);
+        output += std::format("{:016X}", error.code.domain);
         output += "\"";
         output += ",\"value\":";
         output += std::to_string(error.code.value);
