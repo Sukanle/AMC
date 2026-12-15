@@ -17,7 +17,6 @@ module;
  */
 
 
-
 #include <string_view>
 #include <string>
 #include <vector>
@@ -50,8 +49,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.compilation:cache;
-import skl.amc.compilation;
+module skl.amc.compilation;
 import skl.amc.core;
 import skl.mics;
 
@@ -790,21 +788,21 @@ bool InstantiationCache::store(const InstantiationBuildInputs &inputs,
     // or damaged one is replaced below. `equivalent` already opens the entry, so
     // no separate existence check is needed.
     if (equivalent(entry)) {
-        llvm::consumeError(amc::support::remove_path(temporary.string()));
+        (void)amc::support::remove_path(temporary.string());
         return true;
     }
-    llvm::consumeError(amc::support::remove_path(entry.string()));
+    (void)amc::support::remove_path(entry.string());
     if (auto err = amc::support::rename_path(temporary.string(), entry.string())) {
-        llvm::consumeError(std::move(err));
+        (void)err;
         // Another writer may have won between the check and the rename.
         if (equivalent(entry)) {
-            llvm::consumeError(amc::support::remove_path(temporary.string()));
+            (void)amc::support::remove_path(temporary.string());
             return true;
         }
-        llvm::consumeError(amc::support::remove_path(entry.string()));
+        (void)amc::support::remove_path(entry.string());
         if (auto retry = amc::support::rename_path(temporary.string(), entry.string())) {
             const std::string message = amc::support::error_message(std::move(retry));
-            llvm::consumeError(amc::support::remove_path(temporary.string()));
+            (void)amc::support::remove_path(temporary.string());
             error = "cannot commit cache entry: " + message;
             return false;
         }
@@ -982,7 +980,7 @@ size_t InstantiationCache::clear() const {
             remove.push_back({item.path, false});
     }
     for (const auto &item : remove)
-        llvm::consumeError(amc::support::remove_path(item.path, item.directory));
+        (void)amc::support::remove_path(item.path, item.directory);
     return remove.size();
 }
 
@@ -1061,7 +1059,7 @@ PruneResult InstantiationCache::prune(const PruneOptions &options, bool dry_run)
         }
         if (!remove && options.max_bytes != 0 && total > options.max_bytes) remove = true;
         if (!remove) continue;
-        if (!dry_run) llvm::consumeError(amc::support::remove_path(item.path));
+        if (!dry_run) (void)amc::support::remove_path(item.path);
         total -= item.bytes;
         ++result.removed;
         result.freed_bytes += item.bytes;

@@ -14,6 +14,7 @@ include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 [dependencies]
 amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
+amc.llvm = { path = "../llvm" }
 amc.core = { path = "../core" }
 amc.platform = { path = "../platform" }
 amc.lang = { path = "../lang" }
@@ -23,6 +24,8 @@ amc.frontend = { path = "../frontend" }
 amc.pass = { path = "../pass" }
 amc.query = { path = "../query" }
 amc.compilation = { path = "../compilation" }
+amc.plugin = { path = "../plugin" }
+amc.plugin-capi = { path = "../plugin-capi" }
 abix.macros = { path = "../../../ABIX/packages/macros" }
 mics.macros = { path = "../../../ABIX/MICS/macros" }
 

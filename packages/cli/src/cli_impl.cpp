@@ -23,8 +23,7 @@ module;
 
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.cli:cli_impl;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.compilation;
 import skl.amc.core;
@@ -214,6 +213,7 @@ int run(int argc, char **argv, const fs::path &executable_dir) {
             .value_name("language")
             .help("Describe one installed language provider"));
     app.subcommand(make_build_app(executable_dir / "amc-cpp"));
+    app.subcommand(make_bundle_app());
     app.subcommand(make_context_app());
     app.subcommand(make_diff_app(false));
     app.subcommand(make_diff_app(true));
@@ -222,6 +222,7 @@ int run(int argc, char **argv, const fs::path &executable_dir) {
     app.subcommand(make_symbol_app(false));
     app.subcommand(make_cache_app());
     app.subcommand(make_metadata_app());
+    app.subcommand(make_plugin_app());
     app.subcommand(make_query_app());
     app.subcommand(make_inspect_app(false));
     app.subcommand(make_inspect_app(true));

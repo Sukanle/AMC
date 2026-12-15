@@ -1,3 +1,5 @@
+#pragma once
+
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -13,30 +15,58 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-#pragma once
-#include <filesystem>
-#include "SKL/AMC/Macros.h"
-
-#include <llvm/ADT/ArrayRef.h>
-#include <llvm/ADT/StringRef.h>
-#include <llvm/Support/Error.h>
-#include <llvm/Support/ErrorOr.h>
-
+// Portable file helpers. The declarations deliberately use only the C++
+// standard library: `amc.core` (and the plugin C ABI) must not link libLLVM.
+// This is the documented LLVM-free exception to the LLVM Support preference in
+// AGENTS.md.
 #include <cstdint>
+#include <filesystem>
+#include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <variant>
 #include <vector>
+
+#include "SKL/AMC/Macros.h"
 
 namespace skl::amc::support {
 
-// Portable file helpers built on LLVM Support. Paths are UTF-8/StringRef on
-// every platform; callers never hand a std::filesystem::path to a std::string
-// API (path::string_type is std::wstring on Windows).
-llvm::ErrorOr<std::string> read_text_file(llvm::StringRef path);
-llvm::ErrorOr<std::vector<uint8_t>> read_binary_file(llvm::StringRef path);
+struct SupportError {
+    std::error_code code;
 
-llvm::Error write_text_file(llvm::StringRef path, llvm::StringRef text);
-llvm::Error write_binary_file(llvm::StringRef path, llvm::ArrayRef<uint8_t> bytes);
+    SupportError() = default;
+    explicit SupportError(std::error_code value)
+        : code(value) {}
+
+    explicit operator bool() const { return static_cast<bool>(code); }
+    std::string message() const { return code ? code.message() : std::string("unknown error"); }
+};
+
+template<typename T>
+class Result {
+public:
+    Result(T value)
+        : storage_(std::move(value)) {}
+    Result(SupportError error)
+        : storage_(std::move(error)) {}
+
+    explicit operator bool() const { return std::holds_alternative<T>(storage_); }
+    bool has_value() const { return std::holds_alternative<T>(storage_); }
+
+    T &operator*() & { return std::get<T>(storage_); }
+    const T &operator*() const & { return std::get<T>(storage_); }
+    T &&operator*() && { return std::get<T>(std::move(storage_)); }
+    T *operator->() { return &std::get<T>(storage_); }
+    const T *operator->() const { return &std::get<T>(storage_); }
+
+    SupportError &getError() { return std::get<SupportError>(storage_); }
+    const SupportError &getError() const { return std::get<SupportError>(storage_); }
+
+private:
+    std::variant<T, SupportError> storage_;
+};
 
 struct DirectoryEntryInfo {
     std::string path;
@@ -45,16 +75,20 @@ struct DirectoryEntryInfo {
     bool directory = false;
 };
 
-llvm::Error make_directories(llvm::StringRef path);
-bool path_exists(llvm::StringRef path);
-bool is_regular_file(llvm::StringRef path);
-bool is_directory(llvm::StringRef path);
-llvm::Error remove_path(llvm::StringRef path, bool recursive = false);
-llvm::Error rename_path(llvm::StringRef from, llvm::StringRef to);
-llvm::ErrorOr<uint64_t> file_size(llvm::StringRef path);
-llvm::ErrorOr<std::vector<DirectoryEntryInfo>> list_directory(llvm::StringRef path);
+Result<std::string> read_text_file(std::string_view path);
+Result<std::vector<uint8_t>> read_binary_file(std::string_view path);
+SupportError write_text_file(std::string_view path, std::string_view text);
+SupportError write_binary_file(std::string_view path, std::span<const uint8_t> bytes);
 
-// Render an llvm::Error for the CLI's fail()/detail path and consume it.
-std::string error_message(llvm::Error error);
+SupportError make_directories(std::string_view path);
+bool path_exists(std::string_view path);
+bool is_regular_file(std::string_view path);
+bool is_directory(std::string_view path);
+SupportError remove_path(std::string_view path, bool recursive = false);
+SupportError rename_path(std::string_view from, std::string_view to);
+Result<uint64_t> file_size(std::string_view path);
+Result<std::vector<DirectoryEntryInfo>> list_directory(std::string_view path);
+
+std::string error_message(SupportError error);
 
 }   // namespace skl::amc::support

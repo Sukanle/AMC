@@ -2,11 +2,9 @@
 // Written by tools/gen_native_partitions.py.
 module;
 #include "SKL/AMC/Macros.h"
-#include <cstdint>
-#include <string>
-#include <string_view>
 
 export module skl.amc.lang:codegen_api;
+import std.compat;
 
 import skl.amc.core;
 import skl.abix.interface;

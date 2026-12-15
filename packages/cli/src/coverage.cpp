@@ -33,8 +33,7 @@ namespace skl::mics::rt {}
 namespace skl::mics::utils {}
 #include "MICS.h"
 
-module skl.amc.cli:coverage;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.query;
 import skl.amc.artifact;

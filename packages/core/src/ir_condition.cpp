@@ -2,61 +2,11 @@
 module;
 // SPDX-License-Identifier: Apache-2.0
 
-import skl.amc.core;
-
-#include <string_view>
-#include <optional>
-#include <algorithm>
-#include <array>
-#include <string>
-#include <system_error>
-#include <stdint.h>
-#include <vector>
-#include <stdbool.h>
-#include <cstdint>
-#include <cstddef>
-#include <filesystem>
-#include <list>
-#include <memory>
-#include <utility>
 #include "SKL/ABIX/CABI/OwnerLease.h"
-#include <mutex>
-#include <cctype>
-#include <format>
-#include <atomic>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <limits>
-#include <map>
-#include <new>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <unordered_map>
-#include <variant>
 #include "core_macros.h"
 
-module skl.amc.core:ir_condition;
-import skl.amc.core;
-import skl.mics;
-import skl.epcd;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
-import skl.abix.error;
-import skl.abix.utils;
-
+module skl.amc.core;
+import std.compat;
 
 namespace skl::amc {
 namespace {

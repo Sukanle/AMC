@@ -5,7 +5,7 @@ module;
 #include <cstdint>
 #include <cctype>
 
-module skl.amc.impl:private_cppnames_impl;
+module skl.amc.impl;
 import :private_cppnames;
 import skl.amc.core;
 import skl.amc.lang;
@@ -27,8 +27,6 @@ import skl.amc.lang;
  */
 import skl.amc.lang;
 import skl.amc.core;
-
-
 
 
 namespace skl::amc::lang::backend::cpp {

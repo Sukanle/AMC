@@ -52,8 +52,7 @@ module;
 #endif
 
 
-module skl.amc.lang:lang_impl;
-import skl.amc.lang;
+module skl.amc.lang;
 import skl.amc.core;
 import mcpplibs.cmdline;
 
@@ -459,6 +458,16 @@ namespace {
 constexpr int kProtocolMajor = 1;
 constexpr int kProtocolMinor = 0;
 
+// `abix.plugin/1` was the old name of this provider protocol; ABIX 0.7.0 also
+// has an `abix.plugin` module for the runtime plugin graph. Emit the new name
+// and keep reading the old one for one release.
+constexpr std::string_view kProviderSchema = "amc.provider/1";
+constexpr std::string_view kLegacyProviderSchema = "abix.plugin/1";
+
+bool accepts_provider_schema(const std::string &schema) {
+    return schema == kProviderSchema || schema == kLegacyProviderSchema;
+}
+
 long long message_id(const amc::Json &message) {
     const auto *id = message.find("id");
     return id != nullptr ? static_cast<long long>(id->as_number(-1)) : -1;
@@ -494,7 +503,7 @@ void emit_error(long long id, const char *code, const char *category, const std:
     error.set("retryable", false);
 
     amc::Json envelope = amc::Json::object();
-    envelope.set("schema", "abix.plugin/1");
+    envelope.set("schema", "amc.provider/1");
     envelope.set("id", amc::Json(id));
     envelope.set("type", "ERROR");
     envelope.set("error", std::move(error));
@@ -548,7 +557,7 @@ amc::Json ir_json(const Provider &provider) {
 
 void emit_ready(const Provider &provider, long long id, bool legacy) {
     amc::Json message = amc::Json::object();
-    message.set("schema", "abix.plugin/1");
+    message.set("schema", "amc.provider/1");
     message.set("id", amc::Json(id));
     message.set("type", "READY");
     if (legacy) {
@@ -569,7 +578,7 @@ void emit_ready(const Provider &provider, long long id, bool legacy) {
 
 void emit_capabilities(const Provider &provider, long long id) {
     amc::Json message = amc::Json::object();
-    message.set("schema", "abix.plugin/1");
+    message.set("schema", "amc.provider/1");
     message.set("id", amc::Json(id));
     message.set("type", "CAPABILITIES");
     message.set("language", provider.language);
@@ -591,7 +600,7 @@ void emit_describe(const Provider &provider, long long id) {
     info.set("features", features_json(provider));
 
     amc::Json message = amc::Json::object();
-    message.set("schema", "abix.plugin/1");
+    message.set("schema", "amc.provider/1");
     message.set("id", amc::Json(id));
     message.set("type", "DESCRIBE_RESULT");
     message.set("provider", std::move(info));
@@ -636,7 +645,7 @@ void emit_result(
     artifacts.push_back(std::move(artifact));
 
     amc::Json message = amc::Json::object();
-    message.set("schema", "abix.plugin/1");
+    message.set("schema", "amc.provider/1");
     message.set("id", amc::Json(id));
     message.set("type", "RESULT");
     message.set("status", "ok");
@@ -655,7 +664,7 @@ void emit_event(long long id, const char *phase, amc::support::Capability capabi
     event.set("message", std::format("{} {}", name, phase));
 
     amc::Json message = amc::Json::object();
-    message.set("schema", "abix.plugin/1");
+    message.set("schema", "amc.provider/1");
     message.set("id", amc::Json(id));
     message.set("type", "EVENT");
     message.set("event", std::move(event));
@@ -664,7 +673,7 @@ void emit_event(long long id, const char *phase, amc::support::Capability capabi
 
 void emit_cancelled(long long id, long long target, const char *status, const std::string &diagnostics = {}) {
     amc::Json message = amc::Json::object();
-    message.set("schema", "abix.plugin/1");
+    message.set("schema", "amc.provider/1");
     message.set("id", amc::Json(id));
     message.set("type", "CANCELLED");
     message.set("status", status);
@@ -812,7 +821,8 @@ int ipc(const Provider &provider) {
             return 2;
         }
         const long long id = message_id(message);
-        if (const auto *schema = message.find("schema"); schema != nullptr && schema->as_string() != "abix.plugin/1") {
+        if (const auto *schema = message.find("schema");
+            schema != nullptr && !accepts_provider_schema(schema->as_string())) {
             emit_error(id, "PLUGIN-SCHEMA", "protocol", "unsupported schema: " + schema->as_string());
             stop_work();
             return 2;
@@ -911,7 +921,7 @@ int ipc(const Provider &provider) {
         if (type == "DONE") {
             finish_work();
             amc::Json done = amc::Json::object();
-            done.set("schema", "abix.plugin/1");
+            done.set("schema", "amc.provider/1");
             done.set("id", amc::Json(id));
             done.set("type", "DONE");
             emit(done);

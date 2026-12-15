@@ -21,9 +21,7 @@ extern "C" {
 }
 #include <cstdint>
 
-module skl.aue:counter;
-import skl.aue;
-
+module skl.aue;
 // The demo native module for the Aue conformance prototype.
 //
 // It is an ordinary C++ module with a Lua-visible contract: both the L0

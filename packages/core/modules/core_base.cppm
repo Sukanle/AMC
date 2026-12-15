@@ -9,51 +9,11 @@ namespace skl::mics::utils {}
 #include "SKL/AMC/Support/OwnerLayoutMacros.h"
 #include "SKL/AMC/ErrorMacros.h"
 #include "SKL/EPCD/Macros.h"
-#include <string>
-#include <system_error>
-#include <string_view>
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cctype>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <limits>
-#include <list>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <new>
-#include <optional>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <unordered_map>
-#include <utility>
-#include <variant>
-#include <vector>
 
 export module skl.amc.core:base;
 
-import skl.mics;
+import std.compat;
 import skl.epcd;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
 
 // AMC version system.
 //
@@ -439,13 +399,13 @@ version = 1
 
 ## Messages
 
-Every message carries `schema: "abix.plugin/1"`, an `id`, and a `type`:
+Every message carries `schema: "amc.provider/1"`, an `id`, and a `type`:
 
-{"schema":"abix.plugin/1","id":1,"type":"CAPABILITIES", "language":"cpp","roles":["frontend","backend"], "provider_version":"0.5.2","features":["templates","interfaces"]}
+{"schema":"amc.provider/1","id":1,"type":"CAPABILITIES", "language":"cpp","roles":["frontend","backend"], "provider_version":"0.7.0","features":["templates","interfaces"]}
 
-{"schema":"abix.plugin/1","id":2,"type":"DESCRIBE_RESULT", "provider":{"language":"cpp","roles":["frontend","backend"], "protocol":"jsonl-v1","provider_version":"0.5.2"}}
+{"schema":"amc.provider/1","id":2,"type":"DESCRIBE_RESULT", "provider":{"language":"cpp","roles":["frontend","backend"], "protocol":"jsonl-v1","provider_version":"0.7.0"}}
 
-{"schema":"abix.plugin/1","id":3,"type":"ERROR", "code":"PLUGIN-CAPABILITY-FAILED","message":"..."}
+{"schema":"amc.provider/1","id":3,"type":"ERROR", "code":"PLUGIN-CAPABILITY-FAILED","message":"..."}
 
 ## Failure modes
 

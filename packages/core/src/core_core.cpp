@@ -15,66 +15,12 @@ module;
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import skl.amc.core;
 
-#include <string_view>
-#include <string>
-#include <vector>
-#include <cctype>
-#include <cstdint>
-#include "SKL/AMC/Private/Support/File.h"
-
-#include <algorithm>
-#include <string.h>
-#include <limits>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
-
-#include <format>
-#include <system_error>
-#include <stdint.h>
-#include <stdbool.h>
-#include <optional>
-#include <array>
-#include <cstddef>
-#include <filesystem>
-#include <list>
-#include <memory>
 #include "SKL/ABIX/CABI/OwnerLease.h"
-#include <mutex>
-#include <atomic>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <map>
-#include <new>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <variant>
 #include "core_macros.h"
 
-module skl.amc.core:core_core;
-import skl.amc.core;
-import skl.mics;
-import skl.epcd;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
-import skl.abix.error;
-import skl.abix.utils;
-
+module skl.amc.core;
+import std.compat;
 
 namespace skl::amc {
 namespace {
@@ -133,6 +79,15 @@ constexpr uint32_t kImplementationEntrySize = 44;   // interface_id(16) + concre
                                                     // binding_count(4) + flags(4)
 constexpr uint32_t kMethodBindingEntrySize =
     56;   // interface_id(16) + method_signature(16) + native(16) + slot(4) + flags(4)
+constexpr uint32_t kPluginPolicyEntrySize =
+    60;   // version(4) + tier(4) + transport(4) + layout(4) + flags(4) + host(4+4) + loader(4+4) +
+          // requirement_count(4) + capability_count(4) + host_build_id(16)
+constexpr uint32_t kPluginRequirementEntrySize = 52;   // name(4+4) + min(3*4) + max(3*4) + flags(4) + abi_hash(16)
+constexpr uint32_t kPluginCapabilityEntrySize = 32;    // interface_id(16) + interface_version(4) + flags(4) + name(4+4)
+constexpr uint32_t kPluginPolicyEncodingVersion = 1;
+constexpr uint32_t kPluginPolicyHasBuildId = 1U << 0;
+constexpr uint32_t kPluginRequirementAnyVersion = 1U << 0;
+constexpr uint32_t kPluginRequirementPinned = 1U << 1;
 
 enum Section : uint32_t {
     STRINGS = 1,
@@ -169,7 +124,10 @@ enum Section : uint32_t {
     CALL_ABI,
     FUNCTION_SYMBOLS,
     TYPE_STRINGS,
-    VALIDATION
+    VALIDATION,
+    PLUGIN_POLICY,
+    PLUGIN_REQUIREMENTS,
+    PLUGIN_CAPABILITIES
 };
 
 constexpr uint32_t section_required = 1U << 0;
@@ -203,36 +161,37 @@ void put_hash(std::vector<uint8_t> &bytes, Hash128 value) {
     put_u64(bytes, value.hi);
 }
 
-bool read_u16(const std::vector<uint8_t> &bytes, size_t &offset, uint16_t &value, std::string &error) {
+bool read_u16(std::string_view bytes, size_t &offset, uint16_t &value, std::string &error) {
     if (offset > bytes.size() || bytes.size() - offset < 2) {
         error = "truncated u16";
         return false;
     }
-    value = static_cast<uint16_t>(bytes[offset]) | (static_cast<uint16_t>(bytes[offset + 1]) << 8);
+    value = static_cast<uint16_t>(static_cast<uint8_t>(bytes[offset]))
+          | (static_cast<uint16_t>(static_cast<uint8_t>(bytes[offset + 1])) << 8);
     offset += 2;
     return true;
 }
-bool read_u32(const std::vector<uint8_t> &bytes, size_t &offset, uint32_t &value, std::string &error) {
+bool read_u32(std::string_view bytes, size_t &offset, uint32_t &value, std::string &error) {
     if (offset > bytes.size() || bytes.size() - offset < 4) {
         error = "truncated u32";
         return false;
     }
     value = 0;
     for (int i = 0; i < 4; ++i)
-        value |= static_cast<uint32_t>(bytes[offset++]) << (i * 8);
+        value |= static_cast<uint32_t>(static_cast<uint8_t>(bytes[offset++])) << (i * 8);
     return true;
 }
-bool read_u64(const std::vector<uint8_t> &bytes, size_t &offset, uint64_t &value, std::string &error) {
+bool read_u64(std::string_view bytes, size_t &offset, uint64_t &value, std::string &error) {
     if (offset > bytes.size() || bytes.size() - offset < 8) {
         error = "truncated u64";
         return false;
     }
     value = 0;
     for (int i = 0; i < 8; ++i)
-        value |= static_cast<uint64_t>(bytes[offset++]) << (i * 8);
+        value |= static_cast<uint64_t>(static_cast<uint8_t>(bytes[offset++])) << (i * 8);
     return true;
 }
-bool read_hash(const std::vector<uint8_t> &bytes, size_t &offset, Hash128 &value, std::string &error) {
+bool read_hash(std::string_view bytes, size_t &offset, Hash128 &value, std::string &error) {
     return read_u64(bytes, offset, value.lo, error) && read_u64(bytes, offset, value.hi, error);
 }
 
@@ -2223,7 +2182,7 @@ const SourceOrigin *find_source_origin(const ABIModule &module, Hash128 type_id)
     return nullptr;
 }
 
-bool write_abix(const ABIModule &module, const std::string &path, std::string &error) {
+bool write_abix_bytes(const ABIModule &module, std::vector<uint8_t> &out, std::string &error) {
     if (!validate(module, error)) return false;
     std::unordered_map<std::string, uint32_t> string_offsets;
     std::vector<uint8_t> string_bytes;
@@ -2250,6 +2209,14 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
         intern(source.file);
     for (const auto &record : module.interfaces)
         intern(record.name);
+    if (module.plugin.present) {
+        intern(module.plugin.host);
+        intern(module.plugin.loader);
+        for (const auto &requirement : module.plugin.requirements)
+            intern(requirement.interface_name);
+        for (const auto &capability : module.plugin.provides)
+            intern(capability.interface_name);
+    }
     std::vector<Parameter> all_parameters;
     std::vector<uint32_t> parameter_begins;
     for (const auto &function : module.functions) {
@@ -2697,6 +2664,63 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
     SectionData validation_section{VALIDATION, 1, 4, 0, {}};
     put_u32(validation_section.bytes, module.validation);
     sections.push_back(std::move(validation_section));
+    // Plugin policy is an optional section like VALIDATION: distribution data,
+    // not an ABI fact. It is not part of ABIHash and a reader that predates it
+    // simply skips it because the section is not marked required.
+    if (module.plugin.present) {
+        SectionData policy_section{PLUGIN_POLICY, 1, kPluginPolicyEntrySize, 0, {}};
+        put_u32(policy_section.bytes, kPluginPolicyEncodingVersion);
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.tier));
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.metadata_transport));
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.image_layout));
+        put_u32(policy_section.bytes, module.plugin.has_host_build_id ? kPluginPolicyHasBuildId : 0U);
+        put_u32(policy_section.bytes, string_offsets.at(module.plugin.host));
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.host.size()));
+        put_u32(policy_section.bytes, string_offsets.at(module.plugin.loader));
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.loader.size()));
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.requirements.size()));
+        put_u32(policy_section.bytes, static_cast<uint32_t>(module.plugin.provides.size()));
+        put_hash(policy_section.bytes, module.plugin.host_build_id);
+        sections.push_back(std::move(policy_section));
+        if (!module.plugin.requirements.empty()) {
+            SectionData requirement_table{PLUGIN_REQUIREMENTS, static_cast<uint32_t>(module.plugin.requirements.size()),
+                kPluginRequirementEntrySize, 0, {}};
+            for (const auto &requirement : module.plugin.requirements) {
+                put_u32(requirement_table.bytes, string_offsets.at(requirement.interface_name));
+                put_u32(requirement_table.bytes, static_cast<uint32_t>(requirement.interface_name.size()));
+                put_u32(requirement_table.bytes, requirement.min_version.major);
+                put_u32(requirement_table.bytes, requirement.min_version.minor);
+                put_u32(requirement_table.bytes, requirement.min_version.patch);
+                put_u32(requirement_table.bytes, requirement.max_version.major);
+                put_u32(requirement_table.bytes, requirement.max_version.minor);
+                put_u32(requirement_table.bytes, requirement.max_version.patch);
+                uint32_t flags = 0;
+                if (requirement.any_version) flags |= kPluginRequirementAnyVersion;
+                if (requirement.pinned) flags |= kPluginRequirementPinned;
+                put_u32(requirement_table.bytes, flags);
+                put_hash(requirement_table.bytes, requirement.abi_hash);
+            }
+            sections.push_back(std::move(requirement_table));
+        }
+        if (!module.plugin.provides.empty()) {
+            SectionData capability_table{PLUGIN_CAPABILITIES, static_cast<uint32_t>(module.plugin.provides.size()),
+                kPluginCapabilityEntrySize, 0, {}};
+            for (const auto &capability : module.plugin.provides) {
+                const InterfaceRecord *record = nullptr;
+                for (const auto &candidate : module.interfaces)
+                    if (candidate.name == capability.interface_name) {
+                        record = &candidate;
+                        break;
+                    }
+                put_hash(capability_table.bytes, record != nullptr ? record->id : Hash128{});
+                put_u32(capability_table.bytes, record != nullptr ? record->version : 0U);
+                put_u32(capability_table.bytes, 0U);
+                put_u32(capability_table.bytes, string_offsets.at(capability.interface_name));
+                put_u32(capability_table.bytes, static_cast<uint32_t>(capability.interface_name.size()));
+            }
+            sections.push_back(std::move(capability_table));
+        }
+    }
 
     std::vector<uint8_t> bytes = {'A', 'B', 'I', 'X'};
     put_u32(bytes, kFormatVersion);
@@ -2718,23 +2742,12 @@ bool write_abix(const ABIModule &module, const std::string &path, std::string &e
                 bytes[entry_offset + field * 4 + byte] = static_cast<uint8_t>(values[field] >> (byte * 8));
         bytes.insert(bytes.end(), section.bytes.begin(), section.bytes.end());
     }
-    // The artifact is a binary image; write_binary_file keeps it out of the
-    // Windows CRT text mode and reports llvm::sys::fs errors explicitly.
-    if (auto err = support::write_binary_file(path, bytes)) {
-        error = "cannot write output: " + path + ": " + support::error_message(std::move(err));
-        return false;
-    }
+    out = std::move(bytes);
     return true;
 }
 
-bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
+bool read_abix_bytes(std::string_view bytes, ABIModule &module, std::string &error) {
     error.clear();
-    auto bytes_or = support::read_binary_file(path);
-    if (!bytes_or) {
-        error = "cannot open input: " + path + ": " + bytes_or.getError().message();
-        return false;
-    }
-    std::vector<uint8_t> bytes = std::move(*bytes_or);
     if (bytes.size() < kHeaderSize || memcmp(bytes.data(), "ABIX", 4) != 0) {
         error = "invalid ABIX header";
         return false;
@@ -2842,6 +2855,9 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
     const auto *method_binding_table = optional(Section::METHOD_BINDINGS, kMethodBindingEntrySize);
     const auto *layout_encoding_table = optional(Section::LAYOUT_ENCODING, 4);
     const auto *validation_table = optional(Section::VALIDATION, 4);
+    const auto *plugin_policy_table = optional(Section::PLUGIN_POLICY, kPluginPolicyEntrySize);
+    const auto *plugin_requirement_table = optional(Section::PLUGIN_REQUIREMENTS, kPluginRequirementEntrySize);
+    const auto *plugin_capability_table = optional(Section::PLUGIN_CAPABILITIES, kPluginCapabilityEntrySize);
     if (!error.empty()) return false;
     if (!string_table
         || !abi_identity
@@ -3425,6 +3441,113 @@ bool read_abix(const std::string &path, ABIModule &module, std::string &error) {
             error = "unsupported validation mode";
             return false;
         }
+    }
+    if (plugin_policy_table != nullptr) {
+        if (plugin_policy_table->count != 1) {
+            error = "invalid plugin policy section";
+            return false;
+        }
+        size_t policy_offset = plugin_policy_table->offset;
+        uint32_t encoding = 0, tier = 0, transport = 0, layout = 0, flags = 0, host_offset = 0, host_length = 0,
+                 loader_offset = 0, loader_length = 0, requirement_count = 0, capability_count = 0;
+        Hash128 build_id{};
+        if (!read_u32(bytes, policy_offset, encoding, error)
+            || !read_u32(bytes, policy_offset, tier, error)
+            || !read_u32(bytes, policy_offset, transport, error)
+            || !read_u32(bytes, policy_offset, layout, error)
+            || !read_u32(bytes, policy_offset, flags, error)
+            || !read_u32(bytes, policy_offset, host_offset, error)
+            || !read_u32(bytes, policy_offset, host_length, error)
+            || !read_u32(bytes, policy_offset, loader_offset, error)
+            || !read_u32(bytes, policy_offset, loader_length, error)
+            || !read_u32(bytes, policy_offset, requirement_count, error)
+            || !read_u32(bytes, policy_offset, capability_count, error)
+            || !read_hash(bytes, policy_offset, build_id, error)) {
+            error = "invalid plugin policy record";
+            return false;
+        }
+        if (encoding != kPluginPolicyEncodingVersion
+            || (tier != 3 && tier != 4)
+            || transport > 2
+            || layout > 1
+            || (flags & ~kPluginPolicyHasBuildId) != 0
+            || requirement_count != (plugin_requirement_table ? plugin_requirement_table->count : 0)
+            || capability_count != (plugin_capability_table ? plugin_capability_table->count : 0)
+            || (tier == 4 && (flags & kPluginPolicyHasBuildId) == 0)
+            || !read_string(host_offset, host_length, module.plugin.host)
+            || !read_string(loader_offset, loader_length, module.plugin.loader)) {
+            error = "invalid plugin policy content";
+            return false;
+        }
+        module.plugin.present = true;
+        module.plugin.tier = static_cast<PluginTier>(tier);
+        module.plugin.metadata_transport = static_cast<MetadataTransport>(transport);
+        module.plugin.image_layout = static_cast<ImageLayout>(layout);
+        module.plugin.has_host_build_id = (flags & kPluginPolicyHasBuildId) != 0;
+        module.plugin.host_build_id = build_id;
+        if (module.plugin.host.empty()) {
+            error = "plugin policy has no host";
+            return false;
+        }
+        size_t requirement_offset = plugin_requirement_table ? plugin_requirement_table->offset : 0;
+        for (uint32_t i = 0; plugin_requirement_table && i < plugin_requirement_table->count; ++i) {
+            PluginRequirement requirement;
+            uint32_t name_offset = 0, name_length = 0, requirement_flags = 0;
+            if (!read_u32(bytes, requirement_offset, name_offset, error)
+                || !read_u32(bytes, requirement_offset, name_length, error)
+                || !read_u32(bytes, requirement_offset, requirement.min_version.major, error)
+                || !read_u32(bytes, requirement_offset, requirement.min_version.minor, error)
+                || !read_u32(bytes, requirement_offset, requirement.min_version.patch, error)
+                || !read_u32(bytes, requirement_offset, requirement.max_version.major, error)
+                || !read_u32(bytes, requirement_offset, requirement.max_version.minor, error)
+                || !read_u32(bytes, requirement_offset, requirement.max_version.patch, error)
+                || !read_u32(bytes, requirement_offset, requirement_flags, error)
+                || !read_hash(bytes, requirement_offset, requirement.abi_hash, error)
+                || !read_string(name_offset, name_length, requirement.interface_name)
+                || (requirement_flags & ~(kPluginRequirementAnyVersion | kPluginRequirementPinned)) != 0) {
+                error = "invalid plugin requirement record";
+                return false;
+            }
+            requirement.any_version = (requirement_flags & kPluginRequirementAnyVersion) != 0;
+            requirement.pinned = (requirement_flags & kPluginRequirementPinned) != 0;
+            if (requirement.interface_name.empty()
+                || (!requirement.any_version && requirement.max_version < requirement.min_version)) {
+                error = "invalid plugin requirement content";
+                return false;
+            }
+            if (requirement.any_version) requirement.max_version = {};
+            module.plugin.requirements.push_back(std::move(requirement));
+        }
+        size_t capability_offset = plugin_capability_table ? plugin_capability_table->offset : 0;
+        for (uint32_t i = 0; plugin_capability_table && i < plugin_capability_table->count; ++i) {
+            PluginCapability capability;
+            Hash128 interface_id{};
+            uint32_t interface_version = 0, capability_flags = 0, name_offset = 0, name_length = 0;
+            if (!read_hash(bytes, capability_offset, interface_id, error)
+                || !read_u32(bytes, capability_offset, interface_version, error)
+                || !read_u32(bytes, capability_offset, capability_flags, error)
+                || !read_u32(bytes, capability_offset, name_offset, error)
+                || !read_u32(bytes, capability_offset, name_length, error)
+                || !read_string(name_offset, name_length, capability.interface_name)
+                || capability_flags != 0) {
+                error = "invalid plugin capability record";
+                return false;
+            }
+            const InterfaceRecord *record = nullptr;
+            for (const auto &candidate : module.interfaces)
+                if (candidate.name == capability.interface_name) {
+                    record = &candidate;
+                    break;
+                }
+            if (record == nullptr || !(record->id == interface_id) || record->version != interface_version) {
+                error = "plugin capability does not match an interface in the artifact";
+                return false;
+            }
+            module.plugin.provides.push_back(std::move(capability));
+        }
+    } else if (plugin_requirement_table != nullptr || plugin_capability_table != nullptr) {
+        error = "plugin requirement or capability section without a policy section";
+        return false;
     }
     if (!validate(module, error)) return false;
     for (const auto &type : module.types) {

@@ -20,8 +20,7 @@ module;
 #include <vector>
 #include <cstdint>
 
-module skl.amc.artifact:materialize;
-import skl.amc.artifact;
+module skl.amc.artifact;
 import skl.amc.core;
 import skl.mics;
 import skl.epcd;

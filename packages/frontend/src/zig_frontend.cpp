@@ -17,7 +17,6 @@ module;
  */
 
 
-
 #include <string_view>
 #include <utility>
 #include <cstdint>
@@ -37,8 +36,7 @@ module;
 #include <stdint.h>
 #include <map>
 
-module skl.amc.frontend:zig_frontend;
-import skl.amc.frontend;
+module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
 

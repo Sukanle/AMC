@@ -33,8 +33,7 @@ module;
 #include <vector>
 #include <optional>
 
-module skl.amc.backend:wasm_rustguest;
-import skl.amc.backend;
+module skl.amc.backend;
 import skl.amc.lang;
 import skl.amc.core;
 

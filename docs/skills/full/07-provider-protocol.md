@@ -27,13 +27,13 @@ version = 1
 
 ## Messages
 
-Every message carries `schema: "abix.plugin/1"`, an `id`, and a `type`:
+Every message carries `schema: "amc.provider/1"`, an `id`, and a `type`:
 
-{"schema":"abix.plugin/1","id":1,"type":"CAPABILITIES", "language":"cpp","roles":["frontend","backend"], "provider_version":"0.5.2","features":["templates","interfaces"]}
+{"schema":"amc.provider/1","id":1,"type":"CAPABILITIES", "language":"cpp","roles":["frontend","backend"], "provider_version":"0.7.0","features":["templates","interfaces"]}
 
-{"schema":"abix.plugin/1","id":2,"type":"DESCRIBE_RESULT", "provider":{"language":"cpp","roles":["frontend","backend"], "protocol":"jsonl-v1","provider_version":"0.5.2"}}
+{"schema":"amc.provider/1","id":2,"type":"DESCRIBE_RESULT", "provider":{"language":"cpp","roles":["frontend","backend"], "protocol":"jsonl-v1","provider_version":"0.7.0"}}
 
-{"schema":"abix.plugin/1","id":3,"type":"ERROR", "code":"PLUGIN-CAPABILITY-FAILED","message":"..."}
+{"schema":"amc.provider/1","id":3,"type":"ERROR", "code":"PLUGIN-CAPABILITY-FAILED","message":"..."}
 
 ## Failure modes
 

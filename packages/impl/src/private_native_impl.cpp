@@ -10,7 +10,7 @@ module;
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Type.h>
 
-module skl.amc.impl:private_native_impl;
+module skl.amc.impl;
 import :private_native;
 import skl.amc.core;
 import skl.amc.lang;
@@ -32,8 +32,6 @@ import skl.amc.lang;
  */
 import skl.amc.lang;
 import skl.amc.core;
-
-
 
 
 namespace skl::amc::lang::frontend::cpp {

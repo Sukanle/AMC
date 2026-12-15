@@ -27,8 +27,7 @@ module;
 #include <format>
 
 
-module skl.amc.pass:semantic;
-import skl.amc.pass;
+module skl.amc.pass;
 import skl.amc.core;
 
 namespace skl::amc::pass {

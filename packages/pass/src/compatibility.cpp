@@ -23,8 +23,7 @@ module;
 #include <format>
 
 
-module skl.amc.pass:compatibility;
-import skl.amc.pass;
+module skl.amc.pass;
 import skl.amc.core;
 
 namespace skl::amc::pass {

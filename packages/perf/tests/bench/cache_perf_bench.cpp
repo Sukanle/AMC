@@ -71,7 +71,7 @@ skl::amc::InstantiationBuildInputs make_inputs(size_t index, const char *source 
 
 void write_text(const fs::path &path, const std::string &text) {
     if (auto error = skl::amc::support::write_text_file(path.string(), text))
-        throw std::runtime_error("write " + path.string() + ": " + llvm::toString(std::move(error)));
+        throw std::runtime_error("write " + path.string() + ": " + skl::amc::support::error_message(std::move(error)));
 }
 
 fs::path make_root(const char *name) {

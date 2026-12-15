@@ -18,7 +18,6 @@ module;
  */
 
 
-
 #include <filesystem>
 #include <utility>
 
@@ -36,8 +35,7 @@ module;
 #include <format>
 #include <llvm/ADT/StringRef.h>
 
-module skl.amc.backend:cpp_backend;
-import skl.amc.backend;
+module skl.amc.backend;
 import skl.amc.lang;
 import skl.amc.core;
 import skl.amc.impl;

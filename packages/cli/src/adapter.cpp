@@ -32,8 +32,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include <string_view>
 
-module skl.amc.cli:adapter;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.pass;
 import skl.amc.artifact;

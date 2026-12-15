@@ -2,12 +2,9 @@
 // Written by tools/gen_native_partitions.py.
 module;
 #include "SKL/AMC/Macros.h"
-#include <cstdint>
-#include <optional>
-#include <string>
-#include <vector>
 
 export module skl.amc.backend:wasm_wasm_api;
+import std.compat;
 
 export import :wasm_contract_api;
 export import :wasm_classify_api;

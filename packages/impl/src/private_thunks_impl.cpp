@@ -16,7 +16,7 @@ module;
 #include <vector>
 #include <llvm/ADT/StringRef.h>
 
-module skl.amc.impl:private_thunks_impl;
+module skl.amc.impl;
 import :private_thunks;
 import :private_native;
 import skl.amc.core;
@@ -41,13 +41,10 @@ import skl.amc.lang;
 import skl.amc.core;
 
 
-
-
-
 namespace skl::amc::lang::frontend::cpp {
 
 ThunkEmitter::ThunkEmitter(amc::ABIModule &module, const amc::lang::Config &config,
-    std::vector<NativeAdapt> &adaptations, llvm::StringRef base, amc::semantic::SemanticModule &semantic)
+    std::vector<NativeAdapt> &adaptations, std::string_view base, amc::semantic::SemanticModule &semantic)
     : module_(module)
     , config_(config)
     , adaptations_(adaptations)

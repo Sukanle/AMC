@@ -21,8 +21,10 @@ module;
 #include <vector>
 #include <utility>
 
+#include <algorithm>
 #include <filesystem>
 #include <stdint.h>
+#include <string_view>
 #include <toml++/toml.h>
 #include <cstdint>
 namespace skl::mics::ct {}
@@ -31,8 +33,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.compilation:config;
-import skl.amc.compilation;
+module skl.amc.compilation;
 import skl.amc.core;
 
 namespace skl::amc::compilation {
@@ -55,6 +56,532 @@ bool parse_exports(const toml::table &table, std::vector<ExportSpec> &exports, s
             for (const auto &symbol : *symbols)
                 result.symbols.push_back(symbol.value_or(""));
         exports.push_back(std::move(result));
+    }
+    return true;
+}
+
+namespace {
+
+// A plugin manifest name is NUL-terminated and bounded by the ABIX wire type.
+constexpr size_t max_plugin_name = 255;
+constexpr size_t max_plugin_dependencies = 64;
+constexpr size_t max_plugin_capabilities = 256;
+
+bool parse_semver(std::string_view text, SemVer &version, std::string &error, const char *field) {
+    version = {};
+    uint32_t *parts[] = {&version.major, &version.minor, &version.patch};
+    size_t part = 0;
+    size_t digits = 0;
+    for (const char c : text) {
+        if (c == '.') {
+            if (digits == 0 || ++part >= 3) {
+                error = std::string(field) + " must be a semver triple (major.minor.patch): " + std::string(text);
+                return false;
+            }
+            digits = 0;
+            continue;
+        }
+        if (c < '0' || c > '9') {
+            error = std::string(field)
+                  + " must be a semver triple with no pre-release or build metadata: "
+                  + std::string(text);
+            return false;
+        }
+        if (digits == 1 && *parts[part] == 0) {
+            error = std::string(field) + " has a leading zero: " + std::string(text);
+            return false;
+        }
+        const uint64_t next = static_cast<uint64_t>(*parts[part]) * 10 + static_cast<uint64_t>(c - '0');
+        if (next > UINT32_MAX) {
+            error = std::string(field) + " is out of range: " + std::string(text);
+            return false;
+        }
+        *parts[part] = static_cast<uint32_t>(next);
+        ++digits;
+    }
+    if (part != 2 || digits == 0) {
+        error = std::string(field) + " must be a semver triple (major.minor.patch): " + std::string(text);
+        return false;
+    }
+    return true;
+}
+
+bool parse_hash128(std::string_view text, Hash128 &hash) {
+    if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text.remove_prefix(2);
+    if (text.size() != 32) return false;
+    const auto digit = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    const auto parse16 = [&](std::string_view part, uint64_t &out) {
+        out = 0;
+        for (const char c : part) {
+            const int nibble = digit(c);
+            if (nibble < 0) return false;
+            out = (out << 4) | static_cast<uint64_t>(nibble);
+        }
+        return true;
+    };
+    uint64_t high = 0, low = 0;
+    if (!parse16(text.substr(0, 16), high) || !parse16(text.substr(16, 16), low)) return false;
+    hash = Hash128{low, high};
+    return true;
+}
+
+bool reject_unknown_keys(
+    const toml::table &table, std::initializer_list<std::string_view> known, const char *where, std::string &error) {
+    for (auto &&[key, value] : table) {
+        const std::string_view name = key.str();
+        if (std::find(known.begin(), known.end(), name) != known.end()) continue;
+        error = std::string(where) + " has an unknown key: " + std::string(name);
+        return false;
+    }
+    return true;
+}
+
+bool parse_enumerated(std::string_view text, std::initializer_list<std::pair<std::string_view, uint32_t>> values,
+    uint32_t &out, const char *field, std::string &error) {
+    for (const auto &[name, value] : values)
+        if (text == name) {
+            out = value;
+            return true;
+        }
+    error = std::string(field) + " has an unsupported value: " + std::string(text);
+    return false;
+}
+
+}   // namespace
+
+bool parse_plugin_policy(const toml::table &table, PluginPolicy &policy, std::string &error) {
+    policy = PluginPolicy{};
+    const auto *plugin = table["plugin"].as_table();
+    if (!plugin) {
+        if (table.contains("plugin")) {
+            error = "[plugin] must be a table";
+            return false;
+        }
+        return true;
+    }
+    if (!reject_unknown_keys(*plugin, {"tier", "host", "host_build_id", "loader", "metadata_transport", "image_layout"},
+            "[plugin]", error))
+        return false;
+
+    const std::string tier = (*plugin)["tier"].value_or(std::string{});
+    uint32_t tier_value = 0;
+    if (!parse_enumerated(tier,
+            {
+                {"t3", 3},
+                {"t4", 4}
+    },
+            tier_value, "[plugin].tier", error))
+        return false;
+    policy.tier = static_cast<PluginTier>(tier_value);
+    policy.host = (*plugin)["host"].value_or(std::string{});
+    if (policy.host.empty()) {
+        error = "[plugin] requires host";
+        return false;
+    }
+    policy.loader = (*plugin)["loader"].value_or(std::string{});
+    uint32_t transport = 0;
+    if (!parse_enumerated((*plugin)["metadata_transport"].value_or(std::string("embedded")),
+            {
+                { "embedded", 0},
+                {"encrypted", 1},
+                {  "sidecar", 2}
+    },
+            transport, "[plugin].metadata_transport", error))
+        return false;
+    policy.metadata_transport = static_cast<MetadataTransport>(transport);
+    uint32_t layout = 0;
+    if (!parse_enumerated((*plugin)["image_layout"].value_or(std::string("standard")),
+            {
+                {   "standard", 0},
+                {"virtualized", 1}
+    },
+            layout, "[plugin].image_layout", error))
+        return false;
+    policy.image_layout = static_cast<ImageLayout>(layout);
+
+    if (const auto host_build_id = (*plugin)["host_build_id"].value<std::string>()) {
+        if (!parse_hash128(*host_build_id, policy.host_build_id)) {
+            error = "[plugin].host_build_id must be 32 hex digits (optionally 0x-prefixed)";
+            return false;
+        }
+        policy.has_host_build_id = true;
+    }
+    if (policy.tier == PluginTier::T4 && !policy.has_host_build_id) {
+        error = "[plugin] tier t4 requires host_build_id";
+        return false;
+    }
+    if (policy.tier == PluginTier::T4 && table["adapt"].as_array()) {
+        error = "[plugin] tier t4 does not accept [[adapt]]: a T4 module owns the host layout";
+        return false;
+    }
+    // A plugin manifest carries a version, so an unparsable [package].version
+    // would have no faithful encoding. A leaf artifact keeps the old freedom.
+    const auto version = table["package"]["version"].value<std::string>();
+    if (!version) {
+        error = "[plugin] requires [package].version";
+        return false;
+    }
+    {
+        SemVer parsed{};
+        if (!parse_semver(*version, parsed, error, "[package].version")) return false;
+    }
+
+    std::vector<std::string> seen;
+    if (const auto *requirement_entries = table["requires"].as_array()) {
+        if (requirement_entries->size() > max_plugin_dependencies) {
+            error = "[[requires]] exceeds the ABIX limit of 64 dependencies";
+            return false;
+        }
+        for (const auto &entry : *requirement_entries) {
+            const auto *record = entry.as_table();
+            if (!record) {
+                error = "[[requires]] must be a table";
+                return false;
+            }
+            if (!reject_unknown_keys(*record, {"interface", "min", "max", "abi_hash"}, "[[requires]]", error))
+                return false;
+            PluginRequirement requirement;
+            requirement.interface_name = (*record)["interface"].value_or(std::string{});
+            if (requirement.interface_name.empty()) {
+                error = "[[requires]] requires interface";
+                return false;
+            }
+            if (requirement.interface_name.size() > max_plugin_name) {
+                error = "[[requires]].interface exceeds 255 bytes";
+                return false;
+            }
+            if (std::find(seen.begin(), seen.end(), requirement.interface_name) != seen.end()) {
+                error = "duplicate [[requires]]: " + requirement.interface_name;
+                return false;
+            }
+            seen.push_back(requirement.interface_name);
+            if (const auto min = (*record)["min"].value<std::string>())
+                if (!parse_semver(*min, requirement.min_version, error, "[[requires]].min")) return false;
+            if (const auto max = (*record)["max"].value<std::string>()) {
+                if (!parse_semver(*max, requirement.max_version, error, "[[requires]].max")) return false;
+            } else {
+                requirement.any_version = true;
+            }
+            if (requirement.any_version) requirement.max_version = {};
+            if (!requirement.any_version && requirement.max_version < requirement.min_version) {
+                error = "[[requires]] max is lower than min: " + requirement.interface_name;
+                return false;
+            }
+            if (const auto hash = (*record)["abi_hash"].value<std::string>()) {
+                if (!parse_hash128(*hash, requirement.abi_hash)) {
+                    error = "[[requires]].abi_hash must be 32 hex digits (optionally 0x-prefixed)";
+                    return false;
+                }
+                requirement.pinned = true;
+            }
+            policy.requirements.push_back(std::move(requirement));
+        }
+    }
+
+    seen.clear();
+    if (const auto *provides = table["provides"].as_array()) {
+        if (provides->size() > max_plugin_capabilities) {
+            error = "[[provides]] exceeds the ABIX limit of 256 capabilities";
+            return false;
+        }
+        for (const auto &entry : *provides) {
+            const auto *record = entry.as_table();
+            if (!record) {
+                error = "[[provides]] must be a table";
+                return false;
+            }
+            if (!reject_unknown_keys(*record, {"interface"}, "[[provides]]", error)) return false;
+            PluginCapability capability;
+            capability.interface_name = (*record)["interface"].value_or(std::string{});
+            if (capability.interface_name.empty()) {
+                error = "[[provides]] requires interface";
+                return false;
+            }
+            if (capability.interface_name.size() > max_plugin_name) {
+                error = "[[provides]].interface exceeds 255 bytes";
+                return false;
+            }
+            if (std::find(seen.begin(), seen.end(), capability.interface_name) != seen.end()) {
+                error = "duplicate [[provides]]: " + capability.interface_name;
+                return false;
+            }
+            seen.push_back(capability.interface_name);
+            policy.provides.push_back(std::move(capability));
+        }
+    }
+
+    policy.present = true;
+    return true;
+}
+
+bool bind_plugin_interfaces(const PluginPolicy &policy, const ABIModule &module, std::string &error) {
+    if (!policy.present) return true;
+    for (const auto &capability : policy.provides) {
+        const bool defined = std::any_of(module.interfaces.begin(), module.interfaces.end(),
+            [&](const InterfaceRecord &record) { return record.name == capability.interface_name; });
+        if (!defined) {
+            error = "[[provides]] references an interface this artifact does not define: " + capability.interface_name;
+            return false;
+        }
+    }
+    for (const auto &requirement : policy.requirements) {
+        const bool defined = std::any_of(module.interfaces.begin(), module.interfaces.end(),
+            [&](const InterfaceRecord &record) { return record.name == requirement.interface_name; });
+        if (defined) {
+            error = "[[requires]] references an interface this artifact defines; declare it in [[provides]]: "
+                  + requirement.interface_name;
+            return false;
+        }
+    }
+    return true;
+}
+
+// Find a local interface record by name (or id) without assuming a layout.
+const amc::InterfaceRecord *find_interface_by_name(const amc::ABIModule &module, std::string_view name) {
+    for (const auto &record : module.interfaces)
+        if (record.name == name) return &record;
+    return nullptr;
+}
+
+std::string type_name_of(const amc::ABIModule &module, amc::Hash128 id) {
+    for (const auto &type : module.types)
+        if (type.id == id) return type.name;
+    return "an unnamed type";
+}
+
+// Copy a host interface contract into the module. The host's record id and
+// method signatures are kept verbatim: a locally recomputed hash would make a
+// matching declaration accidentally compatible instead of proving the host's
+// identity.
+bool import_interface(
+    const amc::ABIModule &host, const amc::InterfaceRecord &host_record, amc::ABIModule &module, std::string &error) {
+    for (const auto &local : module.interfaces) {
+        if (local.id == host_record.id) return true;
+        if (local.name == host_record.name) {
+            error = "interface_ref "
+                  + host_record.name
+                  + " conflicts with a local [[interface]] of the same name and a different contract";
+            return false;
+        }
+    }
+    for (uint32_t i = 0; i < host_record.method_count; ++i) {
+        const auto &method = host.interface_methods[host_record.method_begin + i];
+        const auto has_type = [&](amc::Hash128 id) {
+            return std::any_of(
+                module.types.begin(), module.types.end(), [&](const amc::Type &type) { return type.id == id; });
+        };
+        if (!has_type(method.return_type)) {
+            error = "interface_ref "
+                  + host_record.name
+                  + " requires exported type "
+                  + type_name_of(host, method.return_type)
+                  + " (return type of "
+                  + method.name
+                  + ")";
+            return false;
+        }
+        for (const auto &parameter : method.parameters)
+            if (!has_type(parameter.type_id)) {
+                error = "interface_ref "
+                      + host_record.name
+                      + " requires exported type "
+                      + type_name_of(host, parameter.type_id)
+                      + " (parameter of "
+                      + method.name
+                      + ")";
+                return false;
+            }
+    }
+    amc::InterfaceRecord record = host_record;
+    record.method_begin = static_cast<uint32_t>(module.interface_methods.size());
+    module.interfaces.push_back(record);
+    for (uint32_t i = 0; i < host_record.method_count; ++i)
+        module.interface_methods.push_back(host.interface_methods[host_record.method_begin + i]);
+    return true;
+}
+
+bool resolve_interfaces(
+    const toml::table &config, amc::ABIModule &module, const std::filesystem::path &source_base, std::string &error) {
+    const auto *interfaces = config["interface"].as_array();
+    if (interfaces) {
+        for (auto &&entry : *interfaces) {
+            const auto *table = entry.as_table();
+            if (!table) continue;
+            const std::string name = (*table)["name"].value_or("");
+            if (name.empty()) {
+                error = "[[interface]] requires a name";
+                return false;
+            }
+            for (const auto &existing : module.interfaces)
+                if (existing.name == name) {
+                    error = "duplicate [[interface]]: " + name;
+                    return false;
+                }
+            const auto *methods = (*table)["methods"].as_array();
+            if (!methods || methods->empty()) {
+                error = "[[interface]] requires at least one method: " + name;
+                return false;
+            }
+            amc::InterfaceRecord record;
+            record.name = name;
+            record.version = static_cast<uint32_t>((*table)["version"].value_or(int64_t{1}));
+            record.method_begin = static_cast<uint32_t>(module.interface_methods.size());
+            record.method_count = 0;
+            for (auto &&value : *methods) {
+                const std::string method_name = value.value_or("");
+                const amc::Function *function = nullptr;
+                size_t matches = 0;
+                for (const auto &candidate : module.functions)
+                    if (candidate.name == method_name) {
+                        if (function == nullptr) function = &candidate;
+                        ++matches;
+                    }
+                if (matches == 0) {
+                    error = "[[interface]] method references an unknown function: " + method_name;
+                    return false;
+                }
+                if (matches > 1) {
+                    error = "[[interface]] method is ambiguous over overloads: "
+                          + method_name
+                          + " (give each overload a distinct exported name or thunk)";
+                    return false;
+                }
+                amc::InterfaceMethod method;
+                method.interface_id = Hash128{};   // filled once the id is known
+                method.name = function->name;
+                method.signature = function->signature;
+                method.return_type = function->return_type;
+                method.parameters = function->params;
+                method.slot = record.method_count;
+                module.interface_methods.push_back(std::move(method));
+                ++record.method_count;
+            }
+            record.id = amc::interface_hash(record, module.interface_methods);
+            for (uint32_t i = 0; i < record.method_count; ++i)
+                module.interface_methods[record.method_begin + i].interface_id = record.id;
+            module.interfaces.push_back(record);
+        }
+    }
+    const auto *implementations = config["implements"].as_array();
+    if (implementations) {
+        for (auto &&entry : *implementations) {
+            const auto *table = entry.as_table();
+            if (!table) continue;
+            std::string interface_name = (*table)["interface"].value_or("");
+            const std::string interface_ref = (*table)["interface_ref"].value_or("");
+            const std::string type_name = (*table)["type"].value_or("");
+            if (interface_name.empty() == interface_ref.empty()) {
+                error = "[[implements]] requires exactly one of interface or interface_ref";
+                return false;
+            }
+            if (type_name.empty()) {
+                error = "[[implements]] requires a type";
+                return false;
+            }
+            bool external = false;
+            if (!interface_ref.empty()) {
+                const size_t separator = interface_ref.rfind('#');
+                if (separator == std::string::npos || separator == 0 || separator + 1 == interface_ref.size()) {
+                    error = "[[implements]].interface_ref must be <artifact>#<Interface>";
+                    return false;
+                }
+                const std::string ref_path = interface_ref.substr(0, separator);
+                const std::string ref_name = interface_ref.substr(separator + 1);
+                std::filesystem::path host_path = ref_path;
+                if (host_path.is_relative()) host_path = source_base / host_path;
+                amc::ABIModule host;
+                std::string read_error;
+                if (!amc::read_abix(host_path.string(), host, read_error)) {
+                    error = "cannot read interface_ref host " + host_path.string() + ": " + read_error;
+                    return false;
+                }
+                const amc::InterfaceRecord *host_record = find_interface_by_name(host, ref_name);
+                if (host_record == nullptr) {
+                    error = "interface_ref names an interface the host does not declare: " + ref_name;
+                    return false;
+                }
+                if (!import_interface(host, *host_record, module, error)) return false;
+                interface_name = ref_name;
+                external = true;
+            }
+            const amc::InterfaceRecord *contract = find_interface_by_name(module, interface_name);
+            if (!contract) {
+                error = "[[implements]] references an unknown interface: " + interface_name;
+                return false;
+            }
+            const amc::Hash128 concrete = amc::find_type_id_by_spelling(module, type_name);
+            if (concrete == Hash128{}) {
+                error = "[[implements]] references an unknown type: " + type_name;
+                return false;
+            }
+            // Interface methods ordered by slot.
+            std::vector<const amc::InterfaceMethod *> ordered;
+            for (uint32_t i = 0; i < contract->method_count; ++i)
+                ordered.push_back(&module.interface_methods[contract->method_begin + i]);
+            std::sort(ordered.begin(), ordered.end(),
+                [](const amc::InterfaceMethod *a, const amc::InterfaceMethod *b) { return a->slot < b->slot; });
+            const auto *methods = (*table)["methods"].as_array();
+            if (!methods || methods->size() != ordered.size()) {
+                error = "[[implements]] must bind every interface method of " + interface_name;
+                return false;
+            }
+            amc::InterfaceImplementation implementation;
+            implementation.interface_id = contract->id;
+            implementation.concrete_type = concrete;
+            implementation.binding_begin = static_cast<uint32_t>(module.method_bindings.size());
+            implementation.binding_count = 0;
+            size_t position = 0;
+            for (auto &&value : *methods) {
+                const std::string function_name = value.value_or("");
+                const amc::Function *function = nullptr;
+                size_t matches = 0;
+                for (const auto &candidate : module.functions)
+                    if (candidate.name == function_name) {
+                        if (function == nullptr) function = &candidate;
+                        ++matches;
+                    }
+                if (matches == 0) {
+                    error = "[[implements]] method references an unknown function: " + function_name;
+                    return false;
+                }
+                if (matches > 1) {
+                    error = "[[implements]] method is ambiguous over overloads: "
+                          + function_name
+                          + " (bind a distinct thunk symbol instead)";
+                    return false;
+                }
+                if (external) {
+                    // The adapter's name is local; its call shape must match the
+                    // host method exactly (return type, parameter order/types).
+                    const auto &method = *ordered[position];
+                    bool same = function->return_type == method.return_type
+                             && function->params.size() == method.parameters.size();
+                    for (size_t i = 0; same && i < method.parameters.size(); ++i)
+                        same = function->params[i].type_id == method.parameters[i].type_id;
+                    if (!same) {
+                        error = "[[implements]].interface_ref adapter signature does not match host method "
+                              + method.name
+                              + ": "
+                              + function_name;
+                        return false;
+                    }
+                }
+                amc::MethodBinding binding;
+                binding.interface_id = contract->id;
+                binding.method_signature = ordered[position]->signature;
+                binding.slot = ordered[position]->slot;
+                binding.native_function = function->signature;
+                module.method_bindings.push_back(binding);
+                ++implementation.binding_count;
+                ++position;
+            }
+            module.implementations.push_back(implementation);
+        }
     }
     return true;
 }

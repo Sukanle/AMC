@@ -126,6 +126,62 @@ The policy applies to generated C++ thunks and Zig slice/accessor helpers. The R
 | `name`    | string | Package name (recorded in the artifact and the metadata region) |
 | `version` | string | Version string (independent of the `.abix` format version)      |
 
+When `[plugin]` is present, `version` must be a strict `major.minor.patch` triple: ABIX encodes it as `abix_semver` and has no field for pre-release or build metadata. A leaf artifact keeps the old free-form version.
+
+### `[plugin]` — module distribution policy
+
+`[plugin]` describes how a module is distributed and loaded. It is policy, not an ABI fact: it never enters `TypeID`, `LayoutHash`, `CALL_ABI` or `ABIHash`. The policy is stored in the optional `PLUGIN_POLICY` section of the `.abix` image (and mirrored in `<artifact>.meta`); the section is not marked required, so a reader that predates it skips it. `amc build` writes both; `amc plugin manifest` reads the section and falls back to the sidecar. A module without `[plugin]` is a legal leaf module.
+
+```toml
+[plugin]
+tier = "t3"                         # t3 | t4
+host = "../../kernel/kernel.abix"   # host artifact: interface identity comes from here
+host_build_id = "0x…"               # required for t4; 32 hex digits
+loader = "vendor-aes"               # host registry loader_id (informational)
+metadata_transport = "encrypted"    # embedded | encrypted | sidecar
+image_layout = "standard"           # standard | virtualized
+```
+
+| Field                | Type   | Description                                                           |
+| -------------------- | ------ | --------------------------------------------------------------------- |
+| `tier`               | string | `t3` (declared interfaces) or `t4` (native internals, per host build) |
+| `host`               | string | Host artifact path or name; required                                  |
+| `host_build_id`      | string | 128-bit ELF BuildID of the host; required for `t4`                    |
+| `loader`             | string | Host registry `loader_id`; recorded, not interpreted by AMC           |
+| `metadata_transport` | string | How metadata reaches the host; `encrypted` forbids layout coverage    |
+| `image_layout`       | string | `standard` or `virtualized` pre-pack image                            |
+
+Unknown keys, unknown enum values and counts over the ABIX limits (64 dependencies, 256 capabilities, 255-byte names) fail the build. `t4` also rejects `[[adapt]]`: a T4 module owns the host layout, so a value-shape adapter would hide drift instead of reporting it.
+
+### `[[requires]]` — a host interface this module needs
+
+```toml
+[[requires]]
+interface = "IRenderBackend"   # must be provided by the host artifact
+min = "1.0.0"
+max = "1.9.9"                  # omit = any version
+abi_hash = "0x…"               # optional exact ABI pin
+```
+
+`min`/`max` are inclusive **module** version bounds for the host artifact, `min` defaults to `0.0.0`, and omitting `max` means `ANY_VERSION`. The required interface name is proved against the host artifact; it is not a second version range (ABIX has no require-side interface version). `abi_hash` is the host's `ABIHash` when present; `0x` is optional. A requirement that names an interface this artifact defines is a contradiction and fails the build.
+
+`amc build` records all of this in `.abix.meta`; `amc plugin manifest` reads it back and emits `abix_plugin_query`:
+
+```bash
+amc plugin manifest out/mod.abix --host out/kernel.abix -o amc_plugin.c
+```
+
+The emitter groups every `[[requires]]` onto the one host module, intersects their module-version ranges, and refuses a host artifact outside that range. `[[provides]]` uses the host's `interface_id` when the host declares the same contract; a same-name/different-contract interface is an error.
+
+### `[[provides]]` — an interface this module implements
+
+```toml
+[[provides]]
+interface = "IOverlay"   # must be defined by this file's [[interface]]
+```
+
+A capability AMC cannot prove is an error, never a guess: the name must match an `[[interface]]` record in the same artifact. The host's `interface_id` is what the capability carries, not a locally recomputed hash.
+
 ### `[[import]]`
 
 Exactly one import per file. It selects the language frontend and the source.
@@ -332,11 +388,14 @@ The interface identity is a content hash over the name, version and ordered meth
 
 ### `[[implements]]` — bind a concrete type to an interface
 
-| Field       | Type     | Description                                                                                                                    |
-| ----------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `interface` | string   | The `[[interface]]` this implementation satisfies                                                                              |
-| `type`      | string   | The concrete type implementing it                                                                                              |
-| `methods`   | string[] | In slot order, the recorded adapter function bound to each interface method; its count must equal the interface's method count |
+| Field           | Type     | Description                                                                                                                    |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `interface`     | string   | The local `[[interface]]` this implementation satisfies                                                                        |
+| `interface_ref` | string   | `<artifact>#<Interface>`: bind to the host's interface instead of a local declaration; mutually exclusive with `interface`     |
+| `type`          | string   | The concrete type implementing it                                                                                              |
+| `methods`       | string[] | In slot order, the recorded adapter function bound to each interface method; its count must equal the interface's method count |
+
+`interface_ref` imports the host artifact's `InterfaceRecord` and method contracts verbatim: the capability and the binding carry the **host's** `interface_id` and `interface_version`, never a locally recomputed hash. The module must export every type the interface mentions; the adapter's return type and parameter order/types must match the host method, while its own name stays local. A same-name interface with a different contract, a missing host interface, or a different call shape fails the build. The host path is relative to the `.abic` file.
 
 The binding maps `(interface_id, slot)` to an adapter function signature; the adapter's first parameter is the object handle. ABIX standardises no private vtable: a provider keeps its own layout and virtual functions, and the adapter is the only bridge. `amc generate -l cpp` projects each interface as `k<Name>Interface`, `k<Name>Version`, a `<Name>_<method>_fn` typedef, a `Traits` struct with a typed zero-based `Slots` table (`Traits::slots.<method>`) and the expected signatures, and — when every method takes the object handle first — an `UniqueInterfaceProxy<Traits>`-derived proxy class, so a consumer can declare, bind and call the interface without touching the provider's layout. See [`interface.md`](https://github.com/Sukanle/ABIX/blob/main/docs/abix/interface.md) and ABI-SPEC §19.
 

@@ -17,11 +17,7 @@ module;
  */
 
 
-
-
-
-module skl.amc.pass:pipeline;
-import skl.amc.pass;
+module skl.amc.pass;
 import skl.amc.core;
 
 namespace skl::amc::pass {

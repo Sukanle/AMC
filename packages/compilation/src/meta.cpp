@@ -17,7 +17,6 @@ module;
  */
 
 
-
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -38,8 +37,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.compilation:meta;
-import skl.amc.compilation;
+module skl.amc.compilation;
 import skl.amc.artifact;
 import skl.amc.core;
 

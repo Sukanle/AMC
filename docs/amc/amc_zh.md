@@ -74,6 +74,32 @@ amc build -c package.abic.toml -B build --cache build/.amc-cache
 
 也可以通过 `.abic.toml` 的 `[cache] dir = "..."` 指定。缓存 key 覆盖源码 digest、声明依赖、target 事实和 lowering 规则。快速路径 miss 返回 `not_found`；诊断模式会扫描 manifest 给出精确原因。多个 `amc` 进程使用进程唯一临时目录暂存 entry，再通过 rename 原子提交，因此构建系统可以安全地用多个实例共享一个缓存。
 
+### plugin manifest
+
+为带 `[plugin]` 策略的模块生成回答 `abix_plugin_query` 的 C 翻译单元；ABIX 的 loader 读这个符号，AMC 只负责写。
+
+```bash
+amc plugin manifest out/mod.abix --host out/kernel.abix -o amc_plugin.c
+```
+
+产物的可选 `PLUGIN_POLICY` section 携带 `[plugin]`、`[[requires]]`、`[[provides]]`；`.abix.meta` 为其镜像，供离线 reader 使用。`-c package.abic.toml` 可用配置覆盖 section（包名与版本必须一致）。宿主产物提供依赖名、证明每个所需接口并固定 capability id；有 `[[requires]]` 却读不到宿主是错误。生成物只 include `SKL/ABIX/Plugin/Manifest.h` 与 `SKL/AMC/Plugin/Extension.h`，`amc build` / `amc plugin manifest` 都是输入的纯函数。
+
+### plugin check
+
+把 ABIX 的加载期图规则前移到 CI，宿主安装前就能失败：
+
+```bash
+amc plugin check out/mod.abix \
+    --search-dir out/plugins \
+    --host out/kernel.abix \
+    --build-id 0x… \
+    --format diagnostics-json
+```
+
+校验 manifest 结构与容量、依赖存在、宿主模块版本区间、`abi_hash` pin、所需接口可证、同名异契约 capability、环、重复模块以及 `t4` BuildID pin。输出使用 `amc.diagnostics/1`，`code` 取 ABIX `PluginError` 名（`dependency_missing`、`version_mismatch`、`abi_mismatch`、`invalid_manifest`、`dependency_conflict`、`dependency_cycle`、`duplicate_module`、`capacity_exceeded`、`tier_mismatch`）。有 error 时 exit 1；不可读的搜索目录 / 候选只产生 warning，exit 0。
+
+`--search-dir` 递归扫描 `*.abix`；`--host` 会加入候选集，否则按 `[plugin].host` 的文件名或依赖包名匹配。匹配到多个时报告而不是猜测。
+
 ### inspect / validate
 
 ```bash
@@ -155,6 +181,37 @@ Pass、verify 与 build 诊断共用同一聚合模型；`--error-format json` �
 verify 也会报告调用约定、call ABI、ownership 契约与 error boundary 漂移（`calling_convention_changed`、`call_abi_changed`、`ownership_changed`、`error_boundary_changed`）。这些是契约层变化：不进入 `TypeID`/`LayoutHash`，ownership/error 差异也不会被折叠进 layout 兼容性分类。 类型级字符串编码进入 `TypeID`，但不进入 `LayoutHash`/`CALL_ABI`；改变它报告 `type_encoding_changed` 并标记 `binary=compatible`，因此这对 artifact 仍可作为二进制替换，只是文本契约不同。 全局 `validation` 策略变化报告 `validation_changed`；它同样是代码生成策略，不是机器 ABI 事实，所以 `amc compatibility` 仍兼容，而 `diff`/`verify` 报告策略漂移。
 
 call ABI 是独立的兼容维度。它的 digest 存在可选的 `CALL_ABI` section 中，以函数签名为键，包含寄存器/栈形状（sret、`this`、variadic、eightbyte 分类、vector 寄存器、spill slot、栈偏移与所需栈对齐）。数组必须携带显式 element TypeID；缺失时函数按 unsupported 处理，不再从源拼写猜测。它有意不并入 `signature_hash`：两个函数可以有相同的名义签名，但跨边界仍可能不可调用。`verify`、`diff` 和 `compatibility` 在记录缺失时会重新计算 digest，因此缺少 `CALL_ABI` 的 artifact 不会被当成自动兼容。
+
+### bundle
+
+把分发字节、`.abix` 镜像与 `.abix.meta` sidecar 打成确定性的 `.abixbundle`，或用外部签名信封做绑定校验：
+
+```bash
+amc bundle out/mod.so out/mod.abix out/mod.abix.meta --build-id 0x… -o dist/
+amc bundle --verify dist/mod-<build_id>.abixbundle --signature out/mod.sig
+```
+
+容器原样保存字节：压缩或加密是分发方的事，不改变 AMC 记录的摘要。它携带三个互不替代的事实：
+
+| 字段              | 覆盖范围                              |
+| ----------------- | ------------------------------------- |
+| `artifact_digest` | 载荷字节的 SHA-256（可能已加密/压缩） |
+| `image_digest`    | 规范 `.abix` 镜像的 SHA-256           |
+| `bundle_digest`   | 容器自身的 SHA-256，用于篡改检测      |
+
+`--signature` 接受外部 signer 产出的 `abix.signature/1` 信封：
+
+```json
+{
+  "schema": "abix.signature/1",
+  "algorithm": "ed25519",
+  "artifact_digest": "sha256:…",
+  "image_digest": "sha256:…",
+  "signature": "<opaque signer output>"
+}
+```
+
+AMC 只校验**摘要绑定**（信封声明的正是这些字节），不实现签名算法、不管理密钥；宿主仍需调用 `abix_integrity_provider.verify(digest, signature)`。篡改后的 bundle、缺签名或摘要不符都 fail-closed。**hash 不是签名**：`bundle_digest` 只证明容器完整，不证明可信方签过名。
 
 ### `amc target`
 
@@ -271,7 +328,7 @@ amc --describe-language zig       # zig backend protocol=jsonl-v1
 
 每个 `amc-<language>` 可执行文件都是独立 provider；`amc` 依据 manifest、`.abic.toml` 的 `language` 字段或 `generate` / `frontend` 的 `-l` 选择对应 provider。新增语言只是一个独立的 provider 进程，不改变 ABIX IR——见 [`LANGUAGE-PLUGIN.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/LANGUAGE-PLUGIN.md)。
 
-provider 使用 `abix.plugin/1` JSONL 协议：`HELLO`/`READY`、`QUERY_CAPABILITIES`、`DESCRIBE`、用于 frontend 提取的 `ANALYZE`，以及用于 backend 投影的 `PROJECT`。driver 会关联 `id`、校验能力广告、把 capability stderr 采集为 `diagnostics`，并支持 `CANCEL` 与 `AMC_PROVIDER_TIMEOUT_MS`（未设置时禁用）来处理卡住的 provider。
+provider 使用 `amc.provider/1` JSONL 协议：`HELLO`/`READY`、`QUERY_CAPABILITIES`、`DESCRIBE`、用于 frontend 提取的 `ANALYZE`，以及用于 backend 投影的 `PROJECT`。driver 会关联 `id`、校验能力广告、把 capability stderr 采集为 `diagnostics`，并支持 `CANCEL` 与 `AMC_PROVIDER_TIMEOUT_MS`（未设置时禁用）来处理卡住的 provider。
 
 ### metadata
 

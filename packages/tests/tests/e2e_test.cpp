@@ -65,7 +65,7 @@ bool keep_artifacts() {
 
 void cleanup(const std::string &path) {
     if (keep_artifacts()) return;
-    std::remove(path.c_str());
+    std::filesystem::remove(path);
 }
 
 std::vector<uint8_t> read_bytes(const std::string &path) {

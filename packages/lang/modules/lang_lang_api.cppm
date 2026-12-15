@@ -2,14 +2,9 @@
 // Written by tools/gen_native_partitions.py.
 module;
 #include "SKL/AMC/Macros.h"
-#include <atomic>
-#include <stdint.h>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 export module skl.amc.lang:lang_api;
+import std.compat;
 
 export import :target_api;
 import skl.amc.core;

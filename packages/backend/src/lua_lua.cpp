@@ -34,8 +34,7 @@ module;
 #include <functional>
 #include <optional>
 
-module skl.amc.backend:lua_lua;
-import skl.amc.backend;
+module skl.amc.backend;
 import skl.amc.core;
 
 namespace skl::amc {

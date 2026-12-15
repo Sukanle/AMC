@@ -110,6 +110,32 @@ amc build -c package.abic.toml -B build --cache build/.amc-cache
 
 The cache can also be selected with `[cache] dir = "..."` in `.abic.toml`. Entries are keyed by the source digest, declared dependencies, target facts and lowering rules. A miss on the fast path returns `not_found`; diagnosis mode scans manifests to report the precise reason. Concurrent `amc` processes stage entries in process-unique temporary directories and commit with rename, so a build system can safely run several instances against one cache.
 
+### `amc plugin manifest`
+
+Emits the C translation unit that answers `abix_plugin_query` for a module with a `[plugin]` policy. ABIX's loader reads that symbol; AMC only writes it.
+
+```bash
+amc plugin manifest out/mod.abix --host out/kernel.abix -o amc_plugin.c
+```
+
+The artifact's optional `PLUGIN_POLICY` section carries `[plugin]`, `[[requires]]` and `[[provides]]`; `.abix.meta` mirrors it for offline readers. `-c package.abic.toml` overrides the section with the configuration (it must describe the same package name and version). The host artifact supplies the dependency name, proves every required interface and pins the capability ids; `[[requires]]` with no readable host is an error. The generated source includes only `SKL/ABIX/Plugin/Manifest.h` and `SKL/AMC/Plugin/Extension.h`, and `amc build`/`amc plugin manifest` are pure functions of their inputs.
+
+### `amc plugin check`
+
+Runs ABIX's load-time graph rules in CI, so a broken graph fails before a host tries to install it:
+
+```bash
+amc plugin check out/mod.abix \
+    --search-dir out/plugins \
+    --host out/kernel.abix \
+    --build-id 0x… \
+    --format diagnostics-json
+```
+
+Checks manifest structure and capacity, dependency existence, host module version range, `abi_hash` pin, required-interface provability, same-name/ different-contract capabilities, cycles, duplicate modules and `t4` BuildID pinning. Diagnostics use `amc.diagnostics/1`; the `code` is the ABIX `PluginError` name (`dependency_missing`, `version_mismatch`, `abi_mismatch`, `invalid_manifest`, `dependency_conflict`, `dependency_cycle`, `duplicate_module`, `capacity_exceeded`, `tier_mismatch`). Exit 1 on an error; warnings (unreadable search directories or candidates) keep exit 0.
+
+`--search-dir` is scanned recursively for `*.abix`; `--host` is added to the candidate set, and otherwise `[plugin].host` is matched by file name or by the dependency's package name. Ambiguous matches are reported, never guessed.
+
 ### `amc inspect` / `amc validate`
 
 ```bash
@@ -195,6 +221,37 @@ Pass, verify and build diagnostics use the same aggregation model; `abix.error/1
 Verification also reports calling-convention, call-ABI, ownership-contract and error-boundary drift (`calling_convention_changed`, `call_abi_changed`, `ownership_changed`, `error_boundary_changed`). These are contract-level changes: they never enter `TypeID`/`LayoutHash`, and ownership/error differences are not folded into the layout compatibility classification. A type-level string encoding is part of `TypeID` but not `LayoutHash`/`CALL_ABI`; changing it reports `type_encoding_changed` and sets `binary=compatible`, so the artifact pair remains usable as a binary drop-in while the text contract is different. A change to the global `validation` policy is reported as `validation_changed`; it is also a code-generation policy, not a machine-ABI fact, so `amc compatibility` stays compatible while `diff`/`verify` report the policy drift.
 
 Call ABI is a separate compatibility dimension. Its digest is stored in the optional `CALL_ABI` section, keyed by function signature, and includes register/stack shape (sret, `this`, variadic, eightbyte classes, vector registers, spill slots, stack offsets and required stack alignment). An array must carry an explicit element TypeID; a missing identity makes the function unsupported instead of guessed from the source spelling. The digest is deliberately not folded into `signature_hash`: two functions can share a nominal signature and still be uncallable across a boundary. `verify`, `diff` and `compatibility` recompute the digest when a record is missing, so an artifact without `CALL_ABI` is not treated as automatically compatible.
+
+### `amc bundle`
+
+Packages the distributed bytes, the `.abix` image and the `.abix.meta` sidecar into one deterministic `.abixbundle`, or verifies a detached signature envelope against it:
+
+```bash
+amc bundle out/mod.so out/mod.abix out/mod.abix.meta --build-id 0x… -o dist/
+amc bundle --verify dist/mod-<build_id>.abixbundle --signature out/mod.sig
+```
+
+The container stores bytes verbatim: compression or encryption is the distributor's job and does not change what AMC records. It carries three separate facts, never interchangeable:
+
+| Field             | Covers                                                       |
+| ----------------- | ------------------------------------------------------------ |
+| `artifact_digest` | SHA-256 of the payload bytes (possibly encrypted/compressed) |
+| `image_digest`    | SHA-256 of the canonical `.abix` image                       |
+| `bundle_digest`   | SHA-256 of the container itself, for tamper detection        |
+
+`--signature` takes an `abix.signature/1` envelope produced by an external signer:
+
+```json
+{
+  "schema": "abix.signature/1",
+  "algorithm": "ed25519",
+  "artifact_digest": "sha256:…",
+  "image_digest": "sha256:…",
+  "signature": "<opaque signer output>"
+}
+```
+
+AMC verifies the **digest binding** only (the envelope names these exact bytes). It does not implement a signature algorithm and does not manage keys; the host still calls `abix_integrity_provider.verify(digest, signature)`. A modified bundle, a missing signature or a mismatched digest fails closed. `a hash is not a signature`: `bundle_digest` proves the container is intact, not that a trusted party signed it.
 
 ### `amc target`
 
@@ -311,7 +368,7 @@ The list and descriptions come from `providers.toml`, copied next to the built `
 
 Every `amc-<language>` executable is a standalone provider; `amc` dispatches to the one named by the manifest, the `.abic.toml` `language` field, or `-l` for `generate` / `frontend`. A new language is a separate provider process and does not change ABIX IR — see [`LANGUAGE-PLUGIN.md`](https://github.com/Sukanle/ABIX/blob/main/.agents/LANGUAGE-PLUGIN.md).
 
-Providers speak the `abix.plugin/1` JSONL protocol: `HELLO`/`READY`, `QUERY_CAPABILITIES`, `DESCRIBE`, `ANALYZE` for frontend extraction and `PROJECT` for backend projection. The driver correlates `id`s, validates the advertised capability, captures capability stderr into `diagnostics`, and supports `CANCEL` plus `AMC_PROVIDER_TIMEOUT_MS` (disabled when unset) for a stuck provider.
+Providers speak the `amc.provider/1` JSONL protocol: `HELLO`/`READY`, `QUERY_CAPABILITIES`, `DESCRIBE`, `ANALYZE` for frontend extraction and `PROJECT` for backend projection. The driver correlates `id`s, validates the advertised capability, captures capability stderr into `diagnostics`, and supports `CANCEL` plus `AMC_PROVIDER_TIMEOUT_MS` (disabled when unset) for a stuck provider.
 
 ### `amc adapter`
 

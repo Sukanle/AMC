@@ -28,6 +28,7 @@ module;
 #include <chrono>
 #include <exception>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -57,8 +58,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.compilation:provider;
-import skl.amc.compilation;
+module skl.amc.compilation;
 import skl.amc.core;
 
 namespace skl::amc::compilation {
@@ -66,6 +66,16 @@ namespace fs = std::filesystem;
 using amc::util::fail;
 
 namespace {
+
+// AMC's provider protocol schema. It used to be `abix.plugin/1`, which reads
+// like ABIX's 0.7.0 plugin-graph module but is a different thing; keep reading
+// the old name for one release so a 0.6.x provider still works.
+constexpr std::string_view provider_schema = "amc.provider/1";
+constexpr std::string_view legacy_provider_schema = "abix.plugin/1";
+
+bool accepts_provider_schema(const std::string &schema) {
+    return schema == provider_schema || schema == legacy_provider_schema;
+}
 
 fs::path manifest_path(const fs::path &executable_dir) {
     if (const char *override_path = std::getenv("AMC_PROVIDERS_FILE");
@@ -475,7 +485,7 @@ bool provider_wait_response(ProviderProcess &proc, long long id, const std::stri
         if (!provider_read_line(proc, line, error, timeout_ms)) {
             if (error.rfind("provider timeout", 0) == 0) {
                 amc::Json cancel = amc::Json::object();
-                cancel.set("schema", "abix.plugin/1");
+                cancel.set("schema", "amc.provider/1");
                 cancel.set("id", amc::Json(id));
                 cancel.set("type", "CANCEL");
                 cancel.set("target", amc::Json(id));
@@ -491,7 +501,8 @@ bool provider_wait_response(ProviderProcess &proc, long long id, const std::stri
             error = "invalid provider response: " + parse_error;
             return false;
         }
-        if (const auto *schema = response.find("schema"); schema != nullptr && schema->as_string() != "abix.plugin/1") {
+        if (const auto *schema = response.find("schema");
+            schema != nullptr && !accepts_provider_schema(schema->as_string())) {
             error = "provider response has unsupported schema: " + schema->as_string();
             return false;
         }
@@ -542,7 +553,7 @@ bool dispatch_provider(const fs::path &provider, amc::support::Capability capabi
     };
 
     amc::Json hello = amc::Json::object();
-    hello.set("schema", "abix.plugin/1");
+    hello.set("schema", "amc.provider/1");
     hello.set("id", amc::Json(1));
     hello.set("type", "HELLO");
     amc::Json protocol = amc::Json::object();
@@ -556,7 +567,7 @@ bool dispatch_provider(const fs::path &provider, amc::support::Capability capabi
     if (!provider_protocol_compatible(ready)) return fail_and_wait("provider READY reported an incompatible protocol");
 
     amc::Json query = amc::Json::object();
-    query.set("schema", "abix.plugin/1");
+    query.set("schema", "amc.provider/1");
     query.set("id", amc::Json(2));
     query.set("type", "QUERY_CAPABILITIES");
     if (!provider_send(child, query)) return fail_and_wait("cannot send QUERY_CAPABILITIES");
@@ -577,7 +588,7 @@ bool dispatch_provider(const fs::path &provider, amc::support::Capability capabi
 
     const bool project = capability == amc::support::Capability::BACKEND;
     amc::Json work = amc::Json::object();
-    work.set("schema", "abix.plugin/1");
+    work.set("schema", "amc.provider/1");
     work.set("id", amc::Json(3));
     work.set("type", project ? "PROJECT" : "ANALYZE");
     if (!project) work.set("capability", capability_name);
@@ -592,7 +603,7 @@ bool dispatch_provider(const fs::path &provider, amc::support::Capability capabi
         return fail_and_wait("provider RESULT did not report status=ok");
 
     amc::Json done = amc::Json::object();
-    done.set("schema", "abix.plugin/1");
+    done.set("schema", "amc.provider/1");
     done.set("id", amc::Json(4));
     done.set("type", "DONE");
     if (!provider_send(child, done)) return fail_and_wait("cannot send DONE");

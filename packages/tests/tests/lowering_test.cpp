@@ -27,6 +27,7 @@ import skl.amc.core;
 
 #include <cstdio>
 #include <string>
+#include <filesystem>
 
 namespace {
 
@@ -355,7 +356,7 @@ void test_lowering_exposed_contract() {
               && decoded.exposed[0].methods.size() == 1
               && decoded.exposed[0].methods[0].abi == get.signature,
         "exposed lowering round-trip preserves the method contract");
-    std::remove(path.c_str());
+    std::filesystem::remove(path);
 }
 
 void test_lowering_json_roundtrip() {
@@ -385,7 +386,7 @@ void test_lowering_json_roundtrip() {
     check(skl::amc::ir::read_lowering_json(path, decoded, error), "lowering JSON is read back");
     check(decoded.types.size() == 1 && decoded.types[0].abi == int_type.id,
         "lowering round-trip preserves the ABI type id");
-    std::remove(path.c_str());
+    std::filesystem::remove(path);
 }
 
 }   // namespace

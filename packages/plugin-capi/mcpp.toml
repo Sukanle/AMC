@@ -1,0 +1,36 @@
+[package]
+namespace = "amc"
+name = "plugin-capi"
+version = "0.7.0"
+description = "AMC plugin C ABI: read an .abix and check the graph before ABIX loads it"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/plugin_capi.cppm"
+
+[build]
+cxx_runtime = { shared = "self-contained" }
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = [
+  "include",
+  "../macros/include",
+  "../core/include",
+  "../extern/include",
+]
+defines = ["AMC_MCPP_MODULES", "AMC_PLUGIN_CAPI_BUILDING"]
+cxxflags = ["-stdlib=libstdc++", "-ffunction-sections", "-fdata-sections"]
+ldflags = ["-Wl,--gc-sections", "-Wl,--as-needed"]
+
+[dependencies]
+amc.macros = { path = "../macros" }
+amc.extern = { path = "../extern" }
+amc.core = { path = "../core" }
+amc.artifact = { path = "../artifact" }
+amc.plugin = { path = "../plugin" }
+abix.macros = { path = "../../../ABIX/packages/macros" }
+mics.macros = { path = "../../../ABIX/MICS/macros" }
+
+[targets.plugin_capi]
+kind = "shared"
+exports = "exports.txt"

@@ -9,56 +9,14 @@ namespace skl::mics::utils {}
 #include "SKL/AMC/Support/OwnerLayoutMacros.h"
 #include "SKL/AMC/ErrorMacros.h"
 #include "SKL/EPCD/Macros.h"
-#include <string>
-#include <stdint.h>
-#include <format>
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cctype>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <limits>
-#include <list>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <new>
-#include <optional>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <string_view>
-#include <system_error>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <unordered_map>
-#include <utility>
-#include <variant>
-#include <vector>
 
 export module skl.amc.core:util;
 
 export import :base;
 export import :diagnostics;
 export import :model;
-import skl.mics;
-import skl.epcd;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
+
+import std.compat;
 
 export namespace skl::amc::util {
 

@@ -14,6 +14,7 @@ include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 [dependencies]
 amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
+amc.llvm = { path = "../llvm" }
 amc.core = { path = "../core" }
 amc.artifact = { path = "../artifact" }
 amc.pass = { path = "../pass" }

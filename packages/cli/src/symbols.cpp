@@ -35,8 +35,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include <string_view>
 
-module skl.amc.cli:symbols;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.artifact;
 import skl.amc.platform;

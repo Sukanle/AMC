@@ -1,0 +1,22 @@
+[package]
+namespace = "amc"
+name = "llvm"
+version = "0.7.0"
+description = "Opt-in host LLVM/Clang runtime libraries (not on the LLVM-free core/C ABI path)"
+license = "Apache-2.0"
+
+[build]
+sources = ["src/anchor.c"]
+c_standard = "c23"
+
+[targets.llvm]
+kind = "shared"
+
+[runtime]
+libraries = ["clang-cpp", "LLVM"]
+link_library_dirs = ["../extern/lib"]
+runtime_search_dirs = ["../extern/lib"]
+artifacts = [
+  { role = "library", path = "../extern/lib/libLLVM.so.23.1", provenance = "host" },
+  { role = "library", path = "../extern/lib/libclang-cpp.so.23.1", provenance = "host" },
+]

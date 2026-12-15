@@ -67,8 +67,7 @@ module;
 #include <vector>
 
 
-module skl.amc.query:coverage;
-import skl.amc.query;
+module skl.amc.query;
 import skl.amc.core;
 
 namespace skl::amc::query {

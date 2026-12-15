@@ -114,14 +114,30 @@ jobs:
             exit 1
           fi
 
+      - name: Public headers do not include LLVM or Clang
+        run: |
+          # The published C/C++ headers (everything outside Private/) must not
+          # drag LLVM into a host loader; MCPP-13 keeps this boundary.
+          if grep -rnE '#\s*include\s*[<"](llvm|clang)/' packages/*/include packages/*/*/include \
+               | grep -v '/Private/' ; then
+            echo "public headers must not include LLVM or Clang" >&2
+            exit 1
+          fi
+
+      - name: C ABI header compiles as C11 and C++17
+        run: python3 tools/check_capi_header.py
+
       - name: Tests and benchmarks
         run: mcpp test
 
       - name: Stage provider binaries
         run: |
           mkdir -p "$RUNNER_TEMP/amc-bin"
-          cp target/*/bin/cli/amc "$RUNNER_TEMP/amc-bin/"
-          cp target/*/*/bin/provider/amc-cpp "$RUNNER_TEMP/amc-bin/"
+          cp target/*/*/bin/cli/amc "$RUNNER_TEMP/amc-bin/"
+          cp target/*/*/bin/provider/amc-* "$RUNNER_TEMP/amc-bin/"
+          # AMC libraries are shared; stage them beside the driver so the
+          # $ORIGIN rpath finds them in this flat directory.
+          cp target/*/*/bin/*.so* "$RUNNER_TEMP/amc-bin/"
           cp providers.toml "$RUNNER_TEMP/amc-bin/amc-providers.toml"
 
       - name: Smoke
@@ -131,8 +147,17 @@ jobs:
           grep -qx cpp languages.txt
           "$RUNNER_TEMP/amc-bin/amc" --agent-skill-doc | head -n 1 | grep -qx '# AMC'
 
+      - name: Build-plugin consumer fixture
+        run: |
+          # AMOD-18: the mcpp consumer exercises the plugin against this build's
+          # staged driver + providers without touching the source tree outputs.
+          AMC="$RUNNER_TEMP/amc-bin/amc" python3 plugins/mcpp/tests/run.py
+
       - name: Skill sheets are current
         run: python3 tools/gen_skill_docs.py --check
+
+      - name: Version truth source is current
+        run: python3 tools/check_version.py
 
       - name: Shell completions are current
         run: python3 tools/gen_completions.py --check

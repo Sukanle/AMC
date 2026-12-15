@@ -29,6 +29,7 @@ import skl.amc.core;
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <filesystem>
 
 namespace {
 
@@ -221,7 +222,7 @@ void test_artifact_loader() {
     skl::amc::ir::Module loaded;
     check(skl::amc::ir::load_artifact(path, loaded, error), "artifact loaded into ir::Module");
     check(loaded.abi.types.size() == 1 && loaded.abi.types[0].name == "demo::Widget", "ABI view is loaded");
-    std::remove(path.c_str());
+    std::filesystem::remove(path);
 }
 
 void test_artifact_loader_options() {
@@ -249,9 +250,9 @@ void test_artifact_loader_options() {
     skl::amc::ir::Module full;
     check(!skl::amc::ir::load_artifact(path, full, error), "full load rejects malformed sidecars");
 
-    std::remove(path.c_str());
-    std::remove((path + ".semantic").c_str());
-    std::remove((path + ".lowering").c_str());
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".semantic");
+    std::filesystem::remove(path + ".lowering");
 }
 
 void test_default_pipeline() {

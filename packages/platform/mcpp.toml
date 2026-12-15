@@ -20,10 +20,10 @@ cxxflags = ["-stdlib=libstdc++"]
 amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
 amc.core = { path = "../core" }
-abix.binary = { path = "../../../ABIX/packages/binary", linkage = "static" }
+abix.binary = { path = "../../../ABIX/packages/binary" }
 abix.macros = { path = "../../../ABIX/packages/macros" }
 mics.macros = { path = "../../../ABIX/MICS/macros" }
 
 [targets.platform]
-kind = "lib"
+kind = "shared"
 exports = ["*skl*"]

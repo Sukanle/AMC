@@ -1,0 +1,6 @@
+amc_module_open
+amc_module_close
+amc_module_abi_hash
+amc_module_build_id
+amc_module_plugin
+amc_plugin_check

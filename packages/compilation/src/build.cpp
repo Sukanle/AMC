@@ -17,8 +17,6 @@ module;
  */
 
 
-
-
 #include <filesystem>
 #include <string_view>
 #include <utility>
@@ -44,8 +42,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.compilation:build;
-import skl.amc.compilation;
+module skl.amc.compilation;
 import skl.amc.pass;
 import skl.amc.lang;
 import skl.amc.core;
@@ -537,143 +534,6 @@ bool resolve_errors(const toml::table &config, amc::ABIModule &module, const amc
 //   interface = "IRenderer"
 //   type = "Renderer"
 //   methods = ["Renderer_draw", "Renderer_resize"]
-bool resolve_interfaces(const toml::table &config, amc::ABIModule &module, std::string &error) {
-    const auto *interfaces = config["interface"].as_array();
-    if (interfaces) {
-        for (auto &&entry : *interfaces) {
-            const auto *table = entry.as_table();
-            if (!table) continue;
-            const std::string name = (*table)["name"].value_or("");
-            if (name.empty()) {
-                error = "[[interface]] requires a name";
-                return false;
-            }
-            for (const auto &existing : module.interfaces)
-                if (existing.name == name) {
-                    error = "duplicate [[interface]]: " + name;
-                    return false;
-                }
-            const auto *methods = (*table)["methods"].as_array();
-            if (!methods || methods->empty()) {
-                error = "[[interface]] requires at least one method: " + name;
-                return false;
-            }
-            amc::InterfaceRecord record;
-            record.name = name;
-            record.version = static_cast<uint32_t>((*table)["version"].value_or(int64_t{1}));
-            record.method_begin = static_cast<uint32_t>(module.interface_methods.size());
-            record.method_count = 0;
-            for (auto &&value : *methods) {
-                const std::string method_name = value.value_or("");
-                const amc::Function *function = nullptr;
-                size_t matches = 0;
-                for (const auto &candidate : module.functions)
-                    if (candidate.name == method_name) {
-                        if (function == nullptr) function = &candidate;
-                        ++matches;
-                    }
-                if (matches == 0) {
-                    error = "[[interface]] method references an unknown function: " + method_name;
-                    return false;
-                }
-                if (matches > 1) {
-                    error = "[[interface]] method is ambiguous over overloads: "
-                          + method_name
-                          + " (give each overload a distinct exported name or thunk)";
-                    return false;
-                }
-                amc::InterfaceMethod method;
-                method.interface_id = Hash128{};   // filled once the id is known
-                method.name = function->name;
-                method.signature = function->signature;
-                method.return_type = function->return_type;
-                method.parameters = function->params;
-                method.slot = record.method_count;
-                module.interface_methods.push_back(std::move(method));
-                ++record.method_count;
-            }
-            record.id = amc::interface_hash(record, module.interface_methods);
-            for (uint32_t i = 0; i < record.method_count; ++i)
-                module.interface_methods[record.method_begin + i].interface_id = record.id;
-            module.interfaces.push_back(record);
-        }
-    }
-    const auto *implementations = config["implements"].as_array();
-    if (implementations) {
-        for (auto &&entry : *implementations) {
-            const auto *table = entry.as_table();
-            if (!table) continue;
-            const std::string interface_name = (*table)["interface"].value_or("");
-            const std::string type_name = (*table)["type"].value_or("");
-            if (interface_name.empty() || type_name.empty()) {
-                error = "[[implements]] requires an interface and a type";
-                return false;
-            }
-            const amc::InterfaceRecord *contract = nullptr;
-            for (const auto &candidate : module.interfaces)
-                if (candidate.name == interface_name) {
-                    contract = &candidate;
-                    break;
-                }
-            if (!contract) {
-                error = "[[implements]] references an unknown interface: " + interface_name;
-                return false;
-            }
-            const amc::Hash128 concrete = amc::find_type_id_by_spelling(module, type_name);
-            if (concrete == Hash128{}) {
-                error = "[[implements]] references an unknown type: " + type_name;
-                return false;
-            }
-            // Interface methods ordered by slot.
-            std::vector<const amc::InterfaceMethod *> ordered;
-            for (uint32_t i = 0; i < contract->method_count; ++i)
-                ordered.push_back(&module.interface_methods[contract->method_begin + i]);
-            std::sort(ordered.begin(), ordered.end(),
-                [](const amc::InterfaceMethod *a, const amc::InterfaceMethod *b) { return a->slot < b->slot; });
-            const auto *methods = (*table)["methods"].as_array();
-            if (!methods || methods->size() != ordered.size()) {
-                error = "[[implements]] must bind every interface method of " + interface_name;
-                return false;
-            }
-            amc::InterfaceImplementation implementation;
-            implementation.interface_id = contract->id;
-            implementation.concrete_type = concrete;
-            implementation.binding_begin = static_cast<uint32_t>(module.method_bindings.size());
-            implementation.binding_count = 0;
-            size_t position = 0;
-            for (auto &&value : *methods) {
-                const std::string function_name = value.value_or("");
-                const amc::Function *function = nullptr;
-                size_t matches = 0;
-                for (const auto &candidate : module.functions)
-                    if (candidate.name == function_name) {
-                        if (function == nullptr) function = &candidate;
-                        ++matches;
-                    }
-                if (matches == 0) {
-                    error = "[[implements]] method references an unknown function: " + function_name;
-                    return false;
-                }
-                if (matches > 1) {
-                    error = "[[implements]] method is ambiguous over overloads: "
-                          + function_name
-                          + " (bind a distinct thunk symbol instead)";
-                    return false;
-                }
-                amc::MethodBinding binding;
-                binding.interface_id = contract->id;
-                binding.method_signature = ordered[position]->signature;
-                binding.slot = ordered[position]->slot;
-                binding.native_function = function->signature;
-                module.method_bindings.push_back(binding);
-                ++implementation.binding_count;
-                ++position;
-            }
-            module.implementations.push_back(implementation);
-        }
-    }
-    return true;
-}
 
 // Parse a make-style depfile (`target: dep1 dep2 \` with line continuations
 // and backslash-escaped spaces) into its dependency paths. This is the include
@@ -867,7 +727,7 @@ bool copy_file(const fs::path &from, const fs::path &to, std::string &error) {
 }
 
 bool write_bytes(const fs::path &to, const std::string &bytes, std::string &error) {
-    const llvm::ArrayRef<uint8_t> data(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
+    const std::span<const uint8_t> data(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
     if (auto err = amc::support::write_binary_file(to.string(), data)) {
         error = "cannot write frontend artifact: " + to.string() + ": " + amc::support::error_message(std::move(err));
         return false;
@@ -1103,7 +963,11 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             if (!resolve_errors(config, full, semantic, error))
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
-            if (!resolve_interfaces(config, full, error))
+            if (!resolve_interfaces(config, full, source_base, error))
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
+            if (!amc::compilation::parse_plugin_policy(config, full.plugin, error))
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
+            if (!amc::compilation::bind_plugin_interfaces(full.plugin, full, error))
                 return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
             amc::recompute_layout_hashes(full);
 
@@ -1477,9 +1341,9 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                     if (cache.store(cache_inputs, artifacts, dependencies, store_error)) cache.record_store();
                 }
             }
-            llvm::consumeError(amc::support::remove_path(temporary.string()));
-            llvm::consumeError(amc::support::remove_path(temporary.string() + ".d"));
-            llvm::consumeError(amc::support::remove_path(semantic_temporary.string()));
+            (void)amc::support::remove_path(temporary.string());
+            (void)amc::support::remove_path(temporary.string() + ".d");
+            (void)amc::support::remove_path(semantic_temporary.string());
             return 0;
         } catch (const toml::parse_error &error) {
             return fail(amc::ErrorCategory::CONFIG, "build", std::string(error.description()), config_path.string());

@@ -55,8 +55,7 @@ module;
 #endif
 
 
-module skl.amc.lang:codein;
-import skl.amc.lang;
+module skl.amc.lang;
 import skl.amc.core;
 
 namespace skl::amc::backend {

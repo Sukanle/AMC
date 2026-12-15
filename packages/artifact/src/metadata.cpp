@@ -28,8 +28,7 @@ module;
 
 #include <format>
 
-module skl.amc.artifact:metadata;
-import skl.amc.artifact;
+module skl.amc.artifact;
 import skl.amc.platform;
 import skl.amc.core;
 
@@ -653,7 +652,7 @@ std::string metadata_header_to_json(const MetadataHeader &header) {
 }
 
 std::string metadata_meta_document(const ABIModule &module, const MetadataHeader &header) {
-    return std::format(
+    std::string document = std::format(
         "[metadata]\n"
         "build_id = \"{}\"\n"
         "metadata_id = \"{}\"\n"
@@ -677,6 +676,51 @@ std::string metadata_meta_document(const ABIModule &module, const MetadataHeader
         header.symbol_count, header.flags & metadata_flag_value(MetadataFlag::HAS_NAMES),
         header.flags & metadata_flag_value(MetadataFlag::HAS_HASH_INDEX), json_escape(module.package_name),
         json_escape(module.package_version), hash_string(abi_hash(module)));
+    // Offline distribution description. The cryptographic digests live in the
+    // bundle header, where the payload bytes are known; this section is the
+    // human/CI-readable build identity next to `[package]`.
+    document += std::format(
+        "[build]\n"
+        "build_id = \"{}\"\n"
+        "name = \"{}\"\n"
+        "version = \"{}\"\n",
+        hash_string(header.build_id), json_escape(module.package_name), json_escape(module.package_version));
+    if (!module.plugin.present) return document;
+    // Plugin policy is distribution data, not an ABI fact: it is written here
+    // and to the generated manifest source, never into the .abix image.
+    const auto transport = [](MetadataTransport value) -> const char * {
+        switch (value) {
+            case MetadataTransport::ENCRYPTED: return "encrypted";
+            case MetadataTransport::SIDECAR:   return "sidecar";
+            default:                           return "embedded";
+        }
+    };
+    const auto layout = [](ImageLayout value) -> const char * {
+        return value == ImageLayout::VIRTUALIZED ? "virtualized" : "standard";
+    };
+    document += std::format(
+        "[plugin]\n"
+        "tier = \"t{}\"\n"
+        "host = \"{}\"\n"
+        "loader = \"{}\"\n"
+        "metadata_transport = \"{}\"\n"
+        "image_layout = \"{}\"\n",
+        static_cast<uint32_t>(module.plugin.tier), json_escape(module.plugin.host), json_escape(module.plugin.loader),
+        transport(module.plugin.metadata_transport), layout(module.plugin.image_layout));
+    if (module.plugin.has_host_build_id)
+        document += std::format("host_build_id = \"{}\"\n", hash_string(module.plugin.host_build_id));
+    for (const auto &requirement : module.plugin.requirements) {
+        document += std::format("[[requires]]\ninterface = \"{}\"\nmin = \"{}.{}.{}\"\n",
+            json_escape(requirement.interface_name), requirement.min_version.major, requirement.min_version.minor,
+            requirement.min_version.patch);
+        if (!requirement.any_version)
+            document += std::format("max = \"{}.{}.{}\"\n", requirement.max_version.major,
+                requirement.max_version.minor, requirement.max_version.patch);
+        if (requirement.pinned) document += std::format("abi_hash = \"{}\"\n", hash_string(requirement.abi_hash));
+    }
+    for (const auto &capability : module.plugin.provides)
+        document += std::format("[[provides]]\ninterface = \"{}\"\n", json_escape(capability.interface_name));
+    return document;
 }
 
 bool module_from_region(const uint8_t *data, size_t size, ABIModule &module, std::string &error) {

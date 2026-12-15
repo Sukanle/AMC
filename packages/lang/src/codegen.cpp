@@ -26,8 +26,7 @@ module;
 #include <format>
 
 
-module skl.amc.lang:codegen;
-import skl.amc.lang;
+module skl.amc.lang;
 import skl.amc.core;
 
 namespace skl::amc::backend {

@@ -24,9 +24,7 @@ module;
 #include <cstdint>
 
 
-
-module skl.amc.platform:elf;
-import skl.amc.platform;
+module skl.amc.platform;
 import skl.amc.core;
 import skl.mics;
 import skl.epcd;

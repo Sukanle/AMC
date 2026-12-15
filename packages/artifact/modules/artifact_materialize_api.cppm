@@ -16,11 +16,9 @@
 
 module;
 #include "SKL/AMC/Macros.h"
-#include <stdint.h>
-#include <string>
-#include <vector>
 
 export module skl.amc.artifact:materialize_api;
+import std.compat;
 
 import skl.amc.core;
 import skl.amc.platform;

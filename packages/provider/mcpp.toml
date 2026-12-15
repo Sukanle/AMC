@@ -18,6 +18,7 @@ cxxflags = ["-stdlib=libstdc++"]
 [dependencies]
 amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
+amc.llvm = { path = "../llvm" }
 amc.core = { path = "../core" }
 amc.lang = { path = "../lang" }
 amc.frontend = { path = "../frontend" }

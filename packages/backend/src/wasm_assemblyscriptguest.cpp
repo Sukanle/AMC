@@ -34,8 +34,7 @@ module;
 #include <string>
 #include <optional>
 
-module skl.amc.backend:wasm_assemblyscriptguest;
-import skl.amc.backend;
+module skl.amc.backend;
 import skl.amc.lang;
 import skl.amc.core;
 

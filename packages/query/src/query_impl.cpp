@@ -32,8 +32,7 @@ module;
 #include <format>
 
 
-module skl.amc.query:query_impl;
-import skl.amc.query;
+module skl.amc.query;
 import skl.amc.core;
 
 namespace skl::amc {

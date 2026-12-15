@@ -9,55 +9,14 @@ namespace skl::mics::utils {}
 #include "SKL/AMC/Support/OwnerLayoutMacros.h"
 #include "SKL/AMC/ErrorMacros.h"
 #include "SKL/EPCD/Macros.h"
-#include <stdint.h>
-#include <optional>
-#include <string_view>
-#include <string>
-#include <vector>
-#include <stdbool.h>
-#include <cstdint>
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cctype>
-#include <chrono>
-#include <cstddef>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <limits>
-#include <list>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <new>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <system_error>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <unordered_map>
-#include <utility>
-#include <variant>
 
 export module skl.amc.core:model;
 
 export import :base;
 export import :support;
+
+import std.compat;
 import skl.mics;
-import skl.epcd;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
 
 export namespace skl::amc {
 
@@ -659,6 +618,70 @@ struct InterfaceImplementation {
     uint32_t flags = 0;
 };
 
+// Plugin policy: the distribution facts a module declares in `[plugin]`,
+// `[[requires]]` and `[[provides]]`. A tier decides which gates run, not what
+// the contract is, so this never enters TypeID, LayoutHash, CALL_ABI or
+// ABIHash, and it is not serialized into the .abix image. The offline sidecar
+// (`.abix.meta`) and the generated `abix_plugin_query` are its only outputs.
+enum class PluginTier : uint32_t {
+    NONE = 0,   // no [plugin]: a leaf module, legal with no plugin manifest
+    T3 = 3,     // native seam through declared interfaces
+    T4 = 4,     // native internals, pinned to one host build
+};
+
+enum class MetadataTransport : uint32_t {
+    EMBEDDED = 0,
+    ENCRYPTED = 1,
+    SIDECAR = 2,
+};
+
+enum class ImageLayout : uint32_t {
+    STANDARD = 0,
+    VIRTUALIZED = 1,
+};
+
+struct SemVer {
+    uint32_t major = 0, minor = 0, patch = 0;
+};
+
+inline bool operator==(const SemVer &lhs, const SemVer &rhs) noexcept {
+    return lhs.major == rhs.major && lhs.minor == rhs.minor && lhs.patch == rhs.patch;
+}
+inline bool operator<(const SemVer &lhs, const SemVer &rhs) noexcept {
+    if (lhs.major != rhs.major) return lhs.major < rhs.major;
+    if (lhs.minor != rhs.minor) return lhs.minor < rhs.minor;
+    return lhs.patch < rhs.patch;
+}
+
+// One `[[requires]]` entry: an interface the host artifact must provide.
+struct PluginRequirement {
+    std::string interface_name;
+    SemVer min_version{};
+    SemVer max_version{};
+    bool any_version = false;
+    bool pinned = false;   // `abi_hash` present
+    Hash128 abi_hash{};
+};
+
+// One `[[provides]]` entry: an interface defined by this artifact. The name is
+// resolved against `[[interface]]` at build time and never guessed.
+struct PluginCapability {
+    std::string interface_name;
+};
+
+struct PluginPolicy {
+    bool present = false;
+    PluginTier tier = PluginTier::NONE;
+    std::string host;   // path or artifact name of the host artifact
+    bool has_host_build_id = false;
+    Hash128 host_build_id{};
+    std::string loader;   // host registry loader_id; informational for AMC
+    MetadataTransport metadata_transport = MetadataTransport::EMBEDDED;
+    ImageLayout image_layout = ImageLayout::STANDARD;
+    std::vector<PluginRequirement> requirements;
+    std::vector<PluginCapability> provides;
+};
+
 struct ABIModule {
     std::string package_name, package_version;
     uint32_t arch = 0, os = 0, target_abi = 0, compiler = 1, calling_convention = 0;
@@ -699,6 +722,9 @@ struct ABIModule {
     std::vector<InterfaceMethod> interface_methods;         // interface method contracts
     std::vector<InterfaceImplementation> implementations;   // concrete type -> interface
     std::vector<MethodBinding> method_bindings;             // method slot -> native adapter
+    // Distribution policy declared by `[plugin]`. Not an ABI fact, so it is
+    // excluded from ABIHash and from the .abix image; `.abix.meta` carries it.
+    PluginPolicy plugin;
     // Derived per-function call-ABI digests. Optional; excluded from ABIHash.
     std::vector<CallAbiRecord> call_abi;
     // Optional, debug-only: where each type was declared. Not part of ABI
@@ -836,6 +862,10 @@ Hash128 find_type_id_by_spelling(const ABIModule &module, const std::string &spe
 
 bool write_abix(const ABIModule &, const std::string &path, std::string &error);
 bool read_abix(const std::string &path, ABIModule &, std::string &error);
+// LLVM-free image I/O: serialize into memory / parse from a caller buffer. The
+// path overloads above are the convenience wrappers in `core_io`.
+bool write_abix_bytes(const ABIModule &, std::vector<uint8_t> &out, std::string &error);
+bool read_abix_bytes(std::string_view bytes, ABIModule &, std::string &error);
 std::string type_kind_name(TypeKind);
 // Returns the recorded declaration site of a type, or nullptr.
 const SourceOrigin *find_source_origin(const ABIModule &, Hash128 type_id);
@@ -1102,7 +1132,6 @@ enum class Mutability : uint32_t {
     IMMUTABLE,
     MUTABLE,
 };
-
 
 // Strongly typed identities. The tag prevents mixing a semantic type id with a
 // function or template id while keeping the underlying 128-bit key shared with

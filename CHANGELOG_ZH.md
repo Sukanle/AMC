@@ -4,6 +4,14 @@
 
 ### 新增
 
+- AMOD-07：版本单一真源。`SKL_AMC_VERSION_*` 与工作区每个 `mcpp.toml` 由 `tools/check_version.py` 一起校验（CI + pre-commit）；provider JSONL schema 改为 `amc.provider/1`，旧 `abix.plugin/1` 仍可读一个版本。
+- AMOD-01：`.abic` 支持 `[plugin]`、`[[requires]]`、`[[provides]]`。严格 semver、只接受已知字段、遵守 ABIX 容量上限；`t4` 必须有宿主 `BuildID` 且拒绝 `[[adapt]]`；capability 必须由同一 artifact 的 `[[interface]]` 证明。策略是分发事实，不进入 `TypeID`、`LayoutHash`、`CALL_ABI` 或 `ABIHash`。
+- AMOD-02：`amc plugin manifest` 生成定义 `abix_plugin_query` 的 C 翻译单元。`[[requires]]` 是宿主**模块**版本区间；宿主 artifact 证明每个所需接口、校验 `abi_hash`，并提供 capability 的 `interface_id`。T4 把 BuildID 写入 `amc_plugin_extension`（`SKL/AMC/Plugin/Extension.h`）。
+- AMOD-03：`.abix` 增加可选 `PLUGIN_POLICY`、`PLUGIN_REQUIREMENTS`、`PLUGIN_CAPABILITIES` section。它们不标记 required，旧 reader 直接跳过；`abi_hash` 与 canonical 编码忽略它们。`amc plugin manifest` 先读 section，读不到再回退 `.abix.meta`。
+- AMOD-04：`amc plugin check` 在 CI 中执行 ABIX 的加载期插件图规则：manifest 结构与容量、依赖存在、宿主模块版本、`abi_hash` pin、接口可证、同名异契约 capability、环、重复以及 `t4` BuildID pin；输出 `amc.diagnostics/1`，`code` 为 ABIX `PluginError` 名（`--search-dir`、`--host`、`--build-id`）。
+- AMOD-05：`[[implements]].interface_ref = "<artifact>#<Interface>"` 把适配器绑定到宿主接口契约。导入的记录保留宿主的 `interface_id`、版本与方法签名；宿主缺接口、同名异契约、类型未导出或适配器调用形状不同都会使构建失败。`amc verify -c` 也会解析同一组声明。
+- AMOD-06：`amc bundle` 生成确定性的 `.abixbundle`，包含分发载荷、`.abix` 镜像与 `.abix.meta`，并分别记录 SHA-256 `artifact_digest`、`image_digest`、`bundle_digest`。`--verify --signature` 校验外部 `abix.signature/1` 信封的摘要绑定；AMC 不实现签名算法，宿主仍需调用 `abix_integrity_provider.verify`。`.abix.meta` 增加 `[build]` 段。
+- AMOD-08：插件 C ABI 头 `SKL/AMC/Plugin/CAPI.h` 与 `libplugin_capi` 提供不透明 module handle、`abi_version`/`struct_size` 选项、借用视图和 `amc_plugin_check`。`tools/check_capi_header.py` 用严格 C11 与 C++17 编译消费者；公共头增加 LLVM/Clang include 门禁。C ABI 路径已 LLVM-free：`read_abix_bytes`/`write_abix_bytes` 与标准 C++ 的 core 文件支持层取代 LLVM Support，`amc.plugin` 使用自包含 SHA-256，host LLVM runtime 移到 opt-in 的 `amc.llvm` 包。`ldd libplugin_capi.so` 不含 LLVM/Clang。
 - WAMC-10：C / AssemblyScript guest SDK。`--wasm-guest` 可重复（`rust`、`c`、`assemblyscript`、`typescript`、`all`）。C SDK 为 freestanding（仅 `<stdint.h>`/`<stdbool.h>`，固定静态缓冲），可用 Clang `--target=wasm32` 编译；AssemblyScript SDK 生成类型化 record class、canonical codec 与同一个 `on_event` 入口。两者与 Rust SDK 共享 `.wasmcontract` 身份、function id 与 EPCD 错误。
 - WAMC-11：TypeScript 声明 + ESM JavaScript helper。`guest/typescript/amc_wasm.d.ts` 描述 record、函数签名与 `AmcResult<T>`；`amc_wasm.js` 提供 canonical codec 与 transport-agnostic 的 `createAmcWasm(transport)` facade。它是宿主侧/AI helper，不是 JavaScript guest runtime。
 - WAMC-12：异步事件与 bridge 任务队列。`--wasm-feature async-events` 选择该 feature；guest 保留 `on_event`，新增 `abix_wasm_on_event_ex` / `on_async` / `on_cancel`。生成的 bridge 提供 `submit_event` / `poll_event` / `cancel_task` / `expire_tasks`，带超时隔离与取消。

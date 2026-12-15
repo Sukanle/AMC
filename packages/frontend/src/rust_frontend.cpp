@@ -53,8 +53,7 @@ module;
 #include <map>
 #include <string_view>
 
-module skl.amc.frontend:rust_frontend;
-import skl.amc.frontend;
+module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
 

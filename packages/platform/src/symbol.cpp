@@ -31,8 +31,7 @@ module;
 #include <format>
 
 
-module skl.amc.platform:symbol;
-import skl.amc.platform;
+module skl.amc.platform;
 import skl.amc.core;
 
 namespace fs = std::filesystem;

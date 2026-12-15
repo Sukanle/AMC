@@ -23,10 +23,8 @@ extern "C" {
 #include <lualib.h>
 }
 
-#include <stddef.h>
-#include <stdint.h>
-
 export module skl.aue;
+import std.compat;
 
 export namespace skl::aue {
 

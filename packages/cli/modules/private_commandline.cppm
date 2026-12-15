@@ -5,14 +5,9 @@
 // plain strings, booleans and indices, so nothing below the CLI layer has to
 // know which parser is in use.
 module;
-#include <cstddef>
-#include <filesystem>
-#include <filesystem>
-#include <string>
-#include <string_view>
-#include <vector>
 
 export module skl.amc.cli:private_commandline;
+import std.compat;
 
 import mcpplibs.cmdline;
 
@@ -22,12 +17,14 @@ namespace cmd = mcpplibs::cmdline;
 
 // One builder per command. `run()` composes them into the tree, so a command's
 // options are declared next to the code that reads them.
+cmd::App make_bundle_app();
 cmd::App make_context_app();
 cmd::App make_diff_app(bool compatibility);
 cmd::App make_adapter_app();
 cmd::App make_symbol_app(bool publish);
 cmd::App make_cache_app();
 cmd::App make_metadata_app();
+cmd::App make_plugin_app();
 cmd::App make_query_app();
 cmd::App make_inspect_app(bool validate);
 cmd::App make_coverage_app();
@@ -39,6 +36,7 @@ cmd::App make_adapter_app();
 cmd::App make_symbol_app(bool publish);
 cmd::App make_cache_app();
 cmd::App make_metadata_app();
+cmd::App make_plugin_app();
 cmd::App make_query_app();
 cmd::App make_inspect_app(bool validate);
 cmd::App make_coverage_app();

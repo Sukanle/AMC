@@ -29,8 +29,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include <string_view>
 
-module skl.amc.cli:query;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.query;
 import skl.amc.artifact;

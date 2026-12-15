@@ -20,8 +20,7 @@ module;
 #include <string>
 
 
-module skl.amc.query:compatibility;
-import skl.amc.query;
+module skl.amc.query;
 import skl.amc.core;
 
 namespace skl::amc::query {

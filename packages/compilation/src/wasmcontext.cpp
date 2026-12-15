@@ -17,7 +17,6 @@ module;
  */
 
 
-
 #include <utility>
 
 
@@ -38,8 +37,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include "SKL/AMC/Macros.h"
 
-module skl.amc.compilation:wasmcontext;
-import skl.amc.compilation;
+module skl.amc.compilation;
 import skl.amc.backend;
 import skl.amc.lang;
 import skl.amc.core;

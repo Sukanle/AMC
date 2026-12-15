@@ -33,8 +33,7 @@ module;
 #include <stdint.h>
 #include <string_view>
 
-module skl.amc.frontend:zig_layout;
-import skl.amc.frontend;
+module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
 

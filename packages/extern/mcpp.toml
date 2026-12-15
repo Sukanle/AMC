@@ -12,19 +12,8 @@ include_dirs = ["include"]
 c_standard = "c23"
 
 [targets.extern]
-kind = "lib"
+kind = "shared"
 
-[runtime]
-# LLVM/Clang only: ABIX, MICS and EPCD arrive as workspace packages (C++
-# modules and their C ABI targets), so the adapter no longer links the
-# pre-built ABIX libraries.
-libraries = ["clang-cpp", "LLVM"]
-link_library_dirs = ["lib"]
-runtime_search_dirs = ["lib"]
-artifacts = [
-  { role = "library", path = "lib/libLLVM.so.23.1", provenance = "host" },
-  { role = "library", path = "lib/libclang-cpp.so.23.1", provenance = "host" },
-]
 
 [dependencies]
 # The host libLLVM is a libstdc++ build; the toolchain defaults to libc++.

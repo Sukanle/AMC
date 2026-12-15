@@ -31,8 +31,7 @@ namespace skl::mics::rt {}
 namespace skl::mics::utils {}
 #include "MICS.h"
 
-module skl.amc.cli:diff;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.backend;
 import skl.amc.lang;

@@ -9,53 +9,15 @@ namespace skl::mics::utils {}
 #include "SKL/AMC/Support/OwnerLayoutMacros.h"
 #include "SKL/AMC/ErrorMacros.h"
 #include "SKL/EPCD/Macros.h"
-#include <array>
-#include <cstddef>
-#include <filesystem>
-#include <string_view>
-#include <list>
-#include <string>
-#include <memory>
-#include <utility>
-#include <vector>
 #include "SKL/ABIX/CABI/OwnerLease.h"
-#include <cstdint>
-#include <mutex>
-#include <cctype>
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <limits>
-#include <map>
-#include <new>
-#include <optional>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <system_error>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <unordered_map>
-#include <variant>
 
 export module skl.amc.core:support;
 
 export import :base;
+
+import std.compat;
 import skl.mics;
-import skl.epcd;
 import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
 
 export namespace skl::amc::support {
 
@@ -65,6 +27,7 @@ export namespace skl::amc::support {
 enum class Command : unsigned {
     NONE,
     BUILD,
+    BUNDLE,
     CONTEXT,
     METADATA,
     ADAPTER,
@@ -82,6 +45,7 @@ enum class Command : unsigned {
     GENERATE,
     BACKEND,
     FRONTEND,
+    PLUGIN,
     COUNT,
 };
 
@@ -94,8 +58,6 @@ enum class Command : unsigned {
 //
 // Each module publishes its own `*\/Reflect.h` header with SKL_RFS_ENUM
 // registrations; these helpers only walk the registered TypeInfo table.
-
-
 
 export namespace skl::amc::reflect {
 
@@ -242,7 +204,6 @@ inline Capability capability_from(std::string_view name) {
 
 }   // namespace skl::amc::support
 
-
 SKL_RFS_ENUM(skl::amc::support::Capability)
 SKL_RFS_ENUM_VALUE(skl::amc::support::Capability::FRONTEND, "frontend")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Capability::BACKEND, "backend")
@@ -279,8 +240,6 @@ SKL_RFS_ENUM()
 //   * `registry_destroy` enters CLOSING, returns BUSY while leases are live,
 //     and rejects new acquires after CLOSING;
 //   * release of an unknown or already-released token is a no-op.
-
-
 
 export namespace skl::amc::support {
 

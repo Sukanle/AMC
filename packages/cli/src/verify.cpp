@@ -35,8 +35,7 @@ namespace skl::mics::utils {}
 #include "MICS.h"
 #include <toml++/toml.h>
 
-module skl.amc.cli:verify;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.compilation;
 import skl.amc.backend;
@@ -229,6 +228,8 @@ int cmd_verify(const cmd::ParsedArgs &args, const fs::path &provider) {
             full.package_version = config["package"]["version"].value_or("");
             if (!amc::resolve_symbols(full, import_symbols, error))
                 return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
+            if (!amc::compilation::resolve_interfaces(config, full, fs::absolute(config_path).parent_path(), error))
+                return fail(amc::ErrorCategory::CONFIG, "verify", error, config_path.string());
             amc::recompute_layout_hashes(full);
 
             std::vector<amc::VerifyResult> results;
@@ -239,7 +240,7 @@ int cmd_verify(const cmd::ParsedArgs &args, const fs::path &provider) {
                 const auto &spec = exports[index];
                 const fs::path reference = spec.output.is_absolute() ? spec.output : base / spec.output;
                 if (!amc::support::path_exists(reference.string())) {
-                    llvm::consumeError(amc::support::remove_path(temporary.string()));
+                    (void)amc::support::remove_path(temporary.string());
                     return fail(amc::ErrorCategory::IO, "verify", "reference contract artifact not found",
                         reference.string(), "build the contract before verifying");
                 }
@@ -271,9 +272,9 @@ int cmd_verify(const cmd::ParsedArgs &args, const fs::path &provider) {
                         std::make_move_iterator(converted.end()));
                 }
                 results.push_back(std::move(result));
-                llvm::consumeError(amc::support::remove_path(fresh.string()));
+                (void)amc::support::remove_path(fresh.string());
             }
-            llvm::consumeError(amc::support::remove_path(temporary.string()));
+            (void)amc::support::remove_path(temporary.string());
 
             if (diagnostics)
                 std::print("{}", diagnostics_buffer);

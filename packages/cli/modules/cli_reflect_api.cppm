@@ -29,6 +29,7 @@ import skl.abix.utils;
 // as the lookup fallback.
 SKL_RFS_ENUM(skl::amc::support::Command)
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::BUILD, "build")
+SKL_RFS_ENUM_VALUE(skl::amc::support::Command::BUNDLE, "bundle")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::CONTEXT, "context")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::METADATA, "metadata")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::ADAPTER, "adapter")
@@ -46,4 +47,5 @@ SKL_RFS_ENUM_VALUE(skl::amc::support::Command::CACHE, "cache")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::GENERATE, "generate")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::BACKEND, "backend")
 SKL_RFS_ENUM_VALUE(skl::amc::support::Command::FRONTEND, "frontend")
+SKL_RFS_ENUM_VALUE(skl::amc::support::Command::PLUGIN, "plugin")
 SKL_RFS_ENUM()

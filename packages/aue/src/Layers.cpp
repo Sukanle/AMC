@@ -24,11 +24,7 @@ extern "C" {
 #include <limits>
 #include <string>
 
-module skl.aue:layers;
-import skl.aue;
-
-
-
+module skl.aue;
 namespace skl::aue {
 namespace {
 

@@ -25,9 +25,7 @@ extern "C" {
 #include <format>
 #include <print>
 
-module skl.aue:run_conformance;
-import skl.aue;
-
+module skl.aue;
 // abix-conformance: run one Lua script under the L0 Default and L1 Meta
 // boundary layers and require byte-identical observable behaviour.
 //

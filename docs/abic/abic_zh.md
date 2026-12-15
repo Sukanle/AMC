@@ -125,6 +125,62 @@ validation = "boundary"   # none | boundary | debug
 | `name`    | string | 包名（记入产物与 metadata region）    |
 | `version` | string | 版本字符串（与 `.abix` 格式版本无关） |
 
+带 `[plugin]` 时 `version` 必须是严格的 `major.minor.patch` 三元组：ABIX 用 `abix_semver` 编码，没有预发布 / build metadata 字段。叶子产物保留原来的自由格式。
+
+### `[plugin]` — 模块分发策略
+
+`[plugin]` 描述模块如何分发与加载。它是策略而不是 ABI 事实：不进入 `TypeID`、`LayoutHash`、`CALL_ABI` 或 `ABIHash`。策略保存在 `.abix` 镜像的可选 `PLUGIN_POLICY` section 中，并镜像到 `<artifact>.meta`；该 section 不标记为 required，因此早于它的 reader 会直接跳过。`amc build` 两者都写；`amc plugin manifest` 先读 section，读不到才回退 sidecar。没有 `[plugin]` 的模块是合法的叶子模块。
+
+```toml
+[plugin]
+tier = "t3"                         # t3 | t4
+host = "../../kernel/kernel.abix"   # 宿主产物：接口身份来自这里
+host_build_id = "0x…"               # t4 必填；32 位十六进制
+loader = "vendor-aes"               # 宿主 registry 的 loader_id（仅记录）
+metadata_transport = "encrypted"    # embedded | encrypted | sidecar
+image_layout = "standard"           # standard | virtualized
+```
+
+| 字段                 | 类型   | 说明                                                    |
+| -------------------- | ------ | ------------------------------------------------------- |
+| `tier`               | string | `t3`（声明接口）或 `t4`（原生内部布局，按宿主构建发版） |
+| `host`               | string | 宿主产物路径或名字；必填                                |
+| `host_build_id`      | string | 宿主 128 位 ELF BuildID；`t4` 必填                      |
+| `loader`             | string | 宿主 registry 的 `loader_id`；只记录，AMC 不解释        |
+| `metadata_transport` | string | 元数据如何到达宿主；`encrypted` 禁止跑布局 coverage     |
+| `image_layout`       | string | `standard` 或 `virtualized` 的 pre-pack 镜像            |
+
+未知字段、未知枚举值和超过 ABIX 上限（64 个依赖、256 个 capability、255 字节名字）都会使构建失败。`t4` 还拒绝 `[[adapt]]`：T4 模块拥有宿主布局，值形状适配只会掩盖漂移。
+
+### `[[requires]]` — 模块需要的宿主接口
+
+```toml
+[[requires]]
+interface = "IRenderBackend"   # 必须由宿主产物提供
+min = "1.0.0"
+max = "1.9.9"                  # 省略 = 任意版本
+abi_hash = "0x…"               # 可选的精确 ABI pin
+```
+
+`min`/`max` 是宿主产物的**模块**版本闭区间，`min` 默认 `0.0.0`，省略 `max` 表示 `ANY_VERSION`。所需的接口名会在宿主产物里被证明；它不是第二个版本区间（ABIX 没有 require 侧的接口版本）。`abi_hash` 是宿主的 `ABIHash`，`0x` 可省略。若 require 的接口正是本产物定义的接口，则自相矛盾，构建失败。
+
+`amc build` 把这些事实写进 `.abix.meta`；`amc plugin manifest` 再读回来生成 `abix_plugin_query`：
+
+```bash
+amc plugin manifest out/mod.abix --host out/kernel.abix -o amc_plugin.c
+```
+
+生成器把所有 `[[requires]]` 归并到同一个宿主模块，取模块版本区间的交集，并拒绝落在区间外的宿主产物。`[[provides]]` 在宿主声明了同一契约时使用宿主的 `interface_id`；同名但契约不同则报错。
+
+### `[[provides]]` — 模块实现的接口
+
+```toml
+[[provides]]
+interface = "IOverlay"   # 必须由本文件的 [[interface]] 定义
+```
+
+AMC 无法证明的能力一律报错而不是猜测：名字必须匹配同一产物里的 `[[interface]]`。 capability 携带的是**宿主的** `interface_id`，不是本地重算的哈希。
+
 ### `[[import]]`
 
 每个文件恰好一个 import，用于选择语言前端与源。
@@ -331,11 +387,14 @@ C++ 前端默认 **fail-closed**：无法在 ABI 模型中忠实表达的声明�
 
 ### `[[implements]]` — 把具体类型绑定到接口
 
-| 字段        | 类型     | 说明                                                                             |
-| ----------- | -------- | -------------------------------------------------------------------------------- |
-| `interface` | string   | 该实现所满足的 `[[interface]]`                                                   |
-| `type`      | string   | 实现它的具体类型                                                                 |
-| `methods`   | string[] | 按 slot 顺序，每个接口方法绑定到一个已记录的适配器函数；数量必须与接口方法数一致 |
+| 字段            | 类型     | 说明                                                                             |
+| --------------- | -------- | -------------------------------------------------------------------------------- |
+| `interface`     | string   | 该实现所满足的本地 `[[interface]]`                                               |
+| `interface_ref` | string   | `<artifact>#<Interface>`：绑定宿主接口而不是本地声明；与 `interface` 互斥        |
+| `type`          | string   | 实现它的具体类型                                                                 |
+| `methods`       | string[] | 按 slot 顺序，每个接口方法绑定到一个已记录的适配器函数；数量必须与接口方法数一致 |
+
+`interface_ref` 原样导入宿主 artifact 的 `InterfaceRecord` 与方法契约：capability 与绑定携带 **宿主的** `interface_id` / `interface_version`，绝不在本地重算哈希。模块必须导出接口提到的所有类型；适配器的返回类型、参数顺序与类型必须匹配宿主方法，但适配器自己的名字可以是本地的。同名异契约、宿主缺接口或调用形状不同都会使构建失败。宿主路径相对 `.abic` 文件解析。
 
 绑定把 `(interface_id, slot)` 映射到适配器函数的签名；适配器的第一个参数是对象句柄。ABIX 不规定任何私有 vtable：provider 保留自己的布局与虚函数，适配器是唯一的桥。`amc generate -l cpp` 会把每个接口投影为 `k<Name>Interface`、`k<Name>Version`、`<Name>_<method>_fn` typedef、一个带类型化零基 `Slots` 表（`Traits::slots.<method>`）与期望签名的 `Traits`，并在**每个方法首参都是对象句柄**时生成 `UniqueInterfaceProxy<Traits>` 派生代理类——消费者因此能声明、绑定并调用该接口，而不触碰 provider 的布局。见 [`interface_zh.md`](https://github.com/Sukanle/ABIX/blob/main/docs/abix/interface_zh.md) 与 ABI-SPEC §19。
 

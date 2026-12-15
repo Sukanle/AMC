@@ -17,7 +17,6 @@ module;
  */
 
 
-
 #include <filesystem>
 #include <cstdint>
 
@@ -69,8 +68,7 @@ module;
 #include <unordered_map>
 #include <llvm/ADT/StringRef.h>
 
-module skl.amc.frontend:cpp_frontend;
-import skl.amc.frontend;
+module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
 import skl.amc.impl;
@@ -154,8 +152,7 @@ public:
                 std::format("translation units disagree on the compiler target: `{}` vs `{}`", probe.triple, observed);
         }
         if (probe.error.empty() && !record_target_facts(c, module, probe.error)) return;
-        frontend::Extractor x(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base);
-        x.TraverseDecl(c.getTranslationUnitDecl());
+        frontend::extract(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base);
     }
 
 private:
@@ -513,7 +510,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             return EXIT_FAILURE;
         }
     }
-    frontend::ThunkEmitter emitter(module, c, adaptations, base, semantic);
+    frontend::ThunkEmitter emitter(module, c, adaptations, std::string_view(base.data(), base.size()), semantic);
     if (!emitter.run(e)) {
         std::print(stderr, "{}\n", e);
         return EXIT_FAILURE;

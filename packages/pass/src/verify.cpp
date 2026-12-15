@@ -20,9 +20,7 @@ module;
 #include <string>
 
 
-
-module skl.amc.pass:verify;
-import skl.amc.pass;
+module skl.amc.pass;
 import skl.amc.core;
 
 namespace skl::amc::pass {

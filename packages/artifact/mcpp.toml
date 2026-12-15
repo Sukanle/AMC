@@ -21,11 +21,11 @@ amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
 amc.core = { path = "../core" }
 amc.platform = { path = "../platform" }
-abix.metadata = { path = "../../../ABIX/packages/metadata", linkage = "static" }
-abix.abix = { path = "../../../ABIX/packages/abix", linkage = "static" }
+abix.metadata = { path = "../../../ABIX/packages/metadata" }
+abix.abix = { path = "../../../ABIX/packages/abix" }
 abix.macros = { path = "../../../ABIX/packages/macros" }
 mics.macros = { path = "../../../ABIX/MICS/macros" }
 
 [targets.artifact]
-kind = "lib"
+kind = "shared"
 exports = ["*skl*"]

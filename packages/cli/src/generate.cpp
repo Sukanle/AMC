@@ -24,6 +24,7 @@ module;
 #include <string>
 #include <vector>
 
+#include <charconv>
 #include <format>
 #include <print>
 
@@ -35,8 +36,7 @@ namespace skl::mics::utils {}
 #include <string_view>
 #include <toml++/toml.h>
 
-module skl.amc.cli:generate;
-import skl.amc.cli;
+module skl.amc.cli;
 import :private_commandline;
 import skl.amc.compilation;
 import skl.amc.backend;
@@ -238,7 +238,10 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
         return usage_error("--wasm-runtime accepts only user or wamr");
     if (!generate_wasm_profile.empty()) {
         uint32_t profile = 0;
-        if (llvm::StringRef(generate_wasm_profile).getAsInteger(10, profile))
+        const char *begin = generate_wasm_profile.data();
+        const char *end = begin + generate_wasm_profile.size();
+        const auto parsed = std::from_chars(begin, end, profile);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
             return usage_error("--wasm-profile expects a packed decimal version such as 100000");
         options.profile_version = profile;
     }

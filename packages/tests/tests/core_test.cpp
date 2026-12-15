@@ -148,7 +148,7 @@ mcpplibs::mtest::UTest core_test{
             check(loaded.types.size() == 1, "loaded type count");
             check(loaded.functions.size() == 1, "loaded function count");
             check(loaded.validation == 0, "validation policy round-trips");
-            std::remove("amc_core_test.abix");
+            std::filesystem::remove("amc_core_test.abix");
         }
 
         // --- type-level string encoding --------------------------------------
@@ -191,7 +191,7 @@ mcpplibs::mtest::UTest core_test{
             skl::amc::ABIModule loaded;
             check(skl::amc::read_abix("amc_string_encoding.abix", loaded, error), "read TYPE_STRINGS");
             check(loaded.types.size() == 1 && loaded.types[0].string_encoding == 7, "TYPE_STRINGS round trip");
-            std::remove("amc_string_encoding.abix");
+            std::filesystem::remove("amc_string_encoding.abix");
 
             skl::amc::ABIModule unknown = m;
             unknown.types[0].string_encoding = 999;
@@ -1196,7 +1196,7 @@ mcpplibs::mtest::UTest core_test{
             check(origin != nullptr && origin->file == "/tmp/foo.hpp" && origin->line == 12 && origin->column == 3,
                 "source origin fields");
             check(skl::amc::abi_hash(loaded) == skl::amc::abi_hash(m), "source origin excluded from abi hash");
-            std::remove("amc_source_test.abix");
+            std::filesystem::remove("amc_source_test.abix");
         }
 
         {
@@ -2065,7 +2065,7 @@ mcpplibs::mtest::UTest core_test{
                       && projected_all.interface_methods.size() == 2
                       && projected_all.method_bindings.size() == 2,
                 "empty projection keeps the interface contract");
-            std::remove("amc_iface_test.abix");
+            std::filesystem::remove("amc_iface_test.abix");
         }
 
         {
@@ -2108,7 +2108,7 @@ mcpplibs::mtest::UTest core_test{
                       && from_region.types.size() == 1
                       && from_region.types[0].size == 0,
                 "void round-trips through the metadata region");
-            std::remove("amc_void_test.abix");
+            std::filesystem::remove("amc_void_test.abix");
         }
 
         {

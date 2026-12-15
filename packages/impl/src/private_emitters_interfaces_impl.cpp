@@ -9,7 +9,7 @@ module;
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/raw_ostream.h>
 
-module skl.amc.impl:private_emitters_interfaces_impl;
+module skl.amc.impl;
 import :private_emitters;
 import :private_cppnames;
 import skl.amc.core;
@@ -32,8 +32,6 @@ import skl.amc.lang;
  */
 import skl.amc.lang;
 import skl.amc.core;
-
-
 
 
 namespace skl::amc::lang::backend::cpp {

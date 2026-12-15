@@ -17,8 +17,6 @@ module;
  */
 
 
-
-
 #include "SKL/AMC/Core/GeneratedMacros.h"
 #include <filesystem>
 #include <utility>
@@ -45,8 +43,7 @@ module;
 #include <string_view>
 #include <optional>
 
-module skl.amc.backend:zig_backend;
-import skl.amc.backend;
+module skl.amc.backend;
 import skl.amc.artifact;
 import skl.amc.lang;
 import skl.amc.core;

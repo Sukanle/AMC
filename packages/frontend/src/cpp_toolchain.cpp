@@ -58,8 +58,7 @@ module;
 #include <stdint.h>
 #include <map>
 
-module skl.amc.frontend:cpp_toolchain;
-import skl.amc.frontend;
+module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
 

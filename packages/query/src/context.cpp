@@ -28,8 +28,7 @@ module;
 #include <format>
 
 
-module skl.amc.query:context;
-import skl.amc.query;
+module skl.amc.query;
 import skl.amc.core;
 
 namespace skl::amc {

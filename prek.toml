@@ -45,7 +45,18 @@ files = '\.md$'
 priority = 20
 require_serial = true
 
-# 2. Python.
+# 2. Workspace identity. AMOD-07: the header macros and every manifest carry
+#    one version; drift fails before it can enter a plugin manifest.
+[[repos.hooks]]
+id = "version-truth"
+name = "AMC version truth source"
+entry = "python3 tools/check_version.py"
+language = "system"
+files = '(^|/)mcpp\.toml$|^packages/macros/include/SKL/AMC/Macros\.h$'
+pass_filenames = false
+priority = 30
+
+# 3. Python.
 [[repos.hooks]]
 id = "ruff-format"
 name = "ruff format"

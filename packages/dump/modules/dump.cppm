@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 module;
-#include <string>
 
 export module skl.amc.dump;
+import std.compat;
 
 import skl.amc.core;
 

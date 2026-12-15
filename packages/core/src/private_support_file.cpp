@@ -13,106 +13,181 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Standard-library implementation of the file helpers. See File.h for why this
+// layer is LLVM-free.
+#include <cerrno>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <string>
-#include <vector>
-#include <cstdint>
-#include "SKL/AMC/Private/Support/File.h"
-
-#include <llvm/Support/FileSystem.h>
-#include <llvm/Support/MemoryBuffer.h>
-#include <llvm/Support/raw_ostream.h>
-
-#include <chrono>
+#include <system_error>
 #include <utility>
+#include <vector>
+
+#include "SKL/AMC/Private/Support/File.h"
 
 namespace skl::amc::support {
 
-llvm::ErrorOr<std::string> read_text_file(llvm::StringRef path) {
-    auto buffer = llvm::MemoryBuffer::getFile(path, /*IsText=*/true);
-    if (!buffer) return buffer.getError();
-    return (*buffer)->getBuffer().str();
+namespace {
+
+namespace fs = std::filesystem;
+
+std::error_code errno_code() { return std::error_code(errno, std::generic_category()); }
+
+bool read_file(const std::string_view path, std::vector<uint8_t> &bytes, std::error_code &error) {
+    const std::string name(path);
+    std::FILE *file = std::fopen(name.c_str(), "rb");
+    if (file == nullptr) {
+        error = errno_code();
+        return false;
+    }
+    if (std::fseek(file, 0, SEEK_END) != 0) {
+        error = errno_code();
+        std::fclose(file);
+        return false;
+    }
+    const long size = std::ftell(file);
+    if (size < 0) {
+        error = errno_code();
+        std::fclose(file);
+        return false;
+    }
+    std::rewind(file);
+    bytes.resize(static_cast<size_t>(size));
+    const size_t read = bytes.empty() ? 0 : std::fread(bytes.data(), 1, bytes.size(), file);
+    if (read != bytes.size()) {
+        error = std::ferror(file) != 0 ? errno_code() : std::make_error_code(std::errc::io_error);
+        std::fclose(file);
+        return false;
+    }
+    std::fclose(file);
+    return true;
 }
 
-llvm::ErrorOr<std::vector<uint8_t>> read_binary_file(llvm::StringRef path) {
-    auto buffer = llvm::MemoryBuffer::getFile(path, /*IsText=*/false);
-    if (!buffer) return buffer.getError();
-    const llvm::StringRef data = (*buffer)->getBuffer();
-    return std::vector<uint8_t>(data.bytes_begin(), data.bytes_end());
+bool write_file(const std::string_view path, const uint8_t *data, size_t size, std::error_code &error) {
+    const std::string name(path);
+    std::FILE *file = std::fopen(name.c_str(), "wb");
+    if (file == nullptr) {
+        error = errno_code();
+        return false;
+    }
+    const size_t written = size == 0 ? 0 : std::fwrite(data, 1, size, file);
+    if (written != size || std::fflush(file) != 0) {
+        error = std::ferror(file) != 0 ? errno_code() : std::make_error_code(std::errc::io_error);
+        std::fclose(file);
+        return false;
+    }
+    if (std::fclose(file) != 0) {
+        error = errno_code();
+        return false;
+    }
+    return true;
 }
 
-llvm::Error write_text_file(llvm::StringRef path, llvm::StringRef text) {
-    std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_Text);
-    if (ec) return llvm::errorCodeToError(ec);
-    out << text;
-    out.close();
-    if (out.has_error()) return llvm::errorCodeToError(out.error());
-    return llvm::Error::success();
+fs::path to_path(const std::string_view path) { return fs::path(std::string(path)); }
+
+}   // namespace
+
+Result<std::string> read_text_file(std::string_view path) {
+    std::vector<uint8_t> bytes;
+    std::error_code error;
+    if (!read_file(path, bytes, error)) return SupportError(error);
+    return std::string(bytes.begin(), bytes.end());
 }
 
-llvm::Error write_binary_file(llvm::StringRef path, llvm::ArrayRef<uint8_t> bytes) {
-    std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_None);
-    if (ec) return llvm::errorCodeToError(ec);
-    out.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-    out.close();
-    if (out.has_error()) return llvm::errorCodeToError(out.error());
-    return llvm::Error::success();
+Result<std::vector<uint8_t>> read_binary_file(std::string_view path) {
+    std::vector<uint8_t> bytes;
+    std::error_code error;
+    if (!read_file(path, bytes, error)) return SupportError(error);
+    return bytes;
 }
 
-llvm::Error make_directories(llvm::StringRef path) {
-    if (path.empty()) return llvm::Error::success();
-    const std::error_code ec = llvm::sys::fs::create_directories(path);
-    if (ec) return llvm::errorCodeToError(ec);
-    return llvm::Error::success();
+SupportError write_text_file(std::string_view path, std::string_view text) {
+    std::error_code error;
+    if (!write_file(path, reinterpret_cast<const uint8_t *>(text.data()), text.size(), error))
+        return SupportError(error);
+    return {};
 }
 
-bool path_exists(llvm::StringRef path) { return llvm::sys::fs::exists(path); }
-
-bool is_regular_file(llvm::StringRef path) { return llvm::sys::fs::is_regular_file(path); }
-
-bool is_directory(llvm::StringRef path) { return llvm::sys::fs::is_directory(path); }
-
-llvm::Error remove_path(llvm::StringRef path, bool recursive) {
-    const std::error_code ec = recursive ? llvm::sys::fs::remove_directories(path) : llvm::sys::fs::remove(path);
-    if (ec) return llvm::errorCodeToError(ec);
-    return llvm::Error::success();
+SupportError write_binary_file(std::string_view path, std::span<const uint8_t> bytes) {
+    std::error_code error;
+    if (!write_file(path, bytes.data(), bytes.size(), error)) return SupportError(error);
+    return {};
 }
 
-llvm::Error rename_path(llvm::StringRef from, llvm::StringRef to) {
-    const std::error_code ec = llvm::sys::fs::rename(from, to);
-    if (ec) return llvm::errorCodeToError(ec);
-    return llvm::Error::success();
+SupportError make_directories(std::string_view path) {
+    if (path.empty()) return {};
+    std::error_code error;
+    fs::create_directories(to_path(path), error);
+    if (error) return SupportError(error);
+    return {};
 }
 
-llvm::ErrorOr<uint64_t> file_size(llvm::StringRef path) {
-    uint64_t size = 0;
-    const std::error_code ec = llvm::sys::fs::file_size(path, size);
-    if (ec) return ec;
+bool path_exists(std::string_view path) {
+    std::error_code error;
+    return fs::exists(to_path(path), error);
+}
+
+bool is_regular_file(std::string_view path) {
+    std::error_code error;
+    return fs::is_regular_file(to_path(path), error);
+}
+
+bool is_directory(std::string_view path) {
+    std::error_code error;
+    return fs::is_directory(to_path(path), error);
+}
+
+SupportError remove_path(std::string_view path, bool recursive) {
+    std::error_code error;
+    if (recursive)
+        fs::remove_all(to_path(path), error);
+    else
+        fs::remove(to_path(path), error);
+    if (error) return SupportError(error);
+    return {};
+}
+
+SupportError rename_path(std::string_view from, std::string_view to) {
+    std::error_code error;
+    fs::rename(to_path(from), to_path(to), error);
+    if (error) return SupportError(error);
+    return {};
+}
+
+Result<uint64_t> file_size(std::string_view path) {
+    std::error_code error;
+    const uint64_t size = fs::file_size(to_path(path), error);
+    if (error) return SupportError(error);
     return size;
 }
 
-llvm::ErrorOr<std::vector<DirectoryEntryInfo>> list_directory(llvm::StringRef path) {
-    std::error_code ec;
+Result<std::vector<DirectoryEntryInfo>> list_directory(std::string_view path) {
+    std::error_code error;
     std::vector<DirectoryEntryInfo> entries;
-    for (llvm::sys::fs::directory_iterator it(path, ec), end; it != end; it.increment(ec)) {
-        if (ec) return ec;
-        const auto status = it->status();
-        if (!status) return status.getError();
+    fs::directory_iterator iterator(to_path(path), error);
+    const fs::directory_iterator end;
+    for (; !error && iterator != end; iterator.increment(error)) {
+        const fs::directory_entry &item = *iterator;
+        std::error_code item_error;
+        const bool directory = item.is_directory(item_error);
+        if (item_error) return SupportError(item_error);
         DirectoryEntryInfo entry;
-        entry.path = it->path();
-        entry.size = status->getSize();
+        entry.path = item.path().string();
+        entry.size = item.is_regular_file(item_error) ? item.file_size(item_error) : 0;
+        if (item_error) return SupportError(item_error);
         entry.modification_time =
-            std::chrono::duration_cast<std::chrono::nanoseconds>(status->getLastModificationTime().time_since_epoch())
+            std::chrono::duration_cast<std::chrono::nanoseconds>(item.last_write_time(item_error).time_since_epoch())
                 .count();
-        entry.directory = status->type() == llvm::sys::fs::file_type::directory_file;
+        if (item_error) return SupportError(item_error);
+        entry.directory = directory;
         entries.push_back(std::move(entry));
     }
-    if (ec) return ec;
+    if (error) return SupportError(error);
     return entries;
 }
 
-std::string error_message(llvm::Error error) { return llvm::toString(std::move(error)); }
+std::string error_message(SupportError error) { return error.message(); }
 
 }   // namespace skl::amc::support

@@ -16,63 +16,11 @@ module;
  * limitations under the License.
  */
 
-
-import skl.amc.core;
-
-#include <string_view>
-#include <string>
-#include <cctype>
-#include <utility>
-
-#include <format>
-#include <system_error>
-#include <stdint.h>
-#include <vector>
-#include <stdbool.h>
-#include <cstdint>
-#include <optional>
-#include <array>
-#include <cstddef>
-#include <filesystem>
-#include <list>
-#include <memory>
 #include "SKL/ABIX/CABI/OwnerLease.h"
-#include <mutex>
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <iomanip>
-#include <iosfwd>
-#include <limits>
-#include <map>
-#include <new>
-#include <ostream>
-#include <ratio>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <thread>
-#include <tuple>
-#include <type_traits>
-#include <unordered_map>
-#include <variant>
 #include "core_macros.h"
 
-module skl.amc.core:diagnostics_error;
-import skl.amc.core;
-import skl.mics;
-import skl.epcd;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.binary;
-import skl.abix.metadata;
-import skl.abix.model;
-import skl.abix.error;
-import skl.abix.utils;
-
+module skl.amc.core;
+import std.compat;
 
 namespace skl::amc {
 

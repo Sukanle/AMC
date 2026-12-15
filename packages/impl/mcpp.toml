@@ -19,6 +19,7 @@ cxxflags = ["-stdlib=libstdc++"]
 [dependencies]
 amc.macros = { path = "../macros" }
 amc.extern = { path = "../extern" }
+amc.llvm = { path = "../llvm" }
 amc.core = { path = "../core" }
 amc.lang = { path = "../lang" }
 amc.artifact = { path = "../artifact" }
@@ -26,5 +27,5 @@ abix.macros = { path = "../../../ABIX/packages/macros" }
 mics.macros = { path = "../../../ABIX/MICS/macros" }
 
 [targets.impl]
-kind = "lib"
+kind = "shared"
 exports = ["*skl*"]

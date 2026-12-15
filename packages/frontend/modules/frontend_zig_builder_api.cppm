@@ -2,10 +2,9 @@
 // Written by tools/gen_native_partitions.py.
 module;
 #include "SKL/AMC/Macros.h"
-#include <string>
-#include <vector>
 
 export module skl.amc.frontend:zig_builder_api;
+import std.compat;
 
 export import :zig_zig_api;
 import skl.amc.core;

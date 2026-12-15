@@ -17,9 +17,6 @@ module;
  */
 
 
-
-
-
 #include <cctype>
 #include <string>
 
@@ -33,8 +30,7 @@ namespace skl::mics::rt {}
 namespace skl::mics::utils {}
 #include "MICS.h"
 
-module skl.amc.cli:support;
-import skl.amc.cli;
+module skl.amc.cli;
 import skl.amc.artifact;
 import skl.amc.core;
 

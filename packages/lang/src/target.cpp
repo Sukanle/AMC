@@ -36,8 +36,7 @@ module;
 #include <optional>
 
 
-module skl.amc.lang:target;
-import skl.amc.lang;
+module skl.amc.lang;
 import skl.amc.core;
 
 namespace skl::amc::lang {
