@@ -40,14 +40,14 @@ cc consumer.c -I packages/plugin-capi/include \
 The header and ABI are frozen for 0.7.0, and the C ABI path is LLVM-free:
 
 - the `.abix` reader/hash moved to `read_abix_bytes` / `write_abix_bytes` in `core_core` with no LLVM references;
-- `amc.core`'s private file-support layer is now standard C++ (`fopen` / `std::filesystem`); it no longer links LLVM Support;
-- `amc.plugin` uses a self-contained SHA-256 instead of `llvm::SHA256`;
-- the host LLVM/Clang runtime lives in the opt-in `amc.llvm` package, which only the frontend/backend/compiler/CLI packages depend on.
+- `skl.amc.core`'s private file-support layer is now standard C++ (`fopen` / `std::filesystem`); it no longer links LLVM Support;
+- `skl.amc.plugin` uses a self-contained SHA-256 instead of `llvm::SHA256`;
+- the host LLVM/Clang runtime lives in the opt-in `skl.amc.llvm` package, which only the frontend/backend/compiler/CLI packages depend on.
 
 As a result `libplugin_capi.so` and its `libamc_core.so` / `libamc_plugin.so` dependencies have zero `libLLVM` / `libclang-cpp` entries in `ldd`:
 
 ```bash
-mcpp build -p amc.plugin-capi
+mcpp build -p skl.amc.plugin-capi
 ldd target/*/bin/libplugin_capi.so | grep -ci 'llvm\|clang'   # 0
 ```
 

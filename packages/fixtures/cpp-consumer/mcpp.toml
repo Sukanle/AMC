@@ -1,5 +1,5 @@
 [package]
-namespace = "amc.fixtures"
+namespace = "skl.amc.fixtures"
 name = "cpp-consumer"
 version = "0.7.0"
 description = "Fixture: the C++ projection of an ABIX contract, compiled and linked by mcpp"
@@ -10,8 +10,8 @@ standard = "c++23"
 skl.mplugin.amc = { path = "../../../plugins/mcpp", host-module = true }
 # The tools this fixture runs are built for this machine before its build
 # program starts: the ordering is the graph's, not a scan of `target/`.
-amc.cli = { path = "../../cli", tools = ["amc"] }
-amc.provider = { path = "../../provider", tools = ["amc-cpp"] }
+skl.amc.cli = { path = "../../cli", tools = ["amc"] }
+skl.amc.provider = { path = "../../provider", tools = ["amc-cpp"] }
 
 [build]
 cxx_runtime = { shared = "self-contained" }
@@ -21,9 +21,9 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-abix.model = { path = "../../../../ABIX/packages/model" }
-abix.metadata = { path = "../../../../ABIX/packages/metadata" }
-abix.runtime = { path = "../../../../ABIX/packages/runtime" }
+skl.abix.model = "0.7.0"
+skl.abix.metadata = "0.7.0"
+skl.abix.runtime = "0.7.0"
 
 [targets.app]
 kind = "bin"

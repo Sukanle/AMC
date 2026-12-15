@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "llvm"
 version = "0.7.0"
 description = "Opt-in host LLVM/Clang runtime libraries (not on the LLVM-free core/C ABI path)"

@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl"
 name = "aue"
 version = "0.7.0"
 description = "Aue: Lua 5.4 L0/L1 differential conformance and benchmark prototype"
@@ -22,7 +22,7 @@ cxxflags = ["-stdlib=libstdc++"]
 compat.lua = "5.4.7"
 # The workspace's C++ ABI provider: the toolchain row defaults to libc++, and
 # importing a libstdc++-built module (mtest) into a libc++ unit crashes clang.
-amc.libstdcxx = { path = "../../vendor/libstdcxx" }
+skl.amc.libstdcxx = { path = "../../vendor/libstdcxx" }
 
 [targets.abix-conformance]
 kind = "bin"

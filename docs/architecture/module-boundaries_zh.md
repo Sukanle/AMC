@@ -54,7 +54,7 @@ AMC **不负责**语言实际编译、机器码生成、优化和链接；这些
 
 - 命名模块自有类型的私有头是 `skl.amc.impl` 的分区；`skl.amc.impl` 重新导出这些分区，一次 `import skl.amc.impl;` 就能拿到全部。
 - 分区的 include 留在全局模块片段；导入分区的单元要自己重新包含它需要的第三方头。
-- 宏放在 `amc.macros`，在全局模块片段里文本包含：宏不跨模块边界。
+- 宏放在 `skl.amc.macros`，在全局模块片段里文本包含：宏不跨模块边界。
 - CodeIn 保存稳定骨架；动态循环和条件仍留在 C++。
 - `packages/extern` 是 LLVM/Clang、toml++ 与 ABIX 共享库的唯一适配层。
 

@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "core"
 version = "0.7.0"
 description = "AMC logical module core"
@@ -17,24 +17,21 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
 skl.ljson = { git = "https://github.com/Sukanle/LJSON.git", tag = "v5.0.6", features = [
   "json5-comments",
 ] }
-abix.interface = { path = "../../../ABIX/packages/interface" }
-abix.cabi = { path = "../../../ABIX/packages/cabi" }
-abix.runtime = { path = "../../../ABIX/packages/runtime" }
-abix.binary = { path = "../../../ABIX/packages/binary" }
-abix.metadata = { path = "../../../ABIX/packages/metadata" }
-abix.model = { path = "../../../ABIX/packages/model" }
-abix.error = { path = "../../../ABIX/packages/error" }
-abix.utils = { path = "../../../ABIX/packages/utils" }
-mics.all = { path = "../../../ABIX/MICS/packages/mics" }
-epcd.core = { path = "../../../EPCD/packages/core" }
-epcd.macros = { path = "../../../EPCD/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
+skl.abix.interface = "0.7.0"
+skl.abix.runtime = "0.7.0"
+skl.abix.binary = "0.7.0"
+skl.abix.metadata = "0.7.0"
+skl.abix.model = "0.7.0"
+skl.abix.error = "0.7.0"
+skl.abix.utils = "0.7.0"
+skl.mics = "0.1.2"
+"skl.epcd" = { path = "../../../EPCD/packages/epcd" }
+skl.epcd.macros = { path = "../../../EPCD/packages/macros" }
 
 [targets.core]
 kind = "shared"

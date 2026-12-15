@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "plugin-capi"
 version = "0.7.0"
 description = "AMC plugin C ABI: read an .abix and check the graph before ABIX loads it"
@@ -23,13 +23,12 @@ cxxflags = ["-stdlib=libstdc++", "-ffunction-sections", "-fdata-sections"]
 ldflags = ["-Wl,--gc-sections", "-Wl,--as-needed"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.core = { path = "../core" }
-amc.artifact = { path = "../artifact" }
-amc.plugin = { path = "../plugin" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
+skl.mics = "0.1.2"
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.core = { path = "../core" }
+skl.amc.artifact = { path = "../artifact" }
+skl.amc.plugin = { path = "../plugin" }
 
 [targets.plugin_capi]
 kind = "shared"

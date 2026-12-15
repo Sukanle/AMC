@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The programs a distribution ships. `amc` finds its providers beside itself
 # (`<exe dir>/amc-cpp`), so they belong in the same bin/.
-MEMBERS = ("amc.cli", "amc.dump", "amc.mcp", "amc.provider")
+MEMBERS = ("skl.amc.cli", "skl.amc.dump", "skl.amc.mcp", "skl.amc.provider")
 
 # Libraries the host provides in the `amc-only` shape.
 HOST_CLOSURE = (

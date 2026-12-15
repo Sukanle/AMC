@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "impl"
 version = "0.7.0"
 description = "AMC logical module impl"
@@ -17,14 +17,12 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.lang = { path = "../lang" }
-amc.artifact = { path = "../artifact" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.lang = { path = "../lang" }
+skl.amc.artifact = { path = "../artifact" }
 
 [targets.impl]
 kind = "shared"

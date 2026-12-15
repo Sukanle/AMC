@@ -1,8 +1,8 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "extern"
 version = "0.0.0"
-description = "Host dependency adapter: LLVM/Clang, toml++, ABIX v0.6.0 and MICS headers plus their shared libraries"
+description = "Host dependency adapter: LLVM/Clang and toml++ headers plus their shared libraries"
 license = "Apache-2.0"
 
 [build]
@@ -18,4 +18,4 @@ kind = "shared"
 [dependencies]
 # The host libLLVM is a libstdc++ build; the toolchain defaults to libc++.
 # This package supplies the libstdc++ headers, the std module and -stdlib.
-amc.libstdcxx = { path = "../../vendor/libstdcxx" }
+skl.amc.libstdcxx = { path = "../../vendor/libstdcxx" }

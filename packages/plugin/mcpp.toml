@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "plugin"
 version = "0.7.0"
 description = "ABIX plugin manifest generation and graph checks"
@@ -12,22 +12,17 @@ path = "modules/plugin.cppm"
 [build]
 cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
-include_dirs = [
-  "../macros/include",
-  "../core/include",
-  "../extern/include",
-  "../../../ABIX/packages/plugin/include",
-]
+include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.core = { path = "../core" }
-amc.artifact = { path = "../artifact" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
+skl.abix.plugin = "0.7.0"
+skl.mics = "0.1.2"
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.core = { path = "../core" }
+skl.amc.artifact = { path = "../artifact" }
 
 [targets.plugin]
 kind = "shared"

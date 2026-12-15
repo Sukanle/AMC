@@ -81,7 +81,7 @@ A consumer that ships its own copy of the headers can verify at startup:
 ```cpp
 import skl.amc.core;   // skl_amc_abi_version()
 
-if (skl::amc::skl_amc_abi_version() != SKL_AMC_ABI_VERSION) {   // macro: amc.macros
+if (skl::amc::skl_amc_abi_version() != SKL_AMC_ABI_VERSION) {   // macro: skl.amc.macros
     // headers and shared library come from different ABI generations
 }
 ```

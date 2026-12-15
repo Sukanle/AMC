@@ -32,8 +32,8 @@ static std::string write_provider_manifest(const std::string &provider) {
 }
 
 int main() {
-    const std::string amc = mcpp::dep_bin("amc.cli", "amc");
-    const std::string provider = mcpp::dep_bin("amc.provider", "amc-cpp");
+    const std::string amc = mcpp::dep_bin("skl.amc.cli", "amc");
+    const std::string provider = mcpp::dep_bin("skl.amc.provider", "amc-cpp");
     if (amc.empty() || provider.empty()) {
         std::println(std::cerr, "amc: the host tools were not published by this build");
         return 1;

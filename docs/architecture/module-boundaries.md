@@ -54,7 +54,7 @@ Rules:
 
 - A private header that names a module-owned type is a partition of `skl.amc.impl`; `skl.amc.impl` re-exports its partitions, so `import skl.amc.impl;` reaches all of them.
 - A partition's includes stay in the global module fragment; a unit that imports a partition re-includes the third-party headers it needs itself.
-- Macros live in `amc.macros` and are included textually in the global module fragment: a macro does not cross a module boundary.
+- Macros live in `skl.amc.macros` and are included textually in the global module fragment: a macro does not cross a module boundary.
 - CodeIn holds stable skeletons; dynamic loops and conditionals stay in C++.
 - `packages/extern` is the single adapter for LLVM/Clang, toml++ and the ABIX shared libraries.
 

@@ -65,7 +65,7 @@ v0.4.0 与 ABIX v0.4 同步：进程级运行时 C ABI、CLE v2 结构化布局�
 ```text
 AMC/
 ├── packages/                 mcpp 工作区成员（C++23 模块）
-│   ├── macros/               amc.macros：宏接口（C 与 C++）
+│   ├── macros/               skl.amc.macros：宏接口（C 与 C++）
 │   ├── core/ impl/           skl.amc.core、skl.amc.impl（私有分区）
 │   ├── platform/ query/ artifact/ pass/ lang/
 │   ├── frontend/ backend/ compilation/ cli/
@@ -136,7 +136,7 @@ mcpp build                        # 构建全部工作区成员
 mcpp test                         # mtest 套件，含基准用例
 ```
 
-`mcpp test -p amc.perf --profile release` 以优化构建运行基准套件。依赖外部工具链的 Python 集成套件在 `packages/tests/python/`，不属于 `mcpp test`。
+`mcpp test -p skl.amc.perf --profile release` 以优化构建运行基准套件。依赖外部工具链的 Python 集成套件在 `packages/tests/python/`，不属于 `mcpp test`。
 
 ## 设计约束
 

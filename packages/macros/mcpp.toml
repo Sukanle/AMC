@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "macros"
 version = "0.7.0"
 description = "AMC macro surface (C and C++)"
@@ -9,6 +9,10 @@ license = "Apache-2.0"
 sources = ["src/anchor.c"]
 include_dirs = ["include"]
 c_standard = "c23"
+
+[dependencies]
+# ABIX macros are not a separate index entry; error pulls cabi/macros include dirs.
+skl.abix.error = "0.7.0"
 
 [targets.macros]
 kind = "shared"

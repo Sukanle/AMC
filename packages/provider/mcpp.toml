@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "provider"
 version = "0.7.0"
 description = "AMC language providers: C++ (frontend + backend), Rust and Zig (backend)"
@@ -16,13 +16,13 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.lang = { path = "../lang" }
-amc.frontend = { path = "../frontend" }
-amc.backend = { path = "../backend" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.lang = { path = "../lang" }
+skl.amc.frontend = { path = "../frontend" }
+skl.amc.backend = { path = "../backend" }
 
 [targets.amc-cpp]
 kind = "bin"

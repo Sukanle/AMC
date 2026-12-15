@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "query"
 version = "0.7.0"
 description = "AMC logical module query"
@@ -17,12 +17,10 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
 
 [targets.query]
 kind = "shared"

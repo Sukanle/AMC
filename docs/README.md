@@ -65,7 +65,7 @@ See [Benchmarks](bench/README.md) for the current P-core baseline and scaling an
 ```text
 AMC/
 ├── packages/                 mcpp workspace members (C++23 modules)
-│   ├── macros/               amc.macros: the macro surface (C and C++)
+│   ├── macros/               skl.amc.macros: the macro surface (C and C++)
 │   ├── core/ impl/           skl.amc.core, skl.amc.impl (private partitions)
 │   ├── platform/ query/ artifact/ pass/ lang/
 │   ├── frontend/ backend/ compilation/ cli/
@@ -137,7 +137,7 @@ mcpp build                        # every workspace member
 mcpp test                         # mtest suites, including the benchmarks
 ```
 
-`mcpp test -p amc.perf --profile release` runs the benchmark suite with optimisation on. The Python integration suites (external toolchains) live in `packages/tests/python/` and are not part of `mcpp test`.
+`mcpp test -p skl.amc.perf --profile release` runs the benchmark suite with optimisation on. The Python integration suites (external toolchains) live in `packages/tests/python/` and are not part of `mcpp test`.
 
 ## Design invariants
 

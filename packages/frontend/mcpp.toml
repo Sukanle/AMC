@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "frontend"
 version = "0.7.0"
 description = "AMC logical module frontend"
@@ -21,14 +21,12 @@ cxxflags = [
 ]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.lang = { path = "../lang" }
-amc.impl = { path = "../impl" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.lang = { path = "../lang" }
+skl.amc.impl = { path = "../impl" }
 
 [targets.frontend]
 kind = "shared"

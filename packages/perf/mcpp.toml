@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "perf"
 version = "0.7.0"
 description = "AMC performance baselines, run by mcpp test through mcpplibs.mtest"
@@ -12,14 +12,14 @@ sources = []
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.artifact = { path = "../artifact" }
-amc.pass = { path = "../pass" }
-amc.query = { path = "../query" }
-amc.compilation = { path = "../compilation" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.artifact = { path = "../artifact" }
+skl.amc.pass = { path = "../pass" }
+skl.amc.query = { path = "../query" }
+skl.amc.compilation = { path = "../compilation" }
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.5"

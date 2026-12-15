@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "libstdcxx"
 version = "16.2.0.1"
 description = "Local C++ ABI provider: libstdc++ 16.2.0, linked as a shared runtime"

@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "tests"
 version = "0.7.0"
 description = "AMC test programs, run by mcpp test through mcpplibs.mtest"
@@ -12,22 +12,28 @@ sources = []
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.platform = { path = "../platform" }
-amc.lang = { path = "../lang" }
-amc.artifact = { path = "../artifact" }
-amc.backend = { path = "../backend" }
-amc.frontend = { path = "../frontend" }
-amc.pass = { path = "../pass" }
-amc.query = { path = "../query" }
-amc.compilation = { path = "../compilation" }
-amc.plugin = { path = "../plugin" }
-amc.plugin-capi = { path = "../plugin-capi" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
+skl.abix.interface = "0.7.0"
+skl.abix.runtime = "0.7.0"
+skl.abix.binary = "0.7.0"
+skl.abix.metadata = "0.7.0"
+skl.abix.model = "0.7.0"
+skl.abix.error = "0.7.0"
+skl.abix.utils = "0.7.0"
+skl.mics = "0.1.2"
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.platform = { path = "../platform" }
+skl.amc.lang = { path = "../lang" }
+skl.amc.artifact = { path = "../artifact" }
+skl.amc.backend = { path = "../backend" }
+skl.amc.frontend = { path = "../frontend" }
+skl.amc.pass = { path = "../pass" }
+skl.amc.query = { path = "../query" }
+skl.amc.compilation = { path = "../compilation" }
+skl.amc.plugin = { path = "../plugin" }
+skl.amc.plugin-capi = { path = "../plugin-capi" }
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.5"

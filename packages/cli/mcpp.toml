@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "cli"
 version = "0.7.0"
 description = "AMC logical module cli"
@@ -17,20 +17,19 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.platform = { path = "../platform" }
-amc.artifact = { path = "../artifact" }
-amc.backend = { path = "../backend" }
-amc.compilation = { path = "../compilation" }
-amc.pass = { path = "../pass" }
-amc.plugin = { path = "../plugin" }
-amc.query = { path = "../query" }
+skl.mics = "0.1.2"
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.platform = { path = "../platform" }
+skl.amc.artifact = { path = "../artifact" }
+skl.amc.backend = { path = "../backend" }
+skl.amc.compilation = { path = "../compilation" }
+skl.amc.pass = { path = "../pass" }
+skl.amc.plugin = { path = "../plugin" }
+skl.amc.query = { path = "../query" }
 mcpplibs.cmdline = { version = "0.5.0", linkage = "shared" }
-abix.macros = { path = "../../../ABIX/packages/macros" }
-mics.macros = { path = "../../../ABIX/MICS/macros" }
 
 [targets.amc]
 kind = "bin"

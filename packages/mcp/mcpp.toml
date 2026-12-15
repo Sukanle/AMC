@@ -1,5 +1,5 @@
 [package]
-namespace = "amc"
+namespace = "skl.amc"
 name = "mcp"
 version = "0.7.0"
 description = "AMC logical module mcp"
@@ -19,12 +19,12 @@ defines = ["AMC_MCPP_MODULES"]
 cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
-amc.macros = { path = "../macros" }
-amc.extern = { path = "../extern" }
-amc.llvm = { path = "../llvm" }
-amc.core = { path = "../core" }
-amc.artifact = { path = "../artifact" }
-amc.query = { path = "../query" }
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.llvm = { path = "../llvm" }
+skl.amc.core = { path = "../core" }
+skl.amc.artifact = { path = "../artifact" }
+skl.amc.query = { path = "../query" }
 # The command line and the embedded agent sheets.
 mcpplibs.cmdline = { version = "0.5.0", features = [
   "agent-skills",
