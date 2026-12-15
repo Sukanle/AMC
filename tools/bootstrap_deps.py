@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize the host dependency links the `amc.extern` adapter points at.
+"""Materialize the host dependency links the `skl.amc.extern` adapter points at.
 
 The adapter exposes LLVM/Clang and toml++ through symlinks in
 `packages/extern/{include,lib}`, and the C++ ABI provider points at the
@@ -8,9 +8,12 @@ script is what recreates it on a fresh checkout or on CI.
 
     python3 tools/bootstrap_deps.py
 
-ABIX, MICS and EPCD are path packages now, so their headers and libraries are
-not linked here: an old header copy beside the module would make the same
-declarations belong to the global module and to the module at once.
+ABIX and MICS are resolved from the mcpp index by default (root
+`[workspace.dependencies]`); a local checkout is selected explicitly there.
+EPCD is still a path package beside this checkout. Their headers and
+libraries are not linked here: an old header copy beside the module would
+make the same declarations belong to the global module and to the module at
+once.
 """
 
 from __future__ import annotations

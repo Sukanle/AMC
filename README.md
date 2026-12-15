@@ -59,7 +59,7 @@ mcpp build --toolchain llvm@23      # build the workspace
 mcpp test                           # unit tests + benchmarks (mcpplibs.mtest)
 ```
 
-`tools/bootstrap_deps.py` creates the gitignored symlink farm the `amc.extern` package points at: LLVM/Clang and toml++ headers, the host shared libraries, and the `vendor/libstdcxx` provider. Set `AMC_LLVM_DEV_PREFIX`, `AMC_TOML_PREFIX` and `AMC_GCC_PREFIX` when those live outside `/usr` and the mcpp store; `tools/check_llvm.py` reports what is missing.
+`tools/bootstrap_deps.py` creates the gitignored symlink farm the `skl.amc.extern` package points at: LLVM/Clang and toml++ headers, the host shared libraries, and the `vendor/libstdcxx` provider. Set `AMC_LLVM_DEV_PREFIX`, `AMC_TOML_PREFIX` and `AMC_GCC_PREFIX` when those live outside `/usr` and the mcpp store; `tools/check_llvm.py` reports what is missing.
 
 The providers are separate executables (`amc-cpp`, `amc-rust`, `amc-zig`) that `amc` resolves beside itself, so a runnable layout puts them in one directory:
 
@@ -73,7 +73,8 @@ stage/amc --list-languages
 
 Required packages:
 
-- ABIX, MICS and EPCD as path packages beside this checkout (`../ABIX`, `../EPCD`)
+- ABIX 0.7.0 and MICS 0.1.2 from the mcpp index by default (root `[workspace.dependencies]`); local development points the `skl.abix.*` entries with a `path` and `override = true`
+- EPCD as a path package beside this checkout (`../EPCD`)
 - LLVM and Clang (`clang-cpp`); the provider links shared `libLLVM`
 - toml++ 3.4 or newer
 - LJSON (`skl.ljson`, pinned by `mcpp.lock` to the `v5.0.6` tag of `github.com/Sukanle/LJSON`; mcpp fetches it, no checkout needed)

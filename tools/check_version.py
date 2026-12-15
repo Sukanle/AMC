@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Manifests that must track the AMC version. `amc.extern` and the vendored
+# Manifests that must track the AMC version. `skl.amc.extern` and the vendored
 # libstdc++ adapter version independently, and tests follow the workspace.
 SKIP_PACKAGES = {"extern"}
 

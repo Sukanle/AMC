@@ -25,3 +25,63 @@ version = "0.5.0"
 source  = "index+mcpplibs@0.5.0"
 hash    = "fnv1a:c4218d99b9e4330a"
 
+[package."skl.abix"]
+namespace = "skl"
+version = "0.7.0"
+source  = "index+skl@0.7.0"
+hash    = "fnv1a:992ed5876d961562"
+
+[package."skl.mics"]
+namespace = "skl"
+version = "0.1.2"
+source  = "index+skl@0.1.2"
+hash    = "fnv1a:6f1b3ad35955ed60"
+
+[package."skl.abix.binary"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:ad6ba7e1ff3721d5"
+
+[package."skl.abix.error"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:6b6e763657b54478"
+
+[package."skl.abix.interface"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:0130b31720c501b1"
+
+[package."skl.abix.metadata"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:4174def95ff88941"
+
+[package."skl.abix.model"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:bc77bcb525bba737"
+
+[package."skl.abix.plugin"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:f335acb78b29df57"
+
+[package."skl.abix.runtime"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:a8029874f18f97ee"
+
+[package."skl.abix.utils"]
+namespace = "skl.abix"
+version = "0.7.0"
+source  = "index+skl.abix@0.7.0"
+hash    = "fnv1a:cf1cb1e52922ae93"
+
