@@ -19,7 +19,7 @@ defines = ["AMC_MCPP_MODULES"]
 skl.amc.macros = { path = "../macros" }
 skl.amc.extern = { path = "../extern" }
 skl.amc.core = { path = "../core" }
-skl.abix.binary = "0.7.0"
+skl.abix.binary = "0.7.1"
 skl.mics = "0.1.2"
 
 [targets.platform]

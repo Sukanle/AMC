@@ -25,7 +25,7 @@ members = [
   "packages/tests",
 ]
 
-# ABIX 0.7.0, MICS 0.1.2 and EPCD 0.2.0 are resolved from the mcpp index by
+# ABIX 0.7.1, MICS 0.1.2 and EPCD 0.2.1 are resolved from the mcpp index by
 # default. Local development must opt in explicitly: point the entries at a
 # local checkout and keep `override = true`, e.g.
 #   skl.abix.interface = { path = "/path/to/ABIX/packages/interface", override = true }
@@ -33,17 +33,17 @@ members = [
 #   skl.mics = { path = "/path/to/MICS/packages/mics", override = true }
 #   skl.epcd = { path = "/path/to/EPCD/packages/epcd", override = true }
 [workspace.dependencies]
-"skl.abix" = { version = "0.7.0", override = true }
-skl.abix.interface = { version = "0.7.0", override = true }
-skl.abix.runtime = { version = "0.7.0", override = true }
-skl.abix.binary = { version = "0.7.0", override = true }
-skl.abix.metadata = { version = "0.7.0", override = true }
-skl.abix.model = { version = "0.7.0", override = true }
-skl.abix.error = { version = "0.7.0", override = true }
-skl.abix.utils = { version = "0.7.0", override = true }
-skl.abix.plugin = { version = "0.7.0", override = true }
+"skl.abix" = { version = "0.7.1", override = true }
+skl.abix.interface = { version = "0.7.1", override = true }
+skl.abix.runtime = { version = "0.7.1", override = true }
+skl.abix.binary = { version = "0.7.1", override = true }
+skl.abix.metadata = { version = "0.7.1", override = true }
+skl.abix.model = { version = "0.7.1", override = true }
+skl.abix.error = { version = "0.7.1", override = true }
+skl.abix.utils = { version = "0.7.1", override = true }
+skl.abix.plugin = { version = "0.7.1", override = true }
 skl.mics = { version = "0.1.2", override = true }
-skl.epcd = { version = "0.2.0", override = true }
+skl.epcd = { version = "0.2.1", override = true }
 
 # AMC compiles against the LLVM/Clang C++ headers as modules; GCC cannot
 # parse them with modules, and the flags are clang's.

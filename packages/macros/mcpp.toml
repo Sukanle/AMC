@@ -6,13 +6,20 @@ description = "AMC macro surface (C and C++)"
 license = "Apache-2.0"
 
 [build]
+cxx_runtime = { shared = "self-contained" }
 sources = ["src/anchor.c"]
 include_dirs = ["include"]
 c_standard = "c23"
 
 [dependencies]
 # ABIX macros are not a separate index entry; error pulls cabi/macros include dirs.
-skl.abix.error = "0.7.0"
+skl.abix.error = "0.7.1"
 
 [targets.macros]
 kind = "shared"
+
+[target.linux.dependencies]
+# Match the host libLLVM/libstdc++ configuration used by the rest of the
+# workspace so macros/llvm do not split into a libc++ graph that shares the
+# same target PCM cache.
+skl.amc.libstdcxx = { path = "../../vendor/libstdcxx" }

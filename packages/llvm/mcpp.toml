@@ -6,6 +6,7 @@ description = "Opt-in host LLVM/Clang runtime libraries (not on the LLVM-free co
 license = "Apache-2.0"
 
 [build]
+cxx_runtime = { shared = "self-contained" }
 sources = ["src/anchor.c"]
 c_standard = "c23"
 
@@ -20,3 +21,9 @@ artifacts = [
   { role = "library", path = "../extern/lib/libLLVM.so.23.1", provenance = "host" },
   { role = "library", path = "../extern/lib/libclang-cpp.so.23.1", provenance = "host" },
 ]
+
+[target.linux.dependencies]
+# Match the host libLLVM/libstdc++ configuration used by the rest of the
+# workspace so macros/llvm do not split into a libc++ graph that shares the
+# same target PCM cache.
+skl.amc.libstdcxx = { path = "../../vendor/libstdcxx" }

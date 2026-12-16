@@ -12,13 +12,13 @@ sources = []
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 
 [dependencies]
-skl.abix.interface = "0.7.0"
-skl.abix.runtime = "0.7.0"
-skl.abix.binary = "0.7.0"
-skl.abix.metadata = "0.7.0"
-skl.abix.model = "0.7.0"
-skl.abix.error = "0.7.0"
-skl.abix.utils = "0.7.0"
+skl.abix.interface = "0.7.1"
+skl.abix.runtime = "0.7.1"
+skl.abix.binary = "0.7.1"
+skl.abix.metadata = "0.7.1"
+skl.abix.model = "0.7.1"
+skl.abix.error = "0.7.1"
+skl.abix.utils = "0.7.1"
 skl.mics = "0.1.2"
 skl.amc.macros = { path = "../macros" }
 skl.amc.extern = { path = "../extern" }

@@ -21,15 +21,15 @@ skl.amc.extern = { path = "../extern" }
 skl.ljson = { git = "https://github.com/Sukanle/LJSON.git", tag = "v5.0.6", features = [
   "json5-comments",
 ] }
-skl.abix.interface = "0.7.0"
-skl.abix.runtime = "0.7.0"
-skl.abix.binary = "0.7.0"
-skl.abix.metadata = "0.7.0"
-skl.abix.model = "0.7.0"
-skl.abix.error = "0.7.0"
-skl.abix.utils = "0.7.0"
+skl.abix.interface = "0.7.1"
+skl.abix.runtime = "0.7.1"
+skl.abix.binary = "0.7.1"
+skl.abix.metadata = "0.7.1"
+skl.abix.model = "0.7.1"
+skl.abix.error = "0.7.1"
+skl.abix.utils = "0.7.1"
 skl.mics = "0.1.2"
-skl.epcd = "0.2.0"
+skl.epcd = "0.2.1"
 
 [targets.core]
 kind = "shared"

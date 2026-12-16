@@ -16,7 +16,7 @@ include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
 
 [dependencies]
-skl.abix.plugin = "0.7.0"
+skl.abix.plugin = "0.7.1"
 skl.mics = "0.1.2"
 skl.amc.macros = { path = "../macros" }
 skl.amc.extern = { path = "../extern" }

@@ -20,9 +20,9 @@ include_dirs = ["include"]
 defines = ["AMC_MCPP_MODULES"]
 
 [dependencies]
-skl.abix.model = "0.7.0"
-skl.abix.metadata = "0.7.0"
-skl.abix.runtime = "0.7.0"
+skl.abix.model = "0.7.1"
+skl.abix.metadata = "0.7.1"
+skl.abix.runtime = "0.7.1"
 
 [targets.app]
 kind = "bin"

@@ -20,8 +20,8 @@ skl.amc.macros = { path = "../macros" }
 skl.amc.extern = { path = "../extern" }
 skl.amc.core = { path = "../core" }
 skl.amc.platform = { path = "../platform" }
-skl.abix.metadata = "0.7.0"
-"skl.abix" = "0.7.0"
+skl.abix.metadata = "0.7.1"
+"skl.abix" = "0.7.1"
 skl.mics = "0.1.2"
 
 [targets.artifact]
