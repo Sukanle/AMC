@@ -39,7 +39,7 @@ class Extractor : public clang::RecursiveASTVisitor<Extractor> {
 public:
     Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
         const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<UnsupportedDecl> &unsupported, std::string source_base);
+        std::vector<UnsupportedDecl> &unsupported, std::string source_base, bool module_interface);
     bool VisitRecordDecl(clang::RecordDecl *d);
     bool VisitEnumDecl(clang::EnumDecl *d);
     bool VisitTypedefNameDecl(clang::TypedefNameDecl *d);
@@ -62,6 +62,10 @@ private:
     // Directory of the `.abic.toml`; source locations are stored relative to it
     // so an artifact does not depend on the checkout path.
     std::string source_base;
+    // `.cppm`/`.ixx` input: only declarations reachable from an exported
+    // context are part of the public interface. Header input keeps the
+    // historical behavior where any named declaration can be selected.
+    bool module_interface = false;
     std::unordered_map<std::string, amc::Hash128> ids;
     // Anonymous unions/structs have no stable qualified name; Clang's
     // `getQualifiedNameAsString()` embeds an absolute file position. Assign a
@@ -107,6 +111,7 @@ private:
     void record_template_instance(clang::TemplateDecl *decl, llvm::ArrayRef<clang::TemplateArgument> arguments,
         clang::TemplateSpecializationKind kind, clang::NamedDecl *instantiated);
     void add_namespaces(const clang::NamedDecl *d);
+    bool is_exported(const clang::NamedDecl *d) const;
     bool selected(const clang::NamedDecl *d) const;
     bool has_selected_member(const clang::CXXRecordDecl *d) const;
     amc::Hash128 add_type(clang::QualType qt);
@@ -147,7 +152,7 @@ private:
 
 Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
     const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-    std::vector<UnsupportedDecl> &u, std::string base)
+    std::vector<UnsupportedDecl> &u, std::string base, bool module_interface_)
     : ctx(c)
     , mangle(c.createMangleContext())
     , wanted(wanted)
@@ -156,7 +161,8 @@ Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, 
     , adaptations(out)
     , semantic(s)
     , unsupported(u)
-    , source_base(std::move(base)) {}
+    , source_base(std::move(base))
+    , module_interface(module_interface_) {}
 
 bool Extractor::VisitRecordDecl(clang::RecordDecl *d) {
     if (amc::lang::cancellation_requested()) return false;
@@ -608,12 +614,31 @@ void Extractor::add_namespaces(const clang::NamedDecl *d) {
     }
 }
 
+bool Extractor::is_exported(const clang::NamedDecl *d) const {
+    if (d == nullptr) return false;
+    if (d->isInExportDeclContext()) return true;
+    // A member of an exported class/namespace is part of the exported
+    // interface even though the inner declaration is not individually wrapped
+    // in an ExportDecl. Walk the lexical declaration contexts as well; Clang's
+    // `isInExportDeclContext()` already covers direct export blocks, and the
+    // loop keeps nested namespace/class cases explicit.
+    for (const clang::DeclContext *dc = d->getDeclContext(); dc != nullptr; dc = dc->getParent()) {
+        if (llvm::isa<clang::ExportDecl>(dc)) return true;
+        if (const auto *named = llvm::dyn_cast<clang::NamedDecl>(dc))
+            if (named->isInExportDeclContext()) return true;
+        if (dc->isTranslationUnit()) break;
+    }
+    return false;
+}
+
 bool Extractor::selected(const clang::NamedDecl *d) const {
+    if (module_interface && !is_exported(d)) return false;
     auto n = name(d);
     return wanted.count(n) || wanted.count(d->getNameAsString());
 }
 
 bool Extractor::has_selected_member(const clang::CXXRecordDecl *d) const {
+    if (module_interface && !is_exported(d)) return false;
     const auto prefix = name(d) + "::";
     for (const auto &symbol : wanted)
         if (symbol.starts_with(prefix)) return true;
@@ -1190,8 +1215,8 @@ void Extractor::add_function(clang::FunctionDecl *d) {
 
 void extract(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
     const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-    std::vector<UnsupportedDecl> &u, std::string base) {
-    Extractor x(c, wanted, m, a, out, s, u, std::move(base));
+    std::vector<UnsupportedDecl> &u, std::string base, bool module_interface) {
+    Extractor x(c, wanted, m, a, out, s, u, std::move(base), module_interface);
     x.TraverseDecl(c.getTranslationUnitDecl());
 }
 

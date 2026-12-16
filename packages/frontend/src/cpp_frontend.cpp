@@ -132,7 +132,7 @@ class Consumer : public clang::ASTConsumer {
 public:
     Consumer(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p, bool module_interface)
         : wanted(w)
         , module(m)
         , adapts(a)
@@ -140,7 +140,8 @@ public:
         , semantic(s)
         , unsupported(u)
         , source_base(std::move(base))
-        , probe(p) {}
+        , probe(p)
+        , module_interface(module_interface) {}
     void HandleTranslationUnit(clang::ASTContext &c) override {
         if (amc::lang::cancellation_requested()) return;
         const std::string observed = c.getTargetInfo().getTriple().str();
@@ -152,7 +153,7 @@ public:
                 std::format("translation units disagree on the compiler target: `{}` vs `{}`", probe.triple, observed);
         }
         if (probe.error.empty() && !record_target_facts(c, module, probe.error)) return;
-        frontend::extract(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base);
+        frontend::extract(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base, module_interface);
     }
 
 private:
@@ -164,12 +165,13 @@ private:
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
     TargetProbe &probe;
+    bool module_interface;
 };
 class Action : public clang::ASTFrontendAction {
 public:
     Action(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p, bool module_interface)
         : wanted(w)
         , module(m)
         , adapts(a)
@@ -177,10 +179,11 @@ public:
         , semantic(s)
         , unsupported(u)
         , source_base(std::move(base))
-        , probe(p) {}
+        , probe(p)
+        , module_interface(module_interface) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, clang::StringRef) override {
         return std::make_unique<Consumer>(
-            wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe);
+            wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe, module_interface);
     }
 
 private:
@@ -192,12 +195,13 @@ private:
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
     TargetProbe &probe;
+    bool module_interface;
 };
 class Factory : public clang::tooling::FrontendActionFactory {
 public:
     Factory(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p, bool module_interface)
         : wanted(w)
         , module(m)
         , adapts(a)
@@ -205,9 +209,11 @@ public:
         , semantic(s)
         , unsupported(u)
         , source_base(std::move(base))
-        , probe(p) {}
+        , probe(p)
+        , module_interface(module_interface) {}
     std::unique_ptr<clang::FrontendAction> create() override {
-        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe);
+        return std::make_unique<Action>(
+            wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe, module_interface);
     }
 
 private:
@@ -219,6 +225,7 @@ private:
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
     TargetProbe &probe;
+    bool module_interface;
 };
 
 }   // namespace
@@ -279,7 +286,10 @@ int run_frontend(const char *config_path, const char *output_path) {
     // specific absolute prefix. Only the tool file list is resolved here.
     std::vector<std::string> tool_files;
     tool_files.reserve(c.files.size());
+    bool module_interface = false;
     for (const auto &f : c.files) {
+        const llvm::StringRef extension = llvm::sys::path::extension(f);
+        if (extension == ".cppm" || extension == ".ixx" || extension == ".cxxm") module_interface = true;
         if (llvm::sys::path::is_relative(f)) {
             llvm::SmallString<256> path(base);
             llvm::sys::path::append(path, f);
@@ -359,7 +369,8 @@ int run_frontend(const char *config_path, const char *output_path) {
     std::vector<frontend::NativeAdapt> adaptations;
     std::vector<frontend::UnsupportedDecl> unsupported;
     TargetProbe probe;
-    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str(), probe);
+    Factory factory(
+        wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str(), probe, module_interface);
     clang::tooling::ClangTool tool(*db, tool_files);
     if (!anchor_path.empty()) tool.mapVirtualFile(anchor_path, anchor);
     // Report the include closure so AMC's instantiation cache can invalidate on
@@ -367,38 +378,40 @@ int run_frontend(const char *config_path, const char *output_path) {
     // depfile is written next to the artifact as `<output>.d`.
     const std::string depfile = std::string(output_path) + ".d";
     const std::string resource_dir = clang_resource_dir();
-    tool.appendArgumentsAdjuster(
-        [depfile, resource_dir, requested_triple](const clang::tooling::CommandLineArguments &cmd, llvm::StringRef) {
-            clang::tooling::CommandLineArguments out;
-            // Always parse as C++. Without this a bare `.h` is treated as a C header
-            // and rejects `-std=c++17`. `cmd[0]` is the compiler word, so the `-x`
-            // selector must come after it (before the flags and the input).
-            if (!cmd.empty()) {
-                out.push_back(cmd[0]);
-                out.push_back("-x");
-                out.push_back("c++");
-                out.insert(out.end(), cmd.begin() + 1, cmd.end());
-            } else {
-                out = cmd;
-            }
-            // Append the requested target last so it wins over a target that a
-            // compile database may carry. The AST target is checked below.
-            if (!requested_triple.empty()) {
-                out.push_back("-target");
-                out.push_back(requested_triple);
-            }
-            // Point the driver at its builtin headers (<stddef.h>, ...). ClangTool
-            // does not locate the resource directory on its own, so a header that
-            // includes <stddef.h> fails with "file not found".
-            if (!resource_dir.empty()) out.push_back("-resource-dir=" + resource_dir);
-            // Report the include closure so AMC's instantiation cache can invalidate
-            // on any dependency (including headers it does not otherwise know about).
-            out.push_back("-MD");
-            out.push_back("-MF" + depfile);
-            out.push_back("-MT");
-            out.push_back(depfile);
-            return out;
-        });
+    tool.appendArgumentsAdjuster([depfile, resource_dir, requested_triple, module_interface](
+                                     const clang::tooling::CommandLineArguments &cmd, llvm::StringRef) {
+        clang::tooling::CommandLineArguments out;
+        // Parse as C++ with the right language mode for the input. A bare
+        // `.h` must be forced to C++ or it rejects `-std=c++17`; a module
+        // interface (`.cppm`/`.ixx`) needs `-x c++-module` so Clang applies
+        // module-interface rules and records export/import semantics.
+        // `cmd[0]` is the compiler word, so `-x` must come after it.
+        if (!cmd.empty()) {
+            out.push_back(cmd[0]);
+            out.push_back("-x");
+            out.push_back(module_interface ? "c++-module" : "c++");
+            out.insert(out.end(), cmd.begin() + 1, cmd.end());
+        } else {
+            out = cmd;
+        }
+        // Append the requested target last so it wins over a target that a
+        // compile database may carry. The AST target is checked below.
+        if (!requested_triple.empty()) {
+            out.push_back("-target");
+            out.push_back(requested_triple);
+        }
+        // Point the driver at its builtin headers (<stddef.h>, ...). ClangTool
+        // does not locate the resource directory on its own, so a header that
+        // includes <stddef.h> fails with "file not found".
+        if (!resource_dir.empty()) out.push_back("-resource-dir=" + resource_dir);
+        // Report the include closure so AMC's instantiation cache can invalidate
+        // on any dependency (including headers it does not otherwise know about).
+        out.push_back("-MD");
+        out.push_back("-MF" + depfile);
+        out.push_back("-MT");
+        out.push_back(depfile);
+        return out;
+    });
     if (tool.run(&factory) != 0) {
         std::print(stderr, "clang analysis failed\n");
         return EXIT_FAILURE;

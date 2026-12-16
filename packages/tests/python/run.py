@@ -151,19 +151,27 @@ def pinned_modules(build: Path) -> list[tuple[str, Path]]:
     cache = build / "pcm.cache"
     if not cache.is_dir():
         return []
-    best, best_score = None, -1
+    best_entries: dict[str, Path] | None = None
+    best_score, best_mtime = -1, -1.0
     for candidate in sorted((build / "modmap").glob("*.modmap")):
-        text = candidate.read_text(encoding="utf-8")
-        score = sum(f"-fmodule-file={name}=" in text for name in MODULES_FOR_GENERATED)
-        if score > best_score:
-            best, best_score = candidate, score
-    pinned: dict[str, Path] = {}
-    if best is not None:
-        for line in best.read_text(encoding="utf-8").splitlines():
+        entries: dict[str, Path] = {}
+        valid = True
+        for line in candidate.read_text(encoding="utf-8").splitlines():
             if not line.startswith("-fmodule-file="):
                 continue
             _, name, path = line.split("=", 2)
-            pinned[name] = Path(path)
+            pcm = Path(path)
+            if not pcm.is_file():
+                valid = False
+                break
+            entries[name] = pcm
+        if not valid:
+            continue
+        score = sum(name in entries for name in MODULES_FOR_GENERATED)
+        mtime = candidate.stat().st_mtime
+        if score > best_score or (score == best_score and mtime > best_mtime):
+            best_entries, best_score, best_mtime = entries, score, mtime
+    pinned: dict[str, Path] = dict(best_entries or {})
     for name in ("std", "std.compat"):
         pcm = cache / f"{name}.pcm"
         if name not in pinned and pcm.is_file():

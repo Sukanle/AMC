@@ -23,6 +23,7 @@ module;
 
 
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <string>
@@ -89,6 +90,37 @@ int run_backend(const char *input, const char *output) {
     o.close();
     if (o.has_error()) {
         std::print(stderr, "cannot write {}: {}\n", output, o.error().message());
+        return 1;
+    }
+
+    // C++ module interface projection next to the header. Consumers that
+    // write C++23 modules can `import skl.amc.generated.<package>;` instead of
+    // including the textual header and separately importing ABIX's modules.
+    llvm::SmallString<256> module_path(output);
+    llvm::sys::path::remove_filename(module_path);
+    llvm::sys::path::append(module_path, "amc_generated.cppm");
+    std::string module_text;
+    llvm::raw_string_ostream module_stream(module_text);
+    backend::Emit module_emit(module_stream, m, true);
+    if (const int status = module_emit.preamble(error); status != 0) return report(status);
+    if (const int status = module_emit.projection(error); status != 0) return report(status);
+    module_emit.interfaces();
+    module_emit.handles(lowering);
+    module_emit.owner_views();
+    module_emit.named_error_sets();
+    module_emit.error_boundaries();
+    module_emit.native_type_traits();
+    module_stream.flush();
+    std::error_code module_ec;
+    llvm::raw_fd_ostream module_file(module_path, module_ec, llvm::sys::fs::OF_Text);
+    if (module_ec) {
+        std::print(stderr, "cannot write {}: {}\n", module_path.str().str(), module_ec.message());
+        return 1;
+    }
+    module_file << module_text;
+    module_file.close();
+    if (module_file.has_error()) {
+        std::print(stderr, "cannot write {}: {}\n", module_path.str().str(), module_file.error().message());
         return 1;
     }
     return 0;

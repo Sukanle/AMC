@@ -100,6 +100,8 @@ amc build -c package.abic.toml [-B <build_dir>]
 
 The C++ frontend is fail-closed: a union, packed record, anonymous struct/union member, flexible array member or colliding field name in the declared surface stops the build with `file:line:column` and a reason. Accept a construct explicitly with `[[ignore]] declaration = "<record>"` in `.abic.toml`; a stale acknowledgement is reported as a warning. See [`abic.md`](../abic/abic.md#ignore--acknowledge-an-unsupported-construct).
 
+C++23 module interface files (`.cppm`/`.ixx`/`.cxxm`) are accepted as C++ frontend input in addition to headers and source files. For a module interface, only declarations in an exported context are selectable: a symbol listed in `[[import]].symbols` that is not exported is rejected rather than silently recorded. Imported modules must be resolved by Clang through the normal `-fmodule-file=...` flags in `[[import]].flags` or the compile database.
+
 ### Instantiation cache
 
 `amc build` and `amc verify` can reuse a previously generated frontend artifact:
@@ -343,7 +345,7 @@ The Lua projection emits an `aue::Contract` consumed by Aue (`packages/aue/READM
 
 `--lua-ffi` emits `amc_lua_ffi.lua` instead: a module a LuaJIT consumer loads directly (`dofile`/`require`) for a C ABI it does not own, the Lua analogue of the Rust and Zig projections. It contains the `ffi.cdef` text for the declared records and free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout (the runtime counterpart of the generated C++ `static_assert` header), a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library missing a declared symbol. Aggregates the FFI cannot describe exactly (bit-fields, a vptr, an unmodelled field) are kept as byte blobs, and functions with a non-C calling convention or an unspellable parameter are skipped with a comment rather than guessed.
 
-The C++ provider writes `amc_generated.hpp` (the projection) and, next to it, `amc_abi_check.hpp` — a compile-time ABI check that turns layout drift into an ordinary compiler/clangd diagnostic while editing, with no clangd plugin:
+The C++ provider writes `amc_generated.hpp` (the projection), `amc_generated.cppm` and, next to them, `amc_abi_check.hpp`. `amc_generated.cppm` is the C++23 module interface projection exporting `skl.amc.generated.<package>`; it re-exports the ABIX modules the projection uses, so a module consumer can `import` it directly instead of including the header and importing ABIX modules itself. `amc_abi_check.hpp` is a compile-time ABI check that turns layout drift into an ordinary compiler/clangd diagnostic while editing, with no clangd plugin:
 
 ```cpp
 #include "my_native_types.hpp"   // declares ns::Foo

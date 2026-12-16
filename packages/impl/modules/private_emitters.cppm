@@ -54,9 +54,10 @@ private:
 // Includes, warning banner and the CodeIn prologue.
 class Emit {
 public:
-    Emit(llvm::raw_ostream &o, const amc::ABIModule &m)
+    Emit(llvm::raw_ostream &o, const amc::ABIModule &m, bool module_interface = false)
         : _o(o)
-        , _m(m) {}
+        , _m(m)
+        , _module_interface(module_interface) {}
 
     int preamble(std::string &error);
 
@@ -103,5 +104,6 @@ private:
 
     Output _o;
     const amc::ABIModule &_m;
+    bool _module_interface = false;
 };
 }   // namespace skl::amc::lang::backend::cpp

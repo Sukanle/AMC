@@ -30,6 +30,7 @@ struct UnsupportedDecl {
 // Traverse one translation unit and extract the ABI and semantic model.
 void extract(clang::ASTContext &context, const std::set<std::string> &wanted, amc::ABIModule &module,
     const std::vector<amc::lang::AdaptDecl> &adapts, std::vector<NativeAdapt> &adaptations,
-    amc::semantic::SemanticModule &semantic, std::vector<UnsupportedDecl> &unsupported, std::string source_base);
+    amc::semantic::SemanticModule &semantic, std::vector<UnsupportedDecl> &unsupported, std::string source_base,
+    bool module_interface = false);
 
 }   // namespace skl::amc::lang::frontend::cpp
