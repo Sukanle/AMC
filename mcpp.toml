@@ -25,13 +25,13 @@ members = [
   "packages/tests",
 ]
 
-# ABIX 0.7.0 and MICS 0.1.2 are resolved from the mcpp index by default.
-# Local development must opt in explicitly: point the skl.abix.* entries
-# (and skl.mics for local MICS) at a local checkout and keep
-# `override = true`, e.g.
+# ABIX 0.7.0, MICS 0.1.2 and EPCD 0.2.0 are resolved from the mcpp index by
+# default. Local development must opt in explicitly: point the entries at a
+# local checkout and keep `override = true`, e.g.
 #   skl.abix.interface = { path = "/path/to/ABIX/packages/interface", override = true }
 #   "skl.abix" = { path = "/path/to/ABIX/packages/abix", override = true }
 #   skl.mics = { path = "/path/to/MICS/packages/mics", override = true }
+#   skl.epcd = { path = "/path/to/EPCD/packages/epcd", override = true }
 [workspace.dependencies]
 "skl.abix" = { version = "0.7.0", override = true }
 skl.abix.interface = { version = "0.7.0", override = true }
@@ -43,6 +43,7 @@ skl.abix.error = { version = "0.7.0", override = true }
 skl.abix.utils = { version = "0.7.0", override = true }
 skl.abix.plugin = { version = "0.7.0", override = true }
 skl.mics = { version = "0.1.2", override = true }
+skl.epcd = { version = "0.2.0", override = true }
 
 # AMC compiles against the LLVM/Clang C++ headers as modules; GCC cannot
 # parse them with modules, and the flags are clang's.

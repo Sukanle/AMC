@@ -73,8 +73,7 @@ stage/amc --list-languages
 
 Required packages:
 
-- ABIX 0.7.0 and MICS 0.1.2 from the mcpp index by default (root `[workspace.dependencies]`); local development points the `skl.abix.*` entries with a `path` and `override = true`
-- EPCD as a path package beside this checkout (`../EPCD`)
+- ABIX 0.7.0, MICS 0.1.2 and EPCD 0.2.0 from the mcpp index by default (root `[workspace.dependencies]`); local development points the entries at a checkout with a `path` and `override = true`
 - LLVM and Clang (`clang-cpp`); the provider links shared `libLLVM`
 - toml++ 3.4 or newer
 - LJSON (`skl.ljson`, pinned by `mcpp.lock` to the `v5.0.6` tag of `github.com/Sukanle/LJSON`; mcpp fetches it, no checkout needed)

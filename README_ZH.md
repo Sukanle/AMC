@@ -80,8 +80,7 @@ ctest --test-dir build --output-on-failure
 
 **必需的依赖包：**
 
-- ABIX 0.7.0 与 MICS 0.1.2（默认从 mcpp-index 拉取；本地开发在根 `[workspace.dependencies]` 中把 `skl.abix.*` 条目改写为 `path` + `override = true`）
-- EPCD 0.1 Core/Interface（路径包，位于 `../EPCD`）
+- ABIX 0.7.0、MICS 0.1.2 与 EPCD 0.2.0（默认从 mcpp-index 拉取；本地开发在根 `[workspace.dependencies]` 中把对应条目改写为 `path` + `override = true`）
 - LLVM 与 Clang（`clang-cpp`）；providers 优先链接共享 `libLLVM`，可用 `-DAMC_LLVM_DYNAMIC=OFF` 回退静态组件
 - fmt 11.2 及更高版本
 - toml++ 3.4 及更高版本

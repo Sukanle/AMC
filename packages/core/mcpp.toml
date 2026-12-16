@@ -30,8 +30,7 @@ skl.abix.model = "0.7.0"
 skl.abix.error = "0.7.0"
 skl.abix.utils = "0.7.0"
 skl.mics = "0.1.2"
-"skl.epcd" = { path = "../../../EPCD/packages/epcd" }
-skl.epcd.macros = { path = "../../../EPCD/packages/macros" }
+skl.epcd = "0.2.0"
 
 [targets.core]
 kind = "shared"
