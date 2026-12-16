@@ -8,6 +8,7 @@ Generates the `.d.ts` + ESM JavaScript helper, checks the typed surface, and
 runs the helper under Node with a fake transport. Skips when Node is missing.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -89,6 +90,38 @@ def main() -> int:
 
         proc = run([node, source_root / "packages" / "tests" / "python" / "wasm" / "ts_guest_smoke.mjs", runtime])
         check("ts guest smoke: ok" in proc.stdout, "JavaScript helper encodes/decodes and maps EPCD errors")
+
+        # Type-check the generated declarations with the native TypeScript 7
+        # compiler when one is available (`AMC_TSC`, `tsc` on PATH, or the xim
+        # package's `lib/tsc`). The helper runs on V8; QuickJS-ng 0.18 lacks
+        # TextEncoder at module load, so it is not the supported runtime.
+        tsc = os.environ.get("AMC_TSC") or shutil.which("tsc")
+        if tsc is None:
+            candidate = Path.home() / ".mcpp" / "registry" / "data" / "xpkgs" / "xim-x-typescript"
+            programs = sorted(candidate.glob("*/lib/tsc"))
+            if programs:
+                tsc = str(programs[-1])
+        if tsc is not None:
+            typed = run(
+                [
+                    tsc,
+                    "--noEmit",
+                    "--strict",
+                    "--target",
+                    "ES2020",
+                    "--module",
+                    "ES2020",
+                    "--moduleResolution",
+                    "bundler",
+                    types,
+                ],
+                expect=None,
+            )
+            if typed.returncode != 0:
+                print((typed.stdout + typed.stderr)[-400:])
+            check(typed.returncode == 0, "TypeScript 7 accepts the generated declarations")
+        else:
+            print("  [SKIP] tsc is not installed")
 
         # Span and void wrappers from the same generator.
         spans_work = work / "spans"

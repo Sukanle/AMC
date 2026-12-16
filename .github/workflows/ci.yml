@@ -147,11 +147,9 @@ jobs:
           grep -qx cpp languages.txt
           "$RUNNER_TEMP/amc-bin/amc" --agent-skill-doc | head -n 1 | grep -qx '# AMC'
 
-      - name: Build-plugin consumer fixture
-        run: |
-          # AMOD-18: the mcpp consumer exercises the plugin against this build's
-          # staged driver + providers without touching the source tree outputs.
-          AMC="$RUNNER_TEMP/amc-bin/amc" python3 plugins/mcpp/tests/run.py
+      # The AMC mcpp build-plugin consumer fixtures live in
+      # mcpp-community/mcpp-plugins (`tests/amc-*`): the prototype
+      # `skl.mplugin.amc` was migrated to `mcpp.rules.amc`.
 
       - name: Skill sheets are current
         run: python3 tools/gen_skill_docs.py --check

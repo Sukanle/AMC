@@ -529,7 +529,8 @@ def main() -> int:
                     include_flags = [f"-I{source_root}"] + workspace_flags()
                 # The claim is that the projection compiles. Linking it needs
                 # the ABIX module objects, which only a package graph can supply;
-                # `packages/fixtures/cpp-consumer` is the fixture that does that.
+                # the mcpp-plugins `tests/amc-module-consumer` fixture covers
+                # consuming the generated projection through mcpp.
                 compile_result = run(
                     [
                         cxx,

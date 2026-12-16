@@ -53,7 +53,7 @@ function check(condition, message) {
   }
 }
 
-check(WASM_CONTRACT_ID.startsWith("0x"), "contract id is exported");
+check(WASM_CONTRACT_ID.startsWith("0X"), "contract id is exported");
 check(Array.isArray(WASM_FEATURES) && WASM_FEATURES.includes("copy-in-out"), "features are exported");
 
 const api = createAmcWasm({ call: transportCall });

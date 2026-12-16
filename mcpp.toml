@@ -9,7 +9,6 @@ members = [
   "packages/dump",
   "packages/extern",
   "packages/frontend",
-  "packages/fixtures/cpp-consumer",
   "packages/impl",
   "packages/llvm",
   "packages/lang",

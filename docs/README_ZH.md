@@ -83,13 +83,13 @@ AMC/
 
 ### 入门
 
-| 文档                                               | English                                      | 描述                                        |
-| -------------------------------------------------- | -------------------------------------------- | ------------------------------------------- |
-| [amc_zh.md](amc/amc_zh.md)                         | [amc.md](amc/amc.md)                         | `amc` CLI、命令与诊断                       |
-| [killer-demo_zh.md](amc/killer-demo_zh.md)         | [killer-demo.md](amc/killer-demo.md)         | 适用于C++/Rust/Zig/Lua的zlib实现及故障演示  |
-| [brownfield-demo_zh.md](amc/brownfield-demo_zh.md) | [brownfield-demo.md](amc/brownfield-demo.md) | 无源码的系统二进制/header 契约              |
-| [abic_zh.md](abic/abic_zh.md)                      | [abic.md](abic/abic.md)                      | `.abic.toml` 配置参考                       |
-| [mcpp 插件](../plugins/mcpp/README_zh.md)          | [mcpp plugin](../plugins/mcpp/README.md)     | AMC 作为 mcpp 构建插件（`skl.mplugin.amc`） |
+| 文档                                                                                       | English                                                                                      | 描述                                                  |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| [amc_zh.md](amc/amc_zh.md)                                                                 | [amc.md](amc/amc.md)                                                                         | `amc` CLI、命令与诊断                                 |
+| [killer-demo_zh.md](amc/killer-demo_zh.md)                                                 | [killer-demo.md](amc/killer-demo.md)                                                         | 适用于C++/Rust/Zig/Lua的zlib实现及故障演示            |
+| [brownfield-demo_zh.md](amc/brownfield-demo_zh.md)                                         | [brownfield-demo.md](amc/brownfield-demo.md)                                                 | 无源码的系统二进制/header 契约                        |
+| [abic_zh.md](abic/abic_zh.md)                                                              | [abic.md](abic/abic.md)                                                                      | `.abic.toml` 配置参考                                 |
+| [mcpp 插件](https://github.com/mcpp-community/mcpp-plugins/blob/main/docs/14-rules-amc.md) | [mcpp plugin](https://github.com/mcpp-community/mcpp-plugins/blob/main/docs/14-rules-amc.md) | AMC 作为 `mcpp.rules.amc` 插件（feature `rules-amc`） |
 
 ### 架构
 

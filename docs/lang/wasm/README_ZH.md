@@ -74,12 +74,12 @@ cargo build --manifest-path out/wasm/guest/rust/Cargo.toml --target wasm32-unkno
 
 `--wasm-guest` 具有可重复性，其默认值为 `rust`；仅会写入选定的 guest 目录。`all` 会选择 `rust`、`c`、`assemblyscript` 和 `typescript`。所有 SDK 均基于相同的 `.wasmcontract` 生成，因此其 contract id、feature mask 以及 function id 完全一致。
 
-| guest 类型     | 文件列表                                                            | 用途                                                                                                                          |
-| -------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Rust           | `guest/rust/amc_wasm.rs`, `Cargo.toml`                              | 完整的 guest SDK；针对 `wasm32-unknown-unknown` 进行构建。                                                                    |
-| C              | `guest/c/amc_wasm.h`, `amc_wasm.c`                                  | 专为 Clang `--target=wasm32` 设计的 freestanding C guest SDK；不包含 libc，且具有固定的静态输入/输出缓冲区（默认为 64 KiB）。 |
-| AssemblyScript | `guest/assemblyscript/amc_wasm.ts`, `asconfig.json`, `package.json` | 带类型的 AssemblyScript guest；由 `asc` 编译为 wasm32 格式。                                                                  |
-| TypeScript/JS  | `guest/typescript/amc_wasm.d.ts`, `amc_wasm.js`, `package.json`     | 带类型的宿主端/AI 辅助工具，同时包含 ESM codec。它并非 JavaScript guest 运行时；需提供 `transport.call(funcId, input)` 实现。 |
+| guest 类型     | 文件列表                                                            | 用途                                                                                                                                                                                                                                                |
+| -------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust           | `guest/rust/amc_wasm.rs`, `Cargo.toml`                              | 完整的 guest SDK；针对 `wasm32-unknown-unknown` 进行构建。                                                                                                                                                                                          |
+| C              | `guest/c/amc_wasm.h`, `amc_wasm.c`                                  | 专为 Clang `--target=wasm32` 设计的 freestanding C guest SDK；不包含 libc，且具有固定的静态输入/输出缓冲区（默认为 64 KiB）。                                                                                                                       |
+| AssemblyScript | `guest/assemblyscript/amc_wasm.ts`, `asconfig.json`, `package.json` | 带类型的 AssemblyScript guest；由 `asc` 编译为 wasm32 格式。                                                                                                                                                                                        |
+| TypeScript/JS  | `guest/typescript/amc_wasm.d.ts`, `amc_wasm.js`, `package.json`     | 带类型的宿主端/AI 辅助工具，同时包含 ESM codec。它并非 JavaScript guest 运行时；需提供 `transport.call(funcId, input)` 实现。运行在 V8（Node/Deno）上：codec 使用 `TextEncoder`/`TextDecoder` 与 `BigInt` DataView，而 QuickJS-ng 0.18 不提供这些。 |
 
 C SDK 会导出一个默认的 weak `on_event`；您可以在自己的 guest 中对其进行重写。该 SDK 使用 `AMC_WASM_BUFFER_SIZE`（默认为 `64 * 1024`）作为 canonical 输入/输出区域，且从不调用 `malloc`。
 
