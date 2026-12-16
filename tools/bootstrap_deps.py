@@ -81,23 +81,60 @@ def toolchain_libstdcxx(name: str) -> Path | None:
     return path.resolve() if path.is_file() else None
 
 
+def brew_prefix(formula: str) -> Path | None:
+    """The Homebrew prefix of `formula`, when brew knows it."""
+    try:
+        found = subprocess.run(["brew", "--prefix", formula], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    path = Path(found.stdout.strip())
+    return path if path.is_dir() else None
+
+
 def main() -> int:
+    is_macos = sys.platform == "darwin"
     include = ROOT / "packages" / "extern" / "include"
     library = ROOT / "packages" / "extern" / "lib"
     include.mkdir(parents=True, exist_ok=True)
     library.mkdir(parents=True, exist_ok=True)
 
     # LLVM/Clang: a payload prefix when one is given (AMC_LLVM_DEV_PREFIX,
-    # e.g. an llvm-dev tarball), else the host install.
-    prefix = Path(os.environ.get("AMC_LLVM_DEV_PREFIX", "/usr"))
+    # e.g. an llvm-dev tarball), else the host install. On macOS Homebrew is
+    # the usual owner of the LLVM/Clang headers and dylibs.
+    llvm_prefix = os.environ.get("AMC_LLVM_DEV_PREFIX", "")
+    if llvm_prefix:
+        prefix = Path(llvm_prefix)
+    elif is_macos:
+        prefix = brew_prefix("llvm@23") or brew_prefix("llvm") or Path("/opt/homebrew/opt/llvm@23")
+    else:
+        prefix = Path("/usr")
     status = check(prefix)
     if status != 0:
         return status
     for header in ("llvm", "llvm-c", "clang", "clang-c"):
         link(prefix / "include" / header, include / header)
 
-    toml_prefix = Path(os.environ.get("AMC_TOML_PREFIX", "/usr"))
+    toml_prefix_value = os.environ.get("AMC_TOML_PREFIX", "")
+    if toml_prefix_value:
+        toml_prefix = Path(toml_prefix_value)
+    elif is_macos:
+        toml_prefix = brew_prefix("tomlplusplus") or Path("/opt/homebrew/opt/tomlplusplus")
+    else:
+        toml_prefix = Path("/usr")
     link(toml_prefix / "include" / "toml++", include / "toml++")
+
+    if is_macos:
+        # macOS' LLVM is a libc++ build (the toolchain default), so no
+        # libstdc++ provider is needed: only alias the two shared libraries
+        # the skl.amc.llvm adapter links against.
+        for stem in ("libLLVM", "libclang-cpp"):
+            source = prefix / "lib" / f"{stem}.dylib"
+            if not source.exists():
+                candidates = sorted((prefix / "lib").glob(f"{stem}*.dylib"))
+                source = candidates[0] if candidates else source
+            link(source, library / f"{stem}.dylib")
+        print("bootstrap: adapter ready (packages/extern/include, packages/extern/lib)")
+        return 0
 
     # The C++ ABI provider points at the toolchain's libstdc++ headers and
     # libraries; both are host artefacts, so they are linked rather than

@@ -19,8 +19,7 @@ include_dirs = [
   "../extern/include",
 ]
 defines = ["AMC_MCPP_MODULES", "AMC_PLUGIN_CAPI_BUILDING"]
-cxxflags = ["-stdlib=libstdc++", "-ffunction-sections", "-fdata-sections"]
-ldflags = ["-Wl,--gc-sections", "-Wl,--as-needed"]
+cxxflags = ["-ffunction-sections", "-fdata-sections"]
 
 [dependencies]
 skl.mics = "0.1.2"
@@ -33,3 +32,7 @@ skl.amc.plugin = { path = "../plugin" }
 [targets.plugin_capi]
 kind = "shared"
 exports = "exports.txt"
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]
+ldflags = ["-Wl,--gc-sections", "-Wl,--as-needed"]

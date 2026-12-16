@@ -18,7 +18,6 @@ cxx_runtime = { shared = "self-contained" }
 sources = ["src/*.cpp"]
 include_dirs = ["include"]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 skl.abix.model = "0.7.0"
@@ -34,3 +33,6 @@ mcpplibs.mtest = "0.11.5"
 
 [test]
 discover = ["tests/**/*.cpp"]
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]

@@ -1,0 +1,10 @@
+// The CodeIn template directory lives beside the checkout, not at a path
+// baked into the manifest: derive it from this package's manifest directory.
+import std;
+import mcpp;
+
+int main() {
+    const std::string flag = "-DAMC_CODEIN_DIR=\\\"" + std::string(mcpp::manifest_dir()) + "/../../CodeIn\\\"";
+    mcpp::cxxflag(flag.c_str());
+    return 0;
+}

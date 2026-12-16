@@ -14,7 +14,6 @@ cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 skl.mics = "0.1.2"
@@ -30,3 +29,6 @@ skl.amc.pass = { path = "../pass" }
 [targets.compilation]
 kind = "shared"
 exports = ["*skl*"]
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]

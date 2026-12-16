@@ -14,7 +14,6 @@ cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 skl.mics = "0.1.2"
@@ -34,3 +33,6 @@ mcpplibs.cmdline = { version = "0.5.0", linkage = "shared" }
 [targets.amc]
 kind = "bin"
 main = "src/main.cpp"
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]

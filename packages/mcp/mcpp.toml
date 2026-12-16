@@ -16,7 +16,6 @@ include_dirs = [
   "../extern/include",
 ]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 skl.amc.macros = { path = "../macros" }
@@ -33,3 +32,6 @@ mcpplibs.cmdline = { version = "0.5.0", features = [
 [targets.amc-mcp]
 kind = "bin"
 main = "src/MCP.cpp"
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]

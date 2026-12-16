@@ -13,7 +13,6 @@ cxx_runtime = { shared = "self-contained" }
 sources = []
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 skl.amc.macros = { path = "../macros" }
@@ -35,3 +34,6 @@ main = "src/rust/main.cpp"
 [targets.amc-zig]
 kind = "bin"
 main = "src/zig/main.cpp"
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]

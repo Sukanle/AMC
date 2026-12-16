@@ -15,7 +15,8 @@ c_standard = "c23"
 kind = "shared"
 
 
-[dependencies]
-# The host libLLVM is a libstdc++ build; the toolchain defaults to libc++.
-# This package supplies the libstdc++ headers, the std module and -stdlib.
+[target.linux.dependencies]
+# On Linux the host libLLVM is a libstdc++ build; this package supplies the
+# libstdc++ headers, the std module and -stdlib. macOS LLVM is a libc++ build,
+# so the toolchain default is already the matching standard library.
 skl.amc.libstdcxx = { path = "../../vendor/libstdcxx" }

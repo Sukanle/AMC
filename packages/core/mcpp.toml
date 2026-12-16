@@ -14,7 +14,6 @@ cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = ["include", "../macros/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 skl.amc.macros = { path = "../macros" }
@@ -35,3 +34,6 @@ skl.epcd = "0.2.0"
 [targets.core]
 kind = "shared"
 exports = ["*skl*"]
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]

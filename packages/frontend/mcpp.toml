@@ -14,11 +14,7 @@ cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
-cxxflags = [
-  "-stdlib=libstdc++",
-  "-DABIX_CLANG_RESOURCE_DIR=\\\"/usr/lib/clang/23\\\"",
-  "-Wno-nonnull",
-]
+cxxflags = ["-Wno-nonnull"]
 
 [dependencies]
 skl.amc.macros = { path = "../macros" }
@@ -31,3 +27,6 @@ skl.amc.impl = { path = "../impl" }
 [targets.frontend]
 kind = "shared"
 exports = ["*skl*"]
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++", "-DABIX_CLANG_RESOURCE_DIR=\\\"/usr/lib/clang/23\\\""]

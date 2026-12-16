@@ -14,14 +14,17 @@ cxx_runtime = { shared = "self-contained" }
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 sources = ["modules/*.cppm", "src/*.cpp"]
 defines = ["AUE_ENABLE_L1=1"]
-# The host LLVM is a libstdc++ build and the workspace provider is libstdc++;
-# libc++ headers would be a different std::string in every LLVM signature.
-cxxflags = ["-stdlib=libstdc++"]
 
 [dependencies]
 compat.lua = "5.4.7"
-# The workspace's C++ ABI provider: the toolchain row defaults to libc++, and
-# importing a libstdc++-built module (mtest) into a libc++ unit crashes clang.
+
+[target.linux.build]
+# On Linux the host LLVM is a libstdc++ build and the workspace provider is
+# libstdc++; libc++ headers would be a different std::string in every LLVM
+# signature. On macOS the toolchain's libc++ matches LLVM.
+cxxflags = ["-stdlib=libstdc++"]
+
+[target.linux.dependencies]
 skl.amc.libstdcxx = { path = "../../vendor/libstdcxx" }
 
 [targets.abix-conformance]

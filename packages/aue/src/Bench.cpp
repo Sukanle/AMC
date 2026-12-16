@@ -25,6 +25,11 @@
 // succeed; the numbers are printed for comparison, not asserted.
 import skl.aue;
 
+// Include the C library header before the extern "C" block: on libc++
+// (macOS) its declarations already enter the global module through the std
+// module, and including <stdio.h> inside extern "C" conflicts on __sputc.
+#include <stdio.h>
+
 extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
