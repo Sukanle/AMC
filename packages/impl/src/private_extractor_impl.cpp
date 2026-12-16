@@ -609,6 +609,17 @@ void Extractor::add_namespaces(const clang::NamedDecl *d) {
         t.kind = amc::TypeKind::NAMESPACE;
         amc::assign_type_identity(t);
         t.size = t.align = 1;
+        // Multiple C++ translation units are merged into one artifact (for
+        // example a `.cppm` interface module and the module it re-exports).
+        // Each TU has its own Extractor instance, so a namespace introduced by
+        // both must be deduplicated against the artifact, not only this TU's
+        // local map.
+        const auto existing = std::find_if(module.types.begin(), module.types.end(),
+            [&](const amc::Type &candidate) { return candidate.name == t.name; });
+        if (existing != module.types.end()) {
+            ids.emplace(t.name, existing->id);
+            continue;
+        }
         ids.emplace(t.name, t.id);
         module.types.push_back(std::move(t));
     }
@@ -891,6 +902,13 @@ void Extractor::add_record(clang::CXXRecordDecl *d, const std::string &forced_na
     amc::Type identity;
     identity.name = record_name;
     const amc::Hash128 record_id = amc::assign_type_identity(identity);
+    const auto existing_record = std::find_if(module.types.begin(), module.types.end(),
+        [&](const amc::Type &candidate) { return candidate.id == record_id; });
+    if (existing_record != module.types.end()) {
+        ids[record_name] = existing_record->id;
+        ids[name(d)] = existing_record->id;
+        return;
+    }
     if (!unsupported_reason.empty()) report_unsupported(d, record_name, unsupported_reason, record_id, true);
     add_namespaces(d);
     amc::Type t;
@@ -1013,6 +1031,11 @@ void Extractor::add_enum(clang::EnumDecl *d) {
     t.name = name(d);
     t.kind = amc::TypeKind::ENUM;
     amc::assign_type_identity(t);
+    if (std::any_of(module.types.begin(), module.types.end(),
+            [&](const amc::Type &candidate) { return candidate.id == t.id; })) {
+        ids[t.name] = t.id;
+        return;
+    }
     t.size = uint32_t(ctx.getTypeSize(d->getIntegerType()) / 8);
     t.align = uint32_t(ctx.getTypeAlign(d->getIntegerType()) / 8);
     ids[t.name] = t.id;
@@ -1044,6 +1067,11 @@ void Extractor::add_alias(clang::TypedefNameDecl *d) {
     t.name = alias_name;
     t.kind = amc::TypeKind::ALIAS;
     amc::assign_type_identity(t);
+    if (std::any_of(module.types.begin(), module.types.end(),
+            [&](const amc::Type &candidate) { return candidate.id == t.id; })) {
+        ids[t.name] = t.id;
+        return;
+    }
     // Guard against incomplete underlying types (an uninstantiated template
     // must not be queried for its layout).
     if (underlying_type->isIncompleteType()) {
@@ -1172,6 +1200,12 @@ bool Extractor::element_matches(const std::string &declared, clang::QualType ele
 }
 
 void Extractor::add_function(clang::FunctionDecl *d) {
+    const std::string function_name = name(d);
+    const std::string function_symbol = symbol(d);
+    if (std::any_of(module.functions.begin(), module.functions.end(), [&](const amc::Function &candidate) {
+            return candidate.name == function_name && candidate.symbol == function_symbol;
+        }))
+        return;
     amc::Function f;
     if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d)) {
         if (const auto *owner = method->getParent()) {
@@ -1179,8 +1213,8 @@ void Extractor::add_function(clang::FunctionDecl *d) {
             if (ids.count(name(owner)) == 0) add_record(const_cast<clang::CXXRecordDecl *>(owner));
         }
     }
-    f.name = name(d);
-    f.symbol = symbol(d);
+    f.name = function_name;
+    f.symbol = function_symbol;
     f.calling_convention = calling_convention(d);
     f.flags = access_flags(d->getAccess());
     if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d); method != nullptr && !method->isStatic())

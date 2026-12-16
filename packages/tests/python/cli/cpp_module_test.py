@@ -79,6 +79,10 @@ def main() -> int:
     bin_dir = Path(sys.argv[1]).resolve()
     amc = bin_dir / exe("amc")
     cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
+    # BMIs consumed by AMC's embedded Clang must come from the host Clang the
+    # provider links; a workspace compiler of another build branch is only
+    # suitable for compiling the generated code against the workspace.
+    amc_cxx = os.environ.get("AMC_MODULE_CXX") or shutil.which("clang++") or cxx
     if not amc.is_file():
         print(f"amc not found at {amc}", file=sys.stderr)
         return 2
@@ -192,6 +196,144 @@ def main() -> int:
             "a consumer imports the generated module without the header",
             (checked.stdout + checked.stderr)[-800:],
         )
+
+        # Multi-file C++ module inputs: a `.cppm` that re-exports another
+        # module plus module partitions. Imported interfaces come from a
+        # precompiled BMI in `[[import]].flags`, as a real module build does.
+        modules = work / "modules"
+        modules.mkdir()
+        (modules / "base.cppm").write_text(
+            "export module demo.base;\n"
+            "export namespace base { struct Pair { int a; int b; }; int pair_sum(Pair p); }\n",
+            encoding="utf-8",
+        )
+        (modules / "main.cppm").write_text(
+            "export module demo.main;\n"
+            "export import demo.base;\n"
+            "export namespace demo { struct Holder { base::Pair p; int extra; }; int holder_extra(Holder h); }\n",
+            encoding="utf-8",
+        )
+        base_bmi = modules / "base.pcm"
+        precompiled = run(
+            [amc_cxx, "-std=c++23", "--precompile", "-x", "c++-module", "base.cppm", "-o", str(base_bmi)],
+            cwd=modules,
+        )
+        if not check(precompiled.returncode == 0, "base module interface precompiles", precompiled.stderr[-400:]):
+            return 1
+        (modules / "multi.abic.toml").write_text(
+            '[package]\nname = "demo_multi"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\n'
+            'flags = ["-std=c++23", "-fmodule-file=demo.base=base.pcm"]\n'
+            'files = ["base.cppm", "main.cppm"]\n'
+            'symbols = ["base::Pair", "base::pair_sum", "demo::Holder", "demo::holder_extra"]\n'
+            '[[export]]\noutput = "multi.abix"\n',
+            encoding="utf-8",
+        )
+        multi_build = run([str(amc), "build", "-c", str(modules / "multi.abic.toml"), "-B", str(modules / "out")])
+        if check(
+            multi_build.returncode == 0,
+            "multi-file .cppm input with re-export builds",
+            (multi_build.stdout + multi_build.stderr)[-600:],
+        ):
+            multi = run([str(amc), "inspect", str(modules / "out" / "multi.abix")])
+            check(
+                "types=5 fields=4 functions=2" in multi.stdout,
+                "re-exported module surface is merged without duplicate ids",
+                multi.stdout + multi.stderr,
+            )
+
+        (modules / "reexp.cppm").write_text(
+            "export module demo.reexp;\nexport import demo.base;\nexport namespace local { int local_x(); }\n",
+            encoding="utf-8",
+        )
+        (modules / "reexp.abic.toml").write_text(
+            '[package]\nname = "demo_reexp"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\n'
+            'flags = ["-std=c++23", "-fmodule-file=demo.base=base.pcm"]\n'
+            'files = ["reexp.cppm"]\n'
+            'symbols = ["base::Pair", "base::pair_sum", "local::local_x"]\n'
+            '[[export]]\noutput = "reexp.abix"\n',
+            encoding="utf-8",
+        )
+        reexp_build = run([str(amc), "build", "-c", str(modules / "reexp.abic.toml"), "-B", str(modules / "reexp-out")])
+        if check(
+            reexp_build.returncode == 0,
+            "a re-exporting .cppm extracts re-exported declarations",
+            (reexp_build.stdout + reexp_build.stderr)[-600:],
+        ):
+            reexp = run([str(amc), "inspect", str(modules / "reexp-out" / "reexp.abix")])
+            check(
+                "types=3 fields=2 functions=2" in reexp.stdout,
+                "re-exported declarations are part of the artifact",
+                reexp.stdout + reexp.stderr,
+            )
+
+        (modules / "pp.cppm").write_text(
+            "export module pkg:part;\nexport namespace part { struct Part { int v; }; int part_get(Part p); }\n",
+            encoding="utf-8",
+        )
+        (modules / "pm.cppm").write_text(
+            "export module pkg;\n"
+            "export import :part;\n"
+            "export namespace whole { struct Wrap { part::Part p; int extra; }; int wrap_extra(Wrap w); }\n",
+            encoding="utf-8",
+        )
+        part_bmi = modules / "pp.pcm"
+        precompiled_part = run(
+            [amc_cxx, "-std=c++23", "--precompile", "-x", "c++-module", "pp.cppm", "-o", str(part_bmi)],
+            cwd=modules,
+        )
+        if not check(precompiled_part.returncode == 0, "module partition precompiles", precompiled_part.stderr[-400:]):
+            return 1
+        (modules / "partition.abic.toml").write_text(
+            '[package]\nname = "demo_partition"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\n'
+            'flags = ["-std=c++23", "-fmodule-file=pkg:part=pp.pcm"]\n'
+            'files = ["pp.cppm", "pm.cppm"]\n'
+            'symbols = ["part::Part", "part::part_get", "whole::Wrap", "whole::wrap_extra"]\n'
+            '[[export]]\noutput = "partition.abix"\n',
+            encoding="utf-8",
+        )
+        partition_build = run(
+            [str(amc), "build", "-c", str(modules / "partition.abic.toml"), "-B", str(modules / "partition-out")]
+        )
+        if check(
+            partition_build.returncode == 0,
+            "module partition input plus its primary interface builds",
+            (partition_build.stdout + partition_build.stderr)[-600:],
+        ):
+            part_context = run([str(amc), "context", str(modules / "partition-out" / "partition.abix")])
+            check(
+                "whole::Wrap" in part_context.stdout and "part::Part" in part_context.stdout,
+                "partitioned declarations join one artifact",
+                part_context.stdout + part_context.stderr,
+            )
+
+        # A mixed header + `.cppm` import list keeps header declarations
+        # selectable even though another file in the list is a module interface.
+        (modules / "a.cppm").write_text("export module demo.a;\nexport struct A { int x; };\n", encoding="utf-8")
+        (modules / "b.cppm").write_text("export module demo.b;\nexport struct B { int y; };\n", encoding="utf-8")
+        (modules / "ab.h").write_text("struct HeaderT { int z; };\n", encoding="utf-8")
+        (modules / "mixed.abic.toml").write_text(
+            '[package]\nname = "demo_mixed"\nversion = "1.0"\n'
+            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++23"]\n'
+            'files = ["a.cppm", "b.cppm", "ab.h"]\n'
+            'symbols = ["A", "B", "HeaderT"]\n'
+            '[[export]]\noutput = "mixed.abix"\n',
+            encoding="utf-8",
+        )
+        mixed_build = run([str(amc), "build", "-c", str(modules / "mixed.abic.toml"), "-B", str(modules / "mixed-out")])
+        if check(
+            mixed_build.returncode == 0,
+            "mixed header and .cppm input list builds",
+            (mixed_build.stdout + mixed_build.stderr)[-600:],
+        ):
+            mixed = run([str(amc), "inspect", str(modules / "mixed-out" / "mixed.abix")])
+            check(
+                "types=4 fields=3 functions=0" in mixed.stdout,
+                "header declarations stay selectable beside a .cppm input",
+                mixed.stdout + mixed.stderr,
+            )
 
     print(f"  {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

@@ -153,7 +153,23 @@ public:
                 std::format("translation units disagree on the compiler target: `{}` vs `{}`", probe.triple, observed);
         }
         if (probe.error.empty() && !record_target_facts(c, module, probe.error)) return;
-        frontend::extract(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base, module_interface);
+        // The module-interface rule is a property of each translation unit,
+        // not of the whole `[[import]].files` list: a manifest may list a
+        // header and a `.cppm` together. Clang's source manager knows which
+        // file this AST belongs to; fall back to the import-wide flag when it
+        // cannot be determined (for example a virtual instantiation anchor).
+        bool tu_module_interface = module_interface;
+        const clang::SourceManager &sm = c.getSourceManager();
+        const clang::FileID main_id = sm.getMainFileID();
+        if (!main_id.isInvalid()) {
+            const clang::PresumedLoc presumed = sm.getPresumedLoc(sm.getLocForStartOfFile(main_id));
+            if (!presumed.isInvalid() && presumed.getFilename() != nullptr) {
+                const llvm::StringRef extension = llvm::sys::path::extension(presumed.getFilename());
+                tu_module_interface = extension == ".cppm" || extension == ".ixx" || extension == ".cxxm";
+            }
+        }
+        frontend::extract(
+            c, wanted, module, adapts, adaptations, semantic, unsupported, source_base, tu_module_interface);
     }
 
 private:
@@ -379,17 +395,22 @@ int run_frontend(const char *config_path, const char *output_path) {
     const std::string depfile = std::string(output_path) + ".d";
     const std::string resource_dir = clang_resource_dir();
     tool.appendArgumentsAdjuster([depfile, resource_dir, requested_triple, module_interface](
-                                     const clang::tooling::CommandLineArguments &cmd, llvm::StringRef) {
+                                     const clang::tooling::CommandLineArguments &cmd, llvm::StringRef file) {
         clang::tooling::CommandLineArguments out;
         // Parse as C++ with the right language mode for the input. A bare
         // `.h` must be forced to C++ or it rejects `-std=c++17`; a module
         // interface (`.cppm`/`.ixx`) needs `-x c++-module` so Clang applies
         // module-interface rules and records export/import semantics.
         // `cmd[0]` is the compiler word, so `-x` must come after it.
+        bool file_is_module = module_interface;
+        if (!file.empty()) {
+            const llvm::StringRef extension = llvm::sys::path::extension(file);
+            file_is_module = extension == ".cppm" || extension == ".ixx" || extension == ".cxxm";
+        }
         if (!cmd.empty()) {
             out.push_back(cmd[0]);
             out.push_back("-x");
-            out.push_back(module_interface ? "c++-module" : "c++");
+            out.push_back(file_is_module ? "c++-module" : "c++");
             out.insert(out.end(), cmd.begin() + 1, cmd.end());
         } else {
             out = cmd;

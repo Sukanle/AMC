@@ -64,7 +64,7 @@ amc build -c package.abic.toml [-B <build_dir>]
 
 C++ 前端默认 fail-closed：声明面里的 union、packed record、匿名 struct/union 成员、flexible array member 或字段名冲突会带 `file:line:column` 和原因终止构建。可用 `.abic.toml` 的 `[[ignore]] declaration = "<record>"` 显式接受；匹配不到的签字会产生警告。见 [`abic_zh.md`](../abic/abic_zh.md)。
 
-C++ frontend 除头文件和源文件外，也接受 C++23 模块接口文件（`.cppm`/`.ixx`/`.cxxm`）作为输入。对于模块接口输入，只有处于导出上下文的声明才能被选择：`[[import]].symbols` 中列出未导出的符号会直接报错，而不是静默记录。被导入的模块需要通过 `[[import]].flags` 或 compile database 中的标准 Clang `-fmodule-file=...` 参数解析。
+C++ frontend 除头文件和源文件外，也接受 C++23 模块接口文件（`.cppm`/`.ixx`/`.cxxm`）作为输入。对于模块接口输入，只有处于导出上下文的声明才能被选择：`[[import]].symbols` 中列出未导出的符号会直接报错，而不是静默记录。模块接口规则按翻译单元分别判断，因此混合的 `[[import]].files` 列表仍允许选择头文件里的声明。同一 `[[import]]` 的多个文件会合并到同一个 artifact，并跨翻译单元去重命名空间、类型和函数；`export import` re-export 与模块分区会把接口可达的声明纳入结果。被导入的模块和分区需要通过 `[[import]].flags` 或 compile database 中的标准 Clang `-fmodule-file=<module>=<bmi>` 参数解析（分区用其分区模块 id，例如 `-fmodule-file=pkg:part=part.pcm`）。
 
 ### 实例化缓存
 
@@ -305,7 +305,7 @@ Lua projection 生成 Aue 消费的 `aue::Contract`（见 `packages/aue/README.m
 
 `--lua-ffi` 改为写出 `amc_lua_ffi.lua`：供 LuaJIT 消费者直接 `dofile`/`require` 的模块，面向消费者不拥有的 C ABI，是 Rust / Zig 投影在 Lua 侧的对应物。它包含已声明 record 与自由函数的 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验（C++ 生成的 `static_assert` 头在运行时的对应物）、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。FFI 无法精确描述的聚合（位域、vptr、未建模字段）保留为字节块；非 C 调用约定或参数类型无法拼写时，函数被跳过并留下注释，而不是猜测。
 
-C++ provider 在写出 `amc_generated.hpp`（projection）和 `amc_generated.cppm` 的同时，会在同目录生成 `amc_abi_check.hpp`。其中 `amc_generated.cppm` 是 C++23 模块接口投影，导出 `skl.amc.generated.<package>` 并 re-export projection 用到的 ABIX 模块；模块消费者可以直接 `import` 它，不必再手写头文件包含和 ABIX 模块 import。`amc_abi_check.hpp` 把 layout 漂移转化为编译器/clangd 的普通诊断，无需 clangd 插件：
+C++ provider 在写出 `amc_generated.hpp`（projection）和 `amc_generated.cppm` 的同时，会在同目录生成 `amc_abi_check.hpp`。其中 `amc_generated.cppm` 是 C++23 模块接口投影，导出 `skl.amc.generated.<package>`（package 段会被规范化为 C++ 标识符）并 re-export projection 用到的 ABIX 模块；模块消费者可以直接 `import` 它，不必再手写头文件包含和 ABIX 模块 import。`amc_abi_check.hpp` 把 layout 漂移转化为编译器/clangd 的普通诊断，无需 clangd 插件：
 
 ```cpp
 #include "my_native_types.hpp"   // 声明 ns::Foo
