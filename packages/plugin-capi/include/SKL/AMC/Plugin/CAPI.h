@@ -35,7 +35,7 @@
 #define AMC_PLUGIN_API_VERSION_MINOR 1
 #define AMC_PLUGIN_API_VERSION_PATCH 0
 #define AMC_PLUGIN_API_VERSION_NUMBER(major, minor, patch) \
-    (((uint32_t)(major) * 1'000U * 1'000U) + ((uint32_t)(minor) * 1'000U) + (uint32_t)(patch))
+    (((uint32_t)(major) * 100U * 100U * 100U) + ((uint32_t)(minor) * 100U * 10U) + (uint32_t)(patch))
 #define AMC_PLUGIN_API_VERSION     \
     AMC_PLUGIN_API_VERSION_NUMBER( \
         AMC_PLUGIN_API_VERSION_MAJOR, AMC_PLUGIN_API_VERSION_MINOR, AMC_PLUGIN_API_VERSION_PATCH)
