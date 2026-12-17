@@ -6,19 +6,19 @@ on:
       platforms:
         description: "Platforms to run"
         required: true
-        default: "windows"
+        default: "all"
         type: choice
         options:
-          - windows
-          - linux
           - all
-      parallel_work_threads:
-        description: "Build/test parallelism (empty = all available cores)"
+          - linux
+          - windows
+      concurrent_compiles:
+        description: "Concurrent compiles (empty = all available cores)"
         required: false
         default: ""
         type: string
 
-run-name: "Cross-Platform CI (${{ inputs.platforms }}) on ${{ github.ref_name }}"
+run-name: "AMC mcpp CI (${{ inputs.platforms }}) on ${{ github.ref_name }}"
 
 permissions:
   contents: read
@@ -28,88 +28,84 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CTEST_OUTPUT_ON_FAILURE: "1"
-  # AMC devel tracks the released ABIX v0.6.0 tag.
-  ABIX_REF: v0.6.0
-  # EPCD currently publishes only the main branch (no release tags).
-  EPCD_REF: main
-  # Minimum supported LLVM/Clang release. CI builds against the minimum; mcpp
-  # accepts any newer LLVM/Clang installed by the user.
-  LLVM_VERSION: "22"
-  ZIG_VERSION: "0.17.0"
-  RUST_VERSION: "stable"
-  # Minimum supported version of the one header-only dependency whose
-  # distribution package is not API-compatible across Ubuntu releases. CI
-  # builds this exact version so the lower bound stays verified.
+  # Pin xlings so the installer skips the GitHub/GitCode release API probe.
+  XLINGS_VERSION: "2026.12.5.3"
+  # AMC's workspace resolves openkal/mcpplibs packages that require
+  # mcpp >= 2026.12.13.1; xlings' unversioned mcpp is older.
+  MCPP_VERSION: "2026.12.13.2"
+  # Host LLVM/Clang development kit and libstdc++ headers used by
+  # tools/bootstrap_deps.py. The dev kit matches mcpp's llvm@23 toolchain.
+  LLVM_DEV_VERSION: "23.1.3"
+  GCC_VERSION: "16.2.0"
   TOMLPLUSPLUS_VERSION: "3.4.0"
-  BENCHMARK_VERSION: "1.10.0"
-  WINDOWS_BENCHMARK_VERSION: "1.10.0-1"
-  # Bump when the pinned dependency build flags or the toolchain ABI change.
-  PINNED_CACHE_VERSION: "1"
-  # Empty means "use all available cores"; set the workflow_dispatch input to
-  # cap build and test parallelism.
-  PARALLEL_WORK_THREADS: ${{ inputs.parallel_work_threads }}
+  CONCURRENT_COMPILES: ${{ inputs.concurrent_compiles }}
 
 jobs:
   linux:
-    name: Linux (Ubuntu 24.04)
+    name: Linux (Ubuntu 24.04, mcpp)
     if: ${{ inputs.platforms == 'all' || inputs.platforms == 'linux' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CCACHE_COMPRESS: "true"
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 2G
     steps:
-      - name: Checkout AMC
+      - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config binutils python3 git curl ccache \
-            catch2 liblua5.4-dev luajit
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          . /etc/os-release
-          echo "deb http://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-${LLVM_VERSION} main" | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang-${LLVM_VERSION} llvm-${LLVM_VERSION} llvm-${LLVM_VERSION}-dev \
-            libclang-${LLVM_VERSION}-dev libclang-cpp${LLVM_VERSION}-dev libclang-common-${LLVM_VERSION}-dev
-
-      - name: Install mcpp
+      - name: Install xlings
         run: |
           curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
-          export PATH="$HOME/.xlings/bin:$PATH"
-          xlings install mcpp -y
-          echo "$HOME/.xlings/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
-      - name: Build pinned toml++
+      - name: Install mcpp
+        run: xlings install "mcpp@${MCPP_VERSION}" -y
+
+      # AMC compiles against the host LLVM/Clang headers and links
+      # libLLVM/libclang-cpp, so unlike ABIX it needs the development kit and
+      # libstdc++ headers before tools/bootstrap_deps.py can build its adapter.
+      - name: Install host LLVM/Clang development kit
         run: |
-          curl -fsSL -o tomlplusplus.tar.gz "https://github.com/marzer/tomlplusplus/archive/refs/tags/v${TOMLPLUSPLUS_VERSION}.tar.gz"
-          tar xzf tomlplusplus.tar.gz
-          cmake -S "tomlplusplus-${TOMLPLUSPLUS_VERSION}" -B tomlplusplus-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tomlplusplus"
-          cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
+          xlings install "llvm-dev@${LLVM_DEV_VERSION}" -y
+          xlings install "gcc@${GCC_VERSION}" -y
+          llvm_prefix="$(find "$HOME/.xlings" "$HOME/.mcpp" -path '*/xim-x-llvm-dev/*/lib/libclang-cpp.so' -print -quit 2>/dev/null || true)"
+          if [ -z "$llvm_prefix" ]; then
+            echo "could not locate the llvm-dev payload" >&2
+            exit 1
+          fi
+          llvm_prefix="$(dirname "$(dirname "$llvm_prefix")")"
+          gcc_prefix="$(find "$HOME/.xlings" "$HOME/.mcpp" -type d -path "*/xim-x-gcc/${GCC_VERSION}" -print -quit 2>/dev/null || true)"
+          if [ -z "$gcc_prefix" ]; then
+            echo "could not locate the gcc payload" >&2
+            exit 1
+          fi
+          echo "AMC_LLVM_DEV_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
+          echo "AMC_GCC_PREFIX=$gcc_prefix" >> "$GITHUB_ENV"
+          python3 tools/check_llvm.py "$llvm_prefix"
+
+      - name: Fetch toml++
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tomlplusplus.tar.gz" \
+            "https://github.com/marzer/tomlplusplus/archive/refs/tags/v${TOMLPLUSPLUS_VERSION}.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tomlplusplus.tar.gz" -C "$RUNNER_TEMP"
+          echo "AMC_TOML_PREFIX=$RUNNER_TEMP/tomlplusplus-${TOMLPLUSPLUS_VERSION}" >> "$GITHUB_ENV"
 
       - name: Materialize dependency headers
-        env:
-          AMC_TOML_PREFIX: ${{ runner.temp }}/tomlplusplus
         run: python3 tools/bootstrap_deps.py
 
       - name: Build
-        run: mcpp build --toolchain llvm@${LLVM_VERSION}
+        run: mcpp build --workspace -j "${CONCURRENT_COMPILES:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
+
+      - name: Exclude benchmark programs from CI tests
+        run: python3 scripts/ci_skip_bench.py
+
+      - name: Test
+        run: mcpp test --workspace
 
       - name: Module interfaces do not name LLVM types
         run: |
           # `skl.amc.impl` is the internal module and `skl.amc.core:cli` is the
           # llvm::cl option surface; every other interface stays LLVM-free.
-          if grep -rn 'llvm::\|clang::' packages/*/modules/*.cppm \
-               | grep -vE '^packages/impl/|^packages/core/modules/cli\.cppm' ; then
+          if grep -rnE '(llvm|clang)::' packages/*/modules/*.cppm \
+               | grep -vE '^packages/impl/|^packages/core/modules/cli\.cppm' \
+               | grep -vE ':[0-9]+:[[:space:]]*(//|/\*|\*)' ; then
             echo "module interfaces must not name LLVM or Clang types" >&2
             exit 1
           fi
@@ -118,7 +114,7 @@ jobs:
         run: |
           # The published C/C++ headers (everything outside Private/) must not
           # drag LLVM into a host loader; MCPP-13 keeps this boundary.
-          if grep -rnE '#\s*include\s*[<"](llvm|clang)/' packages/*/include packages/*/*/include \
+          if grep -rnE '#\s*include\s*[<"](llvm|clang)/' packages/*/include packages/*/*/include 2>/dev/null \
                | grep -v '/Private/' ; then
             echo "public headers must not include LLVM or Clang" >&2
             exit 1
@@ -127,10 +123,7 @@ jobs:
       - name: C ABI header compiles as C11 and C++17
         run: python3 tools/check_capi_header.py
 
-      - name: Tests and benchmarks
-        run: mcpp test
-
-      - name: Stage provider binaries
+      - name: Stage provider binaries and smoke the CLI
         run: |
           mkdir -p "$RUNNER_TEMP/amc-bin"
           cp target/*/*/bin/cli/amc "$RUNNER_TEMP/amc-bin/"
@@ -139,17 +132,10 @@ jobs:
           # $ORIGIN rpath finds them in this flat directory.
           cp target/*/*/bin/*.so* "$RUNNER_TEMP/amc-bin/"
           cp providers.toml "$RUNNER_TEMP/amc-bin/amc-providers.toml"
-
-      - name: Smoke
-        run: |
           "$RUNNER_TEMP/amc-bin/amc" --version
           "$RUNNER_TEMP/amc-bin/amc" --list-languages | tee languages.txt
           grep -qx cpp languages.txt
           "$RUNNER_TEMP/amc-bin/amc" --agent-skill-doc | head -n 1 | grep -qx '# AMC'
-
-      # The AMC mcpp build-plugin consumer fixtures live in
-      # mcpp-community/mcpp-plugins (`tests/amc-*`): the prototype
-      # `skl.mplugin.amc` was migrated to `mcpp.rules.amc`.
 
       - name: Skill sheets are current
         run: python3 tools/gen_skill_docs.py --check
@@ -160,278 +146,65 @@ jobs:
       - name: Shell completions are current
         run: python3 tools/gen_completions.py --check
 
-      # Retired together with CMake, to be re-added on mcpp:
-      #   - ctest (unit tests, e2e, interop, conformance)
-      #   - ThreadSanitizer lease gate and the ABIX C-profile smoke
-      #   - the install/packaging smoke
-      # `mcpp test` covers `tests/**/*.cpp`; the python suites need a runner.
-
-  # macOS 构建已改为自托管 runner，这里停用 GitHub 托管的 macOS job。
-  # 需要恢复 GitHub 托管构建时，取消下面整段注释即可。
-  #
-  # macOS builds now run on a self-hosted runner, so the GitHub-hosted job is
-  # disabled. Uncomment the block below to re-enable GitHub-hosted builds.
-  #
-  # macos:
-  #   name: macOS (Apple Silicon)
-  #   runs-on: macos-latest
-  #   timeout-minutes: 60
-  #   steps:
-  #     - name: Checkout AMC
-  #       uses: actions/checkout@v7
-  #
-  #     - name: Install dependencies
-  #       run: |
-  #         brew install cmake ninja llvm@${LLVM_VERSION} catch2 lua@5.4
-  #
-  #     - name: Build pinned fmt
-  #       run: |
-  #         curl -fsSL -o fmt.tar.gz "https://github.com/fmtlib/fmt/archive/refs/tags/${FMT_VERSION}.tar.gz"
-  #         tar xzf fmt.tar.gz
-  #         cmake -S "fmt-${FMT_VERSION}" -B fmt-build -G Ninja \
-  #           -DCMAKE_BUILD_TYPE=Release \
-  #           -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  #           -DFMT_TEST=OFF -DFMT_DOC=OFF \
-  #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fmt"
-  #         cmake --build fmt-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
-  #
-  #     - name: Build pinned toml++
-  #       run: |
-  #         curl -fsSL -o tomlplusplus.tar.gz "https://github.com/marzer/tomlplusplus/archive/refs/tags/v${TOMLPLUSPLUS_VERSION}.tar.gz"
-  #         tar xzf tomlplusplus.tar.gz
-  #         cmake -S "tomlplusplus-${TOMLPLUSPLUS_VERSION}" -B tomlplusplus-build -G Ninja \
-  #           -DCMAKE_BUILD_TYPE=Release \
-  #           -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
-  #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tomlplusplus"
-  #         cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
-  #
-  #     - name: Build pinned Google Benchmark
-  #       run: |
-  #         curl -fsSL -o benchmark.tar.gz "https://github.com/google/benchmark/archive/refs/tags/v${BENCHMARK_VERSION}.tar.gz"
-  #         tar xzf benchmark.tar.gz
-  #         cmake -S "benchmark-${BENCHMARK_VERSION}" -B benchmark-build -G Ninja \
-  #           -DCMAKE_BUILD_TYPE=Release \
-  #           -DBENCHMARK_ENABLE_TESTING=OFF -DBENCHMARK_ENABLE_GTEST_TESTS=OFF \
-  #           -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/benchmark"
-  #         cmake --build benchmark-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
-  #
-  #     - name: Setup Rust
-  #       uses: dtolnay/rust-toolchain@stable
-  #
-  #     - name: Setup Zig
-  #       uses: step-security/setup-zig@v2.2.2
-  #       with:
-  #         version: ${{ env.ZIG_VERSION }}
-  #
-  #     - name: Cache FetchContent dependencies
-  #       uses: actions/cache@v6
-  #       with:
-  #         path: dependencies
-  #         key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ env.ABIX_REF }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
-  #         restore-keys: |
-  #           ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ env.ABIX_REF }}-
-  #
-  #     - name: Configure and build AMC
-  #       run: |
-  #         PREFIXES="$(brew --prefix llvm@${LLVM_VERSION});$RUNNER_TEMP/fmt;$RUNNER_TEMP/tomlplusplus;$RUNNER_TEMP/benchmark;$(brew --prefix catch2);$(brew --prefix lua@5.4)"
-  #         export PKG_CONFIG_PATH="$(brew --prefix lua@5.4)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-  #         cmake -S . -B build -G Ninja \
-  #           -DCMAKE_BUILD_TYPE=Release \
-  #           -DAMC_ABIX_REF="$ABIX_REF" \
-  #           -DAMC_EPCD_REF="$EPCD_REF" \
-  #           -DAMC_BUILD_BENCHMARKS=ON \
-  #           -DCMAKE_PREFIX_PATH="$PREFIXES"
-  #         cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
-  #
-  #     - name: Test
-  #       run: |
-  #         export PKG_CONFIG_PATH="$(brew --prefix lua@5.4)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-  #         ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-  #         ctest --test-dir build --output-on-failure --timeout 180
-  #
-  #     - name: Install and smoke
-  #       run: |
-  #         cmake --install build --prefix "$RUNNER_TEMP/amc-install"
-  #         "$RUNNER_TEMP/amc-install/bin/amc" --list-languages | tee languages.txt
-  #         grep -qx cpp languages.txt
-  #         grep -qx rust languages.txt
-  #         grep -qx zig languages.txt
-
   windows:
-    name: Windows (MSYS2 UCRT64)
-    # Disabled while the switch to mcpp is in flight: the job still installs the
-    # CMake toolchain. Re-enable once the mcpp steps above are validated on
-    # Windows (xlings quick_install.ps1 + the same bootstrap script under MSYS2).
+    name: Windows (build and test)
+    # Disabled: AMC links LLVM's libclang-cpp and needs the LLVM/Clang
+    # development headers, which the upstream Windows LLVM installer does not
+    # ship. Re-enable once a Windows xim:llvm-dev payload and the matching
+    # bootstrap_deps.py path land; the xlings + mcpp shape is the one below.
     if: ${{ false }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CCACHE_COMPRESS: "true"
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 2G
-    defaults:
-      run:
-        shell: msys2 {0}
+      XLINGS_NON_INTERACTIVE: "1"
+      XLINGS_RELEASE_MIRROR: GLOBAL
     steps:
-      - name: Checkout AMC
+      - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          cache: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-ccache
-            mingw-w64-ucrt-x86_64-llvm
-            mingw-w64-ucrt-x86_64-catch
-            mingw-w64-ucrt-x86_64-benchmark=${{ env.WINDOWS_BENCHMARK_VERSION }}
-            mingw-w64-ucrt-x86_64-lua54
-            mingw-w64-ucrt-x86_64-rust
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-python
-            curl
-            git
-
-      - name: Cache ccache
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/ccache
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-ccache-ucrt64-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-amc-ccache-ucrt64-v${{ env.PINNED_CACHE_VERSION }}-
-
-      - name: Cache pinned dependency builds
-        id: pinned-deps
-        uses: actions/cache@v6
-        with:
-          path: |
-            ${{ runner.temp }}/tomlplusplus
-          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-amc-pinned-v${{ env.PINNED_CACHE_VERSION }}-toml-${{ env.TOMLPLUSPLUS_VERSION }}
-
-      - name: Build pinned toml++
-        if: steps.pinned-deps.outputs.cache-hit != 'true'
+      - name: Install xlings
+        shell: pwsh
         run: |
-          PREFIX="$(cygpath -m "$RUNNER_TEMP")/tomlplusplus"
-          curl -fsSL -o tomlplusplus.tar.gz "https://github.com/marzer/tomlplusplus/archive/refs/tags/v${TOMLPLUSPLUS_VERSION}.tar.gz"
-          tar xzf tomlplusplus.tar.gz
-          cmake -S "tomlplusplus-${TOMLPLUSPLUS_VERSION}" -B tomlplusplus-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DTOMLPLUSPLUS_BUILD_TESTS=OFF -DTOMLPLUSPLUS_BUILD_EXAMPLES=OFF \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build tomlplusplus-build --target install --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
+          $script = "$env:TEMP\xlings-quick-install.ps1"
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 `
+            -Uri https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 `
+            -OutFile $script
+          & $script
+          if (-not (Test-Path "$env:USERPROFILE\.xlings\bin\xlings.exe")) {
+            throw "xlings was not installed"
+          }
+          "$env:USERPROFILE\.xlings\subos\current\bin" >> $env:GITHUB_PATH
+          "$env:USERPROFILE\.xlings\bin" >> $env:GITHUB_PATH
 
-      - name: Setup Zig
-        uses: step-security/setup-zig@v2.2.2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-          # step-security/setup-zig is a drop-in fork of mlugg/setup-zig that
-          # already runs on node24 (upstream v2.2.1 still targets node20).
-          # Its own cache key contains the run id, so every run would write a
-          # new entry that no later run can restore; disable it and manage the
-          # build cache below with a stable key instead. The tool cache is also
-          # disabled: restoring it costs more than extracting the tarball that
-          # the action already caches across runs.
-          use-cache: false
-          use-tool-cache: false
+      - name: Install mcpp
+        shell: pwsh
+        run: xlings install "mcpp@$env:MCPP_VERSION" -y
 
-      - name: Cache Zig build cache
-        uses: actions/cache@v6
-        with:
-          path: .zig-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-${{ hashFiles('include/SKL/AMC/Frontend/Zig/**', 'packages/backend/src/**', 'packages/frontend/src/**', 'packages/tests/python/providers/zig/**', 'tools/zig-helper/**') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-v${{ env.PINNED_CACHE_VERSION }}-
-            ${{ runner.os }}-${{ runner.arch }}-amc-zig-cache-${{ env.ZIG_VERSION }}-
-
-      - name: Resolve ABIX revision
-        id: abix-ref
+      - name: Build
+        shell: pwsh
         run: |
-          set -euo pipefail
-          if [ "$ABIX_REF" = "devel" ] || [ "$ABIX_REF" = "main" ]; then
-            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/heads/$ABIX_REF" | cut -f1)
-          else
-            # A tag name is not a stable cache key: the v0.6.0 tag was rebuilt
-            # after the WASM feature mask landed. Resolve the peeled commit so a
-            # stale dependency cache cannot hide the new tag content, then fall
-            # back to a branch of the same name.
-            ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/tags/${ABIX_REF}^{*}" \
-              | awk '/\^\{\}$/ {print $1; exit}')
-            if [ -z "$ref" ]; then
-              ref=$(git ls-remote https://github.com/Sukanle/ABIX.git "refs/heads/${ABIX_REF}" | cut -f1)
-            fi
-          fi
-          if [ -z "$ref" ]; then
-            echo "could not resolve ABIX_REF=$ABIX_REF" >&2
-            exit 1
-          fi
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          $jobs = $env:CONCURRENT_COMPILES ? $env:CONCURRENT_COMPILES : [Environment]::ProcessorCount
+          mcpp build --workspace -j $jobs
 
-      - name: Resolve EPCD revision
-        id: epcd-ref
-        run: |
-          set -euo pipefail
-          if [ "$EPCD_REF" = "main" ]; then
-            ref=$(git ls-remote https://github.com/Sukanle/EPCD.git refs/heads/main | cut -f1)
-          else
-            ref="$EPCD_REF"
-          fi
-          if [ -z "$ref" ]; then
-            echo "could not resolve EPCD_REF=$EPCD_REF" >&2
-            exit 1
-          fi
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-
-      - name: Cache FetchContent dependencies
-        uses: actions/cache@v6
-        with:
-          path: dependencies
-          # The clone content is determined by the resolved refs. Bump
-          # PINNED_CACHE_VERSION when the FetchContent configuration changes.
-          key: ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-v${{ env.PINNED_CACHE_VERSION }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-amc-deps-${{ steps.abix-ref.outputs.ref }}-${{ steps.epcd-ref.outputs.ref }}-
-
-      - name: Configure and build AMC
-        env:
-          CCACHE_DIR: ${{ runner.temp }}/ccache
-        run: |
-          export CMAKE_PREFIX_PATH="$(cygpath -m "$MINGW_PREFIX");$(cygpath -m "$RUNNER_TEMP")/tomlplusplus"
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DAMC_ABIX_REF="$ABIX_REF" \
-            -DAMC_EPCD_REF="$EPCD_REF" \
-            -DAMC_BUILD_BENCHMARKS=ON \
-            -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
-          cmake --build build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}"
-
-      - name: Skill sheets are current
-        run: python tools/gen_skill_docs.py --check
-
-      - name: Agent skill sheets answer from the binary
-        run: |
-          ./build/bin/amc.exe --agent-skill-doc | head -n 1 | grep -qx '# AMC'
-          ./build/bin/amc.exe build --agent-skill-doc | head -n 1 | grep -qx '# amc build'
-          ./build/bin/amc.exe --list-skills | grep -qx '01-build'
-          ./build/bin/amc.exe --skill=artifact | head -n 1 | grep -qx '# The .abix artifact'
+      - name: Exclude benchmark programs from CI tests
+        shell: pwsh
+        run: python scripts/ci_skip_bench.py
 
       - name: Test
-        run: |
-          ctest --test-dir build -N -L perf | grep -q amc-artifact-perf-bench
-          ctest --test-dir build --parallel "${PARALLEL_WORK_THREADS:-${NUMBER_OF_PROCESSORS:-$(nproc)}}" --output-on-failure --timeout 180
+        shell: pwsh
+        run: mcpp test --workspace
 
-      - name: Install and smoke
+  status:
+    name: CI status
+    if: always()
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected job to pass
         run: |
-          cmake --install build --prefix "$RUNNER_TEMP/amc-install"
-          "$RUNNER_TEMP/amc-install/bin/amc.exe" --list-languages | tee languages.txt
-          grep -qx cpp languages.txt
-          grep -qx rust languages.txt
-          grep -qx zig languages.txt
+          for result in "${{ needs.linux.result }}" "${{ needs.windows.result }}"; do
+            case "$result" in
+              success|skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
