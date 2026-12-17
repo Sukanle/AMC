@@ -17,3 +17,4 @@ std-compat-module = "cxx/bits/std.compat.cc"
 
 [runtime]
 library_dirs = ["lib"]
+link_library_dirs = ["lib"]
