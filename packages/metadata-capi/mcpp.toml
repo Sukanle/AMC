@@ -1,0 +1,38 @@
+[package]
+namespace = "skl.amc"
+name = "metadata-capi"
+version = "0.7.0"
+description = "AMC metadata C ABI: look up C ABI exports by signature hash"
+license = "Apache-2.0"
+standard = "c++23"
+
+[lib]
+path = "modules/metadata_capi.cppm"
+
+[build]
+sources = ["modules/*.cppm", "src/*.cpp"]
+include_dirs = [
+  "include",
+  "../macros/include",
+  "../core/include",
+  "../extern/include",
+]
+defines = ["AMC_MCPP_MODULES", "AMC_METADATA_CAPI_BUILDING"]
+cxxflags = ["-ffunction-sections", "-fdata-sections"]
+
+[dependencies]
+skl.mics = "0.1.2"
+skl.amc.macros = { path = "../macros" }
+skl.amc.extern = { path = "../extern" }
+skl.amc.core = { path = "../core" }
+skl.amc.artifact = { path = "../artifact" }
+skl.amc.platform = { path = "../platform" }
+skl.abix.loader-capi = "0.7.1"
+
+[targets.metadata_capi]
+kind = "shared"
+exports = "exports.txt"
+
+[target.linux.build]
+cxxflags = ["-stdlib=libstdc++"]
+ldflags = ["-Wl,--gc-sections", "-Wl,--as-needed"]

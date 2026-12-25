@@ -41,6 +41,7 @@ namespace skl::mics::utils {}
 
 module skl.amc.plugin;
 import skl.amc.core;
+import skl.amc.artifact;
 
 namespace skl::amc::plugin {
 
@@ -331,6 +332,47 @@ bool emit_plugin_manifest(const ABIModule &module, const ABIModule *host, std::s
         "ABIX_DEFINE_PLUGIN_QUERY(&manifest)\n",
         c_string(module.package_name), version.major, version.minor, version.patch,
         static_cast<uint32_t>(dependencies.size()), static_cast<uint32_t>(capabilities.size()));
+
+    // F3: a published plugin also carries its ABIX Metadata Region (including
+    // the C ABI export table), so a runtime loader can resolve exports by
+    // signature hash without a separate metadata file. The region is emitted
+    // into the platform metadata section, matching generated/abix/metadata.c.
+    amc::MetadataOptions metadata_options;
+    std::vector<uint8_t> metadata_region;
+    if (!amc::build_metadata_region(module, metadata_options, metadata_region, error)) return false;
+    const uint32_t region_size = static_cast<uint32_t>(metadata_region.size());
+    out +=
+        "\n/* Embedded ABIX Metadata Region (including C ABI export table v1). */\n"
+        "#if defined(__APPLE__)\n"
+        "#  define AMC_PLUGIN_METADATA_SECTION __attribute__((used, section(\"__DATA,__abix_metadata\"), "
+        "aligned(8)))\n"
+        "#elif defined(_WIN32) && defined(_MSC_VER)\n"
+        "#  pragma section(\".abix\", read)\n"
+        "#  define AMC_PLUGIN_METADATA_SECTION __declspec(allocate(\".abix\"))\n"
+        "#elif defined(_WIN32)\n"
+        "#  define AMC_PLUGIN_METADATA_SECTION __attribute__((used, section(\".abix\"), aligned(8)))\n"
+        "#else\n"
+        "#  define AMC_PLUGIN_METADATA_SECTION __attribute__((used, section(\".abix.metadata\"), aligned(8)))\n"
+        "#endif\n"
+        "AMC_PLUGIN_METADATA_SECTION\n"
+        "#if defined(__cplusplus)\nextern \"C\"\n#endif\n"
+        "const unsigned char amc_plugin_metadata_region[] = {\n";
+    out += std::format(
+        "#if defined(_WIN32)\n"
+        "    0x41,0x42,0x49,0x58, 0x01,0x00, 0x18,0x00, 0x00,0x00,0x00,0x00,\n"
+        "    0x18,0x00,0x00,0x00, 0x{:02x},0x{:02x},0x{:02x},0x{:02x}, 0x00,0x00,0x00,0x00,\n"
+        "#endif\n",
+        region_size & 0XFF, (region_size >> 8) & 0XFF, (region_size >> 16) & 0XFF, (region_size >> 24) & 0XFF);
+    for (size_t i = 0; i < metadata_region.size(); ++i) {
+        if (i % 12 == 0) out += "    ";
+        out += std::format("0x{:02x},", metadata_region[i]);
+        if (i % 12 == 11 || i + 1 == metadata_region.size()) out += "\n";
+    }
+    out +=
+        "};\n"
+        "#if defined(_WIN32) && defined(_MSC_VER)\n"
+        "#  pragma comment(linker, \"/INCLUDE:amc_plugin_metadata_region\")\n"
+        "#endif\n";
 
     source = std::move(out);
     return true;

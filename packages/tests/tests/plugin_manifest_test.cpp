@@ -172,4 +172,17 @@ mcpplibs::mtest::UTest plugin_manifest_test{
                 << "the build id is little-endian hi bytes";
             expect(contains(emitted, "    4U,")) << "the extension carries tier 4";
         }
+        // F3: a published plugin manifest also embeds its ABIX Metadata Region
+        // (and C ABI export table) in the platform metadata section.
+        {
+            std::string emitted, why;
+            expect(skl::amc::plugin::emit_plugin_manifest(module, &host, emitted, why))
+                << "the manifest with the metadata region emits: "
+                << why;
+            expect(contains(emitted, "amc_plugin_metadata_region"))
+                << "the emitted source defines the metadata region symbol";
+            expect(contains(emitted, "__abix_metadata") && contains(emitted, ".abix.metadata"))
+                << "the region is placed in the platform metadata section";
+            expect(contains(emitted, "0x41,0x42,0x49,0x58")) << "the Windows PE branch carries the AbixPeHeader prefix";
+        }
     }};

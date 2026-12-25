@@ -462,6 +462,96 @@ mcpplibs::mtest::UTest core_test{
             check(!skl::amc::verify_metadata_region(tampered, error), "tampered region fails verification");
         }
 
+        // --- C ABI export table (extension kind 13) ---------------------------
+        {
+            skl::amc::ABIModule m;
+            m.package_name = "exports";
+            m.package_version = "1.0.0";
+            m.types.push_back(make_type("i32", 4, 4));
+            const skl::amc::Hash128 i32 = m.types[0].id;
+            const auto make_fn = [&](const std::string &name, const std::string &symbol) {
+                skl::amc::Function f;
+                f.name = name;
+                f.symbol = symbol;
+                f.return_type = i32;
+                f.calling_convention = 1;
+                skl::amc::Parameter p;
+                p.name = "a";
+                p.type_id = i32;
+                f.params.push_back(p);
+                f.signature = skl::amc::signature_hash(f);
+                return f;
+            };
+            skl::amc::Function add_fn = make_fn("abix_add", "abix_add");
+            skl::amc::Function hidden_fn = make_fn("ns::hidden", "_ZN2ns6hiddenEi");
+            skl::amc::Function other_fn = make_fn("abix_other", "abix_other");
+            // Same 128-bit signature hash, different canonical name: a collision
+            // candidate that the lookup must distinguish by full identity.
+            other_fn.signature = add_fn.signature;
+            m.functions.push_back(add_fn);
+            m.functions.push_back(hidden_fn);
+            m.functions.push_back(other_fn);
+            const auto add_symbol = [&](const std::string &name, uint32_t target) {
+                skl::amc::Symbol s;
+                s.name = name;
+                s.kind = skl::amc::SymbolKind::FUNC;
+                s.target_index = target;
+                m.symbols.push_back(s);
+            };
+            add_symbol("abix_add", 0);
+            add_symbol("ns::hidden", 1);
+            add_symbol("abix_other", 2);
+            skl::amc::MetadataOptions options;
+            std::string error;
+            std::vector<uint8_t> region;
+            check(skl::amc::build_metadata_region(m, options, region, error), "build export table region");
+            std::vector<skl::amc::MetadataExportFunction> exports;
+            check(skl::amc::read_c_abi_export_table(region, exports, error), "read C ABI export table");
+            check(exports.size() == 2, "only C-linkage/name-based functions are exported");
+            bool has_add = false, has_other = false;
+            for (const auto &entry : exports) {
+                if (entry.name == "abix_add") has_add = true;
+                if (entry.name == "abix_other") has_other = true;
+                check(entry.symbol_index != UINT32_MAX, "export entry binds a FUNC symbol");
+            }
+            check(has_add && has_other, "export table names the C ABI entries");
+            skl::amc::CAbiExportLookup lookup;
+            check(skl::amc::lookup_c_abi_export(region, add_fn.signature, "", lookup, error),
+                "lookup export by signature hash");
+            check(lookup.status == skl::amc::CAbiExportLookupStatus::AMBIGUOUS
+                      && lookup.hash_candidates == 2
+                      && lookup.full_matches == 2,
+                "hash collision without a canonical name is ambiguous");
+            check(skl::amc::lookup_c_abi_export(region, add_fn.signature, "abix_add", lookup, error),
+                "lookup export with canonical name");
+            check(lookup.status == skl::amc::CAbiExportLookupStatus::FOUND
+                      && lookup.function.name == "abix_add"
+                      && lookup.hash_candidates == 2
+                      && lookup.full_matches == 1,
+                "canonical name disambiguates a hash collision");
+            check(skl::amc::lookup_c_abi_export(region, add_fn.signature, "missing", lookup, error),
+                "lookup export with unknown name");
+            check(lookup.status == skl::amc::CAbiExportLookupStatus::NOT_FOUND
+                      && lookup.hash_candidates == 2
+                      && lookup.full_matches == 0,
+                "unknown canonical name is not found");
+            check(skl::amc::lookup_c_abi_export(region, skl::amc::hash_text("nope", 2), "abix_add", lookup, error),
+                "lookup export with unknown hash");
+            check(lookup.status == skl::amc::CAbiExportLookupStatus::NOT_FOUND && lookup.hash_candidates == 0,
+                "unknown signature hash is not found");
+            skl::amc::MetadataOptions stripped = options;
+            stripped.include_names = false;
+            std::vector<uint8_t> bare;
+            check(skl::amc::build_metadata_region(m, stripped, bare, error), "build stripped export region");
+            exports.clear();
+            check(skl::amc::read_c_abi_export_table(bare, exports, error)
+                      && exports.size() == 2
+                      && exports[0].name.empty(),
+                "stripped region reads the export table without names");
+            check(!skl::amc::lookup_c_abi_export(bare, add_fn.signature, "abix_add", lookup, error) && !error.empty(),
+                "canonical-name lookup fails closed when names are stripped");
+        }
+
         // --- ELF section reader ----------------------------------------------
         {
             const char text[] = "not an elf";

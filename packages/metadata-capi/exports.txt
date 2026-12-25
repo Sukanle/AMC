@@ -1,0 +1,13 @@
+amc_metadata_open
+amc_metadata_open_region
+amc_metadata_close
+amc_metadata_lookup_export
+amc_metadata_lookup_type
+amc_metadata_lookup_type_by_name
+amc_metadata_verify_type
+amc_library_open
+amc_library_close
+amc_library_reload
+amc_library_lookup_export
+amc_library_resolve_symbol
+amc_library_metadata

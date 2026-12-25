@@ -112,6 +112,8 @@ uint64_t expected_desc_size(const MetadataHeader &header) {
 
 bool in_bounds(uint64_t offset, uint64_t length, size_t size) { return offset <= size && length <= size - offset; }
 
+bool hash_less(Hash128 a, Hash128 b) { return a.lo < b.lo || (a.lo == b.lo && a.hi < b.hi); }
+
 }   // namespace
 
 MetadataID metadata_content_id(const uint8_t *data, size_t size) {
@@ -120,8 +122,20 @@ MetadataID metadata_content_id(const uint8_t *data, size_t size) {
 }
 
 bool build_metadata_region(
-    const ABIModule &module, const MetadataOptions &options, std::vector<uint8_t> &region, std::string &error) {
+    const ABIModule &source_module, const MetadataOptions &options, std::vector<uint8_t> &region, std::string &error) {
     error.clear();
+    // The metadata symbol table and the C ABI export table's symbol bindings
+    // use the same effective symbol table `.abix` serialization writes; an
+    // in-memory module may carry an empty explicit table (for example a
+    // projected module or a freshly generated bridge).
+    ABIModule with_symbols;
+    const ABIModule *module_view = &source_module;
+    if (source_module.symbols.empty()) {
+        with_symbols = source_module;
+        with_symbols.symbols = effective_symbols(source_module);
+        module_view = &with_symbols;
+    }
+    const ABIModule &module = *module_view;
 
     // --- names ---------------------------------------------------------
     // Offset 0 is reserved for "no name", so the table starts with a NUL.
@@ -385,6 +399,70 @@ bool build_metadata_region(
         out.flags = binding.flags;
         append_record(binding_records, &out, sizeof(out));
     }
+    // C ABI export table (extension kind 13): only functions whose linker
+    // symbol is the source name itself (generated extern "C" wrappers,
+    // extern "C" functions, and name-based entries without a mangled symbol)
+    // are exported. Entries are sorted by (signature, function_index); the
+    // signature hash index is sorted by (signature, entry_index). The hash is
+    // only a lookup key; readers verify the full canonical signature.
+    std::vector<MetadataExportEntry> export_entries;
+    for (size_t i = 0; i < module.functions.size(); ++i) {
+        const auto &function = module.functions[i];
+        if (!(function.symbol.empty() || function.symbol == function.name)) continue;
+        uint32_t symbol_index = UINT32_MAX;
+        for (size_t s = 0; s < module.symbols.size(); ++s) {
+            const auto &symbol = module.symbols[s];
+            if (symbol.kind == SymbolKind::FUNC
+                && symbol.target_index == i
+                && (symbol.name == function.name || symbol.name == function.symbol)) {
+                symbol_index = static_cast<uint32_t>(s);
+                break;
+            }
+        }
+        MetadataExportEntry entry{};
+        entry.signature = function.signature;
+        entry.function_index = static_cast<uint32_t>(i);
+        entry.symbol_index = symbol_index;
+        entry.flags = metadata_export_flag_none;
+        export_entries.push_back(entry);
+    }
+    std::sort(
+        export_entries.begin(), export_entries.end(), [](const MetadataExportEntry &a, const MetadataExportEntry &b) {
+            if (hash_less(a.signature, b.signature)) return true;
+            if (hash_less(b.signature, a.signature)) return false;
+            return a.function_index < b.function_index;
+        });
+    std::vector<MetadataExportHashRecord> export_hashes;
+    export_hashes.reserve(export_entries.size());
+    for (uint32_t i = 0; i < export_entries.size(); ++i) {
+        MetadataExportHashRecord record{};
+        record.signature = export_entries[i].signature;
+        record.entry_index = i;
+        export_hashes.push_back(record);
+    }
+    std::sort(export_hashes.begin(), export_hashes.end(),
+        [](const MetadataExportHashRecord &a, const MetadataExportHashRecord &b) {
+            if (hash_less(a.signature, b.signature)) return true;
+            if (hash_less(b.signature, a.signature)) return false;
+            return a.entry_index < b.entry_index;
+        });
+    std::vector<uint8_t> export_table_records;
+    if (!export_entries.empty()) {
+        MetadataExportTableHeader export_header{};
+        export_header.format_version = metadata_export_table_format_version;
+        export_header.flags = 0;
+        export_header.entry_count = static_cast<uint32_t>(export_entries.size());
+        export_header.entry_size = sizeof(MetadataExportEntry);
+        export_header.hash_count = static_cast<uint32_t>(export_hashes.size());
+        export_header.hash_size = sizeof(MetadataExportHashRecord);
+        export_header.entry_offset = sizeof(MetadataExportTableHeader);
+        export_header.hash_offset = export_header.entry_offset + export_header.entry_count * export_header.entry_size;
+        append_record(export_table_records, &export_header, sizeof(export_header));
+        for (const auto &entry : export_entries)
+            append_record(export_table_records, &entry, sizeof(entry));
+        for (const auto &record : export_hashes)
+            append_record(export_table_records, &record, sizeof(record));
+    }
     std::vector<uint8_t> layout_encoding_records;
     MetadataLayoutEncodingRecord layout_encoding{};
     layout_encoding.version =
@@ -424,6 +502,9 @@ bool build_metadata_region(
     if (!binding_records.empty())
         pending.push_back({metadata_extension_method_binding, 1,
             static_cast<uint32_t>(binding_records.size() / sizeof(MetadataMethodBindingRecord)), &binding_records});
+    if (!export_table_records.empty())
+        pending.push_back({metadata_extension_export_table, metadata_export_table_format_version,
+            static_cast<uint32_t>(export_entries.size()), &export_table_records});
     pending.push_back({metadata_extension_layout_encoding, 1, 1, &layout_encoding_records});
     if (!pending.empty()) {
         const uint64_t directory_begin = desc.size();
@@ -901,6 +982,247 @@ bool find_extension(const uint8_t *data, [[maybe_unused]] size_t size, const Met
             count = entry.count;
             records = base + entry.byte_offset;
             byte_size = entry.byte_size;
+        }
+    }
+    return true;
+}
+
+// C ABI export table (extension kind 13) parsing helpers. The payload is
+// self-contained (header + sorted entries + sorted signature-hash index), but
+// every entry points back into the fixed function/symbol tables and is
+// validated against them before use.
+struct ExportTableData {
+    bool present = false;
+    MetadataHeader region_header{};
+    MetadataExportTableHeader table{};
+    std::vector<MetadataExportEntry> entries;
+    std::vector<MetadataExportHashRecord> hashes;
+};
+
+bool export_entry_less(const MetadataExportEntry &a, const MetadataExportEntry &b) {
+    if (hash_less(a.signature, b.signature)) return true;
+    if (hash_less(b.signature, a.signature)) return false;
+    return a.function_index < b.function_index;
+}
+
+bool export_hash_less(const MetadataExportHashRecord &a, const MetadataExportHashRecord &b) {
+    if (hash_less(a.signature, b.signature)) return true;
+    if (hash_less(b.signature, a.signature)) return false;
+    return a.entry_index < b.entry_index;
+}
+
+std::string export_name_at(const uint8_t *data, size_t size, const MetadataHeader &header, uint32_t offset) {
+    if ((header.flags & metadata_flag_value(MetadataFlag::HAS_NAMES)) == 0 || offset == 0) return {};
+    const uint64_t begin = header.names_offset + offset;
+    const uint64_t end = header.names_offset + header.names_size;
+    if (begin >= end || end > size) return {};
+    std::string result;
+    for (uint64_t i = begin; i < end && data[i] != 0; ++i)
+        result.push_back(static_cast<char>(data[i]));
+    return result;
+}
+
+uint64_t export_function_table_offset(const MetadataHeader &header) {
+    return static_cast<uint64_t>(header.type_count) * sizeof(MetadataTypeRecord)
+         + static_cast<uint64_t>(header.field_count) * sizeof(MetadataFieldRecord);
+}
+
+uint64_t export_parameter_table_offset(const MetadataHeader &header) {
+    return export_function_table_offset(header)
+         + static_cast<uint64_t>(header.function_count) * sizeof(MetadataFunctionRecord);
+}
+
+uint64_t export_symbol_table_offset(const MetadataHeader &header) {
+    return export_parameter_table_offset(header)
+         + static_cast<uint64_t>(header.parameter_count) * sizeof(MetadataParameterRecord);
+}
+
+bool load_export_table(const uint8_t *data, size_t size, ExportTableData &out, std::string &error) {
+    out = {};
+    MetadataHeader header;
+    if (!read_metadata_header(data, size, header, error)) return false;
+    bool present = false;
+    uint32_t version = 0, count = 0;
+    const uint8_t *payload = nullptr;
+    size_t byte_size = 0;
+    if (!find_extension(
+            data, size, header, metadata_extension_export_table, present, version, count, payload, byte_size, error))
+        return false;
+    if (!present) return true;
+    if (version != metadata_export_table_format_version) {
+        error = "unsupported C ABI export table version";
+        return false;
+    }
+    if (byte_size < sizeof(MetadataExportTableHeader)) {
+        error = "truncated C ABI export table header";
+        return false;
+    }
+    MetadataExportTableHeader table{};
+    memcpy(&table, payload, sizeof(table));
+    if (table.format_version != metadata_export_table_format_version) {
+        error = "unsupported C ABI export table format version";
+        return false;
+    }
+    if (table.flags != 0) {
+        error = "unknown C ABI export table flags";
+        return false;
+    }
+    if (table.entry_size != sizeof(MetadataExportEntry) || table.hash_size != sizeof(MetadataExportHashRecord)) {
+        error = "C ABI export table record size mismatch";
+        return false;
+    }
+    if (table.hash_count != table.entry_count || count != table.entry_count) {
+        error = "C ABI export table index count mismatch";
+        return false;
+    }
+    if (table.entry_offset != sizeof(MetadataExportTableHeader)) {
+        error = "C ABI export table entry offset is invalid";
+        return false;
+    }
+    const uint64_t hash_offset =
+        static_cast<uint64_t>(table.entry_offset) + static_cast<uint64_t>(table.entry_count) * table.entry_size;
+    if (table.hash_offset != hash_offset) {
+        error = "C ABI export table hash offset is invalid";
+        return false;
+    }
+    if (static_cast<uint64_t>(table.hash_offset) + static_cast<uint64_t>(table.hash_count) * table.hash_size
+        != byte_size) {
+        error = "C ABI export table size mismatch";
+        return false;
+    }
+
+    const uint8_t *entries_payload = payload + table.entry_offset;
+    const uint8_t *hash_payload = payload + table.hash_offset;
+    out.entries.resize(table.entry_count);
+    out.hashes.resize(table.hash_count);
+    for (uint32_t i = 0; i < table.entry_count; ++i)
+        memcpy(&out.entries[i], entries_payload + static_cast<size_t>(i) * sizeof(MetadataExportEntry),
+            sizeof(MetadataExportEntry));
+    for (uint32_t i = 0; i < table.hash_count; ++i)
+        memcpy(&out.hashes[i], hash_payload + static_cast<size_t>(i) * sizeof(MetadataExportHashRecord),
+            sizeof(MetadataExportHashRecord));
+
+    const uint8_t *desc = data + header.desc_offset;
+    const uint64_t function_offset = export_function_table_offset(header);
+    const uint64_t symbol_offset = export_symbol_table_offset(header);
+    std::vector<uint8_t> function_seen(header.function_count, 0);
+    for (uint32_t i = 0; i < table.entry_count; ++i) {
+        const auto &entry = out.entries[i];
+        if (i > 0 && !export_entry_less(out.entries[i - 1], entry)) {
+            error = "C ABI export entries are not sorted";
+            return false;
+        }
+        if (entry.flags != metadata_export_flag_none || entry.reserved != 0) {
+            error = "unknown C ABI export entry flags";
+            return false;
+        }
+        if (entry.function_index >= header.function_count) {
+            error = "C ABI export function index is out of range";
+            return false;
+        }
+        if (function_seen[entry.function_index] != 0) {
+            error = "duplicate C ABI export function index";
+            return false;
+        }
+        function_seen[entry.function_index] = 1;
+        MetadataFunctionRecord function{};
+        memcpy(&function, desc + function_offset + static_cast<size_t>(entry.function_index) * sizeof(function),
+            sizeof(function));
+        if (!(function.signature == entry.signature)) {
+            error = "C ABI export signature does not match the function table";
+            return false;
+        }
+        if (entry.symbol_index != UINT32_MAX) {
+            if (entry.symbol_index >= header.symbol_count) {
+                error = "C ABI export symbol index is out of range";
+                return false;
+            }
+            MetadataSymbolRecord symbol{};
+            memcpy(&symbol, desc + symbol_offset + static_cast<size_t>(entry.symbol_index) * sizeof(symbol),
+                sizeof(symbol));
+            if (symbol.kind != static_cast<uint32_t>(SymbolKind::FUNC) || symbol.target_index != entry.function_index) {
+                error = "C ABI export symbol does not bind its function";
+                return false;
+            }
+        }
+    }
+    std::vector<uint8_t> entry_seen(out.entries.size(), 0);
+    for (uint32_t i = 0; i < table.hash_count; ++i) {
+        const auto &record = out.hashes[i];
+        if (i > 0 && !export_hash_less(out.hashes[i - 1], record)) {
+            error = "C ABI export hash index is not sorted";
+            return false;
+        }
+        if (record.reserved != 0) {
+            error = "unknown C ABI export hash record flags";
+            return false;
+        }
+        if (record.entry_index >= out.entries.size()) {
+            error = "C ABI export hash entry index is out of range";
+            return false;
+        }
+        if (!(record.signature == out.entries[record.entry_index].signature)) {
+            error = "C ABI export hash index key does not match its entry";
+            return false;
+        }
+        if (entry_seen[record.entry_index] != 0) {
+            error = "duplicate C ABI export hash entry";
+            return false;
+        }
+        entry_seen[record.entry_index] = 1;
+    }
+    out.present = true;
+    out.region_header = header;
+    out.table = table;
+    return true;
+}
+
+bool decode_export_entry(const uint8_t *data, size_t size, const MetadataHeader &header,
+    const MetadataExportEntry &entry, MetadataExportFunction &out, std::string &error) {
+    const uint8_t *desc = data + header.desc_offset;
+    const uint64_t function_offset = export_function_table_offset(header);
+    if (entry.function_index >= header.function_count) {
+        error = "C ABI export function index is out of range";
+        return false;
+    }
+    MetadataFunctionRecord function{};
+    memcpy(&function, desc + function_offset + static_cast<size_t>(entry.function_index) * sizeof(function),
+        sizeof(function));
+    const uint64_t parameter_offset = export_parameter_table_offset(header);
+    const uint64_t symbol_offset = export_symbol_table_offset(header);
+    out = {};
+    out.signature = function.signature;
+    out.return_type = function.return_type;
+    out.name = export_name_at(data, size, header, function.name_offset);
+    out.function_index = entry.function_index;
+    out.symbol_index = entry.symbol_index;
+    out.calling_convention = function.calling_convention;
+    out.flags = function.flags;
+    if (entry.symbol_index != UINT32_MAX) {
+        if (entry.symbol_index >= header.symbol_count) {
+            error = "C ABI export symbol index is out of range";
+            return false;
+        }
+        MetadataSymbolRecord symbol{};
+        memcpy(
+            &symbol, desc + symbol_offset + static_cast<size_t>(entry.symbol_index) * sizeof(symbol), sizeof(symbol));
+        out.symbol = export_name_at(data, size, header, symbol.name_offset);
+    }
+    if (function.parameter_count > 0) {
+        if (function.parameter_begin > header.parameter_count
+            || function.parameter_count > header.parameter_count - function.parameter_begin) {
+            error = "C ABI export parameter range is out of bounds";
+            return false;
+        }
+        out.parameter_types.reserve(function.parameter_count);
+        out.parameter_flags.reserve(function.parameter_count);
+        for (uint32_t i = 0; i < function.parameter_count; ++i) {
+            MetadataParameterRecord parameter{};
+            memcpy(&parameter,
+                desc + parameter_offset + static_cast<size_t>(function.parameter_begin + i) * sizeof(parameter),
+                sizeof(parameter));
+            out.parameter_types.push_back(parameter.type_id);
+            out.parameter_flags.push_back(parameter.flags);
         }
     }
     return true;
@@ -1395,6 +1717,80 @@ bool read_layout_encoding(const uint8_t *data, size_t size, uint32_t &version, b
 
 bool read_layout_encoding(const std::vector<uint8_t> &region, uint32_t &version, bool &present, std::string &error) {
     return read_layout_encoding(region.data(), region.size(), version, present, error);
+}
+
+bool read_c_abi_export_table(
+    const uint8_t *data, size_t size, std::vector<MetadataExportFunction> &out, std::string &error) {
+    out.clear();
+    ExportTableData table;
+    if (!load_export_table(data, size, table, error)) return false;
+    if (!table.present) return true;
+    out.reserve(table.entries.size());
+    for (const auto &entry : table.entries) {
+        MetadataExportFunction function;
+        if (!decode_export_entry(data, size, table.region_header, entry, function, error)) return false;
+        out.push_back(std::move(function));
+    }
+    return true;
+}
+
+bool read_c_abi_export_table(
+    const std::vector<uint8_t> &region, std::vector<MetadataExportFunction> &out, std::string &error) {
+    return read_c_abi_export_table(region.data(), region.size(), out, error);
+}
+
+bool lookup_c_abi_export(const uint8_t *data, size_t size, Hash128 signature, const std::string &canonical_name,
+    CAbiExportLookup &out, std::string &error) {
+    out = {};
+    ExportTableData table;
+    if (!load_export_table(data, size, table, error)) return false;
+    if (!table.present) return true;   // NOT_FOUND: region carries no export table
+    size_t lo = 0, hi = table.hashes.size();
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (hash_less(table.hashes[mid].signature, signature))
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    size_t end = lo;
+    while (end < table.hashes.size() && table.hashes[end].signature == signature)
+        ++end;
+    out.hash_candidates = static_cast<uint32_t>(end - lo);
+    for (size_t i = lo; i < end; ++i) {
+        const uint32_t entry_index = table.hashes[i].entry_index;
+        out.candidate_entries.push_back(entry_index);
+        MetadataExportFunction function;
+        if (!decode_export_entry(data, size, table.region_header, table.entries[entry_index], function, error))
+            return false;
+        // The hash only narrows the candidates; verify the full canonical
+        // identity before accepting one. A collision with a different
+        // canonical name is skipped.
+        if (!(function.signature == signature)) continue;
+        if (!canonical_name.empty()) {
+            if (function.name.empty()) {
+                error = "cannot verify C ABI export name: region has no names";
+                return false;
+            }
+            if (function.name != canonical_name) continue;
+        }
+        ++out.full_matches;
+        if (out.full_matches == 1) out.function = std::move(function);
+    }
+    if (out.full_matches == 0)
+        out.status = CAbiExportLookupStatus::NOT_FOUND;
+    else if (out.full_matches == 1)
+        out.status = CAbiExportLookupStatus::FOUND;
+    else {
+        out.status = CAbiExportLookupStatus::AMBIGUOUS;
+        out.function = {};
+    }
+    return true;
+}
+
+bool lookup_c_abi_export(const std::vector<uint8_t> &region, Hash128 signature, const std::string &canonical_name,
+    CAbiExportLookup &out, std::string &error) {
+    return lookup_c_abi_export(region.data(), region.size(), signature, canonical_name, out, error);
 }
 
 bool verify_target_abi(

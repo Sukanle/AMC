@@ -53,6 +53,8 @@ std::string metadata_input;
 std::string metadata_format = "bin";
 std::string metadata_output;
 std::string metadata_build_id;
+std::string metadata_lookup_export;
+std::string metadata_lookup_name;
 bool metadata_verify;
 bool metadata_from_elf;
 bool metadata_no_names;
@@ -63,6 +65,8 @@ void apply(const cmd::ParsedArgs &args) {
     metadata_format = value(args, "format", "bin");
     metadata_output = value(args, "output");
     metadata_build_id = value(args, "build-id");
+    metadata_lookup_export = value(args, "lookup-export");
+    metadata_lookup_name = value(args, "name");
     metadata_verify = flag(args, "verify");
     metadata_from_elf = flag(args, "from-elf");
     metadata_no_names = flag(args, "no-names");
@@ -170,6 +174,33 @@ int cmd_metadata(const cmd::ParsedArgs &args) {
         if (!amc::read_metadata_header(region, header, error))
             return fail(amc::ErrorCategory::INTERNAL, "read_metadata_header", error, input.string());
 
+        if (!metadata_lookup_export.empty()) {
+            amc::Hash128 signature{};
+            if (!parse_hash128(metadata_lookup_export, signature))
+                return usage_error("--lookup-export expects 32 hexadecimal digits");
+            amc::CAbiExportLookup result;
+            if (!amc::lookup_c_abi_export(region, signature, metadata_lookup_name, result, error))
+                return fail(amc::ErrorCategory::VALIDATION, "lookup_export", error, input.string());
+            const char *status = result.status == amc::CAbiExportLookupStatus::FOUND     ? "found"
+                               : result.status == amc::CAbiExportLookupStatus::AMBIGUOUS ? "ambiguous"
+                                                                                         : "not_found";
+            if (format == "json") {
+                std::print(
+                    "{{\"status\":\"{}\",\"hash_candidates\":{},\"full_matches\":{},\"function\":\"{}\","
+                    "\"symbol\":\"{}\",\"function_index\":{}}}\n",
+                    status, result.hash_candidates, result.full_matches, result.function.name, result.function.symbol,
+                    result.function.function_index);
+            } else {
+                std::print(
+                    "export: status={} hash_candidates={} full_matches={} function={} symbol={} function_index={}\n",
+                    status, result.hash_candidates, result.full_matches, result.function.name, result.function.symbol,
+                    result.function.function_index);
+            }
+            return result.status == amc::CAbiExportLookupStatus::FOUND     ? 0
+                 : result.status == amc::CAbiExportLookupStatus::AMBIGUOUS ? 2
+                                                                           : 1;
+        }
+
         if (format == "bin") {
             if (output.empty()) {
                 std::print("{}", std::string_view(reinterpret_cast<const char *>(region.data()), region.size()));
@@ -204,6 +235,11 @@ cmd::App make_metadata_app() {
                 .value_hint(cmd::ValueHint::file)
                 .help("Write output to a file"))
         .option(cmd::Option("build-id").takes_value().value_name("hex").help("Override the build id"))
+        .option(cmd::Option("lookup-export")
+                .takes_value()
+                .value_name("hash")
+                .help("Look up a C ABI export by 128-bit signature hash"))
+        .option(cmd::Option("name").takes_value().value_name("canonical").help("Canonical name for --lookup-export"))
         .option(cmd::Option("verify").help("Verify an existing region or binary"))
         .option(cmd::Option("from-elf").help("Read the region from an ELF/Mach-O binary"))
         .option(cmd::Option("no-names").help("Omit names"))

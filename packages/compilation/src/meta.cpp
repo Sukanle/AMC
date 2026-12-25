@@ -24,7 +24,9 @@ module;
 #include "SKL/AMC/Private/Support/File.h"
 
 
+#include <algorithm>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <format>
@@ -43,6 +45,24 @@ import skl.amc.core;
 
 namespace skl::amc::compilation {
 namespace {
+
+std::string toml_escape(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (const char c : text) {
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:   out.push_back(c); break;
+        }
+    }
+    return out;
+}
 
 bool parse_hash128_hi_lo(std::string_view text, Hash128 &value) {
     if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text.remove_prefix(2);
@@ -70,14 +90,34 @@ bool parse_hash128_hi_lo(std::string_view text, Hash128 &value) {
 
 }   // namespace
 
-bool write_abix_meta(const ABIModule &module, const std::filesystem::path &artifact, std::string &error) {
+bool write_abix_meta(const ABIModule &module, const std::filesystem::path &artifact,
+    const std::vector<ConfigOrigin> &config_origins, std::string &error) {
     MetadataOptions options;
     std::vector<uint8_t> region;
     if (!build_metadata_region(module, options, region, error)) return false;
     MetadataHeader header;
     if (!read_metadata_header(region, header, error)) return false;
+    std::string document = metadata_meta_document(module, header);
+    std::vector<ConfigOrigin> origins = config_origins;
+    std::sort(origins.begin(), origins.end(), [](const ConfigOrigin &a, const ConfigOrigin &b) {
+        return std::tie(a.table, a.identity, a.origin, a.attribute, a.value, a.file, a.line, a.column)
+             < std::tie(b.table, b.identity, b.origin, b.attribute, b.value, b.file, b.line, b.column);
+    });
+    for (const auto &entry : origins) {
+        document += "\n[[config_source]]\n";
+        document += "table = \"" + toml_escape(entry.table) + "\"\n";
+        document += "identity = \"" + toml_escape(entry.identity) + "\"\n";
+        document += "origin = \"" + toml_escape(entry.origin) + "\"\n";
+        if (!entry.attribute.empty()) document += "attribute = \"" + toml_escape(entry.attribute) + "\"\n";
+        if (!entry.value.empty()) document += "value = \"" + toml_escape(entry.value) + "\"\n";
+        if (!entry.file.empty()) document += "file = \"" + toml_escape(entry.file) + "\"\n";
+        if (!entry.file.empty() || entry.line != 0 || entry.column != 0) {
+            document += "line = " + std::to_string(entry.line) + "\n";
+            document += "column = " + std::to_string(entry.column) + "\n";
+        }
+    }
     const std::string path = artifact.string() + ".meta";
-    if (auto err = amc::support::write_text_file(path, metadata_meta_document(module, header))) {
+    if (auto err = amc::support::write_text_file(path, document)) {
         error = "cannot write metadata output: " + path + ": " + amc::support::error_message(std::move(err));
         return false;
     }
@@ -122,6 +162,141 @@ bool read_abix_meta_identity(
     }
     abi_hash = parsed_abi;
     metadata_id = parsed_image;
+    return true;
+}
+
+namespace {
+
+std::string json_escape(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (const unsigned char c : text) {
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0X20)
+                    out += std::format("\\u{:04x}", static_cast<unsigned>(c));
+                else
+                    out.push_back(static_cast<char>(c));
+                break;
+        }
+    }
+    return out;
+}
+
+}   // namespace
+
+bool write_generated_metadata_source(
+    const ABIModule &module, const std::filesystem::path &path, const std::string &symbol, std::string &error) {
+    MetadataOptions options;
+    std::vector<uint8_t> region;
+    if (!build_metadata_region(module, options, region, error)) return false;
+    const std::filesystem::path parent = path.parent_path();
+    if (!parent.empty())
+        if (auto err = amc::support::make_directories(parent.string())) {
+            error = "cannot create generated bridge directory: "
+                  + parent.string()
+                  + ": "
+                  + amc::support::error_message(std::move(err));
+            return false;
+        }
+    std::string source;
+    source.reserve(region.size() * 5 + 1'024);
+    source += "/* Generated by `amc` - ABIX Metadata Region";
+    if (!module.package_name.empty()) source += " for " + module.package_name;
+    source += ". Do not edit. */\n";
+    source +=
+        "#if defined(__APPLE__)\n"
+        "#  define AMC_METADATA_SECTION __attribute__((used, section(\"__DATA,__abix_metadata\"), aligned(8)))\n"
+        "#elif defined(_WIN32) && defined(_MSC_VER)\n"
+        "#  pragma section(\".abix\", read)\n"
+        "#  define AMC_METADATA_SECTION __declspec(allocate(\".abix\"))\n"
+        "#elif defined(_WIN32)\n"
+        "#  define AMC_METADATA_SECTION __attribute__((used, section(\".abix\"), aligned(8)))\n"
+        "#else\n"
+        "#  define AMC_METADATA_SECTION __attribute__((used, section(\".abix.metadata\"), aligned(8)))\n"
+        "#endif\n";
+    source += "AMC_METADATA_SECTION\n";
+    source += "#if defined(__cplusplus)\nextern \"C\"\n#endif\n";
+    source += "const unsigned char " + symbol + "[] = {\n";
+    const uint32_t region_size_value = static_cast<uint32_t>(region.size());
+    source += std::format(
+        "#if defined(_WIN32)\n"
+        "    /* AbixPeHeader (24 B): magic, version, size, flags, region_offset, region_size, reserved. */\n"
+        "    0x41,0x42,0x49,0x58, 0x01,0x00, 0x18,0x00, 0x00,0x00,0x00,0x00,\n"
+        "    0x18,0x00,0x00,0x00, 0x{:02x},0x{:02x},0x{:02x},0x{:02x}, 0x00,0x00,0x00,0x00,\n"
+        "#endif\n",
+        region_size_value & 0XFF, (region_size_value >> 8) & 0XFF, (region_size_value >> 16) & 0XFF,
+        (region_size_value >> 24) & 0XFF);
+    for (size_t i = 0; i < region.size(); ++i) {
+        if (i % 12 == 0) source += "    ";
+        source += std::format("0x{:02x},", region[i]);
+        if (i % 12 == 11 || i + 1 == region.size()) source += "\n";
+    }
+    source += "};\n";
+    source += "#if defined(_WIN32) && defined(_MSC_VER)\n"
+              "#  pragma comment(linker, \"/INCLUDE:" + symbol + "\")\n"
+              "#endif\n";
+    if (auto err = amc::support::write_text_file(path.string(), source)) {
+        error = "cannot write generated metadata source: "
+              + path.string()
+              + ": "
+              + amc::support::error_message(std::move(err));
+        return false;
+    }
+    return true;
+}
+
+bool write_generated_bridge_manifest(const std::filesystem::path &source_base, const std::string &package,
+    const std::string &version, const std::string &language, const std::string &bridge,
+    const std::vector<GeneratedExportInfo> &exports, std::string &error) {
+    std::vector<GeneratedExportInfo> sorted = exports;
+    std::sort(sorted.begin(), sorted.end(), [](const GeneratedExportInfo &a, const GeneratedExportInfo &b) {
+        if (a.artifact != b.artifact) return a.artifact < b.artifact;
+        return a.output < b.output;
+    });
+    std::string document = "{\n";
+    document += "  \"schema\": \"amc.bridge/1\",\n";
+    document += "  \"package\": \"" + json_escape(package) + "\",\n";
+    document += "  \"version\": \"" + json_escape(version) + "\",\n";
+    document += "  \"language\": \"" + json_escape(language) + "\",\n";
+    if (bridge.empty())
+        document += "  \"bridge\": null,\n";
+    else
+        document += "  \"bridge\": \"" + json_escape(bridge) + "\",\n";
+    document += "  \"exports\": [\n";
+    for (size_t i = 0; i < sorted.size(); ++i) {
+        const auto &entry = sorted[i];
+        document += "    {\n";
+        document += "      \"output\": \"" + json_escape(entry.output) + "\",\n";
+        document += "      \"artifact\": \"" + json_escape(entry.artifact) + "\",\n";
+        document += "      \"metadata\": \"" + json_escape(entry.metadata) + "\",\n";
+        document += "      \"metadata_symbol\": \"" + json_escape(entry.metadata_symbol) + "\"\n";
+        document += i + 1 == sorted.size() ? "    }\n" : "    },\n";
+    }
+    document += "  ]\n}\n";
+    const std::filesystem::path directory = source_base / "generated" / "abix";
+    if (auto err = amc::support::make_directories(directory.string())) {
+        error = "cannot create generated bridge directory: "
+              + directory.string()
+              + ": "
+              + amc::support::error_message(std::move(err));
+        return false;
+    }
+    const std::filesystem::path path = directory / "manifest.json";
+    if (auto err = amc::support::write_text_file(path.string(), document)) {
+        error = "cannot write generated bridge manifest: "
+              + path.string()
+              + ": "
+              + amc::support::error_message(std::move(err));
+        return false;
+    }
     return true;
 }
 

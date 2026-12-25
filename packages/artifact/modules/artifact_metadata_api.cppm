@@ -269,6 +269,36 @@ struct MetadataMethodBindingRecord {
     uint32_t flags;
 };
 
+// C ABI export table v1 payload (extension kind 13):
+//   [ header  ] MetadataExportTableHeader (32 bytes, at payload offset 0)
+//   [ entries ] MetadataExportEntry * entry_count (32 bytes each), sorted by
+//               (signature.lo, signature.hi, function_index)
+//   [ index   ] MetadataExportHashRecord * hash_count (24 bytes each), sorted
+//               by (signature.lo, signature.hi, entry_index)
+// All offsets are relative to the start of the extension payload.
+struct MetadataExportTableHeader {
+    uint32_t format_version;   // metadata_export_table_format_version (1)
+    uint32_t flags;            // 0; unknown bits are rejected
+    uint32_t entry_count;
+    uint32_t entry_size;   // sizeof(MetadataExportEntry) == 32
+    uint32_t hash_count;
+    uint32_t hash_size;   // sizeof(MetadataExportHashRecord) == 24
+    uint32_t entry_offset;
+    uint32_t hash_offset;
+};
+struct MetadataExportEntry {
+    Hash128 signature;         // MetadataFunctionRecord.signature (SignatureHash)
+    uint32_t function_index;   // index into the function table
+    uint32_t symbol_index;     // index into the symbol table, or UINT32_MAX
+    uint32_t flags;            // metadata_export_flag_none (0)
+    uint32_t reserved;         // 0
+};
+struct MetadataExportHashRecord {
+    Hash128 signature;      // MetadataExportEntry.signature (index key only)
+    uint32_t entry_index;   // index into the export entry array
+    uint32_t reserved;      // 0
+};
+
 // Trailing extension directory: how optional contract tables are discovered.
 //
 // Layout (inside the desc section, after the symbol table):
@@ -304,6 +334,13 @@ constexpr uint32_t metadata_extension_interface_parameter = 11;
 // Canonical Layout Encoding version carried by the region (2 = CLE v2). It
 // lets a consumer interpret the LayoutHash values without reading the .abix.
 constexpr uint32_t metadata_extension_layout_encoding = 12;
+// C ABI export table v1: sorted export entries plus a sorted signature-hash
+// index. It indexes the existing function/symbol tables; it does not duplicate
+// their records. The hash is an index only — a lookup verifies the full
+// canonical signature against the function table (see lookup_c_abi_export).
+constexpr uint32_t metadata_extension_export_table = 13;
+constexpr uint32_t metadata_export_table_format_version = 1;
+constexpr uint32_t metadata_export_flag_none = 0;
 
 // Semantics of an accessor adapter, as a contract flag (not a layout fact).
 constexpr uint32_t metadata_adapter_borrowed = 1;   // view over live data
@@ -326,6 +363,9 @@ struct MetadataExtensionEntry {
 };
 
 static_assert(sizeof(MetadataLayoutEncodingRecord) == 8, "MetadataLayoutEncodingRecord wire layout changed");
+static_assert(sizeof(MetadataExportTableHeader) == 32, "MetadataExportTableHeader wire layout changed");
+static_assert(sizeof(MetadataExportEntry) == 32, "MetadataExportEntry wire layout changed");
+static_assert(sizeof(MetadataExportHashRecord) == 24, "MetadataExportHashRecord wire layout changed");
 static_assert(sizeof(MetadataTypeRecord) == 64, "MetadataTypeRecord wire layout changed");
 static_assert(sizeof(MetadataFieldRecord) == 48, "MetadataFieldRecord wire layout changed");
 static_assert(sizeof(MetadataFunctionRecord) == 72, "MetadataFunctionRecord wire layout changed");
@@ -423,6 +463,59 @@ struct MetadataMethodBinding {
     uint32_t slot = 0;
     uint32_t flags = 0;
 };
+
+// One decoded row of the C ABI export table, resolved against the region's
+// function/symbol/parameter tables. `name` and `symbol` are empty when the
+// region carries no names; structural verification still works in that case.
+struct MetadataExportFunction {
+    Hash128 signature{};
+    Hash128 return_type{};
+    std::string name;     // canonical function name, empty when names are stripped
+    std::string symbol;   // symbol-table name (or empty when symbol_index == UINT32_MAX)
+    uint32_t function_index = UINT32_MAX;
+    uint32_t symbol_index = UINT32_MAX;
+    uint32_t calling_convention = 0;
+    uint32_t flags = 0;
+    std::vector<Hash128> parameter_types;
+    std::vector<uint32_t> parameter_flags;
+};
+
+// Reads and validates the optional C ABI export table (extension kind 13).
+// An absent extension yields an empty `out`; an unsupported version, bad
+// bounds, unsorted entries/index, duplicate function_index, an entry whose
+// signature disagrees with the function table, or a bad symbol reference is an
+// error rather than being silently skipped.
+bool read_c_abi_export_table(
+    const uint8_t *data, size_t size, std::vector<MetadataExportFunction> &out, std::string &error);
+bool read_c_abi_export_table(
+    const std::vector<uint8_t> &region, std::vector<MetadataExportFunction> &out, std::string &error);
+
+enum class CAbiExportLookupStatus : uint32_t {
+    NOT_FOUND = 0,
+    FOUND = 1,
+    AMBIGUOUS = 2,   // more than one canonical match (e.g. duplicate export)
+};
+
+// Result of a signature lookup. `signature` is only the index key: every hash
+// candidate is verified against the function table (signature equality,
+// canonical name when available, valid parameter range, symbol binding). A
+// collision whose full canonical signature differs is skipped; more than one
+// full match is AMBIGUOUS and must be rejected by the caller.
+struct CAbiExportLookup {
+    CAbiExportLookupStatus status = CAbiExportLookupStatus::NOT_FOUND;
+    MetadataExportFunction function;   // populated when status == FOUND
+    uint32_t hash_candidates = 0;      // hash-index entries with this signature
+    uint32_t full_matches = 0;         // candidates that matched the full canonical check
+    std::vector<uint32_t> candidate_entries;
+};
+
+// Looks up one C ABI export by 128-bit SignatureHash. When `canonical_name` is
+// non-empty, names must be present in the region and the function name must
+// match; when empty, the lookup succeeds only if exactly one candidate matches.
+bool lookup_c_abi_export(const uint8_t *data, size_t size, Hash128 signature, const std::string &canonical_name,
+    CAbiExportLookup &out, std::string &error);
+bool lookup_c_abi_export(const std::vector<uint8_t> &region, Hash128 signature, const std::string &canonical_name,
+    CAbiExportLookup &out, std::string &error);
 
 // Reads the optional ownership contract records from a Metadata Region. Regions
 // without them yield an empty `out` (every interaction is `unspecified`); an

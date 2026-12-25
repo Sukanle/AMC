@@ -456,7 +456,7 @@ struct ErrorCode {
 Hash128 error_set_identity(std::string_view name);
 
 // Default error domain for contracts AMC emits automatically (for example the
-// `[[expose]]` thunks that return an `abix_result_*`). Layout matches the EPCD
+// `[[bring]]` thunks that return an `abix_result_*`). Layout matches the EPCD
 // allocation: SKL owner (1), AMC module (0x003), local domain id 1.
 inline constexpr uint64_t amc_error_domain = 0X1003000000000001ULL;
 
@@ -824,6 +824,11 @@ bool validate(const ABIModule &, std::string &error);
 // shrinking the exported surface. Matching is qualified or short-name, and a
 // field name resolves its owner type.
 bool resolve_symbols(const ABIModule &, const std::vector<std::string> &symbols, std::string &error);
+
+// The symbol table a wire artifact carries: explicit symbols when present,
+// otherwise one deterministic entry per type/field/function with unique names.
+// Metadata and projection writers use the same effective table as `.abix`.
+std::vector<Symbol> effective_symbols(const ABIModule &);
 bool project_symbols(const ABIModule &, const std::vector<std::string> &symbols, ABIModule &, std::string &error);
 
 // ABIX-STD lowering: match a concrete instantiated type against the
@@ -1310,7 +1315,7 @@ struct ExposedMethod {
     Hash128 abi_signature{};
 };
 
-// An `[[expose]]` capability contract: an opaque handle with a constructor /
+// An `[[bring]]` capability contract: an opaque handle with a constructor /
 // destructor policy and a list of callable thunks. It is recorded by the
 // frontend and lowered into `ir::LoweredExposedType` for backend projections.
 struct ExposedType {
@@ -1561,7 +1566,7 @@ struct LoweredExposedMethod {
     AbiFunctionId abi{};
 };
 
-// Lowered `[[expose]]` capability: the opaque handle type, its create/destroy
+// Lowered `[[bring]]` capability: the opaque handle type, its create/destroy
 // entry points and the thunk methods a consumer language can wrap. The method
 // list is explicit; a backend never recovers it from the thunk spelling.
 struct LoweredExposedType {

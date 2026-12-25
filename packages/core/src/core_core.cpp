@@ -575,7 +575,7 @@ Hash128 effective_layout_hash(const ABIModule &module, const Type &type) {
         fields.push_back(module.fields[type.field_begin + i]);
     return canonical_layout_hash(module, type, fields);
 }
-std::vector<Symbol> effective_symbols(const ABIModule &module) {
+std::vector<Symbol> compute_effective_symbols(const ABIModule &module) {
     if (!module.symbols.empty()) return module.symbols;
     std::vector<Symbol> result;
     for (uint32_t i = 0; i < module.types.size(); ++i)
@@ -600,6 +600,8 @@ std::vector<Symbol> effective_symbols(const ABIModule &module) {
     return result;
 }
 }   // namespace
+
+std::vector<Symbol> effective_symbols(const ABIModule &module) { return compute_effective_symbols(module); }
 
 std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
     std::vector<uint8_t> bytes;
@@ -697,7 +699,7 @@ std::vector<uint8_t> canonical_bytes(const ABIModule &module) {
         canonical_u32(bytes, record.flags);
     }
 
-    auto symbols = effective_symbols(module);
+    auto symbols = compute_effective_symbols(module);
     // Names are diagnostic in ABIHash (§17): sort and encode by identity, not
     // by spelling, so a field/parameter rename cannot perturb the hash.
     std::sort(symbols.begin(), symbols.end(), [](const Symbol &a, const Symbol &b) {
@@ -2245,7 +2247,7 @@ bool write_abix_bytes(const ABIModule &module, std::vector<uint8_t> &out, std::s
         intern(set.name);
     for (const auto &code : module.error_codes)
         intern(code.name);
-    std::vector<Symbol> artifact_symbols = effective_symbols(module);
+    std::vector<Symbol> artifact_symbols = compute_effective_symbols(module);
     for (const auto &symbol : artifact_symbols)
         intern(symbol.name);
     std::vector<MapOperation> all_map_operations;
