@@ -17,7 +17,8 @@ amc-full
     directory. No LLVM on the host.
 
 Both shapes share one directory: bin/{amc,amc-cpp,amc-rust,amc-zig,amc-dump,
-amc-mcp}, lib/, and an `amc` wrapper at the root. `mcpp pack` writes one bundle
+amc-mcp}, lib/, `amc-providers.toml` (from the repository `providers.toml`,
+also beside the `amc` wrapper at the root), and an `amc` wrapper at the root. `mcpp pack` writes one bundle
 per program, each carrying its own copy of the closure, so this script merges
 them; packing six programs separately would be six times the size.
 """
@@ -97,7 +98,7 @@ def main(argv: list[str]) -> int:
     out = args.out.resolve()
     work = Path(tempfile.mkdtemp(prefix="amc-pack-"))
     try:
-        command = ["mcpp", "pack"]
+        command = ["mcpp", "pack", "--all-programs"]
         for member in MEMBERS:
             command += ["-p", member]
         command += ["--mode", "vendored", "-o", str(work)]
@@ -140,6 +141,16 @@ def main(argv: list[str]) -> int:
             for single in ("amc", "mcpp-package.json"):
                 if (tree / single).is_file():
                     shutil.copy2(tree / single, stage / single)
+
+        # `amc` resolves each provider from `amc-providers.toml` beside the
+        # driver (`bin/amc-providers.toml`), and a wrapper entry point at the
+        # bundle root is itself a valid `$AMC`, so ship the manifest at both
+        # levels.
+        provider_manifest = ROOT / "providers.toml"
+        if not provider_manifest.is_file():
+            return die("missing providers.toml")
+        shutil.copy2(provider_manifest, stage / "bin" / "amc-providers.toml")
+        shutil.copy2(provider_manifest, stage / "amc-providers.toml")
 
         if args.variant == "amc-only":
             log("dropping the LLVM closure (the host provides it)")

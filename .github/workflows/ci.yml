@@ -99,6 +99,27 @@ jobs:
       - name: Test
         run: mcpp test --workspace
 
+      - name: Free-function expose, C++ projection and source marker integration
+        run: python3 packages/tests/python/run.py --all --only interop/free_expose_test.py
+
+      - name: C++ source-marker consumers and metadata C ABI lookup
+        run: python3 packages/tests/python/run.py --all --only interop/consumers_test.py
+
+      - name: Plugin manifest metadata region, loader lookup and hot reload
+        run: python3 packages/tests/python/run.py --all --only interop/runtime_test.py
+
+      - name: C++ owned returns, exception barrier and class projection
+        run: python3 packages/tests/python/run.py --all --only interop/class_projection_test.py
+
+      - name: Rust source attribute markers and unannotated crate extraction
+        run: python3 packages/tests/python/run.py --all --only providers/rust/source_attrs_test.py --only providers/rust/unannotated_test.py
+
+      - name: Zig source annotations, generated bridge and comptime layout checks
+        run: python3 packages/tests/python/run.py --all --only providers/zig/annotations_test.py
+
+      - name: C++ consumer bring imports and generate -p iwyu
+        run: python3 packages/tests/python/run.py --all --only interop/bring_test.py
+
       - name: Module interfaces do not name LLVM types
         run: |
           # `skl.amc.impl` is the internal module and `skl.amc.core:cli` is the

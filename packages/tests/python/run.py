@@ -59,7 +59,15 @@ def stage(amc_dir: Path, build_bin: Path) -> Path:
     shutil.copy2(amc_dir / "amc", dest / "amc")
     for provider in build_bin.glob("provider*"):
         for executable in provider.glob("amc-*"):
-            shutil.copy2(executable, dest / executable.name)
+            if executable.is_file() and ".mcpp-unit" not in executable.name:
+                shutil.copy2(executable, dest / executable.name)
+    for helper in ("dump", "mcp"):
+        directory = build_bin / helper
+        if not directory.is_dir():
+            continue
+        for executable in directory.glob("amc-*"):
+            if executable.is_file() and ".mcpp-unit" not in executable.name:
+                shutil.copy2(executable, dest / executable.name)
     shutil.copy2(ROOT / "providers.toml", dest / "amc-providers.toml")
     return dest
 
@@ -92,22 +100,57 @@ def workspace_flags(build: Path) -> list[str]:
         entries = json.loads(commands.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         return []
-    for entry in entries:
-        source = entry.get("file", "")
-        if "/ABIX/" not in source or not source.endswith((".cpp", ".cppm")):
-            continue
+
+    def flags_of(entry: dict) -> list[str]:
         arguments = entry.get("arguments") or shlex.split(entry.get("command", ""))
-        flags = [
+        return [
             argument
             for argument in arguments
-            if argument.startswith(("-I", "-isystem", "-nostdinc++", "-nostdlibinc", "-std="))
+            if argument.startswith(
+                (
+                    "-I",
+                    "-isystem",
+                    "-nostdinc++",
+                    "-nostdlibinc",
+                    "-std=",
+                    "-stdlib=",
+                    "-mmacosx-version-min=",
+                    "-target",
+                    "--target",
+                )
+            )
         ]
-        return flags
+
+    # Prefer a unit from this checkout: dependency entries may still carry
+    # include paths from where the dependency was first unpacked, while a
+    # workspace unit has the exact host/runtime flags of the current build.
+    root = str(ROOT)
+    for entry in entries:
+        source = entry.get("file", "")
+        if source.startswith(root + os.sep) and "/packages/" in source and source.endswith((".cpp", ".cppm")):
+            flags = flags_of(entry)
+            if flags:
+                return flags
+    for entry in entries:
+        source = entry.get("file", "")
+        # Registry dependencies unpack as `.../ABIX-<version>/...`, a local
+        # checkout as `.../ABIX/...`; both carry the target/runtime flags the
+        # generated modules were compiled with (e.g. -mmacosx-version-min).
+        if re.search(r"/ABIX(?:-|/)", source) is None or not source.endswith((".cpp", ".cppm")):
+            continue
+        flags = flags_of(entry)
+        if flags:
+            return flags
     return []
 
 
 def workspace_ldflags(flags: list[str]) -> list[str]:
     """The link flags that match those include flags: the same C++ runtime."""
+    # macOS links the system libc++ by default; asking for libstdc++ fails.
+    if sys.platform == "darwin":
+        return [argument for argument in flags if argument.startswith("-mmacosx-version-min=")]
+    if sys.platform == "win32":
+        return []
     vendor = next(
         (argument[len("-I") :] for argument in flags if argument.startswith("-I") and argument.endswith("/cxx")), ""
     )
@@ -187,7 +230,19 @@ def pinned_modules(build: Path) -> list[tuple[str, Path]]:
 
 def module_flags(build_bin: Path) -> list[str]:
     """The `-fmodule-file` flags a hand-built consumer of generated code needs."""
-    return [f"-fmodule-file={name}={path}" for name, path in pinned_modules(build_bin.parent)]
+    entries = dict(pinned_modules(build_bin.parent))
+    # A module's partition PCMs live beside it (`<name>-<partition>.pcm`); the
+    # per-unit modmap that supplied the main module may not import every
+    # partition another generated consumer re-exports (for example
+    # `skl.abix.std:span`). Add all sibling partitions found beside each
+    # pinned module.
+    for name, pcm in list(entries.items()):
+        stem = pcm.name[:-4] if pcm.name.endswith(".pcm") else pcm.name
+        for sibling in sorted(pcm.parent.glob(stem + "-*.pcm")):
+            partition = sibling.name[len(stem) + 1 : -4]
+            if partition:
+                entries.setdefault(f"{name}:{partition}", sibling)
+    return [f"-fmodule-file={name}={path}" for name, path in entries.items()]
 
 
 def abix_objects(build: Path) -> list[str]:
@@ -261,6 +316,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--amc", type=Path, help="directory holding amc (default: newest target/*/bin/cli)")
     parser.add_argument("--build", type=Path, help="build directory (default: newest target/<triple>)")
     parser.add_argument("--suite", action="append", default=[], help="run only these suites; repeatable")
+    parser.add_argument(
+        "--only", action="append", default=[], help="run only cases whose relative path contains this text; repeatable"
+    )
     parser.add_argument("--all", action="store_true", help="include suites that need an external toolchain")
     parser.add_argument("--list", action="store_true", help="list the cases and exit")
     parser.add_argument("--timeout", type=float, default=300.0, help="seconds per case (default: 300)")
@@ -280,6 +338,7 @@ def main(argv: list[str]) -> int:
     # Cases import `buildenv` for the flags the build exported.
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(PYTHON), env.get("PYTHONPATH", "")]))
     if build_bin:
+        env["AMC_BUILD_BIN_DIR"] = str(build_bin)
         modules = module_flags(build_bin)
         if modules:
             env["AMC_MODULE_FLAGS"] = json.dumps(modules)
@@ -307,6 +366,8 @@ def main(argv: list[str]) -> int:
         if args.suite and suite not in args.suite:
             continue
         relative = script.relative_to(PYTHON).as_posix()
+        if args.only and not any(pattern in relative for pattern in args.only):
+            continue
         if relative in NEEDS and not args.all:
             skipped.append((script, f"needs {NEEDS[relative]}"))
             continue

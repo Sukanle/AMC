@@ -7,6 +7,7 @@ One entry point stages `amc` with its providers and reads each script's own `Usa
 ```bash
 python3 packages/tests/python/run.py --list
 python3 packages/tests/python/run.py --suite cli     # only `amc`
+python3 packages/tests/python/run.py --all --only interop/free_expose_test.py
 python3 packages/tests/python/run.py --all           # including external toolchains
 ```
 
