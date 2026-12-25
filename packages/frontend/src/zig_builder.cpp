@@ -156,7 +156,9 @@ public:
         , result(result)
         , exposed(exposed) {
         for (const auto &declaration : source.declarations)
-            if (declaration.kind != DeclarationKind::EXTERN_FN && declaration.kind != DeclarationKind::EXPORT_FN)
+            if (declaration.kind != DeclarationKind::EXTERN_FN
+                && declaration.kind != DeclarationKind::EXPORT_FN
+                && declaration.kind != DeclarationKind::PLAIN_FN)
                 declarations.emplace(declaration.name, &declaration);
     }
 
@@ -186,13 +188,15 @@ public:
                 case DeclarationKind::ALIAS:
                 case DeclarationKind::OPAQUE: resolve_named(declaration.name, declaration.location, true, false); break;
                 case DeclarationKind::EXTERN_FN:
-                case DeclarationKind::EXPORT_FN: break;
+                case DeclarationKind::EXPORT_FN:
+                case DeclarationKind::PLAIN_FN:  break;
             }
         }
         for (const auto &declaration : source.declarations) {
-            if (declaration.kind != DeclarationKind::EXTERN_FN && declaration.kind != DeclarationKind::EXPORT_FN)
-                continue;
-            add_function(declaration);
+            if (declaration.kind == DeclarationKind::EXTERN_FN || declaration.kind == DeclarationKind::EXPORT_FN)
+                add_function(declaration);
+            else if (declaration.kind == DeclarationKind::PLAIN_FN && declaration.source_exposed)
+                add_wrapped_plain_function(declaration);
         }
         for (const auto &declaration : exposed)
             add_exposed_function(declaration);
@@ -661,19 +665,53 @@ private:
         result.module.functions.push_back(std::move(function));
     }
 
-    // `[[zig.expose]]`: record an ABI function whose source declaration the
+    // A source-marked plain `pub fn` is Zig-internal; the generated bridge.zig
+    // exposes a C ABI wrapper with this name and forwards to the source
+    // function. Default entry name is `abix_<source>`; `@abix(expose, name =
+    // "...")` overrides it.
+    void add_wrapped_plain_function(const Declaration &declaration) {
+        const FunctionDecl &raw = declaration.function;
+        const std::string wrapper_name =
+            declaration.has_expose_name ? declaration.expose_name : "abix_" + declaration.name;
+        for (const auto &existing : result.module.functions) {
+            if (existing.name == wrapper_name) {
+                error(declaration.location, "duplicate function `" + wrapper_name + "`");
+                return;
+            }
+        }
+        amc::Function function;
+        function.name = wrapper_name;
+        function.symbol = wrapper_name;
+        function.calling_convention = amc::function_cc_c;
+        if (raw.return_type.text == "void" || raw.return_type.text.empty()) {
+            function.return_type = result.module.types[static_cast<size_t>(void_type())].id;
+        } else {
+            const int result_type = resolve_type(raw.return_type.text, raw.return_type.location, false, false);
+            if (result_type < 0) return;
+            function.return_type = result.module.types[static_cast<size_t>(result_type)].id;
+        }
+        for (const auto &parameter : raw.parameters) {
+            const int parameter_type = resolve_type(parameter.type.text, parameter.type.location, false, false);
+            if (parameter_type < 0) return;
+            function.params.push_back({parameter.name, result.module.types[static_cast<size_t>(parameter_type)].id, 0});
+        }
+        function.signature = amc::signature_hash(function);
+        result.module.functions.push_back(std::move(function));
+    }
+
+    // `[[zig.bring]]`: record an ABI function whose source declaration the
     // parser cannot see (comptime @export, imported module, ...). This is an
     // explicit contract, never a guess: every spelling must resolve against the
     // same layout/types the source parser produced.
     void add_exposed_function(const ZigExposedFunction &raw) {
         if (raw.name.empty()) {
-            error({}, "[[zig.expose]] requires a function name");
+            error({}, "[[zig.bring]] requires a function name");
             return;
         }
         for (const auto &declaration : source.declarations) {
             if (declaration.name != raw.name) continue;
             error(declaration.location,
-                "[[zig.expose]] function `" + raw.name + "` is already declared in the source; list it in `symbols`");
+                "[[zig.bring]] function `" + raw.name + "` is already declared in the source; list it in `symbols`");
             return;
         }
         for (const auto &existing : result.module.functions) {

@@ -114,13 +114,12 @@ CONFIG = """[package]
 name = "zig_oracle"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "zig_oracle.abix"
 language = "zig"
 files = ["oracle.zig"]
 symbols = ["Point", "Pair", "Bits", "BigBits", "PackedU", "ExternU", "Kind", "Arr", "Aligned", "zig_take"]
 
-[[export]]
-output = "zig_oracle.abix"
 """
 
 # Mirrors `field_bitfield`, `field_bit_offset_shift` and `field_bit_width_shift`

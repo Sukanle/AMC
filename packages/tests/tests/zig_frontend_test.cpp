@@ -557,7 +557,7 @@ mcpplibs::mtest::UTest zig_frontend_test{
                     if (type.id == function.return_type) result = &type;
                 ok = ok && result != nullptr && result->kind == amc::TypeKind::POINTER;
             }
-            check(ok, "[[zig.expose]] records an explicit C ABI function without a source declaration");
+            check(ok, "[[zig.bring]] records an explicit C ABI function without a source declaration");
         }
 
         {

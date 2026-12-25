@@ -21,13 +21,17 @@ module;
 #include <utility>
 #include <cstdint>
 
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <format>
 #include <print>
 
+#include <algorithm>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,6 +43,7 @@ module;
 module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
+import skl.amc.impl;
 
 namespace skl::amc::lang::zig {
 namespace {
@@ -153,14 +158,63 @@ int run_frontend(const char *config_path, const char *output_path) {
         }
     }
 
+    std::vector<const Declaration *> marked_declarations;
+    for (const auto &declaration : source.declarations)
+        if (declaration.source_exposed) marked_declarations.push_back(&declaration);
+    const bool has_source_annotations = !marked_declarations.empty();
+    const auto is_function_kind = [](DeclarationKind kind) {
+        return kind == DeclarationKind::EXTERN_FN
+            || kind == DeclarationKind::EXPORT_FN
+            || kind == DeclarationKind::PLAIN_FN;
+    };
+    const auto abi_name_of = [](const Declaration &declaration) -> std::string {
+        if (declaration.kind == DeclarationKind::PLAIN_FN)
+            return declaration.has_expose_name ? declaration.expose_name : "abix_" + declaration.name;
+        return declaration.name;
+    };
+    std::set<std::string> source_abi_names;
+    std::vector<std::string> wanted_symbols = config.symbols;
+    const auto add_wanted = [&](const std::string &name) {
+        if (name.empty()) return;
+        if (std::find(wanted_symbols.begin(), wanted_symbols.end(), name) == wanted_symbols.end())
+            wanted_symbols.push_back(name);
+    };
+    if (has_source_annotations) {
+        for (const Declaration *declaration : marked_declarations) {
+            const std::string abi = abi_name_of(*declaration);
+            if (is_function_kind(declaration->kind)) {
+                if (!source_abi_names.insert(abi).second) {
+                    print_errors({
+                        ParseError{
+                                   "duplicate source-marked ABI function `" + abi + "`", declaration->marker_location}
+                    });
+                    return 1;
+                }
+            }
+            add_wanted(abi);
+        }
+    }
+    // Source markers override matching TOML `[[zig.bring]]` entries.
+    std::vector<amc::lang::ZigExposeDecl> effective_zig_exposed;
+    for (const auto &declaration : config.zig_exposed) {
+        if (has_source_annotations) {
+            const std::string symbol = declaration.symbol.empty() ? declaration.function : declaration.symbol;
+            if (source_abi_names.contains(declaration.function) || source_abi_names.contains(symbol)) continue;
+        }
+        effective_zig_exposed.push_back(declaration);
+    }
+    if (has_source_annotations)
+        for (const auto &declaration : effective_zig_exposed)
+            add_wanted(declaration.function);
+
     const ZigLayoutResult layout = compute_layout(source, target);
     if (!layout.ok()) {
         print_errors(layout.errors);
         return 1;
     }
     std::vector<ZigExposedFunction> exposed;
-    exposed.reserve(config.zig_exposed.size());
-    for (const auto &declaration : config.zig_exposed) {
+    exposed.reserve(effective_zig_exposed.size());
+    for (const auto &declaration : effective_zig_exposed) {
         ZigExposedFunction function;
         function.name = declaration.function;
         function.symbol = declaration.symbol;
@@ -174,11 +228,140 @@ int run_frontend(const char *config_path, const char *output_path) {
         print_errors(built.errors);
         return 1;
     }
+    if (has_source_annotations) {
+        amc::ABIModule scoped;
+        std::string project_error;
+        if (!amc::project_symbols(built.module, wanted_symbols, scoped, project_error)) {
+            std::print(stderr, "{}\n", project_error);
+            return 1;
+        }
+        built.module = std::move(scoped);
+    }
     built.module.validation = static_cast<uint32_t>(config.validation);
     amc::ir::recompute_call_abi(built.module);
     if (!amc::write_abix(built.module, output_path, error)) {
         std::print(stderr, "{}\n", error);
         return 1;
+    }
+
+    std::vector<skl::amc::lang::frontend::cpp::SourceAttribute> attributes;
+    for (const auto &declaration : source.declarations) {
+        for (const auto &annotation : declaration.contract_annotations) {
+            using Attribute = skl::amc::lang::frontend::cpp::SourceAttribute;
+            using AttributeArg = skl::amc::lang::frontend::cpp::SourceAttributeArg;
+            const auto map_kind = [](Declaration::AnnotationArg::Kind kind) {
+                switch (kind) {
+                    case Declaration::AnnotationArg::Kind::STRING:      return AttributeArg::Kind::STRING;
+                    case Declaration::AnnotationArg::Kind::INTEGER:     return AttributeArg::Kind::INTEGER;
+                    case Declaration::AnnotationArg::Kind::BOOLEAN:     return AttributeArg::Kind::BOOLEAN;
+                    case Declaration::AnnotationArg::Kind::ARRAY:       return AttributeArg::Kind::ARRAY;
+                    case Declaration::AnnotationArg::Kind::TABLE_ARRAY: return AttributeArg::Kind::TABLE_ARRAY;
+                }
+                return AttributeArg::Kind::STRING;
+            };
+            Attribute attribute;
+            attribute.ns = annotation.ns;
+            attribute.kind = annotation.kind;
+            attribute.declaration = is_function_kind(declaration.kind) ? abi_name_of(declaration) : declaration.name;
+            attribute.declaration_is_record = !is_function_kind(declaration.kind);
+            attribute.file = std::string(annotation.location.file);
+            attribute.line = annotation.location.line;
+            attribute.column = annotation.location.column;
+            attribute.valid = true;
+            for (const auto &source_arg : annotation.args) {
+                AttributeArg arg;
+                arg.name = source_arg.name;
+                arg.kind = map_kind(source_arg.kind);
+                arg.value = source_arg.value;
+                arg.items = source_arg.items;
+                for (const auto &source_row : source_arg.tables) {
+                    std::vector<AttributeArg::Field> row;
+                    for (const auto &source_field : source_row)
+                        row.push_back({source_field.name, map_kind(source_field.kind), source_field.value});
+                    arg.tables.push_back(std::move(row));
+                }
+                attribute.args.push_back(std::move(arg));
+            }
+            attributes.push_back(std::move(attribute));
+        }
+    }
+    const bool has_contract_annotations = !attributes.empty();
+
+    if (has_source_annotations || has_contract_annotations) {
+        std::vector<skl::amc::frontend::SourceOrigin> origins;
+        origins.reserve(marked_declarations.size());
+        for (const Declaration *declaration : marked_declarations) {
+            skl::amc::frontend::SourceOrigin origin;
+            origin.table = is_function_kind(declaration->kind) ? "zig.bring" : "expose";
+            origin.identity = abi_name_of(*declaration);
+            origin.attribute = declaration->source_uses_abix ? "abix(expose)" : "amc(expose)";
+            if (declaration->source_uses_abix && declaration->has_expose_name) origin.value = declaration->expose_name;
+            origin.file = std::string(declaration->marker_location.file);
+            origin.line = declaration->marker_location.line;
+            origin.column = declaration->marker_location.column;
+            origins.push_back(std::move(origin));
+        }
+        if (!skl::amc::frontend::write_source_attribute_sidecar(output_path, attributes, origins, error)) {
+            std::print(stderr, "{}\n", error);
+            return 1;
+        }
+    }
+    if (has_source_annotations) {
+        llvm::SmallString<256> bridge_path(base);
+        if (config.thunks_output.empty()) {
+            llvm::sys::path::append(bridge_path, "generated");
+            llvm::sys::path::append(bridge_path, "abix");
+            llvm::sys::path::append(bridge_path, "bridge.zig");
+        } else {
+            llvm::sys::path::append(bridge_path, config.thunks_output);
+        }
+        ZigBridgeResult bridge = build_bridge_source(source, built.module, target, bridge_path.str().str(), base);
+        if (!bridge.ok()) {
+            print_errors(bridge.errors);
+            return 1;
+        }
+        const llvm::StringRef parent = llvm::sys::path::parent_path(bridge_path);
+        if (!parent.empty()) {
+            if (const std::error_code dir_ec = llvm::sys::fs::create_directories(parent)) {
+                std::print(stderr, "cannot create thunk directory: {}: {}\n", parent.str(), dir_ec.message());
+                return 1;
+            }
+        }
+        std::error_code ec;
+        llvm::raw_fd_ostream out(bridge_path, ec, llvm::sys::fs::OF_Text);
+        if (ec) {
+            std::print(stderr, "cannot write thunk source: {}: {}\n", bridge_path.str().str(), ec.message());
+            return 1;
+        }
+        out << bridge.source;
+        out.close();
+        if (out.has_error()) {
+            std::print(stderr, "cannot write thunk source: {}: {}\n", bridge_path.str().str(), out.error().message());
+            return 1;
+        }
+        llvm::SmallString<256> helper_path(base);
+        llvm::sys::path::append(helper_path, "generated");
+        llvm::sys::path::append(helper_path, "abix");
+        llvm::sys::path::append(helper_path, "build.zig");
+        if (const std::error_code helper_dir_ec =
+                llvm::sys::fs::create_directories(llvm::sys::path::parent_path(helper_path))) {
+            std::print(stderr, "cannot create generated bridge directory: {}: {}\n",
+                llvm::sys::path::parent_path(helper_path).str(), helper_dir_ec.message());
+            return 1;
+        }
+        std::error_code helper_ec;
+        llvm::raw_fd_ostream helper_out(helper_path, helper_ec, llvm::sys::fs::OF_Text);
+        if (helper_ec) {
+            std::print(stderr, "cannot write Zig build helper: {}: {}\n", helper_path.str().str(), helper_ec.message());
+            return 1;
+        }
+        helper_out << bridge.build_source;
+        helper_out.close();
+        if (helper_out.has_error()) {
+            std::print(stderr, "cannot write Zig build helper: {}: {}\n", helper_path.str().str(),
+                helper_out.error().message());
+            return 1;
+        }
     }
     return 0;
 }

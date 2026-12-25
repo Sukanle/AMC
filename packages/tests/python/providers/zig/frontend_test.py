@@ -4,7 +4,7 @@
 Usage:
     frontend_test.py <amc_bin_dir> [source_root]
 
-Runs `amc build` with `[[import]] language = "zig"` and checks the produced
+Runs `amc build` with `[[expose]] language = "zig"` and checks the produced
 artifact, then verifies that unsupported declarations and missing symbols fail
 closed. The Zig toolchain is not required: this exercises the AMC parser,
 layout and ABI builder only.
@@ -51,13 +51,12 @@ CONFIG = """[package]
 name = "zig_source"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "zig_source.abix"
 language = "zig"
 files = ["api.zig"]
 symbols = ["Point", "Handle", "Bits", "BitsUnion", "zig_add", "zig_scale"]
 
-[[export]]
-output = "zig_source.abix"
 """
 
 

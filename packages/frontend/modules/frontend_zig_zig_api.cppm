@@ -84,6 +84,7 @@ enum class DeclarationKind : uint32_t {
     ALIAS,
     EXTERN_FN,
     EXPORT_FN,
+    PLAIN_FN,
 };
 
 struct TypeSpelling {
@@ -135,6 +136,42 @@ struct Declaration {
     EnumDecl enumeration;
     AliasDecl alias;
     FunctionDecl function;
+    // Source comment annotations: `// @amc(expose)`, `// @abix(expose,
+    // name = "...")` and contract annotations `// @abix(owned|contract|error|
+    // error-set|interface|implements, ...)` immediately above the declaration.
+    bool source_exposed = false;
+    bool source_uses_abix = false;
+    bool has_expose_name = false;
+    std::string expose_name;
+    SourceLocation marker_location;
+    bool is_pub = false;
+
+    struct AnnotationArg {
+        enum class Kind : uint32_t {
+            STRING,
+            INTEGER,
+            BOOLEAN,
+            ARRAY,
+            TABLE_ARRAY,
+        };
+        struct Field {
+            std::string name;
+            Kind kind = Kind::STRING;
+            std::string value;
+        };
+        std::string name;
+        Kind kind = Kind::STRING;
+        std::string value;
+        std::vector<std::string> items;
+        std::vector<std::vector<Field>> tables;
+    };
+    struct ContractAnnotation {
+        std::string ns;     // abix
+        std::string kind;   // owned | contract | error | error-set | interface | implements
+        SourceLocation location;
+        std::vector<AnnotationArg> args;
+    };
+    std::vector<ContractAnnotation> contract_annotations;
 };
 
 struct ParseError {
@@ -205,7 +242,7 @@ struct ZigLayoutResult {
 
 ZigLayoutResult compute_layout(const SourceModule &module, const ZigTargetFacts &target = {});
 
-// An explicit ABI function from `[[zig.expose]]`. The Zig frontend parses only
+// An explicit ABI function from `[[zig.bring]]`. The Zig frontend parses only
 // the provable FFI subset; this states the concrete C signature of a symbol
 // that the listed files cannot declare (for example a `comptime` `@export`).
 struct ZigExposedFunction {

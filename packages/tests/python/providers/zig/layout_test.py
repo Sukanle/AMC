@@ -53,14 +53,15 @@ struct __attribute__((packed)) ZigPacked {
     int32_t b;
 };
 
-int32_t zig_use(ZigHandle handle, ZigColor color, ZigArray array, ZigBits bits);
+extern "C" int32_t zig_use(ZigHandle handle, ZigColor color, ZigArray array, ZigBits bits);
 """
 
 CONFIG = """[package]
 name = "zig_layout"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "zig_layout.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["layout.hpp"]
@@ -82,8 +83,6 @@ reason = "layout-only fixture; the projection keeps an exact byte blob"
 declaration = "ZigPacked"
 reason = "layout-only fixture; the projection keeps an exact byte blob"
 
-[[export]]
-output = "zig_layout.abix"
 """
 
 

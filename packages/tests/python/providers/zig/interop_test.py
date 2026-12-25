@@ -99,13 +99,12 @@ destroy = "widget_destroy"
 function = "zig_div"
 domain = "0x1003000000000001"
 
-[[import]]
+[[expose]]
+output = "zig_interop.abix"
 language = "zig"
 files = ["api.zig"]
 symbols = ["Point", "Bits", "Widget", "widget_make", "widget_destroy", "widget_get", "zig_add", "zig_scale", "abix_result_i32", "zig_div"]
 
-[[export]]
-output = "zig_interop.abix"
 """
 
 ZIG_CONSUMER = """const std = @import("std");

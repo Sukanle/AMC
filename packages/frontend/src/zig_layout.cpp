@@ -82,7 +82,9 @@ public:
         , target(target)
         , result(result) {
         for (const auto &declaration : module.declarations) {
-            if (declaration.kind == DeclarationKind::EXTERN_FN || declaration.kind == DeclarationKind::EXPORT_FN)
+            if (declaration.kind == DeclarationKind::EXTERN_FN
+                || declaration.kind == DeclarationKind::EXPORT_FN
+                || declaration.kind == DeclarationKind::PLAIN_FN)
                 continue;
             types.emplace(declaration.name, &declaration);
         }
@@ -109,7 +111,8 @@ public:
                     break;
                 case DeclarationKind::OPAQUE:
                 case DeclarationKind::EXTERN_FN:
-                case DeclarationKind::EXPORT_FN: break;
+                case DeclarationKind::EXPORT_FN:
+                case DeclarationKind::PLAIN_FN:  break;
             }
         }
     }
@@ -330,7 +333,7 @@ private:
         if (text.find('(') != std::string::npos) {
             fail(location,
                 "generic instantiation `" + text + "` is not part of the C ABI subset; "
-                "declare a concrete type alias or use [[zig.expose]]");
+                "declare a concrete type alias or use [[zig.bring]]");
             return std::nullopt;
         }
 
@@ -370,7 +373,8 @@ private:
                 fail(location, "opaque type `" + name + "` has no size; use a pointer");
                 break;
             case DeclarationKind::EXTERN_FN:
-            case DeclarationKind::EXPORT_FN: fail(location, "`" + name + "` is a function, not a type"); break;
+            case DeclarationKind::EXPORT_FN:
+            case DeclarationKind::PLAIN_FN:  fail(location, "`" + name + "` is a function, not a type"); break;
         }
         resolving.erase(name);
         if (layout) cache.emplace(name, *layout);

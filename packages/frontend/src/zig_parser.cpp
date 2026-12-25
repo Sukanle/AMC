@@ -76,41 +76,509 @@ uint32_t parse_unsigned(std::string_view text, uint32_t fallback = 0) {
     }
 }
 
+struct SourceAnnotation {
+    std::string ns = "amc";
+    std::string kind = "expose";
+    bool uses_abix = false;
+    bool has_name = false;
+    std::string name;
+    std::vector<Declaration::AnnotationArg> args;
+    SourceLocation location;
+};
+
+bool valid_annotation_identifier(std::string_view text) {
+    if (text.empty()) return false;
+    if (!(std::isalpha(static_cast<unsigned char>(text.front())) || text.front() == '_')) return false;
+    for (const char c : text)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
+
+std::string_view trim_view(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r'))
+        text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
+        text.remove_suffix(1);
+    return text;
+}
+
+class AnnotationParser {
+public:
+    explicit AnnotationParser(std::string_view text)
+        : text(text) {}
+
+    void skip_ws() {
+        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n'))
+            ++pos;
+    }
+
+    bool at_end() {
+        skip_ws();
+        return pos >= text.size();
+    }
+
+    bool consume(char c) {
+        skip_ws();
+        if (pos < text.size() && text[pos] == c) {
+            ++pos;
+            return true;
+        }
+        return false;
+    }
+
+    bool parse_word(std::string &out, bool allow_hyphen) {
+        skip_ws();
+        if (pos >= text.size()) return false;
+        const char first = text[pos];
+        if (!(std::isalpha(static_cast<unsigned char>(first)) || first == '_')) return false;
+        const size_t begin = pos++;
+        while (pos < text.size()) {
+            const char c = text[pos];
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || (allow_hyphen && c == '-'))
+                ++pos;
+            else
+                break;
+        }
+        out = std::string(text.substr(begin, pos - begin));
+        return true;
+    }
+
+    bool parse_string(std::string &out, std::string &error) {
+        skip_ws();
+        if (pos >= text.size() || text[pos] != '"') {
+            error = "expected a string literal";
+            return false;
+        }
+        ++pos;
+        while (pos < text.size()) {
+            const char c = text[pos++];
+            if (c == '"') return true;
+            if (c != '\\') {
+                out.push_back(c);
+                continue;
+            }
+            if (pos >= text.size()) break;
+            const char escaped = text[pos++];
+            switch (escaped) {
+                case 'n':  out.push_back('\n'); break;
+                case 'r':  out.push_back('\r'); break;
+                case 't':  out.push_back('\t'); break;
+                case '0':  out.push_back('\0'); break;
+                case '\\': out.push_back('\\'); break;
+                case '"':  out.push_back('"'); break;
+                case '\'': out.push_back('\''); break;
+                case 'x':  {
+                    if (pos + 2 > text.size()) {
+                        error = "truncated \\x escape in annotation string";
+                        return false;
+                    }
+                    const auto hex = [](char h) -> int {
+                        if (h >= '0' && h <= '9') return h - '0';
+                        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+                        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+                        return -1;
+                    };
+                    const int hi = hex(text[pos]);
+                    const int lo = hex(text[pos + 1]);
+                    if (hi < 0 || lo < 0) {
+                        error = "invalid \\x escape in annotation string";
+                        return false;
+                    }
+                    pos += 2;
+                    out.push_back(static_cast<char>((hi << 4) | lo));
+                    break;
+                }
+                default: out.push_back(escaped); break;
+            }
+        }
+        error = "unterminated string in annotation";
+        return false;
+    }
+
+    bool parse_scalar(Declaration::AnnotationArg &arg, std::string &error) {
+        skip_ws();
+        if (pos >= text.size()) {
+            error = "missing argument value";
+            return false;
+        }
+        if (text[pos] == '"') {
+            arg.kind = Declaration::AnnotationArg::Kind::STRING;
+            return parse_string(arg.value, error);
+        }
+        if (text[pos] == '-' || std::isdigit(static_cast<unsigned char>(text[pos]))) {
+            const size_t begin = pos;
+            bool negative = false;
+            if (text[pos] == '-') {
+                negative = true;
+                ++pos;
+            }
+            if (pos >= text.size() || !std::isdigit(static_cast<unsigned char>(text[pos]))) {
+                error = "invalid integer in annotation argument";
+                return false;
+            }
+            if (text[pos] == '0' && pos + 1 < text.size() && (text[pos + 1] == 'x' || text[pos + 1] == 'X')) {
+                pos += 2;
+                const size_t hex_begin = pos;
+                while (pos < text.size() && (std::isxdigit(static_cast<unsigned char>(text[pos])) || text[pos] == '_'))
+                    ++pos;
+                if (pos == hex_begin) {
+                    error = "invalid hex integer in annotation argument";
+                    return false;
+                }
+            } else {
+                const size_t digit_begin = pos;
+                while (pos < text.size() && (std::isdigit(static_cast<unsigned char>(text[pos])) || text[pos] == '_'))
+                    ++pos;
+                if (pos == digit_begin) {
+                    error = "invalid integer in annotation argument";
+                    return false;
+                }
+            }
+            std::string value = std::string(text.substr(begin, pos - begin));
+            std::string cleaned;
+            if (negative && value.front() == '-') {
+                cleaned.push_back('-');
+                value.erase(value.begin());
+            }
+            for (const char c : value)
+                if (c != '_') cleaned.push_back(c);
+            arg.kind = Declaration::AnnotationArg::Kind::INTEGER;
+            arg.value = std::move(cleaned);
+            return true;
+        }
+        if (std::isalpha(static_cast<unsigned char>(text[pos])) || text[pos] == '_') {
+            std::string word;
+            parse_word(word, false);
+            if (word == "true" || word == "false") {
+                arg.kind = Declaration::AnnotationArg::Kind::BOOLEAN;
+                arg.value = std::move(word);
+                return true;
+            }
+            error = "unsupported value `" + word + "` in annotation argument";
+            return false;
+        }
+        error = "unsupported value in annotation argument";
+        return false;
+    }
+
+    bool parse_table(std::vector<Declaration::AnnotationArg::Field> &row, std::string &error) {
+        if (!consume('{')) {
+            error = "expected `{` for an annotation table";
+            return false;
+        }
+        if (consume('}')) return true;
+        while (true) {
+            std::string name;
+            if (!parse_word(name, false)) {
+                error = "expected a field name in annotation table";
+                return false;
+            }
+            if (!consume('=')) {
+                error = "expected `=` in annotation table";
+                return false;
+            }
+            Declaration::AnnotationArg field;
+            if (!parse_scalar(field, error)) return false;
+            row.push_back({std::move(name), field.kind, field.value});
+            if (consume(',')) {
+                if (consume('}')) break;
+                continue;
+            }
+            if (consume('}')) break;
+            error = "expected `,` or `}` in annotation table";
+            return false;
+        }
+        return true;
+    }
+
+    bool parse_array(Declaration::AnnotationArg &arg, std::string &error) {
+        if (!consume('[')) {
+            error = "expected `[` for an annotation array";
+            return false;
+        }
+        if (consume(']')) {
+            arg.kind = Declaration::AnnotationArg::Kind::ARRAY;
+            return true;
+        }
+        skip_ws();
+        if (pos < text.size() && text[pos] == '{') {
+            arg.kind = Declaration::AnnotationArg::Kind::TABLE_ARRAY;
+            while (true) {
+                std::vector<Declaration::AnnotationArg::Field> row;
+                if (!parse_table(row, error)) return false;
+                arg.tables.push_back(std::move(row));
+                if (consume(',')) {
+                    if (consume(']')) break;
+                    continue;
+                }
+                if (consume(']')) break;
+                error = "expected `,` or `]` in annotation array";
+                return false;
+            }
+            return true;
+        }
+        arg.kind = Declaration::AnnotationArg::Kind::ARRAY;
+        while (true) {
+            skip_ws();
+            if (pos < text.size() && (text[pos] == '{' || text[pos] == '[')) {
+                error = "annotation arrays must contain either scalar values or tables, not both";
+                return false;
+            }
+            Declaration::AnnotationArg item;
+            if (!parse_scalar(item, error)) return false;
+            arg.items.push_back(item.value);
+            if (consume(',')) {
+                if (consume(']')) break;
+                continue;
+            }
+            if (consume(']')) break;
+            error = "expected `,` or `]` in annotation array";
+            return false;
+        }
+        return true;
+    }
+
+    bool parse_value(Declaration::AnnotationArg &arg, std::string &error) {
+        skip_ws();
+        if (pos < text.size() && text[pos] == '[') return parse_array(arg, error);
+        if (pos < text.size() && text[pos] == '{') {
+            error = "annotation table values must appear inside an array";
+            return false;
+        }
+        return parse_scalar(arg, error);
+    }
+
+    bool parse_arguments(std::vector<Declaration::AnnotationArg> &out, std::string &error) {
+        std::set<std::string> names;
+        while (!at_end()) {
+            std::string name;
+            if (!parse_word(name, false)) {
+                error = "expected an argument name";
+                return false;
+            }
+            if (!names.insert(name).second) {
+                error = "duplicate annotation argument `" + name + "`";
+                return false;
+            }
+            if (!consume('=')) {
+                error = "expected `=` after annotation argument `" + name + "`";
+                return false;
+            }
+            Declaration::AnnotationArg arg;
+            arg.name = name;
+            if (!parse_value(arg, error)) return false;
+            out.push_back(std::move(arg));
+            if (!at_end()) {
+                if (!consume(',')) {
+                    error = "expected `,` between annotation arguments";
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+private:
+    std::string_view text;
+    size_t pos = 0;
+};
+
+// Parse one `@amc(expose)` / `@abix(...)` comment body.
+bool parse_annotation_text(std::string_view text, SourceAnnotation &out, std::string &error) {
+    if (!text.starts_with('@')) {
+        error = "malformed source annotation";
+        return false;
+    }
+    const std::string_view body = text.substr(1);
+    bool abix = false;
+    size_t namespace_length = 0;
+    if (body.starts_with("amc(")) {
+        namespace_length = 3;
+    } else if (body.starts_with("abix(")) {
+        abix = true;
+        namespace_length = 4;
+    } else {
+        error = "unknown Zig source annotation namespace; expected @amc(...) or @abix(...)";
+        return false;
+    }
+    if (body.size() <= namespace_length + 1 || body.back() != ')') {
+        error = "malformed Zig source annotation";
+        return false;
+    }
+    out.uses_abix = abix;
+    out.ns = abix ? "abix" : "amc";
+    const std::string_view inner = body.substr(namespace_length + 1, body.size() - namespace_length - 2);
+    AnnotationParser parser(inner);
+    if (!parser.parse_word(out.kind, true)) {
+        error = "malformed Zig source annotation";
+        return false;
+    }
+    const bool expose = out.kind == "expose";
+    const bool contract = abix
+                       && (out.kind == "owned"
+                           || out.kind == "contract"
+                           || out.kind == "error"
+                           || out.kind == "error-set"
+                           || out.kind == "interface"
+                           || out.kind == "implements");
+    if (!expose && !contract) {
+        error = "unsupported Zig source annotation kind `"
+              + out.kind
+              + "`; supported: expose, owned, contract, error, error-set, interface, implements";
+        return false;
+    }
+    if (!expose) {
+        if (!parser.at_end() && !parser.consume(',')) {
+            error = "expected `,` after annotation kind `" + out.kind + "`";
+            return false;
+        }
+        if (!parser.parse_arguments(out.args, error)) return false;
+        return true;
+    }
+    if (!parser.at_end() && !parser.consume(',')) {
+        error = "expected `,` after annotation kind `expose`";
+        return false;
+    }
+    std::vector<Declaration::AnnotationArg> args;
+    if (!parser.parse_arguments(args, error)) return false;
+    if (!abix) {
+        if (!args.empty()) {
+            error = "@amc(expose) takes no arguments";
+            return false;
+        }
+        return true;
+    }
+    if (args.empty()) return true;
+    if (args.size() != 1 || args[0].name != "name") {
+        error = "unknown argument in @abix(expose); only `name = \"...\"` is supported";
+        return false;
+    }
+    if (args[0].kind != Declaration::AnnotationArg::Kind::STRING) {
+        error = "`name` in @abix(expose) must be a string";
+        return false;
+    }
+    if (!valid_annotation_identifier(args[0].value)) {
+        error = "`name` in @abix(expose) must be a valid C identifier";
+        return false;
+    }
+    out.has_name = true;
+    out.name = args[0].value;
+    return true;
+}
+
+// `// @amc(expose)` / `// @abix(expose, ...)` are line comments, so scan the
+// raw source before the lexer discards comments. A marker applies to the next
+// declaration line (blank lines and ordinary comments between them are fine).
+void scan_source_annotations(std::string_view source, std::string_view file,
+    std::map<uint32_t, std::vector<SourceAnnotation>> &targets, std::vector<ParseError> &errors) {
+    std::vector<SourceAnnotation> pending;
+    size_t offset = 0;
+    uint32_t line_number = 1;
+    while (offset <= source.size()) {
+        const size_t newline = source.find('\n', offset);
+        const size_t end = newline == std::string_view::npos ? source.size() : newline;
+        std::string_view line = source.substr(offset, end - offset);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        size_t pos = 0;
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
+            ++pos;
+        const bool blank = pos == line.size();
+        const bool comment = !blank && pos + 1 < line.size() && line[pos] == '/' && line[pos + 1] == '/';
+        if (blank) {
+            // keep pending markers across blank lines
+        } else if (comment) {
+            size_t at = pos + 2;
+            while (at < line.size() && (line[at] == ' ' || line[at] == '\t'))
+                ++at;
+            if (at < line.size() && line[at] == '@') {
+                size_t marker_end = line.size();
+                while (marker_end > at && (line[marker_end - 1] == ' ' || line[marker_end - 1] == '\t'))
+                    --marker_end;
+                SourceAnnotation annotation;
+                annotation.location = SourceLocation{
+                    file, static_cast<uint32_t>(offset + at), line_number, static_cast<uint32_t>(at + 1)};
+                std::string message;
+                if (parse_annotation_text(line.substr(at, marker_end - at), annotation, message))
+                    pending.push_back(std::move(annotation));
+                else
+                    errors.push_back(ParseError{std::move(message), annotation.location});
+            }
+        } else if (!pending.empty()) {
+            auto &slot = targets[line_number];
+            for (auto &annotation : pending)
+                slot.push_back(std::move(annotation));
+            pending.clear();
+        }
+        if (newline == std::string_view::npos) break;
+        offset = newline + 1;
+        ++line_number;
+    }
+    if (!pending.empty()) {
+        errors.push_back(ParseError{"source annotation is not followed by a declaration", pending.front().location});
+    }
+}
+
 class Parser {
 public:
-    Parser(const std::vector<Token> &tokens, SourceModule &module)
+    Parser(const std::vector<Token> &tokens, SourceModule &module,
+        std::map<uint32_t, std::vector<SourceAnnotation>> markers)
         : tokens(tokens)
-        , module(module) {}
+        , module(module)
+        , pending_markers(std::move(markers)) {}
 
     void parse() {
         while (!at_end()) {
-            if (accept("pub")) continue;
+            const uint32_t line = peek().location.line;
+            std::vector<SourceAnnotation> markers;
+            if (const auto found = pending_markers.find(line); found != pending_markers.end()) {
+                markers = std::move(found->second);
+                pending_markers.erase(found);
+            }
+            const bool is_pub = accept("pub");
             if (at("const")) {
-                parse_const();
+                parse_const(markers, is_pub);
                 continue;
             }
             if (at("extern")) {
                 take();
                 if (!at("fn")) {
+                    reject_annotations(markers, "extern declaration");
                     error("expected `fn` after `extern`");
                     skip_declaration();
                     continue;
                 }
-                parse_function(false);
+                parse_function(DeclarationKind::EXTERN_FN, markers, is_pub);
                 continue;
             }
             if (at("export")) {
                 take();
                 if (at("extern")) take();
                 if (!at("fn")) {
+                    reject_annotations(markers, "export declaration");
                     error("expected `fn` after `export`");
                     skip_declaration();
                     continue;
                 }
-                parse_function(true);
+                parse_function(DeclarationKind::EXPORT_FN, markers, is_pub);
                 continue;
             }
             if (at("fn")) {
+                if (!markers.empty()) {
+                    bool has_expose = false;
+                    for (const auto &marker : markers)
+                        if (marker.kind == "expose") has_expose = true;
+                    if (!has_expose) {
+                        error_at(markers.front().location,
+                            "a plain Zig function with annotations requires `// @amc(expose)` so the bridge can "
+                            "generate its C ABI wrapper");
+                        skip_declaration();
+                        continue;
+                    }
+                    // A marked plain function is wrapped by the generated
+                    // bridge; the source function itself stays Zig-internal.
+                    parse_function(DeclarationKind::PLAIN_FN, markers, is_pub);
+                    continue;
+                }
                 // A plain fn is a Zig-internal function, not an ABI entry. It is
                 // not exported by Zig unless `export`/`@export` is used, so
                 // skipping it does not shrink the declared surface. Listing it
@@ -120,32 +588,39 @@ public:
                     module.non_abi_symbols[name] = {
                         "a plain `fn` (`"
                             + name
-                            + "`) is not an ABI entry point; use `extern fn`/`export fn` or `[[zig.expose]]`",
+                            + "`) is not an ABI entry point; use `extern fn`/`export fn` or `[[zig.bring]]`",
                         peek().location};
                 }
                 skip_declaration();
                 continue;
             }
             if (at("test") || at("comptime") || at("usingnamespace") || at("var") || at("threadlocal")) {
+                reject_annotations(markers, "this Zig construct");
                 // Not an ABI declaration. `comptime` may contain an @export,
-                // which the source frontend cannot evaluate; `[[zig.expose]]`
+                // which the source frontend cannot evaluate; `[[zig.bring]]`
                 // is the explicit escape hatch for such a symbol.
                 skip_declaration();
                 continue;
             }
             if (at("struct") || at("union") || at("opaque") || at("enum")) {
+                reject_annotations(markers, "top-level type declaration");
                 error("a top-level type must be declared with `const <Name> = ...`");
                 skip_declaration();
                 continue;
             }
+            reject_annotations(markers, "top-level construct");
             error("unsupported top-level construct `" + std::string(peek().text) + "`");
             skip_declaration();
         }
+        for (const auto &entry : pending_markers)
+            if (!entry.second.empty())
+                error_at(entry.second.front().location, "source annotation is not supported on this declaration");
     }
 
 private:
     const std::vector<Token> &tokens;
     SourceModule &module;
+    std::map<uint32_t, std::vector<SourceAnnotation>> pending_markers;
     size_t position = 0;
 
     bool at_end() const { return peek().kind == TokenKind::END; }
@@ -177,6 +652,84 @@ private:
 
     void expect(const char *text) {
         if (!accept(text)) error(std::string("expected `") + text + "`");
+    }
+
+    void reject_annotations(const std::vector<SourceAnnotation> &markers, const char *what) {
+        if (markers.empty()) return;
+        error_at(markers.front().location, std::string("source annotation is not supported on ") + what);
+    }
+
+    void attach_annotations(Declaration &declaration, const std::vector<SourceAnnotation> &markers, bool is_pub) {
+        declaration.is_pub = is_pub;
+        if (markers.empty()) return;
+        bool any_expose = false;
+        for (const auto &marker : markers)
+            if (marker.kind == "expose") any_expose = true;
+        if (any_expose && !is_pub) {
+            error_at(markers.front().location,
+                "a source-marked Zig declaration must be `pub` so the generated bridge can reference it");
+        }
+        const bool is_function = declaration.kind == DeclarationKind::EXTERN_FN
+                              || declaration.kind == DeclarationKind::EXPORT_FN
+                              || declaration.kind == DeclarationKind::PLAIN_FN;
+        bool seen_amc = false;
+        bool seen_abix = false;
+        for (const auto &marker : markers) {
+            if (marker.kind != "expose") {
+                Declaration::ContractAnnotation annotation;
+                annotation.ns = marker.ns;
+                annotation.kind = marker.kind;
+                annotation.location = marker.location;
+                annotation.args = marker.args;
+                declaration.contract_annotations.push_back(std::move(annotation));
+                continue;
+            }
+            if (marker.uses_abix) {
+                if (seen_abix) {
+                    error_at(marker.location, "duplicate @abix(expose) annotation on `" + declaration.name + "`");
+                    continue;
+                }
+                seen_abix = true;
+                if (!is_function) {
+                    error_at(
+                        marker.location, "@abix(expose) is only supported on functions; use @amc(expose) for types");
+                    continue;
+                }
+                if (marker.has_name && declaration.kind != DeclarationKind::PLAIN_FN) {
+                    error_at(marker.location,
+                        "@abix(expose, name = ...) is only supported on a plain `pub fn` with a generated bridge "
+                        "wrapper");
+                    continue;
+                }
+            } else {
+                if (seen_amc) {
+                    error_at(marker.location, "duplicate @amc(expose) annotation on `" + declaration.name + "`");
+                    continue;
+                }
+                seen_amc = true;
+            }
+            if (!declaration.source_exposed) {
+                declaration.source_exposed = true;
+                declaration.marker_location = marker.location;
+            }
+            if (marker.uses_abix) declaration.source_uses_abix = true;
+            if (marker.has_name) {
+                if (declaration.has_expose_name && declaration.expose_name != marker.name) {
+                    error_at(marker.location, "conflicting `name` in @abix(expose) for `" + declaration.name + "`");
+                    continue;
+                }
+                declaration.has_expose_name = true;
+                declaration.expose_name = marker.name;
+            }
+        }
+    }
+
+    void mark_parsed(size_t before, const std::vector<SourceAnnotation> &markers, bool is_pub) {
+        if (module.declarations.size() > before) {
+            attach_annotations(module.declarations.back(), markers, is_pub);
+            return;
+        }
+        if (!markers.empty()) reject_annotations(markers, "this declaration");
     }
 
     // Skip the current declaration up to its `;`, or over a balanced `{...}`.
@@ -248,8 +801,9 @@ private:
         return TypeSpelling{spell_tokens(tokens, begin, position), tokens[begin].location};
     }
 
-    void parse_const() {
+    void parse_const(const std::vector<SourceAnnotation> &markers, bool is_pub) {
         const SourceLocation location = peek().location;
+        const size_t before = module.declarations.size();
         take();   // const
         if (peek().kind != TokenKind::IDENTIFIER) {
             error("expected a type name after `const`");
@@ -268,41 +822,56 @@ private:
             take();
             take();
             parse_record(DeclarationKind::EXTERN_STRUCT, name, location, false, false);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("packed") && is_word(peek(1), "struct")) {
             take();
             take();
             parse_record(DeclarationKind::PACKED_STRUCT, name, location, true, false);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("packed") && is_word(peek(1), "union")) {
             take();
             take();
             parse_record(DeclarationKind::UNION, name, location, true, true);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("extern") && is_word(peek(1), "union")) {
             take();
             take();
             parse_record(DeclarationKind::UNION, name, location, false, true, true);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("union")) {
             take();
             parse_record(DeclarationKind::UNION, name, location, false, true);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("opaque")) {
             take();
             parse_opaque(name, location);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("enum")) {
             parse_enum(name, location);
+            mark_parsed(before, markers, is_pub);
             return;
         }
         if (at("struct")) {
+            if (!markers.empty()) {
+                error_at(markers.front().location,
+                    "a marked plain `struct` (`" + name
+                        + "`) has Zig-defined layout and cannot cross the C ABI; use `extern struct` or "
+                          "`packed struct`");
+                skip_declaration();
+                return;
+            }
             module.non_abi_types[name] = {
                 "a plain `struct` (`" + name + "`) has Zig-defined layout and cannot cross the C ABI", location};
             skip_declaration();
@@ -319,6 +888,7 @@ private:
             || kind == TokenKind::MULTILINE_STRING
             || is_punctuation(peek(), ".")
             || kind == TokenKind::BUILTIN) {
+            reject_annotations(markers, "a constant value declaration");
             skip_declaration();
             return;
         }
@@ -334,6 +904,7 @@ private:
             return;
         }
         module.declarations.push_back(std::move(declaration));
+        mark_parsed(before, markers, is_pub);
     }
 
     void parse_record(DeclarationKind kind, const std::string &name, const SourceLocation &location, bool packed,
@@ -468,7 +1039,9 @@ private:
         module.declarations.push_back(std::move(declaration));
     }
 
-    void parse_function(bool exported) {
+    void parse_function(DeclarationKind kind, const std::vector<SourceAnnotation> &markers, bool is_pub) {
+        const bool exported = kind == DeclarationKind::EXPORT_FN;
+        const bool plain = kind == DeclarationKind::PLAIN_FN;
         const SourceLocation location = peek().location;
         take();   // fn
         if (peek().kind != TokenKind::IDENTIFIER) {
@@ -477,7 +1050,7 @@ private:
             return;
         }
         Declaration declaration;
-        declaration.kind = exported ? DeclarationKind::EXPORT_FN : DeclarationKind::EXTERN_FN;
+        declaration.kind = kind;
         declaration.name = std::string(peek().text);
         declaration.location = location;
         declaration.function.exported = exported;
@@ -535,15 +1108,18 @@ private:
         }
 
         declaration.function.return_type = collect_type({";", "{"}, "a return type");
-        if (exported) {
+        if (exported || plain) {
             if (at("{")) {
                 skip_braces();
-            } else if (!accept(";")) {
-                error("expected a function body or `;`");
+            } else if (!plain && accept(";")) {
+                // extern-style `export fn` prototype
+            } else {
+                error(plain ? "a plain function requires a body `{ ... }`" : "expected a function body or `;`");
             }
         } else {
             expect(";");
         }
+        attach_annotations(declaration, markers, is_pub);
         module.declarations.push_back(std::move(declaration));
     }
 };
@@ -555,7 +1131,9 @@ SourceModule parse_source(std::string_view source, std::string_view file) {
     SourceModule module;
     for (const auto &error : lexed.errors)
         module.errors.push_back(ParseError{error.message, error.location});
-    Parser parser(lexed.tokens, module);
+    std::map<uint32_t, std::vector<SourceAnnotation>> markers;
+    scan_source_annotations(source, file, markers, module.errors);
+    Parser parser(lexed.tokens, module, std::move(markers));
     parser.parse();
     return module;
 }
