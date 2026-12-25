@@ -573,10 +573,20 @@ bool ThunkEmitter::run(std::string &error) {
                 element = native.substr(open + 1, close - open - 1);
         }
         std::string trimmed;
-        for (const char c : element)
-            if (std::isspace(static_cast<unsigned char>(c)) == 0) trimmed += c;
+        bool pending_space = false;
+        for (const char c : element) {
+            if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+                pending_space = !trimmed.empty();
+                continue;
+            }
+            if (pending_space) {
+                trimmed += ' ';
+                pending_space = false;
+            }
+            trimmed += c;
+        }
         element = trimmed;
-        if (element.rfind("const", 0) == 0) element.erase(0, 5);
+        if (element.rfind("const ", 0) == 0) element.erase(0, 6);
         while (!element.empty() && (element.back() == '&' || element.back() == '*'))
             element.pop_back();
         if (element.empty() || element.find_first_of("<>*&,") != std::string::npos) return;

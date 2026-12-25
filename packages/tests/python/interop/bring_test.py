@@ -230,7 +230,9 @@ def main() -> int:
         ):
             cpp = open(os.path.join(standalone, "generated", "abix", "bring.cpp"), encoding="utf-8").read()
             check(
-                '__asm__("abix_math_add")' in cpp and "abix_math_add(Point a0, Point a1)" in cpp,
+                '__asm__("abix_math_add")' in cpp
+                and '__asm__("_abix_math_add")' in cpp
+                and "abix_math_add(Point a0, Point a1)" in cpp,
                 "a standalone bring declaration whose symbol matches its name uses an asm label",
             )
             main = write(
@@ -489,7 +491,7 @@ def main() -> int:
             '[[abix(bring, name = "abix_math_add")]]\n'
             "int32_t add(Point a, Point b);\n",
             base_config,
-            "return type `int32_t` does not match target type `long`",
+            "return type `int32_t` does not match target type `",
             "a bring function with a mismatched return type fails closed",
         )
         expect_fail(

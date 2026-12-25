@@ -728,7 +728,13 @@ bool emit_cpp_bring_wrappers(const toml::table &config, const fs::path &source_b
             return out;
         }();
         if (resolved.needs_asm_label) {
-            target_decls += "#if defined(__GNUC__) || defined(__clang__)\n";
+            // Mach-O prefixes C symbols with an underscore, and an asm label is
+            // the exact linker symbol. Everywhere else GCC/Clang use the C name
+            // as written.
+            target_decls += "#if defined(__APPLE__)\n";
+            target_decls += "extern \"C\" " + resolved.returns + " " + alias + "(" + params_text + ") __asm__(";
+            target_decls += cpp_string_literal("_" + resolved.target_symbol) + ");\n";
+            target_decls += "#elif defined(__GNUC__) || defined(__clang__)\n";
             target_decls += "extern \"C\" " + resolved.returns + " " + alias + "(" + params_text + ") __asm__(";
             target_decls += cpp_string_literal(resolved.target_symbol) + ");\n";
             target_decls += "#else\n";

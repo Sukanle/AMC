@@ -225,7 +225,7 @@ void registry_table() {
     check(skl::abix::poly::module_lease_count(control) == 0, "registry releases the module lease");
 
     auto snapshot = host.find_module(control.id);
-    check(snapshot != nullptr, "find_module returns a snapshot");
+    check(static_cast<bool>(snapshot), "find_module returns a snapshot");
     check(host.unregister_module(control.id) == ABIX_ERROR_BUSY, "snapshot blocks unregister");
     snapshot.reset();
     check(host.unregister_module(control.id) == ABIX_SUCCESS, "unregister after snapshot");
