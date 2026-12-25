@@ -2,7 +2,8 @@
 name = "amc_test"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "build/amc_test.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["amc_test_types.hpp"]
@@ -14,6 +15,3 @@ symbols = [
   "amc_test_destroy",
   "amc_test_compute",
 ]
-
-[[export]]
-output = "build/amc_test.abix"

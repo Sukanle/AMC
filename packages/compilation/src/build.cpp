@@ -26,11 +26,13 @@ module;
 #include <llvm/Support/FileSystem.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <tuple>
 #include <vector>
 
 
@@ -84,6 +86,83 @@ int find_unique_function_index(
     return static_cast<int>(function - module.functions.data());
 }
 
+const amc::Type *find_type_by_id(const amc::ABIModule &module, amc::Hash128 id) {
+    for (const auto &type : module.types)
+        if (type.id == id) return &type;
+    return nullptr;
+}
+
+amc::Hash128 pointer_pointee(const amc::ABIModule &module, amc::Hash128 type_id) {
+    for (const auto &ref : module.pointees)
+        if (ref.pointer == type_id) return ref.pointee;
+    return amc::Hash128{};
+}
+
+// A create/destroy handle is the owned type itself or a pointer to it.
+bool is_owned_handle(const amc::ABIModule &module, amc::Hash128 handle, amc::Hash128 owned_type) {
+    if (handle == owned_type) return true;
+    const amc::Type *type = find_type_by_id(module, handle);
+    if (type == nullptr || type->kind != amc::TypeKind::POINTER) return false;
+    return pointer_pointee(module, handle) == owned_type;
+}
+
+bool is_void_or_integer(const amc::ABIModule &module, amc::Hash128 type_id) {
+    const amc::Type *type = find_type_by_id(module, type_id);
+    if (type == nullptr || type->kind != amc::TypeKind::PRIMITIVE) return false;
+    const auto kind = static_cast<amc::PrimitiveABIKind>(type->primitive_abi & 0XFFU);
+    switch (kind) {
+        case amc::PrimitiveABIKind::AMC_VOID:
+        case amc::PrimitiveABIKind::AMC_BOOL:
+        case amc::PrimitiveABIKind::AMC_CHAR_SIGNED:
+        case amc::PrimitiveABIKind::AMC_CHAR_UNSIGNED:
+        case amc::PrimitiveABIKind::AMC_SCHAR:
+        case amc::PrimitiveABIKind::AMC_UCHAR:
+        case amc::PrimitiveABIKind::AMC_CHAR8:
+        case amc::PrimitiveABIKind::AMC_CHAR16:
+        case amc::PrimitiveABIKind::AMC_CHAR32:
+        case amc::PrimitiveABIKind::AMC_WCHAR_SIGNED:
+        case amc::PrimitiveABIKind::AMC_WCHAR_UNSIGNED:
+        case amc::PrimitiveABIKind::AMC_SINT:
+        case amc::PrimitiveABIKind::AMC_UINT:           return true;
+        default:                                        return false;
+    }
+}
+
+// A release entry consumes the owned return: same type, the pointee of a
+// pointer return, a pointer to a value return, or a compatible pointer to the
+// same pointee.
+bool release_accepts_return(const amc::ABIModule &module, amc::Hash128 parameter, amc::Hash128 returned) {
+    if (parameter == returned) return true;
+    const amc::Type *parameter_type = find_type_by_id(module, parameter);
+    const amc::Type *return_type = find_type_by_id(module, returned);
+    if (parameter_type == nullptr || return_type == nullptr) return false;
+    if (return_type->kind == amc::TypeKind::POINTER && pointer_pointee(module, returned) == parameter) return true;
+    if (parameter_type->kind == amc::TypeKind::POINTER && pointer_pointee(module, parameter) == returned) return true;
+    if (parameter_type->kind == amc::TypeKind::POINTER && return_type->kind == amc::TypeKind::POINTER) {
+        const amc::Hash128 parameter_pointee = pointer_pointee(module, parameter);
+        const amc::Hash128 return_pointee = pointer_pointee(module, returned);
+        return parameter_pointee != amc::Hash128{} && parameter_pointee == return_pointee;
+    }
+    return false;
+}
+
+bool validate_release_signature(const amc::ABIModule &module, const amc::Function &release, amc::Hash128 returned,
+    const std::string &entry, std::string &error) {
+    if (release.params.size() != 1) {
+        error = "[[contract]] release signature must take one owned handle: " + entry;
+        return false;
+    }
+    if (!release_accepts_return(module, release.params[0].type_id, returned)) {
+        error = "[[contract]] release signature does not match the owned return type: " + entry;
+        return false;
+    }
+    if (!is_void_or_integer(module, release.return_type)) {
+        error = "[[contract]] release must return void or an integer status: " + entry;
+        return false;
+    }
+    return true;
+}
+
 }   // namespace
 
 namespace fs = std::filesystem;
@@ -92,6 +171,129 @@ using amc::util::read_error_category;
 using amc::util::usage_error;
 
 namespace {
+
+// Identity of one configuration table entry. Source attributes and `.abic.toml`
+// entries use the same spelling so source precedence and provenance agree.
+std::string normalize_config_identity(std::string value) {
+    if (value.rfind("::", 0) == 0) value.erase(0, 2);
+    return value;
+}
+
+std::string config_table_identity(const std::string &table, const toml::table &entry) {
+    if (table == "owned") return normalize_config_identity(entry["type"].value_or(""));
+    if (table == "contract" || table == "error") return normalize_config_identity(entry["function"].value_or(""));
+    if (table == "error-set" || table == "interface") return normalize_config_identity(entry["name"].value_or(""));
+    if (table == "implements") {
+        std::string name = entry["interface"].value_or("");
+        if (name.empty()) name = entry["interface_ref"].value_or("");
+        return normalize_config_identity(entry["type"].value_or("")) + "#" + name;
+    }
+    if (table == "ignore") return entry["declaration"].value_or("");
+    if (table == "cpp.bring" || table == "rust.bring" || table == "zig.bring")
+        return normalize_config_identity(entry["function"].value_or(""));
+    if (table == "bring") return normalize_config_identity(entry["type"].value_or(""));
+    if (table == "adapt")
+        return std::string(entry["native"].value_or("")) + "->" + std::string(entry["target"].value_or(""));
+    return {};
+}
+
+std::string provenance_key(const std::string &table, const std::string &identity) {
+    return table + "\x1f" + normalize_config_identity(identity);
+}
+
+// Source-level `[[abix(...)]]` attributes are emitted by the provider as a TOML
+// sidecar next to the frontend artifact. Merge them into the in-memory config
+// with source precedence: an entry whose identity matches a source entry
+// replaces the TOML entry, while unrelated entries are preserved. At the same
+// time record provenance for every effective entry (`source` with its
+// attribute location, or `toml`) so `.abix.meta` can index the config source.
+bool merge_source_attributes(toml::table &config, const std::string &path,
+    std::vector<amc::compilation::ConfigOrigin> &origins, std::string &error) {
+    if (!amc::support::path_exists(path)) return true;
+    toml::table source;
+    try {
+        source = toml::parse_file(path);
+    } catch (const toml::parse_error &parse_error) {
+        error = "cannot parse source attribute sidecar: " + std::string(parse_error.description());
+        return false;
+    }
+    const char * const rules[] = {"owned", "contract", "error", "error-set", "interface", "implements", "ignore"};
+    for (const char *rule : rules) {
+        const auto *source_entries = source[rule].as_array();
+        if (source_entries == nullptr || source_entries->empty()) continue;
+        std::vector<std::string> overridden;
+        for (const auto &entry : *source_entries)
+            if (const auto *table = entry.as_table()) overridden.push_back(config_table_identity(rule, *table));
+        toml::array merged;
+        if (const auto *existing = config[rule].as_array()) {
+            for (const auto &entry : *existing) {
+                if (const auto *table = entry.as_table();
+                    table != nullptr
+                    && std::find(overridden.begin(), overridden.end(), config_table_identity(rule, *table))
+                           != overridden.end())
+                    continue;
+                if (const auto *table = entry.as_table()) merged.push_back(*table);
+            }
+        }
+        for (const auto &entry : *source_entries)
+            if (const auto *table = entry.as_table()) merged.push_back(*table);
+        config.insert_or_assign(rule, std::move(merged));
+    }
+    std::set<std::string> source_keys;
+    if (const auto *rows = source["source_origin"].as_array()) {
+        for (auto &&entry : *rows) {
+            const auto *table = entry.as_table();
+            if (table == nullptr) continue;
+            amc::compilation::ConfigOrigin origin;
+            origin.table = (*table)["table"].value_or("");
+            origin.identity = normalize_config_identity((*table)["identity"].value_or(""));
+            origin.origin = "source";
+            origin.attribute = (*table)["attribute"].value_or("");
+            origin.value = (*table)["value"].value_or("");
+            origin.file = (*table)["file"].value_or("");
+            origin.line = static_cast<unsigned>((*table)["line"].value_or(int64_t{0}));
+            origin.column = static_cast<unsigned>((*table)["column"].value_or(int64_t{0}));
+            if (origin.table.empty() || origin.identity.empty()) continue;
+            source_keys.insert(provenance_key(origin.table, origin.identity));
+            origins.push_back(std::move(origin));
+        }
+    }
+    const auto record_toml_table = [&](const std::string &table, const toml::node *node) {
+        const auto *array = node == nullptr ? nullptr : node->as_array();
+        if (array == nullptr) return;
+        for (auto &&entry : *array) {
+            const auto *entry_table = entry.as_table();
+            if (entry_table == nullptr) continue;
+            std::string identity = config_table_identity(table, *entry_table);
+            if (identity.empty()) continue;
+            if (source_keys.contains(provenance_key(table, identity))) continue;
+            amc::compilation::ConfigOrigin origin;
+            origin.table = table;
+            origin.identity = std::move(identity);
+            origin.origin = "toml";
+            origins.push_back(std::move(origin));
+        }
+    };
+    for (const char *table :
+        {"owned", "contract", "error", "error-set", "interface", "implements", "ignore", "adapt", "bring"})
+        record_toml_table(table, config.get(table));
+    for (const char *language : {"cpp", "rust", "zig"})
+        if (const auto *lang = config[language].as_table())
+            record_toml_table(std::string(language) + ".bring", lang->get("bring"));
+    const auto order = [](const amc::compilation::ConfigOrigin &a, const amc::compilation::ConfigOrigin &b) {
+        return std::tie(a.table, a.identity, a.origin, a.attribute, a.value, a.file, a.line, a.column)
+             < std::tie(b.table, b.identity, b.origin, b.attribute, b.value, b.file, b.line, b.column);
+    };
+    std::sort(origins.begin(), origins.end(), order);
+    origins.erase(std::unique(origins.begin(), origins.end(),
+                      [](const amc::compilation::ConfigOrigin &a, const amc::compilation::ConfigOrigin &b) {
+                          return std::tie(a.table, a.identity, a.origin, a.attribute, a.value, a.file, a.line, a.column)
+                              == std::tie(
+                                  b.table, b.identity, b.origin, b.attribute, b.value, b.file, b.line, b.column);
+                      }),
+        origins.end());
+    return true;
+}
 
 // Resolve the `[[owned]]` ownership declarations against the frontend module:
 // map each declared value type and its create/destroy entry points to their
@@ -126,11 +328,23 @@ bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::s
         if (!create.empty()) {
             const amc::Function *function = find_unique_function(module, create, "[[owned]] create", error);
             if (!function) return false;
+            if (!is_owned_handle(module, function->return_type, type->id)) {
+                error = "[[owned]] create signature does not return a " + type_name + " handle: " + create;
+                return false;
+            }
             record.create = function->signature;
         }
         if (!destroy.empty()) {
             const amc::Function *function = find_unique_function(module, destroy, "[[owned]] destroy", error);
             if (!function) return false;
+            if (function->params.size() != 1 || !is_owned_handle(module, function->params[0].type_id, type->id)) {
+                error = "[[owned]] destroy signature must take one " + type_name + " handle: " + destroy;
+                return false;
+            }
+            if (!is_void_or_integer(module, function->return_type)) {
+                error = "[[owned]] destroy must return void or an integer status: " + destroy;
+                return false;
+            }
             record.destroy = function->signature;
         }
         if (destroy.empty()) {
@@ -142,14 +356,24 @@ bool resolve_ownership(const toml::table &config, amc::ABIModule &module, std::s
     return true;
 }
 
-amc::OwnershipMode parse_ownership_mode(const std::string &mode) {
-    if (mode == "borrowed" || mode == "borrow") return amc::OwnershipMode::BORROWED;
+bool parse_ownership_mode(const std::string &mode, amc::OwnershipMode &out) {
+    if (mode == "borrowed" || mode == "borrow") {
+        out = amc::OwnershipMode::BORROWED;
+        return true;
+    }
     // `owned-view` is the ABIX owned-view parameter transport: the callee copies
     // the payload and releases the caller's allocation through the owner. It is
     // an owned interaction, not a borrowed one.
-    if (mode == "owned" || mode == "owned-view" || mode == "owned_view") return amc::OwnershipMode::OWNED;
-    if (mode == "copy") return amc::OwnershipMode::COPY;
-    return amc::OwnershipMode::UNSPECIFIED;
+    if (mode == "owned" || mode == "owned-view" || mode == "owned_view") {
+        out = amc::OwnershipMode::OWNED;
+        return true;
+    }
+    if (mode == "copy") {
+        out = amc::OwnershipMode::COPY;
+        return true;
+    }
+    out = amc::OwnershipMode::UNSPECIFIED;
+    return false;
 }
 
 // Resolve `[[contract]]` declarations into per-interaction ownership records:
@@ -177,11 +401,18 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
         const amc::Function &function = module.functions[static_cast<size_t>(index)];
         const std::string returns = (*table)["returns"].value_or("");
         if (!returns.empty()) {
+            amc::OwnershipMode returns_mode{};
+            if (!parse_ownership_mode(returns, returns_mode)) {
+                error = "[[contract]] returns has an unknown ownership mode `" + returns + "`: " + function_name;
+                return false;
+            }
             amc::OwnershipContract contract;
             contract.target = amc::OwnershipTarget::RETURN;
             contract.target_index = static_cast<uint32_t>(index);
-            contract.mode = parse_ownership_mode(returns);
+            contract.mode = returns_mode;
             const std::string release = (*table)["release"].value_or("");
+            const amc::Function *release_function = nullptr;
+            std::string release_name = release;
             if (release == "auto") {
                 const auto find_type_by_id = [&](amc::Hash128 id) -> const amc::Type * {
                     for (const auto &type : module.types)
@@ -208,18 +439,32 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
                     return false;
                 }
                 contract.release = owned->destroy;
+                for (const auto &candidate : module.functions)
+                    if (candidate.signature == owned->destroy) {
+                        release_function = &candidate;
+                        release_name = candidate.name;
+                        break;
+                    }
             } else if (!release.empty()) {
                 const int release_index = find_unique_function_index(module, release, "[[contract]] release", error);
                 if (release_index < 0) return false;
-                contract.release = module.functions[static_cast<size_t>(release_index)].signature;
+                release_function = &module.functions[static_cast<size_t>(release_index)];
+                contract.release = release_function->signature;
             }
             if (contract.mode == amc::OwnershipMode::OWNED && release.empty()) {
                 error = "[[contract]] owned return requires a release function: " + function_name;
                 return false;
             }
+            if (release_function != nullptr
+                && !validate_release_signature(module, *release_function, function.return_type, release_name, error))
+                return false;
             module.contracts.push_back(contract);
         }
         if (auto *params = (*table)["params"].as_array()) {
+            if (params->size() > function.params.size()) {
+                error = "[[contract]] has more params than " + function_name + " declares";
+                return false;
+            }
             size_t position = 0;
             for (auto &&value : *params) {
                 const std::string mode = value.value_or("");
@@ -227,14 +472,20 @@ bool resolve_contracts(const toml::table &config, amc::ABIModule &module, std::s
                     ++position;
                     continue;
                 }
-                if (position >= function.params.size()) {
-                    error = "[[contract]] has more params than " + function_name + " declares";
+                amc::OwnershipMode parsed_mode{};
+                if (!parse_ownership_mode(mode, parsed_mode)) {
+                    error = "[[contract]] params["
+                          + std::to_string(position)
+                          + "] has an unknown ownership mode `"
+                          + mode
+                          + "`: "
+                          + function_name;
                     return false;
                 }
                 amc::OwnershipContract contract;
                 contract.target = amc::OwnershipTarget::PARAM;
                 contract.target_index = parameter_base[static_cast<size_t>(index)] + static_cast<uint32_t>(position);
-                contract.mode = parse_ownership_mode(mode);
+                contract.mode = parsed_mode;
                 module.contracts.push_back(contract);
                 ++position;
             }
@@ -760,11 +1011,20 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
     if (config_path.empty()) return usage_error("build expects -c <file>.abic.toml");
     {
         try {
-            const auto config = toml::parse_file(config_path.string());
-            const auto *imports = config["import"].as_array();
+            auto config = toml::parse_file(config_path.string());
+            if (config.get("import") != nullptr)
+                return fail(
+                    amc::ErrorCategory::CONFIG, "build", "[[import]] was renamed to [[expose]]", config_path.string());
+            if (config.get("export") != nullptr)
+                return fail(amc::ErrorCategory::CONFIG, "build",
+                    "[[export]] was removed; set [[expose]].output instead", config_path.string());
+            const auto *imports = config["expose"].as_array();
             if (!imports || imports->size() != 1)
                 return fail(
-                    amc::ErrorCategory::CONFIG, "build", "MVP requires exactly one [[import]]", config_path.string());
+                    amc::ErrorCategory::CONFIG, "build", "MVP requires exactly one [[expose]]", config_path.string());
+            if (const auto *first = (*imports)[0].as_table(); first != nullptr && first->get("type") != nullptr)
+                return fail(amc::ErrorCategory::CONFIG, "build",
+                    "[[expose]] type capabilities were renamed to [[bring]]", config_path.string());
             std::vector<amc::compilation::ExportSpec> exports;
             std::string error;
             if (!amc::compilation::parse_exports(config, exports, error))
@@ -784,6 +1044,7 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
             // process so they never clobber each other's frontend output.
             const fs::path temporary = base / ".amc" / ("frontend-" + amc::support::unique_process_suffix() + ".abix");
             const fs::path semantic_temporary = fs::path(temporary.string() + ".semantic");
+            const fs::path bring_temporary = fs::path(temporary.string() + ".bring.toml");
             if (auto err = amc::support::make_directories(temporary.parent_path().string()))
                 return fail(amc::ErrorCategory::IO, "build", "cannot create build directory", base.string(),
                     amc::support::error_message(std::move(err)));
@@ -932,12 +1193,22 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                         }
                     if (reusable) {
                         frontend_ran = false;
-                        for (const auto &artifact : cached.artifacts)
+                        const fs::path attrs_temporary(temporary.string() + ".attrs.toml");
+                        for (const auto &artifact : cached.artifacts) {
                             if (artifact.name == "frontend.abix.semantic") {
                                 if (!cache.read_artifact(cached, artifact.name, bytes, error)) break;
                                 if (!write_bytes(semantic_temporary, bytes, error))
                                     return fail(amc::ErrorCategory::IO, "cache", error, config_path.string());
+                            } else if (artifact.name == "frontend.attrs.toml") {
+                                if (!cache.read_artifact(cached, artifact.name, bytes, error)) break;
+                                if (!write_bytes(attrs_temporary, bytes, error))
+                                    return fail(amc::ErrorCategory::IO, "cache", error, config_path.string());
+                            } else if (artifact.name == "frontend.bring.toml") {
+                                if (!cache.read_artifact(cached, artifact.name, bytes, error)) break;
+                                if (!write_bytes(bring_temporary, bytes, error))
+                                    return fail(amc::ErrorCategory::IO, "cache", error, config_path.string());
                             }
+                        }
                     }
                     error.clear();
                 }
@@ -955,6 +1226,25 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
             amc::semantic::SemanticModule semantic = std::move(artifact.semantic);
             full.package_name = config["package"]["name"].value_or("cpp");
             full.package_version = config["package"]["version"].value_or("");
+            std::vector<amc::compilation::ConfigOrigin> config_origins;
+            if (!merge_source_attributes(config, temporary.string() + ".attrs.toml", config_origins, error))
+                return fail(amc::ErrorCategory::CONFIG, "build", error, config_path.string());
+            if (language == "zig" && !exports.empty()) {
+                // Source annotations auto-register Zig exports without
+                // repeating them in `[[expose]].symbols`; when a symbol list is
+                // present for other declarations, keep the source-selected
+                // identities in the projection as well.
+                std::vector<std::string> source_selected;
+                for (const auto &origin : config_origins)
+                    if (origin.origin == "source" && (origin.table == "expose" || origin.table == "zig.bring"))
+                        source_selected.push_back(origin.identity);
+                for (auto &spec : exports) {
+                    if (spec.symbols.empty()) continue;
+                    for (const auto &name : source_selected)
+                        if (std::find(spec.symbols.begin(), spec.symbols.end(), name) == spec.symbols.end())
+                            spec.symbols.push_back(name);
+                }
+            }
             if (!amc::resolve_symbols(full, import_symbols, error))
                 return fail(amc::ErrorCategory::VALIDATION, "symbols", error, config_path.string());
             if (!resolve_ownership(config, full, error))
@@ -1123,9 +1413,17 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                     bool evaluated = true;
                     if (amc::support::is_owner_handle_name(target) && native == "Box") {
                         result = amc::evaluate_owner(full, type_id);
-                    } else if (amc::support::is_owned_string_name(target) && (native == "String" || native == "&str")) {
+                    } else if (amc::support::is_owned_string_name(target)
+                               && (native == "String"
+                                   || native == "&str"
+                                   || native == "std::string"
+                                   || native == "std::string_view")) {
                         result = amc::evaluate_owned_string(full, type_id);
-                    } else if (amc::support::is_owned_span_name(target) && (native == "Vec" || native == "&[T]")) {
+                    } else if (amc::support::is_owned_span_name(target)
+                               && (native == "Vec"
+                                   || native == "&[T]"
+                                   || native == "std::vector"
+                                   || native == "std::span")) {
                         result = amc::evaluate_owned_span(full, type_id, element_id, element_spelling);
                     } else if (native == "String"
                                || native == "&str"
@@ -1277,6 +1575,31 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                     full.lowerings.push_back(lowering);
                 }
             }
+            // A build without an explicit `[thunks].output` uses the standard
+            // `generated/abix/` bridge layout: the frontend writes the bridge
+            // source there, and this stage adds the metadata C source, the
+            // manifest and the exported `.abix` copies. An explicit
+            // `[thunks].output` keeps the legacy single-file behavior.
+            const std::string configured_thunks = config["thunks"]["output"].value_or(std::string{});
+            std::string generated_bridge;
+            if (configured_thunks.empty()) {
+                const std::string bridge_name = language == "rust" ? "bridge.rs"
+                                              : language == "zig"  ? "bridge.zig"
+                                                                   : "bridge.cpp";
+                if (amc::support::path_exists((source_base / "generated" / "abix" / bridge_name).string()))
+                    generated_bridge = (fs::path("generated") / "abix" / bridge_name).generic_string();
+            }
+            const bool standard_layout = configured_thunks.empty() && !generated_bridge.empty();
+            const fs::path generated_abix_dir = source_base / "generated" / "abix";
+            std::vector<GeneratedExportInfo> generated_exports;
+            const auto sanitize_component = [](const std::string &text) {
+                std::string out;
+                for (const char c : text)
+                    out.push_back(std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_');
+                if (out.empty() || std::isdigit(static_cast<unsigned char>(out.front())) != 0)
+                    out.insert(out.begin(), '_');
+                return out;
+            };
             for (const auto &spec : exports) {
                 const fs::path output = spec.output.is_absolute() ? spec.output : base / spec.output;
                 if (auto err = amc::support::make_directories(output.parent_path().string()))
@@ -1289,7 +1612,7 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                 if (!amc::write_abix(projected, output.string(), error))
                     return fail(amc::ErrorCategory::IO, "write_abix", error, output.string());
                 // AI-PM: emit the `.abix.meta` sidecar for symbol-server/CI indexing.
-                if (!write_abix_meta(projected, output, error))
+                if (!write_abix_meta(projected, output, config_origins, error))
                     return fail(amc::ErrorCategory::IO, "write_abix_meta", error, output.string() + ".meta");
                 // The semantic sidecar describes template declarations and
                 // instances. It is not part of the ABI artifact, so it is
@@ -1302,6 +1625,42 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                 const amc::ir::LoweringResult projected_lowering = project_lowering(lowering, projected);
                 if (!amc::ir::write_lowering_json(projected_lowering, output.string() + ".lowering", error))
                     return fail(amc::ErrorCategory::IO, "lowering", error, output.string() + ".lowering");
+                if (standard_layout) {
+                    std::string artifact_name = output.filename().string();
+                    if (artifact_name.empty()) artifact_name = "artifact.abix";
+                    const std::string base_artifact_name = artifact_name;
+                    size_t conflict = 1;
+                    while (std::any_of(generated_exports.begin(), generated_exports.end(),
+                        [&](const GeneratedExportInfo &entry) { return entry.artifact == artifact_name; }))
+                        artifact_name = "export_" + std::to_string(conflict++) + "_" + base_artifact_name;
+                    std::string metadata_name = "metadata.c";
+                    std::string metadata_symbol = "amc_metadata_region";
+                    if (exports.size() > 1) {
+                        const std::string stem = sanitize_component(fs::path(artifact_name).stem().string());
+                        metadata_name = "metadata_" + stem + ".c";
+                        metadata_symbol = "amc_metadata_region_" + stem;
+                    }
+                    const fs::path generated_artifact = generated_abix_dir / artifact_name;
+                    if (output.lexically_normal() != generated_artifact.lexically_normal()
+                        && !amc::write_abix(projected, generated_artifact.string(), error))
+                        return fail(amc::ErrorCategory::IO, "write_abix", error, generated_artifact.string());
+                    if (!write_generated_metadata_source(
+                            projected, generated_abix_dir / metadata_name, metadata_symbol, error))
+                        return fail(amc::ErrorCategory::IO, "generated_bridge", error,
+                            (generated_abix_dir / metadata_name).string());
+                    generated_exports.push_back(
+                        {spec.output.generic_string(), artifact_name, metadata_name, metadata_symbol});
+                }
+            }
+            if (standard_layout
+                && !write_generated_bridge_manifest(source_base, full.package_name, full.package_version, language,
+                    generated_bridge, generated_exports, error))
+                return fail(
+                    amc::ErrorCategory::IO, "generated_bridge", error, (generated_abix_dir / "manifest.json").string());
+            if (amc::support::path_exists(bring_temporary.string())) {
+                if (!amc::compilation::emit_cpp_bring_wrappers(
+                        config, source_base, bring_temporary, full.package_name, error))
+                    return fail(amc::ErrorCategory::VALIDATION, "bring", error, config_path.string());
             }
             // Populate the cache with the frontend artifact and its full
             // dependency closure, so a later build with unchanged inputs can
@@ -1338,10 +1697,18 @@ int build_command(const fs::path &provider, const BuildOptions &options) {
                     std::string semantic_content;
                     if (read_text_string(semantic_temporary, semantic_content))
                         artifacts.push_back({"frontend.abix.semantic", std::move(semantic_content)});
+                    std::string attrs_content;
+                    if (read_text_string(fs::path(temporary.string() + ".attrs.toml"), attrs_content))
+                        artifacts.push_back({"frontend.attrs.toml", std::move(attrs_content)});
+                    std::string bring_content;
+                    if (read_text_string(bring_temporary, bring_content))
+                        artifacts.push_back({"frontend.bring.toml", std::move(bring_content)});
                     if (cache.store(cache_inputs, artifacts, dependencies, store_error)) cache.record_store();
                 }
             }
             (void)amc::support::remove_path(temporary.string());
+            (void)amc::support::remove_path(temporary.string() + ".attrs.toml");
+            (void)amc::support::remove_path(bring_temporary.string());
             (void)amc::support::remove_path(temporary.string() + ".d");
             (void)amc::support::remove_path(semantic_temporary.string());
             return 0;

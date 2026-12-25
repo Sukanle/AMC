@@ -105,7 +105,7 @@ std::string temp_path(const char *name) {
 std::string config_text(
     const std::string &host_path, const std::string &method = "my_render", const std::string &parameter = "int32_t") {
     return std::string("[package]\nname = \"mod\"\nversion = \"1.0.0\"\n")
-         + "[[import]]\nlanguage = \"cpp\"\nfiles = []\n"
+         + "[[expose]]\nlanguage = \"cpp\"\nfiles = []\n"
          + "[[implements]]\ninterface_ref = \""
          + host_path
          + "#IRenderBackend\"\n"
@@ -167,7 +167,8 @@ mcpplibs::mtest::UTest interface_ref_test{
             expect(!skl::amc::compilation::resolve_interfaces(
                 config, module, std::filesystem::temp_directory_path(), error))
                 << "a different call shape is rejected";
-            expect(error.find("does not match host method") != std::string::npos) << "the error names the drift";
+            expect(error.find("does not match host interface method") != std::string::npos)
+                << "the error names the drift";
         }
         {
             // A ref to a missing interface is reported, never guessed.

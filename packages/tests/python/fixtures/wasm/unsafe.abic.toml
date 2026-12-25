@@ -2,11 +2,9 @@
 name = "wasm_unsafe"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "wasm_unsafe.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["unsafe.hpp"]
 symbols = ["WasmNode", "wasm_bad"]
-
-[[export]]
-output = "wasm_unsafe.abix"

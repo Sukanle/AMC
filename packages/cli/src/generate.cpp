@@ -56,6 +56,8 @@ namespace {
 std::string generate_input;
 std::string generate_language;
 std::string generate_output;
+std::string generate_config;
+std::string generate_provider_mode = "full";
 bool generate_rust_shared_metadata;
 bool generate_rust_embedded_metadata;
 bool generate_rust_module;
@@ -79,6 +81,8 @@ void apply(const cmd::ParsedArgs &args) {
     generate_input = positional(args, 0);
     generate_language = value(args, "language");
     generate_output = value(args, "output");
+    generate_config = value(args, "config");
+    generate_provider_mode = value(args, "provider", "full");
     generate_rust_shared_metadata = flag(args, "rust-shared-metadata");
     generate_rust_embedded_metadata = flag(args, "rust-embedded-metadata");
     generate_rust_module = flag(args, "rust-module");
@@ -368,6 +372,56 @@ int generate_wasm(const fs::path &, const fs::path &input, const fs::path &outpu
     return 0;
 }
 
+int generate_iwyu(const fs::path &provider, const fs::path &output) {
+    if (generate_language != "cpp") return usage_error("generate -p iwyu currently supports only -l cpp");
+    if (generate_config.empty()) return usage_error("generate -p iwyu expects -c <consumer.abic.toml>");
+    try {
+        const fs::path config_path = fs::absolute(generate_config);
+        const auto config = toml::parse_file(config_path.string());
+        const fs::path source_base = config_path.parent_path();
+        const auto artifacts = amc::compilation::bring_artifact_paths(config, source_base);
+        if (artifacts.empty())
+            return fail(amc::ErrorCategory::CONFIG, "generate", "[[bring]].artifact is required for -p iwyu",
+                config_path.string());
+        if (artifacts.size() != 1)
+            return fail(amc::ErrorCategory::CONFIG, "generate",
+                "-p iwyu currently requires exactly one [[bring]].artifact", config_path.string());
+        const fs::path scratch = fs::temp_directory_path() / ("amc-iwyu-" + amc::support::unique_process_suffix());
+        if (auto err = amc::support::make_directories(scratch.string()))
+            return fail(amc::ErrorCategory::IO, "generate", "cannot create temporary directory", scratch.string(),
+                amc::support::error_message(std::move(err)));
+        const fs::path frontend_artifact = scratch / "consumer.abix";
+        std::string error;
+        const fs::path frontend_provider = amc::compilation::provider_executable(provider, "cpp");
+        const bool frontend_ok = amc::compilation::dispatch_provider(frontend_provider,
+            amc::support::Capability::FRONTEND, config_path.string(), frontend_artifact.string(), error);
+        if (!frontend_ok) {
+            (void)amc::support::remove_path(scratch.string());
+            return fail(amc::ErrorCategory::PROVIDER, "frontend", error, config_path.string());
+        }
+        amc::ABIModule target;
+        if (!amc::read_abix(artifacts.front().string(), target, error)) {
+            (void)amc::support::remove_path(scratch.string());
+            return fail(read_error_category(error), "read_abix", error, artifacts.front().string());
+        }
+        const fs::path bring_sidecar = frontend_artifact.string() + ".bring.toml";
+        if (!amc::compilation::filter_iwyu_module(config, source_base, bring_sidecar, target, error)) {
+            (void)amc::support::remove_path(scratch.string());
+            return fail(amc::ErrorCategory::VALIDATION, "generate", error, config_path.string());
+        }
+        const fs::path filtered = scratch / "iwyu.abix";
+        if (!amc::write_abix(target, filtered.string(), error)) {
+            (void)amc::support::remove_path(scratch.string());
+            return fail(amc::ErrorCategory::IO, "write_abix", error, filtered.string());
+        }
+        const int rc = generate_cpp(provider, filtered, output, false);
+        (void)amc::support::remove_path(scratch.string());
+        return rc;
+    } catch (const toml::parse_error &parse_error) {
+        return fail(amc::ErrorCategory::CONFIG, "generate", std::string(parse_error.description()), generate_config);
+    }
+}
+
 struct LanguageHandler {
     Language language;
     GenerateHandler run;
@@ -387,9 +441,15 @@ int cmd_generate(const cmd::ParsedArgs &args, bool backend, const fs::path &prov
     apply(args);
     const fs::path input = generate_input;
     const fs::path output = generate_output;
+    if (generate_provider_mode != "full" && generate_provider_mode != "iwyu")
+        return usage_error("generate --provider expects full or iwyu");
     if (generate_language.empty() || output.empty())
         return usage_error("generate expects -l cpp|lua|rust|zig|wasm -o <directory|file>");
-
+    if (generate_provider_mode == "iwyu") {
+        if (backend) return usage_error("generate -p iwyu is only available on generate");
+        return generate_iwyu(provider, output);
+    }
+    if (input.empty()) return usage_error("generate expects an artifact input (or -c with -p iwyu)");
     const Language language = support::language_from(generate_language);
     for (const LanguageHandler &handler : kLanguageHandlers)
         if (handler.language == language) return handler.run(provider, input, output, backend);
@@ -433,7 +493,7 @@ int cmd_frontend(const cmd::ParsedArgs &args, const fs::path &provider) {
 cmd::App make_generate_app(const fs::path &provider, bool backend) {
     cmd::App app(backend ? "backend" : "generate");
     app.description(backend ? "Run a language backend directly" : "Project an artifact to a language backend")
-        .arg(cmd::Arg("file").help("artifact to project").required())
+        .arg(cmd::Arg("file").help("artifact to project (not required with -p iwyu -c)"))
         .option(cmd::Option('l')
                 .long_opt("language")
                 .takes_value()
@@ -444,6 +504,16 @@ cmd::App make_generate_app(const fs::path &provider, bool backend) {
                 .takes_value()
                 .value_hint(cmd::ValueHint::file)
                 .help("Output directory or file"))
+        .option(cmd::Option('c')
+                .long_opt("config")
+                .takes_value()
+                .value_hint(cmd::ValueHint::file)
+                .help("Consumer configuration for `-p iwyu`"))
+        .option(cmd::Option('p')
+                .long_opt("provider")
+                .takes_value()
+                .values({"full", "iwyu"})
+                .help("Projection provider mode (default full; iwyu filters by bring declarations)"))
         .option(cmd::Option("rust-shared-metadata")
                 .help("Use the separate `skl-abix-metadata` crate instead of embedding the ABIX metadata parser"))
         .option(cmd::Option("rust-embedded-metadata")

@@ -30,14 +30,13 @@ CONFIG = """\
 name = "freestanding"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "fs.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["api.hpp"]
 symbols = ["Point", "point_sum"]
 
-[[export]]
-output = "fs.abix"
 """
 
 SMOKE = """\

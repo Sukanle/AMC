@@ -75,14 +75,13 @@ CONFIG = """[package]
 name = "coverage"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "{output}"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["{header}"]
 symbols = [{symbols}]
 
-[[export]]
-output = "{output}"
 """
 
 

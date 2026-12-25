@@ -2,7 +2,8 @@
 name = "interop_demo"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "interop_demo.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["demo_api.hpp"]
@@ -197,6 +198,3 @@ methods = ["demo_scale_handle"]
 interface = "IVectorScale"
 type = "DemoVec2"
 methods = ["demo_scale_handle"]
-
-[[export]]
-output = "interop_demo.abix"

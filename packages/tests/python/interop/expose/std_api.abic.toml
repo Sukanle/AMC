@@ -2,19 +2,17 @@
 name = "expose_std"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "expose_std.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["std_api.hpp"]
 symbols = ["Metrics"]
 
-[[expose]]
+[[bring]]
 type = "Metrics"
 methods = ["sum", "text_length", "divide"]
 constructor = []
 
 [thunks]
 output = "std_thunks.cpp"
-
-[[export]]
-output = "expose_std.abix"

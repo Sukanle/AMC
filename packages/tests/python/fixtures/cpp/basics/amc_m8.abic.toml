@@ -2,7 +2,7 @@
 name = "amc_m8"
 version = "1"
 
-[[import]]
+[[expose]]
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["amc_m8_types.hpp"]

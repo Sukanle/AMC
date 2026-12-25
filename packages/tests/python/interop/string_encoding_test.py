@@ -44,15 +44,14 @@ def write_config(path, flags, files, symbols, extra=""):
 name = "{name}"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "{name}.abix"
 language = "cpp"
 flags = {json.dumps(flags)}
 files = {json.dumps(files)}
 symbols = {json.dumps(symbols)}
 
 {extra}
-[[export]]
-output = "{name}.abix"
 """,
         encoding="utf-8",
     )
@@ -116,7 +115,7 @@ public:
 native = "std::string"
 encoding = "gbk"
 
-[[expose]]
+[[bring]]
 type = "TextApi"
 methods = ["gbk_len"]
 constructor = []
@@ -147,14 +146,13 @@ extern "C" uint64_t len({encoding} text);
 name = "pair"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "pair_{variant}.abix"
 language = "cpp"
 flags = {json.dumps(flags)}
 files = ["pair_{variant}.hpp"]
 symbols = ["len"]
 
-[[export]]
-output = "pair_{variant}.abix"
 """,
                 encoding="utf-8",
             )
@@ -182,14 +180,13 @@ output = "pair_{variant}.abix"
 name = "bad_validation"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "bad_validation.abix"
 language = "cpp"
 flags = {json.dumps(flags)}
 files = ["adapt.hpp"]
 symbols = ["TextApi"]
 
-[[export]]
-output = "bad_validation.abix"
 """,
             encoding="utf-8",
         )
@@ -205,7 +202,8 @@ output = "bad_validation.abix"
 name = "val_{mode}"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "val_{mode}.abix"
 language = "cpp"
 flags = {json.dumps(flags)}
 files = ["adapt.hpp"]
@@ -215,7 +213,7 @@ symbols = ["TextApi"]
 native = "std::string"
 encoding = "gbk"
 
-[[expose]]
+[[bring]]
 type = "TextApi"
 methods = ["gbk_len"]
 constructor = []
@@ -223,8 +221,6 @@ constructor = []
 [thunks]
 output = "val_{mode}.thunks.cpp"
 
-[[export]]
-output = "val_{mode}.abix"
 ''',
                 encoding="utf-8",
             )

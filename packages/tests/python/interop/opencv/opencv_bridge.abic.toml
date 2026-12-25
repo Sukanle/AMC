@@ -2,7 +2,8 @@
 name = "opencv_bridge"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "opencv_bridge.abix"
 language = "rust"
 files = ["opencv_bridge.rs"]
 symbols = ["OpencvMat"]
@@ -11,21 +12,18 @@ symbols = ["OpencvMat"]
 native = "Box"
 target = "abix_owner_OpencvMat"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "opencv_mat_new"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "opencv_mat_set"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "opencv_mat_get"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "opencv_mat_sum"
 
 
 [thunks]
 output = "opencv_thunks.rs"
-
-[[export]]
-output = "opencv_bridge.abix"

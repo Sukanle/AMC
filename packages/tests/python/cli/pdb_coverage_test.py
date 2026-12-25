@@ -59,14 +59,13 @@ CONFIG = """[package]
 name = "pdb_demo"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "pdb_demo.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["{header}"]
 symbols = ["Widget", "Bits", "use_widget", "use_bits"]
 
-[[export]]
-output = "pdb_demo.abix"
 """
 
 

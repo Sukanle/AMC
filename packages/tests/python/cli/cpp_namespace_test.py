@@ -38,14 +38,13 @@ CONFIG = """\
 name = "{package}"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "ns.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["api.hpp"]
 symbols = ["Shared", "shared_value"]
 
-[[export]]
-output = "ns.abix"
 """
 
 

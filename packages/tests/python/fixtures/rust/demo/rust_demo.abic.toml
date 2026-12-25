@@ -2,7 +2,8 @@
 name = "rust_demo"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_demo.abix"
 language = "rust"
 files = ["rust_demo.rs"]
 symbols = [
@@ -22,7 +23,3 @@ symbols = [
   "rust_buffer_len",
   "rust_touch",
 ]
-
-
-[[export]]
-output = "rust_demo.abix"

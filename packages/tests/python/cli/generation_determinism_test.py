@@ -43,14 +43,13 @@ CONFIG = """\
 name = "determinism"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "det.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["api.hpp"]
 symbols = ["Point", "Mode", "Counter", "point_area", "counter_create", "counter_destroy", "counter_add"]
 
-[[export]]
-output = "det.abix"
 """
 
 BACKENDS = ("cpp", "rust", "zig", "lua")

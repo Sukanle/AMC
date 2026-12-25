@@ -2,11 +2,9 @@
 name = "amc_map_v1"
 version = "1"
 
-[[import]]
+[[expose]]
+output = "build/map_v1.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["map_v1_types.hpp"]
 symbols = ["amc_map::MapRecord"]
-
-[[export]]
-output = "build/map_v1.abix"

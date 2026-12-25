@@ -39,23 +39,51 @@ import skl.amc.core;
 namespace skl::amc::compilation {
 
 bool parse_exports(const toml::table &table, std::vector<ExportSpec> &exports, std::string &error) {
-    const auto *entries = table["export"].as_array();
-    if (!entries || entries->empty()) {
-        error = "configuration needs at least one [[export]]";
+    if (table.get("import") != nullptr) {
+        error = "[[import]] was renamed to [[expose]]";
         return false;
     }
-    for (const auto &entry : *entries) {
+    if (table.get("export") != nullptr) {
+        error = "[[export]] was removed; set [[expose]].output instead";
+        return false;
+    }
+    const auto *exposes = table["expose"].as_array();
+    if (!exposes || exposes->empty()) {
+        error = "configuration needs [[expose]]";
+        return false;
+    }
+    for (const auto &entry : *exposes) {
         const auto *spec = entry.as_table();
-        const auto output = spec ? (*spec)["output"].value<std::string>() : std::nullopt;
-        if (!output || output->empty()) {
-            error = "[[export]] requires output";
+        if (spec == nullptr) continue;
+        if ((*spec).get("type") != nullptr) {
+            error = "[[expose]] type capabilities were renamed to [[bring]]";
             return false;
         }
-        ExportSpec result{*output, {}};
-        if (const auto *symbols = (*spec)["symbols"].as_array())
-            for (const auto &symbol : *symbols)
-                result.symbols.push_back(symbol.value_or(""));
-        exports.push_back(std::move(result));
+        const auto *output = (*spec).get("output");
+        if (output == nullptr) continue;
+        const auto append = [&](const std::string &text) -> bool {
+            if (text.empty()) {
+                error = "[[expose]].output must not be empty";
+                return false;
+            }
+            exports.push_back(ExportSpec{std::filesystem::path(text), {}});
+            return true;
+        };
+        if (const auto text = output->value<std::string>()) {
+            if (!append(*text)) return false;
+        } else if (const auto *array = output->as_array()) {
+            for (const auto &item : *array) {
+                const auto text = item.value<std::string>();
+                if (!text) {
+                    error = "[[expose]].output must be a string or array of strings";
+                    return false;
+                }
+                if (!append(*text)) return false;
+            }
+        } else {
+            error = "[[expose]].output must be a string or array of strings";
+            return false;
+        }
     }
     return true;
 }
@@ -555,16 +583,44 @@ bool resolve_interfaces(
                           + " (bind a distinct thunk symbol instead)";
                     return false;
                 }
-                if (external) {
-                    // The adapter's name is local; its call shape must match the
-                    // host method exactly (return type, parameter order/types).
+                {
+                    // The binding's call shape must match the interface method
+                    // (return type, parameter count and parameter types). An
+                    // imported interface requires an exact match; a local
+                    // interface may declare a generic `void*` handle parameter
+                    // that a generated concrete-type thunk narrows to `T*`.
+                    const auto is_pointer_type = [&](Hash128 id) {
+                        for (const auto &candidate : module.types)
+                            if (candidate.id == id) return candidate.kind == amc::TypeKind::POINTER;
+                        return false;
+                    };
+                    const auto is_void_pointer_type = [&](Hash128 id) {
+                        if (!is_pointer_type(id)) return false;
+                        for (const auto &ref : module.pointees)
+                            if (ref.pointer == id)
+                                for (const auto &pointee : module.types)
+                                    if (pointee.id == ref.pointee)
+                                        return pointee.kind == amc::TypeKind::PRIMITIVE
+                                            && (pointee.primitive_abi & 0XFFU)
+                                                   == static_cast<uint32_t>(amc::PrimitiveABIKind::AMC_VOID);
+                        return false;
+                    };
                     const auto &method = *ordered[position];
                     bool same = function->return_type == method.return_type
                              && function->params.size() == method.parameters.size();
-                    for (size_t i = 0; same && i < method.parameters.size(); ++i)
-                        same = function->params[i].type_id == method.parameters[i].type_id;
+                    for (size_t i = 0; same && i < method.parameters.size(); ++i) {
+                        const Hash128 adapter_type = function->params[i].type_id;
+                        const Hash128 contract_type = method.parameters[i].type_id;
+                        if (adapter_type == contract_type) continue;
+                        if (!external
+                            && ((is_void_pointer_type(adapter_type) && is_pointer_type(contract_type))
+                                || (is_void_pointer_type(contract_type) && is_pointer_type(adapter_type))))
+                            continue;
+                        same = false;
+                    }
                     if (!same) {
-                        error = "[[implements]].interface_ref adapter signature does not match host method "
+                        error = std::string("[[implements]] adapter signature does not match ")
+                              + (external ? "host interface method " : "interface method ")
                               + method.name
                               + ": "
                               + function_name;

@@ -2,7 +2,8 @@
 name = "rust_container_api"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_container_api.abix"
 language = "rust"
 files = ["rust_container_api.rs"]
 symbols = ["ContainerApi"]
@@ -54,55 +55,55 @@ native = "Option"
 target = "abix_optional_i32"
 element = "i32"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_string_len"
 as = "container_string_len"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_vec_sum"
 as = "container_vec_sum"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_option_value"
 as = "container_option_value"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_str_view_len"
 as = "container_str_view_len"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_slice_sum"
 as = "container_slice_sum"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_points_sum"
 as = "container_points_sum"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_option_point"
 as = "container_option_point"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_option_make"
 as = "container_option_make"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_owned_string"
 as = "container_owned_string"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_owned_points"
 as = "container_owned_points"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_owned_numbers"
 as = "container_owned_numbers"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_take_string"
 as = "container_take_string"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_take_points"
 as = "container_take_points"
 
@@ -117,6 +118,3 @@ params = ["owned-view"]
 
 [thunks]
 output = "container_thunks.rs"
-
-[[export]]
-output = "rust_container_api.abix"

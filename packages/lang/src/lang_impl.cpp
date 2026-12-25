@@ -99,21 +99,33 @@ bool parse_validation_mode(std::string_view value, ValidationMode &mode) {
 bool config_load(const std::string &path, const std::string &expected_language, Config &c, std::string &e) {
     try {
         auto t = toml::parse_file(path);
-        auto *imp = t["import"].as_array();
+        if (t.get("import") != nullptr) {
+            e = "[[import]] was renamed to [[expose]]";
+            return false;
+        }
+        if (t.get("export") != nullptr) {
+            e = "[[export]] was removed; set [[expose]].output instead";
+            return false;
+        }
+        auto *imp = t["expose"].as_array();
         if (!imp || imp->empty()) {
-            e = "configuration needs [[import]]";
+            e = "configuration needs [[expose]]";
             return false;
         }
         if (imp->size() != 1) {
-            e = "MVP supports exactly one [[import]]";
+            e = "MVP supports exactly one [[expose]]";
             return false;
         }
         auto *tab = (*imp)[0].as_table();
+        if (tab != nullptr && tab->get("type") != nullptr) {
+            e = "[[expose]] type capabilities were renamed to [[bring]]";
+            return false;
+        }
         c.language = tab ? tab->get("language")->value_or(std::string{}) : std::string{};
         if (!tab || (!expected_language.empty() && c.language != expected_language)) {
             e = "only "
               + (expected_language.empty() ? std::string("the provider") : expected_language)
-              + " import is supported";
+              + " expose is supported";
             return false;
         }
         if (t.contains("validation")) {
@@ -137,8 +149,65 @@ bool config_load(const std::string &path, const std::string &expected_language, 
         if (symbols)
             for (auto &&v : *symbols)
                 c.symbols.push_back(v.value_or(""));
-        if (auto *ex = t["export"].as_array(); ex && !ex->empty())
-            if (auto *et = (*ex)[0].as_table()) c.output = (*et)["output"].value_or("");
+        const auto append_string_list = [](const toml::node *node, std::vector<std::string> &out,
+                                            const std::string &what, std::string &error) -> bool {
+            if (node == nullptr) return true;
+            if (const auto text = node->value<std::string>()) {
+                if (text->empty()) {
+                    error = what + " must not be empty";
+                    return false;
+                }
+                out.push_back(*text);
+                return true;
+            }
+            if (const auto *array = node->as_array()) {
+                for (const auto &entry : *array) {
+                    const auto text = entry.value<std::string>();
+                    if (!text || text->empty()) {
+                        error = what + " must be a string or array of non-empty strings";
+                        return false;
+                    }
+                    out.push_back(*text);
+                }
+                return true;
+            }
+            error = what + " must be a string or array of strings";
+            return false;
+        };
+        if (!append_string_list((*tab).get("output"), c.outputs, "[[expose]].output", e)) return false;
+        if (!c.outputs.empty()) c.output = c.outputs.front();
+        if (auto *options = t["options"].as_table()) {
+            if (const auto *flag = (*options).get("allow_bring_expose_conflict")) {
+                if (const auto value = flag->value<bool>())
+                    c.allow_bring_expose_conflict = *value;
+                else {
+                    e = "[options].allow_bring_expose_conflict must be a boolean";
+                    return false;
+                }
+            }
+            if (const auto *barrier = (*options).get("exception_barrier")) {
+                if (const auto value = barrier->value<std::string>()) {
+                    if (*value != "none" && *value != "fallback") {
+                        e = "[options].exception_barrier must be \"none\" or \"fallback\"";
+                        return false;
+                    }
+                    c.exception_barrier = *value;
+                } else {
+                    e = "[options].exception_barrier must be a string (\"none\" or \"fallback\")";
+                    return false;
+                }
+            }
+        }
+        if (auto *def = t["default"].as_table()) {
+            c.default_encoding = (*def)["encoding"].value_or("");
+            if (!c.default_encoding.empty()) {
+                uint32_t encoding = 0;
+                if (!amc::string_encoding_from_name(c.default_encoding, encoding)) {
+                    e = "unknown [default].encoding: " + c.default_encoding;
+                    return false;
+                }
+            }
+        }
         if (auto *target = t["target"].as_table()) {
             // `[target]` is no longer a second source of target facts. Keep only
             // the two data-model assertions and reject the removed keys with a
@@ -147,7 +216,7 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                 if ((*target).get(removed) != nullptr) {
                     e = std::string("[target].")
                       + removed
-                      + " was removed; declare the LLVM triple in [[import]].triple and let AMC derive the rest";
+                      + " was removed; declare the LLVM triple in [[expose]].triple and let AMC derive the rest";
                     return false;
                 }
             }
@@ -210,10 +279,22 @@ bool config_load(const std::string &path, const std::string &expected_language, 
             }
         }
         if (auto *thunks = t["thunks"].as_table()) c.thunks_output = (*thunks)["output"].value_or("");
-        if (auto *expose = t["expose"].as_array()) {
-            for (auto &&entry : *expose) {
+        if (auto *bring = t["bring"].as_array()) {
+            for (auto &&entry : *bring) {
                 auto *table = entry.as_table();
-                if (!table) continue;
+                if (!table) {
+                    e = "[[bring]] entries must be tables";
+                    return false;
+                }
+                if ((*table).get("artifact") != nullptr) {
+                    if ((*table).get("type") != nullptr) {
+                        e = "[[bring]] entry cannot mix artifact and type capability";
+                        return false;
+                    }
+                    if (!append_string_list((*table).get("artifact"), c.bring_artifacts, "[[bring]].artifact", e))
+                        return false;
+                    continue;
+                }
                 ExposeDecl decl;
                 decl.type = (*table)["type"].value_or("");
                 if (auto *methods = (*table)["methods"].as_array())
@@ -228,7 +309,12 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                 }
                 decl.destructor = (*table)["destructor"].value_or(true);
                 decl.opaque = (*table)["opaque"].value_or(true);
-                if (!decl.type.empty()) c.exposed.push_back(std::move(decl));
+                if (!decl.type.empty())
+                    c.exposed.push_back(std::move(decl));
+                else {
+                    e = "[[bring]] requires type or artifact";
+                    return false;
+                }
             }
         }
         if (auto *ignore = t["ignore"].as_array()) {
@@ -250,7 +336,11 @@ bool config_load(const std::string &path, const std::string &expected_language, 
         }
         if (auto *rust = t["rust"].as_table()) {
             if ((*rust).get("target") != nullptr) {
-                e = "[rust].target was removed; declare the target in [[import]].triple";
+                e = "[rust].target was removed; declare the target in [[expose]].triple";
+                return false;
+            }
+            if ((*rust).get("expose") != nullptr) {
+                e = "[[rust.expose]] was renamed to [[rust.bring]]";
                 return false;
             }
             c.rust_helper = (*rust)["helper"].value_or("");
@@ -261,7 +351,7 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                     const std::string feature = value.value_or("");
                     if (!feature.empty()) c.rust_features.push_back(feature);
                 }
-            if (auto *expose = (*rust)["expose"].as_array()) {
+            if (auto *expose = (*rust)["bring"].as_array()) {
                 for (auto &&entry : *expose) {
                     auto *table = entry.as_table();
                     if (!table) continue;
@@ -272,8 +362,34 @@ bool config_load(const std::string &path, const std::string &expected_language, 
                 }
             }
         }
+        if (auto *cpp = t["cpp"].as_table()) {
+            if ((*cpp).get("expose") != nullptr) {
+                e = "[[cpp.expose]] was renamed to [[cpp.bring]]";
+                return false;
+            }
+            if (auto *expose = (*cpp)["bring"].as_array()) {
+                for (auto &&entry : *expose) {
+                    auto *table = entry.as_table();
+                    if (!table) continue;
+                    CppExposeDecl decl;
+                    decl.function = (*table)["function"].value_or("");
+                    decl.as = (*table)["as"].value_or("");
+                    if (auto *params = (*table)["params"].as_array()) {
+                        decl.has_params = true;
+                        for (auto &&value : *params)
+                            decl.params.push_back(value.value_or(""));
+                    }
+                    decl.returns = (*table)["returns"].value_or("");
+                    if (!decl.function.empty()) c.cpp_exposed.push_back(std::move(decl));
+                }
+            }
+        }
         if (auto *zig = t["zig"].as_table()) {
-            if (auto *expose = (*zig)["expose"].as_array()) {
+            if ((*zig).get("expose") != nullptr) {
+                e = "[[zig.expose]] was renamed to [[zig.bring]]";
+                return false;
+            }
+            if (auto *expose = (*zig)["bring"].as_array()) {
                 for (auto &&entry : *expose) {
                     auto *table = entry.as_table();
                     if (!table) continue;
@@ -346,8 +462,8 @@ bool config_load(const std::string &path, const std::string &expected_language, 
         // `compile_commands` / `flags` are optional: a source-level frontend
         // (e.g. Rust's `#[repr(C)]` extractor) needs no build flags, and the
         // C++ frontend falls back to a fixed compilation database.
-        if (c.files.empty() || c.symbols.empty()) {
-            e = c.language + " import requires files and symbols";
+        if (c.files.empty()) {
+            e = c.language + " import requires files";
             return false;
         }
         return true;

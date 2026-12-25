@@ -166,31 +166,42 @@ def main() -> int:
         else:
             report.fail("amc --describe-language unknown-language diagnostic", unknown.stderr)
 
-        # New envelope: schema + id + object protocol; legacy INIT above stays valid.
+        # New envelope: schema + id + object protocol; legacy INIT above stays
+        # valid, and the previous abix.plugin/1 schema is accepted for one version.
         new_ipc = (
-            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
-            '{"schema":"abix.plugin/1","id":2,"type":"QUERY_CAPABILITIES"}\n'
-            '{"schema":"abix.plugin/1","id":3,"type":"DESCRIBE"}\n'
-            '{"schema":"abix.plugin/1","id":4,"type":"DONE"}\n'
+            '{"schema":"amc.provider/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"amc.provider/1","id":2,"type":"QUERY_CAPABILITIES"}\n'
+            '{"schema":"amc.provider/1","id":3,"type":"DESCRIBE"}\n'
+            '{"schema":"amc.provider/1","id":4,"type":"DONE"}\n'
         )
         proc = run([bin_path("amc-cpp"), "--ipc"], input=new_ipc)
         if all(
             token in proc.stdout
             for token in (
-                '"schema":"abix.plugin/1"',
+                '"schema":"amc.provider/1"',
                 '"id":1,"type":"READY"',
                 '"protocol":{"major":1',
                 '"type":"CAPABILITIES"',
                 '"type":"DESCRIBE_RESULT"',
             )
         ):
-            report.ok("amc-cpp --ipc speaks the abix.plugin/1 envelope")
+            report.ok("amc-cpp --ipc speaks the amc.provider/1 envelope")
         else:
-            report.fail("amc-cpp --ipc speaks the abix.plugin/1 envelope", proc.stdout + proc.stderr)
+            report.fail("amc-cpp --ipc speaks the amc.provider/1 envelope", proc.stdout + proc.stderr)
+
+        legacy_ipc = (
+            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"abix.plugin/1","id":2,"type":"DONE"}\n'
+        )
+        proc = run([bin_path("amc-cpp"), "--ipc"], input=legacy_ipc)
+        if proc.returncode == 0 and '"schema":"amc.provider/1"' in proc.stdout and '"type":"READY"' in proc.stdout:
+            report.ok("amc-cpp --ipc still accepts the legacy abix.plugin/1 envelope")
+        else:
+            report.fail("amc-cpp --ipc still accepts the legacy abix.plugin/1 envelope", proc.stdout + proc.stderr)
 
         proc = run(
             [bin_path("amc-cpp"), "--ipc"],
-            input='{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":2,"minor":0}}\n',
+            input='{"schema":"amc.provider/1","id":1,"type":"HELLO","protocol":{"major":2,"minor":0}}\n',
         )
         if proc.returncode != 0 and '"code":"PLUGIN-PROTOCOL-MISMATCH"' in proc.stdout:
             report.ok("amc-cpp --ipc rejects an unsupported protocol major")
@@ -198,9 +209,9 @@ def main() -> int:
             report.fail("amc-cpp --ipc rejects an unsupported protocol major", proc.stdout + proc.stderr)
 
         cancel_ipc = (
-            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
-            '{"schema":"abix.plugin/1","id":2,"type":"CANCEL","target":9}\n'
-            '{"schema":"abix.plugin/1","id":3,"type":"DONE"}\n'
+            '{"schema":"amc.provider/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"amc.provider/1","id":2,"type":"CANCEL","target":9}\n'
+            '{"schema":"amc.provider/1","id":3,"type":"DONE"}\n'
         )
         proc = run([bin_path("amc-cpp"), "--ipc"], input=cancel_ipc)
         if '"type":"CANCELLED"' in proc.stdout and '"target":9' in proc.stdout:
@@ -209,9 +220,9 @@ def main() -> int:
             report.fail("amc-cpp --ipc acknowledges CANCEL when idle", proc.stdout + proc.stderr)
 
         bad_project = (
-            '{"schema":"abix.plugin/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
-            '{"schema":"abix.plugin/1","id":2,"type":"PROJECT","input":"/missing/demo.abix","output":"/tmp/demo"}\n'
-            '{"schema":"abix.plugin/1","id":3,"type":"DONE"}\n'
+            '{"schema":"amc.provider/1","id":1,"type":"HELLO","protocol":{"major":1,"minor":0}}\n'
+            '{"schema":"amc.provider/1","id":2,"type":"PROJECT","input":"/missing/demo.abix","output":"/tmp/demo"}\n'
+            '{"schema":"amc.provider/1","id":3,"type":"DONE"}\n'
         )
         proc = run([bin_path("amc-rust"), "--ipc"], input=bad_project)
         if '"code":"PLUGIN-CAPABILITY-FAILED"' in proc.stdout and '"diagnostics"' in proc.stdout:
@@ -338,13 +349,13 @@ def main() -> int:
         mismatch_config = work / "error_set_domain_mismatch.abic.toml"
         mismatch_text = (
             '[package]\nname = "mismatch"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            '[[expose]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            'output = "build/mismatch.abix"\n'
             f'files = ["{(fixtures / "cpp" / "basics" / "amc_test_types.hpp").as_posix()}"]\n'
             'symbols = ["amc_test_compute"]\n'
             '[[error-set]]\nname = "DemoErrors"\ndomain = "0x1003000000000002"\n'
             '[[error]]\nfunction = "amc_test_compute"\n'
             'domain = "0x1003000000000001"\nerror_set = "DemoErrors"\nsuccess = 0\n'
-            '[[export]]\noutput = "build/mismatch.abix"\n'
         )
         mismatch_config.write_text(mismatch_text, encoding="utf-8")
         mismatch = run([str(amc), "build", "-c", str(mismatch_config), "-B", str(work / "error_set_domain_mismatch")])
@@ -421,11 +432,11 @@ def main() -> int:
         overload_header = (fixtures / "cpp" / "templates" / "overloads.hpp").as_posix()
         overload_config.write_text(
             '[package]\nname = "overloads"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            '[[expose]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            'output = "build/overloads.abix"\n'
             f'files = ["{overload_header}"]\nsymbols = ["Overloaded"]\n'
             '[thunks]\noutput = "overload_thunks.cpp"\n'
-            '[[expose]]\ntype = "Overloaded"\nmethods = ["pick"]\nconstructor = []\n'
-            '[[export]]\noutput = "build/overloads.abix"\n',
+            '[[bring]]\ntype = "Overloaded"\nmethods = ["pick"]\nconstructor = []\n',
             encoding="utf-8",
         )
         overload_build = run([str(amc), "build", "-c", str(overload_config), "-B", str(work / "overloads")])
@@ -597,9 +608,9 @@ def main() -> int:
             )
             config.write_text(
                 f'[package]\nname = "{name}"\nversion = "1.0"\n'
-                f'[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+                f'[[expose]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+                f'output = "{name}.abix"\n'
                 f'files = ["{name}.hpp"]\nsymbols = {json.dumps(symbols)}\n'
-                f'[[export]]\noutput = "{name}.abix"\n'
                 f"{ignore_toml}",
                 encoding="utf-8",
             )
@@ -727,21 +738,34 @@ def main() -> int:
             ["overload_call"],
         )
         if overloads is not None:
+            query = run([str(amc), "query", str(overloads), "--function", "overload_call", "--format", "json"])
+            try:
+                matches = json.loads(query.stdout).get("matches", [])
+            except Exception:
+                matches = []
+            symbols = {item.get("symbol") for item in matches if item.get("symbol")}
+            identities = {item.get("identity") for item in matches if item.get("identity")}
+            if len(matches) >= 3 and len(symbols) >= 3 and len(identities) >= 3:
+                report.ok("C++ overloads keep distinct mangled symbols and identities")
+            else:
+                report.fail(
+                    "C++ overloads keep distinct mangled symbols and identities",
+                    f"matches={matches}",
+                )
             rust_out = p0 / "p0_overloads_rust"
             zig_out = p0 / "p0_overloads_zig"
             run([str(amc), "generate", str(overloads), "-l", "rust", "-o", str(rust_out)])
             run([str(amc), "generate", str(overloads), "-l", "zig", "-o", str(zig_out)])
             rust_text = (rust_out / "amc_generated.rs").read_text(encoding="utf-8")
             zig_text = (zig_out / "amc_generated.zig").read_text(encoding="utf-8")
-            rust_names = set(re.findall(r"pub fn (overload_call\w*)\(", rust_text))
-            rust_links = re.findall(r'#\[link_name = "([^"]+)"\]', rust_text)
-            zig_names = set(re.findall(r"pub const (overload_call\w*) =", zig_text))
-            if len(rust_names) >= 3 and len(rust_links) >= 3 and len(zig_names) >= 3:
-                report.ok("C++ overloads keep distinct Rust/Zig names and linker symbols")
+            # Rust/Zig projections expose only C ABI entry points; C++ mangled
+            # source functions (including overloads) stay filtered.
+            if "overload_call" not in rust_text and "overload_call" not in zig_text:
+                report.ok("Rust/Zig projections stay C ABI-only for C++ overloaded source symbols")
             else:
                 report.fail(
-                    "C++ overloads keep distinct Rust/Zig names and linker symbols",
-                    f"rust={sorted(rust_names)} links={rust_links} zig={sorted(zig_names)}",
+                    "Rust/Zig projections stay C ABI-only for C++ overloaded source symbols",
+                    "a C++ mangled overload leaked into the Rust or Zig projection",
                 )
             if rustc:
                 compile_result = run(
@@ -870,9 +894,9 @@ def main() -> int:
         renamed_config = p0 / "renamed.abic.toml"
         renamed_config.write_text(
             '[package]\nname = "p0_renamed"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
-            'files = ["renamed.hpp"]\nsymbols = ["Renamed", "use_renamed"]\n'
-            '[[export]]\noutput = "renamed.abix"\n',
+            '[[expose]]\nlanguage = "cpp"\nflags = ["-std=c++17"]\n'
+            'output = "renamed.abix"\n'
+            'files = ["renamed.hpp"]\nsymbols = ["Renamed", "use_renamed"]\n',
             encoding="utf-8",
         )
         run([str(amc), "build", "-c", str(renamed_config), "-B", str(p0 / "renamed_out")])

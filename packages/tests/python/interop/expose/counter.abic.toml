@@ -2,7 +2,8 @@
 name = "counter_expose"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "counter_expose.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["counter.hpp"]
@@ -10,13 +11,10 @@ symbols = ["Counter"]
 
 # Expose a class as callable capabilities. The frontend generates the C thunks
 # and records them, so no adapter is written by hand.
-[[expose]]
+[[bring]]
 type = "Counter"
 methods = ["get", "add"]
 constructor = ["int"]
 
 [thunks]
 output = "abix_thunks.cpp"
-
-[[export]]
-output = "counter_expose.abix"

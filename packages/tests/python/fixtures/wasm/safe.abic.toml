@@ -2,11 +2,9 @@
 name = "wasm_safe"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "wasm_safe.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["safe.hpp"]
 symbols = ["WasmPoint", "wasm_add", "wasm_make_point"]
-
-[[export]]
-output = "wasm_safe.abix"

@@ -42,14 +42,13 @@ EXPORTED_CONFIG = """\
 name = "demo_api"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "demo.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["api.cppm"]
 symbols = ["demo::Point", "demo::add"]
 
-[[export]]
-output = "demo.abix"
 """
 
 HIDDEN_CONFIG = """\
@@ -57,14 +56,13 @@ HIDDEN_CONFIG = """\
 name = "demo_api"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "hidden.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["api.cppm"]
 symbols = ["demo::Point", "demo::Hidden"]
 
-[[export]]
-output = "hidden.abix"
 """
 
 
@@ -199,7 +197,7 @@ def main() -> int:
 
         # Multi-file C++ module inputs: a `.cppm` that re-exports another
         # module plus module partitions. Imported interfaces come from a
-        # precompiled BMI in `[[import]].flags`, as a real module build does.
+        # precompiled BMI in `[[expose]].flags`, as a real module build does.
         modules = work / "modules"
         modules.mkdir()
         (modules / "base.cppm").write_text(
@@ -222,11 +220,11 @@ def main() -> int:
             return 1
         (modules / "multi.abic.toml").write_text(
             '[package]\nname = "demo_multi"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\n'
+            '[[expose]]\nlanguage = "cpp"\n'
+            'output = "multi.abix"\n'
             'flags = ["-std=c++23", "-fmodule-file=demo.base=base.pcm"]\n'
             'files = ["base.cppm", "main.cppm"]\n'
-            'symbols = ["base::Pair", "base::pair_sum", "demo::Holder", "demo::holder_extra"]\n'
-            '[[export]]\noutput = "multi.abix"\n',
+            'symbols = ["base::Pair", "base::pair_sum", "demo::Holder", "demo::holder_extra"]\n',
             encoding="utf-8",
         )
         multi_build = run([str(amc), "build", "-c", str(modules / "multi.abic.toml"), "-B", str(modules / "out")])
@@ -248,11 +246,11 @@ def main() -> int:
         )
         (modules / "reexp.abic.toml").write_text(
             '[package]\nname = "demo_reexp"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\n'
+            '[[expose]]\nlanguage = "cpp"\n'
+            'output = "reexp.abix"\n'
             'flags = ["-std=c++23", "-fmodule-file=demo.base=base.pcm"]\n'
             'files = ["reexp.cppm"]\n'
-            'symbols = ["base::Pair", "base::pair_sum", "local::local_x"]\n'
-            '[[export]]\noutput = "reexp.abix"\n',
+            'symbols = ["base::Pair", "base::pair_sum", "local::local_x"]\n',
             encoding="utf-8",
         )
         reexp_build = run([str(amc), "build", "-c", str(modules / "reexp.abic.toml"), "-B", str(modules / "reexp-out")])
@@ -287,11 +285,11 @@ def main() -> int:
             return 1
         (modules / "partition.abic.toml").write_text(
             '[package]\nname = "demo_partition"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\n'
+            '[[expose]]\nlanguage = "cpp"\n'
+            'output = "partition.abix"\n'
             'flags = ["-std=c++23", "-fmodule-file=pkg:part=pp.pcm"]\n'
             'files = ["pp.cppm", "pm.cppm"]\n'
-            'symbols = ["part::Part", "part::part_get", "whole::Wrap", "whole::wrap_extra"]\n'
-            '[[export]]\noutput = "partition.abix"\n',
+            'symbols = ["part::Part", "part::part_get", "whole::Wrap", "whole::wrap_extra"]\n',
             encoding="utf-8",
         )
         partition_build = run(
@@ -316,10 +314,10 @@ def main() -> int:
         (modules / "ab.h").write_text("struct HeaderT { int z; };\n", encoding="utf-8")
         (modules / "mixed.abic.toml").write_text(
             '[package]\nname = "demo_mixed"\nversion = "1.0"\n'
-            '[[import]]\nlanguage = "cpp"\nflags = ["-std=c++23"]\n'
+            '[[expose]]\nlanguage = "cpp"\nflags = ["-std=c++23"]\n'
+            'output = "mixed.abix"\n'
             'files = ["a.cppm", "b.cppm", "ab.h"]\n'
-            'symbols = ["A", "B", "HeaderT"]\n'
-            '[[export]]\noutput = "mixed.abix"\n',
+            'symbols = ["A", "B", "HeaderT"]\n',
             encoding="utf-8",
         )
         mixed_build = run([str(amc), "build", "-c", str(modules / "mixed.abic.toml"), "-B", str(modules / "mixed-out")])

@@ -22,14 +22,13 @@ CONFIG = """[package]
 name = "fail_closed"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "out.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["{header}"]
 symbols = {symbols}
 
-[[export]]
-output = "out.abix"
 {extra}
 """
 
@@ -197,18 +196,20 @@ def main() -> int:
         check("not found in the imported files" in result.stderr, "the diagnostic states the symbol was not found")
         check(not (typo / "out" / "out.abix").is_file(), "no artifact is written for a misspelled symbol")
 
-        export_typo = root / "export_typo"
-        export_typo.mkdir()
+        legacy_export = root / "legacy_export"
+        legacy_export.mkdir()
         header, config, result = build(
-            export_typo,
-            "export_typo",
+            legacy_export,
+            "legacy_export",
             "int visible_fn(int);\n",
             ["visible_fn"],
-            extra='\nsymbols = ["visible_fn", "typo_not_here"]\n',
+            extra='\n[[export]]\noutput = "legacy.abix"\n',
         )
-        check(result.returncode != 0, "a misspelled [[export]].symbols entry fails the build", result.stderr)
-        check("typo_not_here" in result.stderr, "the export projection names the misspelled symbol")
-        check(not (export_typo / "out" / "out.abix").is_file(), "no artifact is written for a misspelled export symbol")
+        check(
+            result.returncode != 0 and "[[export]] was removed" in result.stderr,
+            "the removed [[export]] table is rejected with a migration diagnostic",
+            result.stderr,
+        )
 
         cached_symbols = root / "cached_symbols"
         cached_symbols.mkdir()

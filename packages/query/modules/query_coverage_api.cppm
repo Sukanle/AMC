@@ -21,8 +21,8 @@ export namespace skl::amc::query {
 // compiled binary actually carries.
 //
 // `amc diff` only compares two `.abix` files, so a symbol that was never
-// declared (`[[import]].symbols`, `[[expose]]`, a whole header missing from
-// `[[import]].files`) is invisible to it. The binary's dynamic symbol table is
+// declared (`[[expose]].symbols`, `[[expose]]`, a whole header missing from
+// `[[expose]].files`) is invisible to it. The binary's dynamic symbol table is
 // the ground truth for "what the ABI actually is"; this model reports what the
 // binary exports that the artifact does not declare.
 //

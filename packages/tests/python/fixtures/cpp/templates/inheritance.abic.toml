@@ -2,11 +2,9 @@
 name = "inheritance"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "build/inheritance.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["inheritance.hpp"]
 symbols = ["BaseA", "BaseB", "Derived"]
-
-[[export]]
-output = "build/inheritance.abix"

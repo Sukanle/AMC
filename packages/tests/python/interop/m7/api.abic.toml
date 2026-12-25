@@ -2,7 +2,8 @@
 name = "m7_demo"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "m7.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["api.hpp"]
@@ -65,6 +66,3 @@ methods = ["l3_session_get", "l3_session_set"]
 interface = "L3SessionOps"
 type = "L3Session"
 methods = ["l3_session_get", "l3_session_set"]
-
-[[export]]
-output = "m7.abix"

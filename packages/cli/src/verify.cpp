@@ -193,10 +193,19 @@ int cmd_verify(const cmd::ParsedArgs &args, const fs::path &provider) {
 
         try {
             const auto config = toml::parse_file(config_path.string());
-            const auto *imports = config["import"].as_array();
+            if (config.get("import") != nullptr)
+                return fail(
+                    amc::ErrorCategory::CONFIG, "verify", "[[import]] was renamed to [[expose]]", config_path.string());
+            if (config.get("export") != nullptr)
+                return fail(amc::ErrorCategory::CONFIG, "verify",
+                    "[[export]] was removed; set [[expose]].output instead", config_path.string());
+            const auto *imports = config["expose"].as_array();
             if (!imports || imports->size() != 1)
                 return fail(
-                    amc::ErrorCategory::CONFIG, "verify", "MVP requires exactly one [[import]]", config_path.string());
+                    amc::ErrorCategory::CONFIG, "verify", "MVP requires exactly one [[expose]]", config_path.string());
+            if (const auto *first = (*imports)[0].as_table(); first != nullptr && first->get("type") != nullptr)
+                return fail(amc::ErrorCategory::CONFIG, "verify",
+                    "[[expose]] type capabilities were renamed to [[bring]]", config_path.string());
             std::vector<amc::compilation::ExportSpec> exports;
             std::string error;
             if (!amc::compilation::parse_exports(config, exports, error))

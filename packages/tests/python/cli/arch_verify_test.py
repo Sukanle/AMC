@@ -27,15 +27,14 @@ CONFIG = """\
 name = "arch"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "arch.abix"
 language = "cpp"
 triple = "{triple}"
 flags = ["-std=c++17"]
 files = ["api.hpp"]
 symbols = ["Point", "point_area"]
 
-[[export]]
-output = "arch.abix"
 """
 
 ARCH_TRIPLES = {
@@ -160,7 +159,7 @@ def main() -> int:
         r = run([str(amc), "build", "-c", str(conflict_config), "-B", str(policy / "conflict_out")])
         check(
             r.returncode != 0 and "conflicts with a compiler target" in r.stderr,
-            "[[import]].triple rejects a second target source",
+            "[[expose]].triple rejects a second target source",
             r.stderr[-400:],
         )
 

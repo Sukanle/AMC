@@ -2,7 +2,8 @@
 name = "shapes"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "shapes.abix"
 language = "cpp"
 flags = ["-std=c++23"]
 files = ["shapes.hpp"]
@@ -13,12 +14,12 @@ output = "shapes_thunks.cpp"
 
 # Auto-generate the C-ABI method thunks: abix_Square_area(Square*),
 # abix_Circle_area(Circle*).
-[[expose]]
+[[bring]]
 type = "Square"
 methods = ["area"]
 constructor = ["int"]
 
-[[expose]]
+[[bring]]
 type = "Circle"
 methods = ["area"]
 constructor = ["int"]
@@ -39,6 +40,3 @@ methods = ["abix_Square_area"]
 interface = "Shape"
 type = "Circle"
 methods = ["abix_Circle_area"]
-
-[[export]]
-output = "shapes.abix"

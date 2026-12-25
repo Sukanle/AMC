@@ -2,7 +2,8 @@
 name = "rust_box_api"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_box_api.abix"
 language = "rust"
 files = ["rust_box_api.rs"]
 symbols = ["BoxWidget", "box_widget_destroy", "box_widget_live"]
@@ -25,17 +26,14 @@ release = "box_widget_destroy"
 function = "box_widget_value"
 params = ["owned"]
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_widget_make"
 as = "box_widget_make"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_widget_value"
 as = "box_widget_value"
 
 
 [thunks]
 output = "box_thunks.rs"
-
-[[export]]
-output = "rust_box_api.abix"

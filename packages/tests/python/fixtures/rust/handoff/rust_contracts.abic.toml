@@ -2,7 +2,8 @@
 name = "rust_contracts"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_contracts.abix"
 language = "rust"
 files = ["rust_contracts.rs"]
 symbols = [
@@ -34,7 +35,3 @@ status = "return"
 success = 0
 value = 2
 domain = 0x1003000000000001
-
-
-[[export]]
-output = "rust_contracts.abix"

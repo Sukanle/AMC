@@ -127,9 +127,10 @@ def main() -> int:
         )
         config.write_text(
             f'[package]\nname = "corpus_{case.name}"\nversion = "1.0"\n'
-            f'[[import]]\nlanguage = "cpp"\nflags = {json.dumps(case.flags)}\n'
+            f'[[expose]]\nlanguage = "cpp"\nflags = {json.dumps(case.flags)}\n'
+            f'output = "corpus.abix"\n'
             f"files = [{json.dumps(case.header)}]\nsymbols = {json.dumps(case.symbols)}\n"
-            f'[[export]]\noutput = "corpus.abix"\n{ignore_text}',
+            f"{ignore_text}",
             encoding="utf-8",
         )
         result = subprocess.run(

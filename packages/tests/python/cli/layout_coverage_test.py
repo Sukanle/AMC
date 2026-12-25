@@ -49,14 +49,13 @@ CONFIG = """[package]
 name = "layout_demo"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "layout_demo.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["{header}"]
 symbols = ["Widget", "Bits", "use_widget", "use_bits"]
 
-[[export]]
-output = "layout_demo.abix"
 """
 
 
