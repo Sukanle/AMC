@@ -91,8 +91,8 @@ def export_name_probe(bin_dir: str, source_root: str) -> int:
         with open(config, "w", encoding="utf-8") as handle:
             handle.write(
                 '[package]\nname = "export_probe"\nversion = "1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["lib.rs"]\nsymbols = ["source_name"]\n\n'
-                '[[export]]\noutput = "export_probe.abix"\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["lib.rs"]\nsymbols = ["source_name"]\n\n'
+                'output = "export_probe.abix"\n'
             )
         built = subprocess.run(
             [amc, "build", "-c", config, "-B", work],

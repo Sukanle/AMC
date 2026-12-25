@@ -221,7 +221,7 @@ def main() -> int:
 
         # 64-bit only: a 32-bit target is rejected, not projected best-effort.
         config_text = config.read_text(encoding="utf-8")
-        config_text = config_text.replace("[[export]]", "[target]\npointer_bits = 32\n\n[[export]]", 1)
+        config_text = config_text + "\n[target]\npointer_bits = 32\n"
         config32 = work / "rust_demo32.abic.toml"
         config32.write_text(config_text, encoding="utf-8")
         shutil.copyfile(source, work / "rust_demo.rs")

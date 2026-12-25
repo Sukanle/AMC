@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit Rust container contract test for `[[rust.expose]]` + `[[adapt]]`.
+"""Explicit Rust container contract test for `[[rust.bring]]` + `[[adapt]]`.
 
 Usage:
     container_adapt_test.py <amc_bin_dir> [source_root]
@@ -13,11 +13,52 @@ and the test compiles the wrapper with rustc and calls it through ctypes.
 import ctypes
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from buildenv import module_flags, workspace_flags, workspace_ldflags
+
+
+def compiler_runtime_dirs(cxx, workspace):
+    """Library directories for the libstdc++ the workspace compiled and linked with."""
+    dirs = []
+
+    def add(directory):
+        normalized = os.path.normpath(str(directory))
+        if normalized not in dirs:
+            dirs.append(normalized)
+
+    for argument in workspace:
+        if argument.startswith(("-I", "-isystem")):
+            include_dir = argument[8:] if argument.startswith("-isystem") else argument[2:]
+            if include_dir.endswith("/cxx"):
+                library_dir = Path(include_dir).parent / "lib"
+                if library_dir.is_dir():
+                    add(library_dir)
+    if sys.platform not in ("win32", "darwin"):
+        for library in ("libstdc++.so.6", "libgcc_s.so.1"):
+            result = subprocess.run([cxx, "-print-file-name=" + library], capture_output=True, text=True)
+            path = result.stdout.strip()
+            if os.path.isabs(path) and os.path.isfile(path):
+                add(os.path.dirname(path))
+    return dirs
+
+
+def compiler_runtime_rpath(cxx, workspace):
+    """rpath flags for the libstdc++ the workspace compiled and linked with."""
+    return ["-Wl,-rpath," + directory for directory in compiler_runtime_dirs(cxx, workspace)]
+
+
+def zig_target_flags():
+    if sys.platform.startswith("linux"):
+        arch = "aarch64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
+        return ["-target", arch + "-linux-gnu"]
+    return []
 
 
 def exe(name):
@@ -212,23 +253,25 @@ def main():
             )
             check(
                 "class OwnedSpanContainerPoint" in header
-                and "using abix_owned_span_ContainerPoint = ::abix_std::abix_owned_span<void>;" in header,
+                and "using abix_owned_span_ContainerPoint = ::skl::abix::std::abix_owned_span<void>;" in header,
                 "C++ arbitrary-element owned span RAII wrapper is generated",
             )
             check("class OwnedSpanI32" in header, "C++ ABIX-standard owned span RAII wrapper is generated")
             check("template <class T> const T *data() const" in header, "C++ owned span exposes typed data()")
             cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
-            if cxx:
-                include_flags = [
-                    "-I" + work,
-                    "-I" + str(source_root / "include"),
-                    "-I" + str(source_root / "dependencies" / "ABIX" / "include"),
-                    "-I" + str(source_root / "dependencies" / "ABIX" / "MICS" / "include"),
-                    "-I" + str(source_root / "dependencies" / "ABIX" / "MICS" / "HLMD"),
-                ]
+            module = module_flags()
+            workspace = workspace_flags()
+            if cxx and module and workspace:
+                include_flags = ["-std=c++23", *module, *workspace, "-I" + work]
                 cpp_consumer = os.path.join(work, "owner_consumer.cpp")
                 with open(cpp_consumer, "w", encoding="utf-8") as handle:
-                    handle.write("""#include "owner_gen.hpp"
+                    handle.write("""import skl.abix.model;
+import skl.abix.metadata;
+import skl.abix.runtime;
+import skl.abix.std;
+// Native declaration for the record element of abix_optional_ContainerPoint.
+struct ContainerPoint { int x; int y; };
+#include "owner_gen.hpp"
 
 extern "C" {
 void amc_module_set_instance(uint64_t instance);
@@ -259,16 +302,24 @@ int main() {
     return 0;
 }
 """)
-                result = run([cxx, "-std=c++17", "-fsyntax-only"] + include_flags + [cpp_consumer])
+                result = run([cxx, *include_flags, "-fsyntax-only", cpp_consumer])
                 check(result.returncode == 0, "C++ owned view projection compiles", output(result)[-500:])
                 if sys.platform != "win32":
                     cpp_consumer_bin = os.path.join(work, exe("owner_consumer_cpp"))
-                    link = ["-L" + work, "-lrust_container_api", "-Wl,-rpath," + work]
-                    result = run([cxx, "-std=c++17"] + include_flags + [cpp_consumer, "-o", cpp_consumer_bin] + link)
+                    link = [
+                        "-L" + work,
+                        "-lrust_container_api",
+                        "-Wl,-rpath," + work,
+                        *workspace_ldflags(),
+                        *compiler_runtime_rpath(cxx, workspace),
+                    ]
+                    result = run([cxx, *include_flags, cpp_consumer, "-o", cpp_consumer_bin] + link)
                     if check(result.returncode == 0, "C++ owned view consumer linked", output(result)[-500:]):
                         env = dict(os.environ)
-                        env["LD_LIBRARY_PATH"] = work + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-                        env["DYLD_LIBRARY_PATH"] = work + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+                        runtime_dirs = compiler_runtime_dirs(cxx, workspace)
+                        library_path = [work, *runtime_dirs]
+                        env["LD_LIBRARY_PATH"] = os.pathsep.join(library_path + [env.get("LD_LIBRARY_PATH", "")])
+                        env["DYLD_LIBRARY_PATH"] = os.pathsep.join(library_path + [env.get("DYLD_LIBRARY_PATH", "")])
                         result = run([cpp_consumer_bin], env=env)
                         check(
                             result.returncode == 0,
@@ -477,6 +528,7 @@ pub fn main() !void {
                             zig,
                             "build-exe",
                             zig_consumer,
+                            *zig_target_flags(),
                             "-lc",
                             "-L",
                             work,
@@ -664,12 +716,13 @@ pub fn main() !void {
 name = "rust_container_no_adapt"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_container_no_adapt.abix"
 language = "rust"
 files = ["rust_container_api.rs"]
 symbols = ["ContainerApi"]
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_string_len"
 as = "container_string_len"
 
@@ -677,8 +730,6 @@ as = "container_string_len"
 [thunks]
 output = "no_adapt_thunks.rs"
 
-[[export]]
-output = "rust_container_no_adapt.abix"
 """)
         result = run([str(amc), "build", "-c", no_adapt, "-B", os.path.join(work, "no_adapt_out")])
         no_adapt_output = output(result)
@@ -694,9 +745,9 @@ output = "rust_container_no_adapt.abix"
             text = handle.read()
         text = text.replace('[[adapt]]\nnative = "String"\ntarget = "abix_owned_str8"\n\n', "", 1)
         text = text.replace(
-            '[[rust.expose]]\nfunction = "container_string_len"\nas = "container_string_len"',
-            '[[rust.expose]]\nfunction = "container_make_string"\nas = "container_make_string"\n\n'
-            '[[rust.expose]]\nfunction = "container_string_len"\nas = "container_string_len"',
+            '[[rust.bring]]\nfunction = "container_string_len"\nas = "container_string_len"',
+            '[[rust.bring]]\nfunction = "container_make_string"\nas = "container_make_string"\n\n'
+            '[[rust.bring]]\nfunction = "container_string_len"\nas = "container_string_len"',
             1,
         )
         with open(return_config, "w", encoding="utf-8") as handle:
@@ -717,7 +768,8 @@ output = "rust_container_no_adapt.abix"
 name = "rust_container_owned_view_bad"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_container_owned_view_bad.abix"
 language = "rust"
 files = ["rust_container_api.rs"]
 symbols = ["ContainerApi"]
@@ -730,7 +782,7 @@ target = "abix_str8"
 function = "container_take_string"
 params = ["owned-view"]
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_take_string"
 as = "container_take_string"
 
@@ -738,8 +790,6 @@ as = "container_take_string"
 [thunks]
 output = "owned_view_bad_thunks.rs"
 
-[[export]]
-output = "rust_container_owned_view_bad.abix"
 """)
         result = run([str(amc), "build", "-c", owned_view_bad, "-B", os.path.join(work, "owned_view_bad_out")])
         bad_output = output(result)

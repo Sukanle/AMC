@@ -69,15 +69,14 @@ def main():
                 'name = "rust_clongs"',
                 'version = "0.1"',
                 "",
-                "[[import]]",
+                "[[expose]]",
+                'output = "rust_clongs.abix"',
                 'language = "rust"',
                 'triple = "' + triple + '"',
                 'files = ["rust_clongs.rs"]',
                 'symbols = ["RustCLongs"]',
                 "",
                 *target,
-                "[[export]]",
-                'output = "rust_clongs.abix"',
                 "",
             ]
         )

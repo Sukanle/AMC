@@ -1,0 +1,31 @@
+[package]
+name = "rust_attrs"
+version = "0.1"
+
+[[expose]]
+output = "rust_attrs.abix"
+language = "rust"
+files = ["rust_attrs.rs"]
+
+# The source marker for `rust_attrs_add` overrides this conflicting TOML entry.
+[[rust.bring]]
+function = "rust_attrs_add"
+as = "toml_add"
+
+[[rust.bring]]
+function = "rust_attrs_only_toml"
+as = "rust_attrs_only_toml_exported"
+
+# Deliberately invalid TOML contracts: the source `#[abix(...)]` attributes
+# must replace these entries by identity instead of merging both.
+[[owned]]
+type = "RustAttrsOwned"
+create = "missing_create"
+destroy = "missing_destroy"
+
+[[interface]]
+name = "RustAttrsShape"
+methods = ["missing_method"]
+
+[[error]]
+function = "rust_attrs_compute"

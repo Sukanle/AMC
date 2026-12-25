@@ -5,7 +5,7 @@ Usage:
     box_adapt_test.py <amc_bin_dir> [source_root]
 
 Builds a Rust fixture whose ordinary functions take and return `Box<BoxWidget>`.
-`[[rust.expose]]` + `[[adapt]]` turn the boxed value into an owned pointer, and
+`[[rust.bring]]` + `[[adapt]]` turn the boxed value into an owned pointer, and
 the explicit `[[owned]]` / `[[contract]]` declarations name the create/destroy
 pair. The test compiles the provider, generates the Rust projection and runs a
 consumer that exercises the RAII wrapper and ownership transfer.
@@ -13,11 +13,52 @@ consumer that exercises the RAII wrapper and ownership transfer.
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from buildenv import module_flags, workspace_flags, workspace_ldflags
+
+
+def compiler_runtime_dirs(cxx, workspace):
+    """Library directories for the libstdc++ the workspace compiled and linked with."""
+    dirs = []
+
+    def add(directory):
+        normalized = os.path.normpath(str(directory))
+        if normalized not in dirs:
+            dirs.append(normalized)
+
+    for argument in workspace:
+        if argument.startswith(("-I", "-isystem")):
+            include_dir = argument[8:] if argument.startswith("-isystem") else argument[2:]
+            if include_dir.endswith("/cxx"):
+                library_dir = Path(include_dir).parent / "lib"
+                if library_dir.is_dir():
+                    add(library_dir)
+    if sys.platform not in ("win32", "darwin"):
+        for library in ("libstdc++.so.6", "libgcc_s.so.1"):
+            result = subprocess.run([cxx, "-print-file-name=" + library], capture_output=True, text=True)
+            path = result.stdout.strip()
+            if os.path.isabs(path) and os.path.isfile(path):
+                add(os.path.dirname(path))
+    return dirs
+
+
+def compiler_runtime_rpath(cxx, workspace):
+    """rpath flags for the libstdc++ the workspace compiled and linked with."""
+    return ["-Wl,-rpath," + directory for directory in compiler_runtime_dirs(cxx, workspace)]
+
+
+def zig_target_flags():
+    if sys.platform.startswith("linux"):
+        arch = "aarch64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
+        return ["-target", arch + "-linux-gnu"]
+    return []
 
 
 def exe(name):
@@ -235,7 +276,8 @@ fn main() {
 name = "rust_box_owner"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_box_owner.abix"
 language = "rust"
 files = ["rust_box_api.rs"]
 symbols = ["BoxWidget", "box_widget_live"]
@@ -244,11 +286,11 @@ symbols = ["BoxWidget", "box_widget_live"]
 native = "Box"
 target = "abix_owner_BoxWidget"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_widget_make"
 as = "box_widget_make"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_widget_value"
 as = "box_widget_value"
 
@@ -256,8 +298,6 @@ as = "box_widget_value"
 [thunks]
 output = "box_owner_thunks.rs"
 
-[[export]]
-output = "rust_box_owner.abix"
 """)
         result = run([str(amc), "build", "-c", owner_config, "-B", os.path.join(owner_dir, "out")])
         owner_artifact = os.path.join(owner_dir, "out", "rust_box_owner.abix")
@@ -420,6 +460,7 @@ pub fn main() !void {
                                 zig,
                                 "build-exe",
                                 zig_owner,
+                                *zig_target_flags(),
                                 "-lc",
                                 "-L",
                                 owner_dir,
@@ -582,17 +623,16 @@ fn main() {
                     "C++ lease guard is generated",
                 )
                 cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("c++")
-                if cxx:
-                    include_flags = [
-                        "-I" + owner_dir,
-                        "-I" + str(source_root / "include"),
-                        "-I" + str(source_root / "dependencies" / "ABIX" / "include"),
-                        "-I" + str(source_root / "dependencies" / "ABIX" / "MICS" / "include"),
-                        "-I" + str(source_root / "dependencies" / "ABIX" / "MICS" / "HLMD"),
-                    ]
+                module = module_flags()
+                workspace = workspace_flags()
+                if cxx and module and workspace:
+                    include_flags = ["-std=c++23", *module, *workspace, "-I" + owner_dir]
                     cpp_consumer = os.path.join(owner_dir, "owner_consumer.cpp")
                     with open(cpp_consumer, "w", encoding="utf-8") as handle:
-                        handle.write("""#include "owner_gen.hpp"
+                        handle.write("""import skl.abix.model;
+import skl.abix.metadata;
+import skl.abix.runtime;
+#include "owner_gen.hpp"
 
 extern "C" {
 void amc_module_set_instance(uint64_t instance);
@@ -617,16 +657,20 @@ int main() {
     return 0;
 }
 """)
-                    result = run([cxx, "-std=c++17", "-fsyntax-only"] + include_flags + [cpp_consumer])
+                    result = run([cxx, *include_flags, "-fsyntax-only", cpp_consumer])
                     check(result.returncode == 0, "C++ owner handle projection compiles", output(result)[-500:])
                     if sys.platform != "win32":
                         cpp_consumer_bin = os.path.join(owner_dir, exe("consumer_cpp"))
-                        link = ["-L" + owner_dir, "-lrust_box_owner", "-Wl,-rpath," + owner_dir]
-                        result = run(
-                            [cxx, "-std=c++17"] + include_flags + [cpp_consumer, "-o", cpp_consumer_bin] + link
-                        )
+                        link = [
+                            "-L" + owner_dir,
+                            "-lrust_box_owner",
+                            "-Wl,-rpath," + owner_dir,
+                            *workspace_ldflags(),
+                            *compiler_runtime_rpath(cxx, workspace),
+                        ]
+                        result = run([cxx, *include_flags, cpp_consumer, "-o", cpp_consumer_bin] + link)
                         if check(result.returncode == 0, "C++ owner handle consumer linked", output(result)[-500:]):
-                            env = runtime_env(owner_dir)
+                            env = runtime_env(owner_dir, *compiler_runtime_dirs(cxx, workspace))
                             result = run([cpp_consumer_bin], env=env)
                             check(
                                 result.returncode == 0,
@@ -1048,7 +1092,8 @@ fn main() {
 name = "rust_box_auto"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_box_auto.abix"
 language = "rust"
 files = ["rust_box_api.rs"]
 symbols = ["BoxWidget", "box_widget_live"]
@@ -1071,11 +1116,11 @@ release = "auto"
 function = "box_widget_value"
 params = ["owned"]
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_widget_make"
 as = "box_widget_make"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_widget_value"
 as = "box_widget_value"
 
@@ -1083,8 +1128,6 @@ as = "box_widget_value"
 [thunks]
 output = "box_auto_thunks.rs"
 
-[[export]]
-output = "rust_box_auto.abix"
 """)
         result = run([str(amc), "build", "-c", auto_config, "-B", os.path.join(auto_dir, "out")])
         auto_artifact = os.path.join(auto_dir, "out", "rust_box_auto.abix")
@@ -1159,7 +1202,8 @@ fn main() {
 name = "rust_box_panic"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_box_panic.abix"
 language = "rust"
 files = ["rust_box_panic.rs"]
 symbols = ["PanicWidget", "panic_widget_value"]
@@ -1173,8 +1217,6 @@ destroy = "auto"
 [thunks]
 output = "box_panic_thunks.rs"
 
-[[export]]
-output = "rust_box_panic.abix"
 """)
         result = run([str(amc), "build", "-c", panic_config, "-B", os.path.join(work, "panic_out")])
         panic_artifact = os.path.join(work, "panic_out", "rust_box_panic.abix")
@@ -1234,7 +1276,8 @@ fn main() {
 name = "rust_box_dyn"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "rust_box_dyn.abix"
 language = "rust"
 files = ["rust_box_api.rs"]
 symbols = ["BoxWidget", "box_widget_destroy", "box_widget_live"]
@@ -1243,7 +1286,7 @@ symbols = ["BoxWidget", "box_widget_destroy", "box_widget_live"]
 native = "Box"
 target = "*mut BoxWidget"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "box_dyn_make"
 as = "box_dyn_make"
 
@@ -1251,8 +1294,6 @@ as = "box_dyn_make"
 [thunks]
 output = "box_dyn_thunks.rs"
 
-[[export]]
-output = "rust_box_dyn.abix"
 """)
         result = run([str(amc), "build", "-c", dyn_config, "-B", os.path.join(work, "box_dyn_out")])
         dyn_output = output(result)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit `[[rust.expose]]` handoff test.
+"""Explicit `[[rust.bring]]` handoff test.
 
 Usage:
     expose_handoff_test.py <amc_bin_dir> [source_root]
@@ -168,30 +168,32 @@ def main():
         text_symbol_only = text_symbol_only.replace(
             'symbols = ["RustExposePoint"]', 'symbols = ["rust_expose_plain"]', 1
         )
-        text_symbol_only = (
-            text_symbol_only.split("[[rust.expose]]", 1)[0].rstrip()
-            + "\n\n"
-            + text_symbol_only[text_symbol_only.index("[[export]]") :]
-        )
+        text_symbol_only = text_symbol_only.split("[[rust.bring]]", 1)[0].rstrip() + "\n\n"
         with open(symbol_only, "w", encoding="utf-8") as handle:
             handle.write(text_symbol_only)
         r = run([str(amc), "build", "-c", symbol_only, "-B", os.path.join(work, "symbol_only_out")])
         check(
-            r.returncode != 0 and "use [[rust.expose]]" in output(r),
+            r.returncode != 0 and "use [[rust.bring]]" in output(r),
             "plain function in symbols is rejected with a wrapper hint",
             output(r)[-400:],
         )
 
-        # Negative: a wrapper needs an explicit output path.
+        # A wrapper without [thunks] output uses the standard generated/abix layout.
         no_thunks = os.path.join(work, "no_thunks.abic.toml")
         with open(config, encoding="utf-8") as handle:
-            text_no_thunks = handle.read().replace('[thunks]\noutput = "rust_expose_thunks.rs"\n\n', "", 1)
+            text_no_thunks = handle.read().replace('[thunks]\noutput = "rust_expose_thunks.rs"\n', "", 1)
         with open(no_thunks, "w", encoding="utf-8") as handle:
             handle.write(text_no_thunks)
-        r = run([str(amc), "build", "-c", no_thunks, "-B", os.path.join(work, "no_thunks_out")])
+        no_thunks_out = os.path.join(work, "no_thunks_out")
+        r = run([str(amc), "build", "-c", no_thunks, "-B", no_thunks_out])
+        no_thunks_generated = os.path.join(work, "generated", "abix")
         check(
-            r.returncode != 0 and "requires a [thunks] output path" in output(r),
-            "wrapper without [thunks] output is rejected",
+            r.returncode == 0
+            and os.path.isfile(os.path.join(no_thunks_generated, "bridge.rs"))
+            and os.path.isfile(os.path.join(no_thunks_generated, "metadata.c"))
+            and os.path.isfile(os.path.join(no_thunks_generated, "manifest.json"))
+            and os.path.isfile(os.path.join(no_thunks_generated, "rust_expose.abix")),
+            "wrapper without [thunks] output uses generated/abix/bridge.rs",
             output(r)[-400:],
         )
 

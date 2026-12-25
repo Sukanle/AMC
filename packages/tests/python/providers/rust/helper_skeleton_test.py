@@ -667,9 +667,8 @@ def main():
         if amc.is_file():
             config = os.path.join(work, "helper_demo.abic.toml")
             text = fixture_config.read_text(encoding="utf-8")
-            end = text.index("[[export]]")
             helper_toml = helper.replace("\\", "/")
-            text = text[:end] + '[rust]\nhelper = "' + helper_toml + '"\n\n' + text[end:]
+            text = text + '\n[rust]\nhelper = "' + helper_toml + '"\n'
             with open(config, "w", encoding="utf-8") as handle:
                 handle.write(text)
             shutil.copyfile(fixture, os.path.join(work, "rust_demo.rs"))
@@ -707,10 +706,10 @@ def main():
             with open(broken_config, "w", encoding="utf-8") as handle:
                 handle.write(
                     '[package]\nname = "broken_helper"\nversion = "0.1"\n\n'
-                    '[[import]]\nlanguage = "rust"\nfiles = ["broken_helper.rs"]\n'
+                    '[[expose]]\nlanguage = "rust"\nfiles = ["broken_helper.rs"]\n'
+                    'output = "broken_helper.abix"\n'
                     'symbols = ["BrokenHelper"]\n\n'
                     '[rust]\nhelper = "' + helper_toml + '"\n\n'
-                    '[[export]]\noutput = "broken_helper.abix"\n'
                 )
             result = run([str(amc), "build", "-c", broken_config, "-B", os.path.join(work, "broken_out")])
             check(
@@ -722,7 +721,7 @@ def main():
             mismatch_config = os.path.join(work, "mismatch.abic.toml")
             host_c_long = int(document.get("target", {}).get("c_long_bits", 0))
             opposite_c_long = 64 if host_c_long == 32 else 32
-            mismatch_text = text.replace("[[export]]", f"[target]\nc_long_bits = {opposite_c_long}\n\n[[export]]", 1)
+            mismatch_text = text + f"\n[target]\nc_long_bits = {opposite_c_long}\n"
             with open(mismatch_config, "w", encoding="utf-8") as handle:
                 handle.write(mismatch_text)
             result = run([str(amc), "build", "-c", mismatch_config, "-B", os.path.join(work, "mismatch_out")])
@@ -741,14 +740,14 @@ def main():
             import_config = import_dir / "helper_import.abic.toml"
             import_config.write_text(
                 '[package]\nname = "rust_semantic"\nversion = "0.1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["rust_semantic.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["rust_semantic.rs"]\n'
+                'output = "rust_semantic.abix"\n'
                 'symbols = ["Circle", "NestedPoint", "WrapperI32", "Wrapper<u64>", "Buffer<4>", "nested_sum", "rust_status"]\n\n'
                 '[[instantiate]]\ntemplate = "Wrapper"\nargs = ["u64"]\nas = "WrapperU64"\n\n'
                 '[[instantiate]]\ntemplate = "Buffer"\nargs = ["4"]\nas = "Buffer4"\n\n'
                 '[rust]\nhelper = "' + helper_toml + '"\nfeatures = ["default", "fast"]\n\n'
                 '[[error]]\nfunction = "rust_status"\nstatus = "return"\nsuccess = 0\nvalue = -1\n'
-                "domain = 0x1003000000000001\n\n"
-                '[[export]]\noutput = "rust_semantic.abix"\n',
+                "domain = 0x1003000000000001\n\n",
                 encoding="utf-8",
             )
             import_out = import_dir / "out"
@@ -842,12 +841,12 @@ def main():
             workspace_config = workspace_dir / "workspace.abic.toml"
             workspace_config.write_text(
                 '[package]\nname = "rust_workspace_app"\nversion = "0.2.0"\n\n'
-                '[[import]]\nlanguage = "rust"\ntriple = "' + host_triple + '"\nfiles = ["lib.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\ntriple = "' + host_triple + '"\nfiles = ["lib.rs"]\n'
+                'output = "workspace.abix"\n'
                 'symbols = ["WorkspaceApp", "workspace_app_value"]\n\n'
                 '[rust]\nhelper = "' + helper_toml + '"\n'
                 'manifest = "' + str(workspace_manifest).replace("\\", "/") + '"\n'
-                'features = ["extra"]\n\n'
-                '[[export]]\noutput = "workspace.abix"\n',
+                'features = ["extra"]\n\n',
                 encoding="utf-8",
             )
             workspace_out = workspace_dir / "out"
@@ -879,10 +878,10 @@ def main():
             edition_config = edition_dir / "edition.abic.toml"
             edition_config.write_text(
                 '[package]\nname = "edition2024"\nversion = "0.1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["edition2024.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["edition2024.rs"]\n'
+                'output = "edition2024.abix"\n'
                 'symbols = ["Edition2024"]\n\n'
-                '[rust]\nhelper = "' + helper_toml + '"\nedition = "2024"\n\n'
-                '[[export]]\noutput = "edition2024.abix"\n',
+                '[rust]\nhelper = "' + helper_toml + '"\nedition = "2024"\n\n',
                 encoding="utf-8",
             )
             result = run([str(amc), "build", "-c", str(edition_config), "-B", str(edition_dir / "out")])
@@ -913,10 +912,10 @@ def main():
             container_config = container_dir / "container.abic.toml"
             container_config.write_text(
                 '[package]\nname = "rust_containers"\nversion = "0.1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["rust_containers.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["rust_containers.rs"]\n'
+                'output = "rust_containers.abix"\n'
                 'symbols = ["ContainerPayload"]\n\n'
-                '[rust]\nhelper = "' + helper_toml + '"\n\n'
-                '[[export]]\noutput = "rust_containers.abix"\n',
+                '[rust]\nhelper = "' + helper_toml + '"\n\n',
                 encoding="utf-8",
             )
             container_out = container_dir / "out"
@@ -936,10 +935,10 @@ def main():
             selected_config = container_dir / "container_selected.abic.toml"
             selected_config.write_text(
                 '[package]\nname = "rust_containers"\nversion = "0.1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["rust_containers.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["rust_containers.rs"]\n'
+                'output = "rust_containers.abix"\n'
                 'symbols = ["ContainerPayload", "container_option"]\n\n'
-                '[rust]\nhelper = "' + helper_toml + '"\n\n'
-                '[[export]]\noutput = "rust_containers.abix"\n',
+                '[rust]\nhelper = "' + helper_toml + '"\n\n',
                 encoding="utf-8",
             )
             result = run([str(amc), "build", "-c", str(selected_config), "-B", str(container_dir / "selected_out")])
@@ -960,10 +959,10 @@ def main():
             trait_config = trait_dir / "trait.abic.toml"
             trait_config.write_text(
                 '[package]\nname = "rust_trait_object"\nversion = "0.1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["rust_trait_object.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["rust_trait_object.rs"]\n'
+                'output = "rust_trait_object.abix"\n'
                 'symbols = ["DynPayload", "trait_object_name"]\n\n'
-                '[rust]\nhelper = "' + helper_toml + '"\n\n'
-                '[[export]]\noutput = "rust_trait_object.abix"\n',
+                '[rust]\nhelper = "' + helper_toml + '"\n\n',
                 encoding="utf-8",
             )
             result = run([str(amc), "build", "-c", str(trait_config), "-B", str(trait_dir / "out")])
@@ -977,10 +976,10 @@ def main():
             field_config = trait_dir / "trait_field.abic.toml"
             field_config.write_text(
                 '[package]\nname = "rust_trait_object"\nversion = "0.1"\n\n'
-                '[[import]]\nlanguage = "rust"\nfiles = ["rust_trait_object.rs"]\n'
+                '[[expose]]\nlanguage = "rust"\nfiles = ["rust_trait_object.rs"]\n'
+                'output = "rust_trait_field.abix"\n'
                 'symbols = ["DynField"]\n\n'
-                '[rust]\nhelper = "' + helper_toml + '"\n\n'
-                '[[export]]\noutput = "rust_trait_field.abix"\n',
+                '[rust]\nhelper = "' + helper_toml + '"\n\n',
                 encoding="utf-8",
             )
             result = run([str(amc), "build", "-c", str(field_config), "-B", str(trait_dir / "field_out")])

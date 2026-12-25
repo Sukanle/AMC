@@ -51,14 +51,19 @@ module;
 #include <functional>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string_view>
 
 module skl.amc.frontend;
 import skl.amc.lang;
 import skl.amc.core;
+import skl.amc.impl;
 
 namespace skl::amc::lang::rust {
 namespace {
+
+using SourceAttribute = skl::amc::lang::frontend::cpp::SourceAttribute;
+using SourceAttributeArg = skl::amc::lang::frontend::cpp::SourceAttributeArg;
 
 constexpr uint64_t kTypeDomain = 0X54595045;   // "TYPE"
 
@@ -604,7 +609,47 @@ enum class Tok {
 struct Token {
     Tok kind = Tok::END;
     std::string text;
+    size_t offset = 0;
 };
+
+struct SourceMarker {
+    std::string ns;     // amc | abix
+    std::string kind;   // expose
+    std::string name;   // abix(expose, name = "...")
+    std::string file;   // declared file path
+    unsigned line = 0;
+    unsigned column = 0;
+    size_t offset = 0;   // byte offset of the leading `#`
+};
+
+struct SourceError {
+    std::string file;
+    unsigned line = 0;
+    unsigned column = 0;
+    std::string message;
+};
+
+std::pair<unsigned, unsigned> line_column(std::string_view source, size_t offset) {
+    unsigned line = 1;
+    unsigned column = 1;
+    const size_t limit = std::min(offset, source.size());
+    for (size_t i = 0; i < limit; ++i) {
+        if (source[i] == '\n') {
+            ++line;
+            column = 1;
+        } else {
+            ++column;
+        }
+    }
+    return {line, column};
+}
+
+bool plain_identifier(const std::string &value) {
+    if (value.empty() || !(std::isalpha(static_cast<unsigned char>(value[0])) || value[0] == '_')) return false;
+    for (const char c : value)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
 
 bool is_ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
 bool is_ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
@@ -641,6 +686,7 @@ std::vector<Token> lex(const std::string &source) {
             continue;
         }
         if (c == '"') {
+            const size_t start = i;
             size_t j = i + 1;
             std::string value;
             while (j < n && source[j] != '"') {
@@ -651,7 +697,7 @@ std::vector<Token> lex(const std::string &source) {
                     value += source[j++];
                 }
             }
-            tokens.push_back({Tok::STRING, value});
+            tokens.push_back({Tok::STRING, value, start});
             i = j < n ? j + 1 : j;
             continue;
         }
@@ -673,33 +719,35 @@ std::vector<Token> lex(const std::string &source) {
             continue;
         }
         if (is_ident_start(c)) {
+            const size_t start = i;
             size_t j = i;
             while (j < n && is_ident_char(source[j]))
                 ++j;
-            tokens.push_back({Tok::IDENT, source.substr(i, j - i)});
+            tokens.push_back({Tok::IDENT, source.substr(i, j - i), start});
             i = j;
             continue;
         }
         if (std::isdigit(static_cast<unsigned char>(c))) {
+            const size_t start = i;
             size_t j = i;
             while (j < n && (is_ident_char(source[j]) || source[j] == '.'))
                 ++j;
-            tokens.push_back({Tok::NUMBER, source.substr(i, j - i)});
+            tokens.push_back({Tok::NUMBER, source.substr(i, j - i), start});
             i = j;
             continue;
         }
         if (i + 1 < n) {
             const std::string two = source.substr(i, 2);
             if (two == "::" || two == "->" || two == "=>") {
-                tokens.push_back({Tok::PUNCT, two});
+                tokens.push_back({Tok::PUNCT, two, i});
                 i += 2;
                 continue;
             }
         }
-        tokens.push_back({Tok::PUNCT, std::string(1, c)});
+        tokens.push_back({Tok::PUNCT, std::string(1, c), i});
         ++i;
     }
-    tokens.push_back({Tok::END, {}});
+    tokens.push_back({Tok::END, {}, n});
     return tokens;
 }
 
@@ -727,6 +775,8 @@ struct RawItem {
     uint64_t explicit_size = 0;
     uint32_t explicit_align = 0;
     std::vector<uint64_t> explicit_offsets;
+    std::vector<SourceMarker> markers;
+    std::vector<SourceAttribute> attributes;
 };
 
 struct RawFunction {
@@ -737,6 +787,8 @@ struct RawFunction {
     bool extern_c = true;
     bool has_receiver = false;
     bool is_unsafe = false;
+    std::vector<SourceMarker> markers;
+    std::vector<SourceAttribute> attributes;
 };
 
 // Spell a parsed Rust type for the generated wrapper source. The parser keeps
@@ -1152,15 +1204,31 @@ struct Attrs {
     // extern declaration both override the source name as the linker symbol.
     std::string export_name;
     std::string link_name;
+    std::vector<SourceMarker> markers;
+    std::vector<SourceAttribute> attributes;
 };
+
+bool has_amc_expose(const Attrs &attrs) {
+    for (const auto &marker : attrs.markers)
+        if (marker.ns == "amc" && marker.kind == "expose") return true;
+    return false;
+}
+
+// `#[abix(...)]` on a type definition implies `#[repr(C)]` through the
+// proc-macro exactly like `#[amc(expose)]`, so the source scanner accepts the
+// record without requiring an explicit `#[repr(C)]` next to the marker.
+bool has_abix_attribute(const Attrs &attrs) { return !attrs.attributes.empty(); }
 
 class Parser {
 public:
-    explicit Parser(std::vector<Token> tokens)
-        : tokens_(std::move(tokens)) {}
+    Parser(std::vector<Token> tokens, std::string_view source, std::string file)
+        : tokens_(std::move(tokens))
+        , source_(source)
+        , file_(std::move(file)) {}
 
     bool ok() const { return ok_; }
     const std::string &error() const { return error_; }
+    const std::vector<SourceError> &source_errors() const { return source_errors_; }
     std::vector<RawItem> &items() { return items_; }
     std::vector<RawFunction> &functions() { return functions_; }
 
@@ -1171,11 +1239,14 @@ public:
 
 private:
     std::vector<Token> tokens_;
+    std::string_view source_;
+    std::string file_;
     size_t position_ = 0;
     bool ok_ = true;
     std::string error_;
     std::vector<RawItem> items_;
     std::vector<RawFunction> functions_;
+    std::vector<SourceError> source_errors_;
 
     const Token &peek(size_t offset = 0) const {
         static const Token end{Tok::END, {}};
@@ -1250,15 +1321,262 @@ private:
         return out;
     }
 
+    void source_error(size_t offset, std::string message) {
+        const auto [line, column] = line_column(source_, offset);
+        source_errors_.push_back({file_, line, column, std::move(message)});
+    }
+
+    void reject_markers(const Attrs &attrs, const char *context) {
+        for (const auto &marker : attrs.markers) {
+            (void)marker;
+            source_error(marker.offset,
+                std::format("#[{}] is not supported on a {}", marker.ns + "(" + marker.kind + ")", context));
+        }
+        for (const auto &attribute : attrs.attributes)
+            source_errors_.push_back({attribute.file, attribute.line, attribute.column,
+                std::format("#[abix({})] is not supported on a {}", attribute.kind, context)});
+    }
+
+    bool is_contract_attribute(std::string_view kind) const {
+        return kind == "owned"
+            || kind == "contract"
+            || kind == "error"
+            || kind == "error-set"
+            || kind == "interface"
+            || kind == "implements";
+    }
+
+    std::vector<std::vector<Token>> split_top_level(const std::vector<Token> &tokens) const {
+        std::vector<std::vector<Token>> parts;
+        std::vector<Token> current;
+        int depth = 0;
+        for (const Token &token : tokens) {
+            if (token.text == "(" || token.text == "[" || token.text == "{")
+                ++depth;
+            else if (token.text == ")" || token.text == "]" || token.text == "}")
+                --depth;
+            if (depth == 0 && token.text == ",") {
+                parts.push_back(std::move(current));
+                current.clear();
+                continue;
+            }
+            current.push_back(token);
+        }
+        if (!current.empty()) parts.push_back(std::move(current));
+        return parts;
+    }
+
+    // Convert the token sequence of one attribute value into the shared
+    // `SourceAttributeArg` representation validated by the sidecar writer.
+    bool parse_attribute_scalar(const std::vector<Token> &tokens, SourceAttributeArg &arg, size_t offset) {
+        if (tokens.empty()) {
+            source_error(offset, "missing value in #[abix(...)] attribute");
+            return false;
+        }
+        if (tokens.size() == 1) {
+            const Token &token = tokens[0];
+            if (token.kind == Tok::STRING) {
+                arg.kind = SourceAttributeArg::Kind::STRING;
+                arg.value = token.text;
+                return true;
+            }
+            if (token.kind == Tok::NUMBER) {
+                arg.kind = SourceAttributeArg::Kind::INTEGER;
+                arg.value = token.text;
+                return true;
+            }
+            if (token.kind == Tok::IDENT && (token.text == "true" || token.text == "false")) {
+                arg.kind = SourceAttributeArg::Kind::BOOLEAN;
+                arg.value = token.text;
+                return true;
+            }
+        }
+        if (tokens.size() == 2 && tokens[0].text == "-" && tokens[1].kind == Tok::NUMBER) {
+            arg.kind = SourceAttributeArg::Kind::INTEGER;
+            arg.value = "-" + tokens[1].text;
+            return true;
+        }
+        source_error(offset, "unsupported value in #[abix(...)] attribute");
+        return false;
+    }
+
+    bool parse_attribute_value(const std::vector<Token> &tokens, SourceAttributeArg &arg, size_t offset) {
+        if (tokens.size() >= 2 && tokens.front().text == "[" && tokens.back().text == "]") {
+            const std::vector<Token> inner(tokens.begin() + 1, tokens.end() - 1);
+            const auto parts = split_top_level(inner);
+            bool has_table = false;
+            bool has_scalar = false;
+            for (const auto &part : parts) {
+                if (!part.empty() && part.front().text == "{")
+                    has_table = true;
+                else if (!part.empty())
+                    has_scalar = true;
+            }
+            if (has_table && has_scalar) {
+                source_error(offset, "array elements in #[abix(...)] must be all tables or all scalars");
+                return false;
+            }
+            if (has_table) {
+                arg.kind = SourceAttributeArg::Kind::TABLE_ARRAY;
+                for (const auto &part : parts) {
+                    if (part.size() < 2 || part.front().text != "{" || part.back().text != "}") {
+                        source_error(offset, "malformed table in #[abix(...)] attribute array");
+                        return false;
+                    }
+                    const std::vector<Token> body(part.begin() + 1, part.end() - 1);
+                    std::vector<SourceAttributeArg::Field> row;
+                    for (const auto &field_tokens : split_top_level(body)) {
+                        if (field_tokens.empty()) continue;
+                        if (field_tokens.size() < 3
+                            || field_tokens[0].kind != Tok::IDENT
+                            || field_tokens[1].text != "=") {
+                            source_error(offset, "malformed field in #[abix(...)] attribute table");
+                            return false;
+                        }
+                        SourceAttributeArg field;
+                        field.name = field_tokens[0].text;
+                        const std::vector<Token> value(field_tokens.begin() + 2, field_tokens.end());
+                        if (!parse_attribute_scalar(value, field, offset)) return false;
+                        row.push_back({field.name, field.kind, field.value});
+                    }
+                    arg.tables.push_back(std::move(row));
+                }
+                return true;
+            }
+            arg.kind = SourceAttributeArg::Kind::ARRAY;
+            for (const auto &part : parts) {
+                if (part.empty()) continue;
+                SourceAttributeArg item;
+                if (!parse_attribute_scalar(part, item, offset)) return false;
+                arg.items.push_back(item.value);
+            }
+            return true;
+        }
+        if (!tokens.empty() && tokens.front().text == "{") {
+            source_error(offset, "table values in #[abix(...)] must appear inside an array");
+            return false;
+        }
+        return parse_attribute_scalar(tokens, arg, offset);
+    }
+
+    // Parse `#[amc(...)]` / `#[abix(...)]` from the tokens inside the brackets.
+    // `inner` starts with the attribute namespace and includes the enclosing
+    // parentheses of the attribute meta list.
+    void parse_marker(const std::vector<Token> &inner, size_t offset, Attrs &attrs) {
+        const std::string &ns = inner[0].text;
+        if (inner.size() < 3 || inner[1].text != "(" || inner.back().text != ")") {
+            source_error(offset, "malformed source attribute #[ " + ns + "(...) ]");
+            return;
+        }
+        // Split the meta arguments at top-level commas.
+        std::vector<std::vector<Token>> segments;
+        std::vector<Token> current;
+        int depth = 0;
+        for (size_t i = 2; i + 1 < inner.size(); ++i) {
+            const Token &token = inner[i];
+            if (token.text == "(" || token.text == "[" || token.text == "{")
+                ++depth;
+            else if (token.text == ")" || token.text == "]" || token.text == "}")
+                --depth;
+            if (depth == 0 && token.text == ",") {
+                segments.push_back(std::move(current));
+                current.clear();
+                continue;
+            }
+            current.push_back(token);
+        }
+        if (!current.empty() || !segments.empty()) segments.push_back(std::move(current));
+        if (segments.empty()) {
+            source_error(offset, "malformed source attribute #[ " + ns + "(...) ]");
+            return;
+        }
+        std::string kind;
+        if (segments[0].size() == 1) {
+            kind = segments[0][0].text;
+        } else if (segments[0].size() == 3 && segments[0][1].text == "-") {
+            // Rust lexes `error-set` as three tokens; the attribute kind keeps
+            // the ABIX hyphenated spelling shared with the C++ attribute.
+            kind = segments[0][0].text + "-" + segments[0][2].text;
+        } else {
+            source_error(offset, "malformed source attribute #[ " + ns + "(...) ]");
+            return;
+        }
+        const auto [line, column] = line_column(source_, offset);
+        if (ns == "abix" && is_contract_attribute(kind == "error_set" ? "error-set" : kind)) {
+            SourceAttribute attribute;
+            attribute.ns = ns;
+            attribute.kind = kind == "error_set" ? "error-set" : kind;
+            attribute.file = file_;
+            attribute.line = line;
+            attribute.column = column;
+            for (size_t i = 1; i < segments.size(); ++i) {
+                const auto &segment = segments[i];
+                if (segment.size() < 3 || segment[0].kind != Tok::IDENT || segment[1].text != "=") {
+                    source_error(offset, std::format("malformed argument in #[abix({})]", kind));
+                    return;
+                }
+                SourceAttributeArg arg;
+                arg.name = segment[0].text;
+                for (const auto &existing : attribute.args)
+                    if (existing.name == arg.name) {
+                        source_error(offset, std::format("duplicate argument `{}` in #[abix({})]", arg.name, kind));
+                        return;
+                    }
+                const std::vector<Token> value(segment.begin() + 2, segment.end());
+                if (!parse_attribute_value(value, arg, offset)) return;
+                attribute.args.push_back(std::move(arg));
+            }
+            attrs.attributes.push_back(std::move(attribute));
+            return;
+        }
+        if (kind != "expose") {
+            source_error(offset, std::format("unsupported Rust source attribute #[{}({})]", ns, kind));
+            return;
+        }
+        std::string name;
+        bool has_name = false;
+        for (size_t i = 1; i < segments.size(); ++i) {
+            const auto &segment = segments[i];
+            if (segment.size() != 3 || segment[1].text != "=") {
+                source_error(offset, std::format("unsupported argument in #[{}({})]", ns, kind));
+                return;
+            }
+            if (ns == "amc") {
+                source_error(offset, "#[amc(expose)] takes no arguments");
+                return;
+            }
+            if (segment[0].text != "name") {
+                source_error(offset, "unknown argument `" + segment[0].text + "` in #[abix(expose)]");
+                return;
+            }
+            if (has_name) {
+                source_error(offset, "duplicate `name` argument in #[abix(expose)]");
+                return;
+            }
+            if (segment[2].kind != Tok::STRING || segment[2].text.empty()) {
+                source_error(offset, "`name` in #[abix(expose)] must be a non-empty string");
+                return;
+            }
+            name = segment[2].text;
+            has_name = true;
+            if (!plain_identifier(name)) {
+                source_error(offset, "#[abix(expose)] `name` must be a C identifier: " + name);
+                return;
+            }
+        }
+        attrs.markers.push_back({ns, kind, name, file_, line, column, offset});
+    }
+
     Attrs parse_attributes() {
         Attrs attrs;
         while (check("#")) {
+            const size_t attribute_offset = peek().offset;
             advance();
             if (!accept("[")) {
                 fail("malformed attribute");
                 return attrs;
             }
-            std::vector<std::string> inner;
+            std::vector<Token> inner;
             int depth = 1;
             while (!at_end() && depth > 0) {
                 if (check("["))
@@ -1266,49 +1584,51 @@ private:
                 else if (check("]"))
                     --depth;
                 if (depth == 0) break;
-                inner.push_back(peek().text);
+                inner.push_back(peek());
                 advance();
             }
             expect("]", "to close attribute");
-            if (!inner.empty() && inner[0] == "repr") {
+            if (!inner.empty() && (inner[0].text == "amc" || inner[0].text == "abix"))
+                parse_marker(inner, attribute_offset, attrs);
+            if (!inner.empty() && inner[0].text == "repr") {
                 attrs.repr_c = true;
                 for (size_t i = 0; i < inner.size(); ++i) {
-                    if (inner[i] == "transparent") attrs.transparent = true;
-                    if (inner[i] == "packed") {
+                    if (inner[i].text == "transparent") attrs.transparent = true;
+                    if (inner[i].text == "packed") {
                         attrs.packed_align = 1;
-                        if (i + 2 < inner.size() && inner[i + 1] == "(") {
+                        if (i + 2 < inner.size() && inner[i + 1].text == "(") {
                             try {
-                                attrs.packed_align = static_cast<uint32_t>(std::stoul(inner[i + 2]));
+                                attrs.packed_align = static_cast<uint32_t>(std::stoul(inner[i + 2].text));
                             } catch (...) {
                                 attrs.packed_align = 1;
                             }
                         }
                     }
-                    if (inner[i] == "align" && i + 2 < inner.size()) {
+                    if (inner[i].text == "align" && i + 2 < inner.size()) {
                         try {
-                            attrs.align = static_cast<uint32_t>(std::stoul(inner[i + 2]));
+                            attrs.align = static_cast<uint32_t>(std::stoul(inner[i + 2].text));
                         } catch (...) {
                             attrs.align = 0;
                         }
                     }
-                    if (inner[i] == "u8")
+                    if (inner[i].text == "u8")
                         attrs.int_size = 1;
-                    else if (inner[i] == "u16" || inner[i] == "i16")
+                    else if (inner[i].text == "u16" || inner[i].text == "i16")
                         attrs.int_size = 2;
-                    else if (inner[i] == "u32" || inner[i] == "i32")
+                    else if (inner[i].text == "u32" || inner[i].text == "i32")
                         attrs.int_size = 4;
-                    else if (inner[i] == "u64" || inner[i] == "i64")
+                    else if (inner[i].text == "u64" || inner[i].text == "i64")
                         attrs.int_size = 8;
                 }
             }
             // Attribute names may be wrapped in `unsafe(...)` in edition 2024,
             // so scan the token list rather than assuming index zero.
             for (size_t i = 0; i + 2 < inner.size(); ++i) {
-                if (inner[i + 1] != "=") continue;
-                if (inner[i] == "export_name")
-                    attrs.export_name = inner[i + 2];
-                else if (inner[i] == "link_name")
-                    attrs.link_name = inner[i + 2];
+                if (inner[i + 1].text != "=") continue;
+                if (inner[i].text == "export_name")
+                    attrs.export_name = inner[i + 2].text;
+                else if (inner[i].text == "link_name")
+                    attrs.link_name = inner[i + 2].text;
             }
         }
         return attrs;
@@ -1343,7 +1663,7 @@ private:
             return;
         }
         if (accept("type")) {
-            parse_alias();
+            parse_alias(attrs);
             return;
         }
         if (accept("extern")) {
@@ -1356,6 +1676,15 @@ private:
         }
         // Unrecognised item (module, impl, use, macro, ...): skip one token.
         advance();
+    }
+
+    void attach_source_attributes(
+        std::vector<SourceAttribute> &out, const Attrs &attrs, const std::string &declaration, bool is_record) {
+        out = attrs.attributes;
+        for (auto &attribute : out) {
+            attribute.declaration = declaration;
+            attribute.declaration_is_record = is_record;
+        }
     }
 
     void parse_generics_if_any() {
@@ -1373,9 +1702,14 @@ private:
         item.align_override = attrs.align;
         item.packed_align = attrs.packed_align;
         item.transparent = attrs.transparent;
+        item.markers = attrs.markers;
+        attach_source_attributes(item.attributes, attrs, item.name, true);
         // Only `#[repr(...)]` types have a defined ABI; a default-layout Rust
         // struct must never be recorded (its field order/offsets are unstable).
-        const bool accepted = attrs.repr_c;
+        // `#[amc(expose)]` and `#[abix(...)]` expand to (or imply) `#[repr(C)]`
+        // in the proc macro, so the source scanner accepts the marked record as
+        // C layout.
+        const bool accepted = attrs.repr_c || has_amc_expose(attrs) || has_abix_attribute(attrs);
         advance();
         parse_generics_if_any();
         if (accept(";")) {   // unit struct
@@ -1385,7 +1719,8 @@ private:
         if (accept("(")) {   // tuple struct
             uint32_t index = 0;
             while (!at_end() && !check(")")) {
-                parse_attributes();
+                const Attrs field_attrs = parse_attributes();
+                reject_markers(field_attrs, "struct field");
                 RawField field;
                 field.name = std::format("field{}", index++);
                 field.type = collect_type({",", ")"});
@@ -1399,7 +1734,8 @@ private:
         }
         if (!expect("{", "to open struct body")) return;
         while (!at_end() && !check("}")) {
-            parse_attributes();
+            const Attrs field_attrs = parse_attributes();
+            reject_markers(field_attrs, "struct field");
             skip_visibility();
             if (check("}")) break;
             if (!check_kind(Tok::IDENT)) {
@@ -1428,12 +1764,15 @@ private:
         item.name = peek().text;
         item.align_override = attrs.align;
         item.packed_align = attrs.packed_align;
-        const bool accepted = attrs.repr_c;
+        item.markers = attrs.markers;
+        attach_source_attributes(item.attributes, attrs, item.name, true);
+        const bool accepted = attrs.repr_c || has_amc_expose(attrs) || has_abix_attribute(attrs);
         advance();
         parse_generics_if_any();
         if (!expect("{", "to open union body")) return;
         while (!at_end() && !check("}")) {
-            parse_attributes();
+            const Attrs field_attrs = parse_attributes();
+            reject_markers(field_attrs, "union field");
             skip_visibility();
             if (check("}")) break;
             if (!check_kind(Tok::IDENT)) {
@@ -1461,13 +1800,15 @@ private:
         item.kind = RawItem::Kind::ENUM;
         item.name = peek().text;
         item.enum_size = attrs.int_size == 0 ? 4 : attrs.int_size;
+        item.markers = attrs.markers;
+        attach_source_attributes(item.attributes, attrs, item.name, true);
         advance();
         parse_generics_if_any();
         skip_balanced("{", "}");
-        if (attrs.repr_c) items_.push_back(std::move(item));
+        if (attrs.repr_c || has_amc_expose(attrs) || has_abix_attribute(attrs)) items_.push_back(std::move(item));
     }
 
-    void parse_alias() {
+    void parse_alias(const Attrs &attrs = Attrs{}) {
         if (!check_kind(Tok::IDENT)) {
             fail("type alias name expected");
             return;
@@ -1475,6 +1816,8 @@ private:
         RawItem item;
         item.kind = RawItem::Kind::ALIAS;
         item.name = peek().text;
+        item.markers = attrs.markers;
+        attach_source_attributes(item.attributes, attrs, item.name, false);
         advance();
         parse_generics_if_any();
         if (!expect("=", "in type alias")) return;
@@ -1524,6 +1867,7 @@ private:
         RawFunction function;
         function.extern_c = is_c;
         function.is_unsafe = is_unsafe;
+        function.markers = attrs.markers;
         function.symbol = attrs.export_name.empty() ? attrs.link_name : attrs.export_name;
         if (check_kind(Tok::IDENT)) {
             function.name = peek().text;
@@ -1533,13 +1877,17 @@ private:
         if (accept("->")) function.return_type = collect_type({";", "{"});
         accept(";");
         skip_balanced("{", "}");
-        if (!function.name.empty()) functions_.push_back(std::move(function));
+        if (!function.name.empty()) {
+            attach_source_attributes(function.attributes, attrs, function.name, false);
+            functions_.push_back(std::move(function));
+        }
     }
 
     void parse_function(bool is_c = false, bool is_unsafe = false, const Attrs &attrs = Attrs{}) {
         RawFunction function;
         function.extern_c = is_c;
         function.is_unsafe = is_unsafe;
+        function.markers = attrs.markers;
         function.symbol = attrs.export_name.empty() ? attrs.link_name : attrs.export_name;
         if (check_kind(Tok::IDENT)) {
             function.name = peek().text;
@@ -1549,13 +1897,17 @@ private:
         if (accept("->")) function.return_type = collect_type({";", "{"});
         accept(";");
         skip_balanced("{", "}");
-        if (!function.name.empty()) functions_.push_back(std::move(function));
+        if (!function.name.empty()) {
+            attach_source_attributes(function.attributes, attrs, function.name, false);
+            functions_.push_back(std::move(function));
+        }
     }
 
     void parse_parameter_list(std::vector<RawField> &parameters, bool &has_receiver) {
         if (!expect("(", "to open parameter list")) return;
         while (!at_end() && !check(")")) {
-            parse_attributes();
+            const Attrs parameter_attrs = parse_attributes();
+            reject_markers(parameter_attrs, "function parameter");
             const bool reference_receiver = check("&") && (check("self", 1) || (check("mut", 1) && check("self", 2)));
             if (reference_receiver) {
                 // Receiver (`&self`, `&mut self`) — not part of the C ABI.
@@ -1647,7 +1999,7 @@ public:
                 if (function.name != name) continue;
                 matched = true;
                 if (!function.extern_c) {
-                    set_error("function '" + name + "' is not extern \"C\"; use [[rust.expose]] to generate a wrapper");
+                    set_error("function '" + name + "' is not extern \"C\"; use [[rust.bring]] to generate a wrapper");
                 } else {
                     add_function(function);
                 }
@@ -1657,7 +2009,7 @@ public:
             // declaration must fail instead of producing a smaller artifact.
             if (!matched) set_error("symbol '" + name + "' was not found in the imported files");
         }
-        // Explicit [[rust.expose]] functions are selected even when they are not
+        // Explicit [[rust.bring]] functions are selected even when they are not
         // listed in [export] symbols. Wrappers are emitted as `extern "C"` raw
         // functions before this point.
         for (const auto &name : explicit_functions) {
@@ -2381,8 +2733,14 @@ int run_frontend(const char *config_path, const char *output_path) {
             return EXIT_FAILURE;
         }
         std::string source = (*buffer)->getBuffer().str();
-        Parser parser(lex(source));
+        Parser parser(lex(source), source, file);
         parser.parse();
+        if (!parser.source_errors().empty()) {
+            for (const auto &source_error : parser.source_errors())
+                std::print(stderr, "{}:{}:{}: {}\n", source_error.file, source_error.line, source_error.column,
+                    source_error.message);
+            return EXIT_FAILURE;
+        }
         if (!parser.ok()) {
             // The rustc helper is the semantic authority. When it succeeded,
             // advanced syntax the lightweight parser does not model is not a
@@ -2400,6 +2758,156 @@ int run_frontend(const char *config_path, const char *output_path) {
             functions.push_back(std::move(function));
     }
     const std::vector<RawItem> parser_items = items;
+
+    struct SourceExposeInfo {
+        std::string function;
+        std::string name;
+        bool has_amc = false;
+        bool has_abix = false;
+        SourceMarker amc_marker;
+        SourceMarker abix_marker;
+    };
+    using SourceOriginRow = skl::amc::frontend::SourceOrigin;
+    std::vector<SourceExposeInfo> marked_functions;
+    std::unordered_map<std::string, size_t> marked_function_index;
+    std::vector<std::string> marked_types;
+    std::set<std::string> marked_type_set;
+    std::vector<SourceOriginRow> source_origins;
+    std::vector<SourceAttribute> source_attributes;
+    for (const auto &item : items)
+        for (const auto &attribute : item.attributes)
+            source_attributes.push_back(attribute);
+    for (const auto &function : functions)
+        for (const auto &attribute : function.attributes)
+            source_attributes.push_back(attribute);
+
+    for (const auto &item : items) {
+        for (const auto &marker : item.markers) {
+            if (marker.ns == "amc" && marker.kind == "expose") {
+                if (marked_type_set.insert(item.name).second) marked_types.push_back(item.name);
+                source_origins.push_back(
+                    {"expose", item.name, "amc(expose)", "", marker.file, marker.line, marker.column});
+            } else if (marker.ns == "abix" && marker.kind == "expose") {
+                std::print(stderr, "{}:{}:{}: #[abix(expose)] is only supported on free functions\n", marker.file,
+                    marker.line, marker.column);
+                return EXIT_FAILURE;
+            }
+        }
+    }
+    for (const auto &function : functions) {
+        for (const auto &marker : function.markers) {
+            if (marker.kind != "expose") continue;
+            if (function.has_receiver) {
+                std::print(stderr, "{}:{}:{}: #[{}(expose)] methods are not supported yet: {}\n", marker.file,
+                    marker.line, marker.column, marker.ns, function.name);
+                return EXIT_FAILURE;
+            }
+            size_t index = 0;
+            const auto found = marked_function_index.find(function.name);
+            if (found == marked_function_index.end()) {
+                index = marked_functions.size();
+                marked_function_index.emplace(function.name, index);
+                SourceExposeInfo info;
+                info.function = function.name;
+                marked_functions.push_back(std::move(info));
+            } else {
+                index = found->second;
+            }
+            SourceExposeInfo &info = marked_functions[index];
+            if (marker.ns == "amc") {
+                info.has_amc = true;
+                if (info.amc_marker.ns.empty()) info.amc_marker = marker;
+            } else {
+                info.has_abix = true;
+                if (info.abix_marker.ns.empty()) info.abix_marker = marker;
+                if (!marker.name.empty()) {
+                    if (info.name.empty()) {
+                        info.name = marker.name;
+                        info.abix_marker = marker;
+                    } else if (info.name != marker.name) {
+                        std::print(stderr, "{}:{}:{}: conflicting #[abix(expose)] names for {}: {} vs {}\n",
+                            marker.file, marker.line, marker.column, function.name, info.name, marker.name);
+                        return EXIT_FAILURE;
+                    }
+                }
+            }
+        }
+    }
+    std::unordered_map<std::string, std::string> source_symbol_owners;
+    for (const auto &info : marked_functions) {
+        if (info.has_amc)
+            source_origins.push_back({"rust.bring", info.function, "amc(expose)", "", info.amc_marker.file,
+                info.amc_marker.line, info.amc_marker.column});
+        if (info.has_abix)
+            source_origins.push_back({"rust.bring", info.function, "abix(expose)", info.name, info.abix_marker.file,
+                info.abix_marker.line, info.abix_marker.column});
+        if (info.name.empty()) continue;
+        const auto [owner, inserted] = source_symbol_owners.emplace(info.name, info.function);
+        if (!inserted && owner->second != info.function) {
+            std::print(stderr, "#[abix(expose)] entry name `{}` is used by both {} and {}\n", info.name, owner->second,
+                info.function);
+            return EXIT_FAILURE;
+        }
+    }
+    std::vector<amc::lang::RustExposeDecl> effective_rust_exposed;
+    for (const auto &decl : config.rust_exposed)
+        if (!marked_function_index.contains(decl.function)) effective_rust_exposed.push_back(decl);
+    for (const auto &info : marked_functions) {
+        amc::lang::RustExposeDecl decl;
+        decl.function = info.function;
+        decl.as = info.name;
+        effective_rust_exposed.push_back(std::move(decl));
+    }
+    std::vector<std::string> wanted_symbols = config.symbols;
+    for (const auto &name : marked_types)
+        if (std::find(wanted_symbols.begin(), wanted_symbols.end(), name) == wanted_symbols.end())
+            wanted_symbols.push_back(name);
+
+    // Validate and emit the shared `.attrs.toml` sidecar before generating
+    // wrappers. Source owned/contract declarations also feed this frontend's
+    // own wrapper synthesis (auto Box thunks and container contracts).
+    {
+        std::string sidecar_error;
+        if (!skl::amc::frontend::write_source_attribute_sidecar(
+                output_path, source_attributes, source_origins, sidecar_error)) {
+            std::print(stderr, "{}\n", sidecar_error);
+            return EXIT_FAILURE;
+        }
+    }
+    const auto attribute_string = [](const SourceAttribute &attribute, const char *name, const std::string &fallback) {
+        for (const auto &arg : attribute.args) {
+            if (arg.name != name) continue;
+            if (arg.kind == SourceAttributeArg::Kind::STRING) return arg.value;
+            return std::string{};
+        }
+        return fallback;
+    };
+    for (const auto &attribute : source_attributes) {
+        if (attribute.kind == "owned") {
+            amc::lang::OwnedDecl decl;
+            decl.type = attribute_string(
+                attribute, "type", attribute.declaration_is_record ? attribute.declaration : std::string{});
+            if (decl.type.empty()) continue;
+            decl.create = attribute_string(attribute, "create", "");
+            decl.destroy = attribute_string(attribute, "destroy", "");
+            decl.semantics = attribute_string(attribute, "semantics", "");
+            std::erase_if(config.owned, [&](const amc::lang::OwnedDecl &existing) {
+                return type_name_matches(existing.type, decl.type) || type_name_matches(decl.type, existing.type);
+            });
+            config.owned.push_back(std::move(decl));
+        } else if (attribute.kind == "contract") {
+            amc::lang::ContractDecl decl;
+            decl.function = attribute_string(attribute, "function", attribute.declaration);
+            if (decl.function.empty()) continue;
+            decl.returns = attribute_string(attribute, "returns", "");
+            decl.release = attribute_string(attribute, "release", "");
+            for (const auto &arg : attribute.args)
+                if (arg.name == "params" && arg.kind == SourceAttributeArg::Kind::ARRAY) decl.params = arg.items;
+            std::erase_if(config.contracts,
+                [&](const amc::lang::ContractDecl &existing) { return existing.function == decl.function; });
+            config.contracts.push_back(std::move(decl));
+        }
+    }
 
     std::vector<std::string> exposed_names;
     std::string wrapper_source;
@@ -2484,7 +2992,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             }
         }
     }
-    for (const auto &decl : config.rust_exposed) {
+    for (const auto &decl : effective_rust_exposed) {
         const RawFunction *source = nullptr;
         for (const auto &function : functions) {
             if (function.name == decl.function) {
@@ -2493,16 +3001,16 @@ int run_frontend(const char *config_path, const char *output_path) {
             }
         }
         if (source == nullptr) {
-            std::print(stderr, "[[rust.expose]] function not found: {}\n", decl.function);
+            std::print(stderr, "[[rust.bring]] function not found: {}\n", decl.function);
             return EXIT_FAILURE;
         }
         if (source->has_receiver) {
-            std::print(stderr, "[[rust.expose]] methods are not supported yet: {}\n", decl.function);
+            std::print(stderr, "[[rust.bring]] methods are not supported yet: {}\n", decl.function);
             return EXIT_FAILURE;
         }
         const std::string exported = decl.as.empty() ? decl.function : decl.as;
         if (!exposed_seen.emplace(exported, true).second) {
-            std::print(stderr, "[[rust.expose]] duplicate exported name: {}\n", exported);
+            std::print(stderr, "[[rust.bring]] duplicate exported name: {}\n", exported);
             return EXIT_FAILURE;
         }
 
@@ -2516,14 +3024,14 @@ int run_frontend(const char *config_path, const char *output_path) {
                                            && param_contract->params[i] == "owned-view";
             if (type.kind == ContainerKind::NONE) {
                 if (owned_view_parameter) {
-                    std::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
+                    std::print(stderr, "[[rust.bring]] owned-view parameter '{}' must be String or Vec\n",
                         spell_type(source->parameters[i].type));
                     return EXIT_FAILURE;
                 }
                 continue;
             }
             if (owned_view_parameter && type.kind != ContainerKind::STRING && type.kind != ContainerKind::VEC) {
-                std::print(stderr, "[[rust.expose]] owned-view parameter '{}' must be String or Vec\n",
+                std::print(stderr, "[[rust.bring]] owned-view parameter '{}' must be String or Vec\n",
                     spell_type(source->parameters[i].type));
                 return EXIT_FAILURE;
             }
@@ -2531,7 +3039,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             if (adapt == nullptr) {
                 if (owned_view_parameter) {
                     std::print(stderr,
-                        "[[rust.expose]] owned-view parameter '{}' requires an owned view [[adapt]] target\n",
+                        "[[rust.bring]] owned-view parameter '{}' requires an owned view [[adapt]] target\n",
                         spell_type(source->parameters[i].type));
                     return EXIT_FAILURE;
                 }
@@ -2543,7 +3051,7 @@ int run_frontend(const char *config_path, const char *output_path) {
             if (type.kind == ContainerKind::BOX) {
                 if (fat_pointer_element(element)) {
                     std::print(
-                        stderr, "[[rust.expose]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
+                        stderr, "[[rust.bring]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
                     return EXIT_FAILURE;
                 }
                 if (owner_handle_target(adapt->target)) {
@@ -2555,20 +3063,20 @@ int run_frontend(const char *config_path, const char *output_path) {
                 const std::string pointee = pointer_pointee(tokens_of(adapt->target));
                 if (!type_name_matches(pointee, element)) {
                     std::print(
-                        stderr, "[[rust.expose]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
+                        stderr, "[[rust.bring]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
                     return EXIT_FAILURE;
                 }
                 const amc::lang::OwnedDecl *owned = find_owned(config, element);
                 if (owned == nullptr || owned->destroy.empty()) {
                     std::print(stderr,
-                        "[[rust.expose]] Box parameter '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
+                        "[[rust.bring]] Box parameter '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
                         decl.function, element);
                     return EXIT_FAILURE;
                 }
                 const amc::lang::ContractDecl *contract = find_contract(config, decl.function);
                 if (contract == nullptr || i >= contract->params.size() || contract->params[i] != "owned") {
                     std::print(stderr,
-                        "[[rust.expose]] Box parameter '{}' requires [[contract]] params[{}] = \"owned\"\n",
+                        "[[rust.bring]] Box parameter '{}' requires [[contract]] params[{}] = \"owned\"\n",
                         decl.function, i);
                     return EXIT_FAILURE;
                 }
@@ -2579,7 +3087,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 if (type.kind == ContainerKind::STRING) {
                     if (!owned_string_target(adapt->target)) {
                         std::print(
-                            stderr, "[[rust.expose]] owned-view String parameter requires an abix_owned_str target\n");
+                            stderr, "[[rust.bring]] owned-view String parameter requires an abix_owned_str target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_string_item(
@@ -2597,7 +3105,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 } else {
                     if (!owned_span_target(adapt->target)) {
                         std::print(
-                            stderr, "[[rust.expose]] owned-view Vec parameter requires an abix_owned_span target\n");
+                            stderr, "[[rust.bring]] owned-view Vec parameter requires an abix_owned_span target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_span_item(
@@ -2636,7 +3144,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                     adapt->element.empty() ? return_container.element : compact_spelling(adapt->element);
                 if (fat_pointer_element(element)) {
                     std::print(
-                        stderr, "[[rust.expose]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
+                        stderr, "[[rust.bring]] Box<dyn Trait> is a fat pointer; use an opaque handle contract\n");
                     return EXIT_FAILURE;
                 }
                 if (owner_handle_target(adapt->target)) {
@@ -2654,20 +3162,20 @@ int run_frontend(const char *config_path, const char *output_path) {
                     const std::string pointee = pointer_pointee(tokens_of(adapt->target));
                     if (!type_name_matches(pointee, element)) {
                         std::print(
-                            stderr, "[[rust.expose]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
+                            stderr, "[[rust.bring]] Box target '*mut {}' does not match Box<{}>\n", pointee, element);
                         return EXIT_FAILURE;
                     }
                     const amc::lang::OwnedDecl *owned = find_owned(config, element);
                     if (owned == nullptr || owned->destroy.empty()) {
                         std::print(stderr,
-                            "[[rust.expose]] Box return '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
+                            "[[rust.bring]] Box return '{}' requires [[owned]] type = \"{}\" with a destroy entry\n",
                             decl.function, element);
                         return EXIT_FAILURE;
                     }
                     const amc::lang::ContractDecl *contract = find_contract(config, decl.function);
                     if (contract == nullptr || contract->returns != "owned" || contract->release.empty()) {
                         std::print(stderr,
-                            "[[rust.expose]] Box return '{}' requires [[contract]] returns = \"owned\" and release\n",
+                            "[[rust.bring]] Box return '{}' requires [[contract]] returns = \"owned\" and release\n",
                             decl.function);
                         return EXIT_FAILURE;
                     }
@@ -2699,7 +3207,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                 std::string boundary_error;
                 if (return_container.kind == ContainerKind::STRING) {
                     if (!owned_string_target(adapt->target)) {
-                        std::print(stderr, "[[rust.expose]] String return requires an abix_owned_str target\n");
+                        std::print(stderr, "[[rust.bring]] String return requires an abix_owned_str target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_string_item(
@@ -2719,7 +3227,7 @@ int run_frontend(const char *config_path, const char *output_path) {
                     return_owned_string = true;
                 } else {
                     if (!owned_span_target(adapt->target)) {
-                        std::print(stderr, "[[rust.expose]] Vec return requires an abix_owned_span target\n");
+                        std::print(stderr, "[[rust.bring]] Vec return requires an abix_owned_span target\n");
                         return EXIT_FAILURE;
                     }
                     if (!ensure_owned_span_item(
@@ -2743,13 +3251,13 @@ int run_frontend(const char *config_path, const char *output_path) {
                 return_payload = element;
                 any_adapted = true;
             } else {
-                std::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
+                std::print(stderr, "[[rust.bring]] container return '{}' needs an explicit owned contract\n",
                     spell_type(source->return_type));
                 return EXIT_FAILURE;
             }
         } else if (return_container.kind != ContainerKind::NONE
                    && find_adapt(return_container, config.adaptations, true) != nullptr) {
-            std::print(stderr, "[[rust.expose]] container return '{}' needs an explicit owned contract\n",
+            std::print(stderr, "[[rust.bring]] container return '{}' needs an explicit owned contract\n",
                 spell_type(source->return_type));
             return EXIT_FAILURE;
         }
@@ -2915,41 +3423,6 @@ int run_frontend(const char *config_path, const char *output_path) {
         exposed_names.push_back(exported);
     }
 
-    if (!wrapper_source.empty()) {
-        // Owner handles carry the creator's module instance so a Host can
-        // associate them with the module it loaded. The Host calls this setter
-        // after loading the provider and before creating any owner.
-        wrapper_source =
-            "static __AMC_MODULE_INSTANCE: core::sync::atomic::AtomicU64 =\n"
-            "    core::sync::atomic::AtomicU64::new(0);\n\n"
-            "#[export_name = \"amc_module_set_instance\"]\n"
-            "pub extern \"C\" fn __amc_set_module_instance(instance: u64) {\n"
-            "    __AMC_MODULE_INSTANCE.store(instance, core::sync::atomic::Ordering::Release);\n"
-            "}\n\n"
-            + wrapper_source;
-        if (config.thunks_output.empty()) {
-            std::print(stderr, "[[rust.expose]] requires a [thunks] output path\n");
-            return EXIT_FAILURE;
-        }
-        llvm::SmallString<256> path(base);
-        llvm::sys::path::append(path, config.thunks_output);
-        std::error_code ec;
-        llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_Text);
-        if (ec) {
-            std::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), ec.message());
-            return EXIT_FAILURE;
-        }
-        out << "// Generated by `amc` - explicit Rust export wrappers for [[rust.expose]].\n"
-               "// Compile this file as a module in the same crate as the source functions.\n\n";
-        out << boundary_source;
-        out << wrapper_source;
-        out.close();
-        if (out.has_error()) {
-            std::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), out.error().message());
-            return EXIT_FAILURE;
-        }
-    }
-
     std::unordered_map<std::string, std::string> helper_names;
     if (helper.loaded) {
         merge_helper_types(helper, items, helper_names);
@@ -2958,7 +3431,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         // layouts it derives with the rustc helper for every type both views
         // resolved; the helper layout wins, but a mismatch is a real bug.
         Builder parser_builder(parser_items, {}, target);
-        amc::ABIModule parser_module = parser_builder.build(config.symbols, exposed_names);
+        amc::ABIModule parser_module = parser_builder.build(wanted_symbols, exposed_names);
         parser_module.validation = static_cast<uint32_t>(config.validation);
         if (parser_builder.ok()) {
             const std::string mismatches = cross_validate_helper(helper, parser_module);
@@ -2968,7 +3441,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     }
 
     Builder builder(std::move(items), std::move(functions), target);
-    amc::ABIModule module = builder.build(config.symbols, exposed_names);
+    amc::ABIModule module = builder.build(wanted_symbols, exposed_names);
     module.validation = static_cast<uint32_t>(config.validation);
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
     if (!builder.ok()) {
@@ -2979,6 +3452,174 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (!amc::write_abix(module, output_path, error)) {
         std::print(stderr, "{}\n", error);
         return EXIT_FAILURE;
+    }
+
+    const auto rust_string_literal = [](const std::string &value) {
+        std::string out = "\"";
+        for (const char c : value) {
+            switch (c) {
+                case '\\': out += "\\\\"; break;
+                case '"':  out += "\\\""; break;
+                case '\n': out += "\\n"; break;
+                case '\r': out += "\\r"; break;
+                case '\t': out += "\\t"; break;
+                default:   out.push_back(c); break;
+            }
+        }
+        out += '"';
+        return out;
+    };
+    const bool has_source_attributes = !source_attributes.empty() || !marked_types.empty() || !marked_functions.empty();
+    std::string layout_source;
+    if (has_source_attributes) {
+        std::map<std::string, RawItem::Kind> item_kinds;
+        for (const auto &item : parser_items)
+            item_kinds.emplace(item.name, item.kind);
+        struct LayoutType {
+            const amc::Type *type = nullptr;
+            RawItem::Kind kind = RawItem::Kind::RECORD;
+            std::vector<const amc::Field *> fields;
+        };
+        std::vector<LayoutType> layout_types;
+        for (const auto &type : module.types) {
+            const auto found = item_kinds.find(type.name);
+            if (found == item_kinds.end()) continue;
+            if (type.kind != amc::TypeKind::RECORD
+                && type.kind != amc::TypeKind::ENUM
+                && type.kind != amc::TypeKind::ALIAS)
+                continue;
+            LayoutType entry;
+            entry.type = &type;
+            entry.kind = found->second;
+            if (found->second == RawItem::Kind::RECORD)
+                for (uint32_t i = 0; i < type.field_count; ++i) {
+                    const auto &field = module.fields[type.field_begin + i];
+                    if (field.name.empty() || (field.flags & amc::field_base) != 0) continue;
+                    entry.fields.push_back(&field);
+                }
+            layout_types.push_back(std::move(entry));
+        }
+        std::string tables;
+        tables += "// Generated source-attribute metadata tables and layout assertions.\n";
+        tables += "// If a source type's Rust layout differs from the `.abix` contract, this\n";
+        tables += "// file fails to compile instead of exporting a mismatched ABI.\n";
+        tables += "pub struct AmcFieldLayout {\n    pub name: &'static str,\n    pub offset: usize,\n}\n";
+        tables +=
+            "pub struct AmcTypeLayout {\n    pub name: &'static str,\n    pub size: usize,\n"
+            "    pub align: usize,\n    pub field_count: usize,\n"
+            "    pub fields: &'static [AmcFieldLayout],\n}\n";
+        tables +=
+            "pub struct AmcFunctionMetadata {\n    pub name: &'static str,\n    pub symbol: &'static str,\n"
+            "    pub param_count: usize,\n    pub return_type: &'static str,\n}\n\n";
+        for (size_t i = 0; i < layout_types.size(); ++i) {
+            const LayoutType &entry = layout_types[i];
+            const std::string &name = entry.type->name;
+            const std::string crate_name = "crate::" + name;
+            tables += std::format("const AMC_EXPECTED_FIELDS_{}: &[AmcFieldLayout] = &[\n", i);
+            for (const amc::Field *field : entry.fields)
+                tables += std::format("    AmcFieldLayout {{ name: {}, offset: {} }},\n",
+                    rust_string_literal(field->name), field->offset);
+            tables += "];\n";
+            tables += std::format("const AMC_REFLECTED_FIELDS_{}: &[AmcFieldLayout] = &[\n", i);
+            for (const amc::Field *field : entry.fields)
+                tables += std::format("    AmcFieldLayout {{ name: {}, offset: core::mem::offset_of!({}, {}) }},\n",
+                    rust_string_literal(field->name), crate_name, field->name);
+            tables += "];\n";
+            tables += std::format(
+                "const _: () = assert!(core::mem::size_of::<{}>() == {}, \"AMC layout mismatch: {}.size\");\n",
+                crate_name, entry.type->size, name);
+            tables += std::format(
+                "const _: () = assert!(core::mem::align_of::<{}>() == {}, \"AMC layout mismatch: {}.align\");\n",
+                crate_name, entry.type->align == 0 ? 1 : entry.type->align, name);
+            for (const amc::Field *field : entry.fields)
+                tables += std::format(
+                    "const _: () = assert!(core::mem::offset_of!({}, {}) == {}, \"AMC layout mismatch: {}.{} "
+                    "offset\");\n",
+                    crate_name, field->name, field->offset, name, field->name);
+        }
+        tables += "\npub const AMC_EXPECTED_TYPES: &[AmcTypeLayout] = &[\n";
+        for (size_t i = 0; i < layout_types.size(); ++i) {
+            const LayoutType &entry = layout_types[i];
+            tables += std::format(
+                "    AmcTypeLayout {{ name: {}, size: {}, align: {}, field_count: {}, fields: AMC_EXPECTED_FIELDS_{} "
+                "}},\n",
+                rust_string_literal(entry.type->name), entry.type->size, entry.type->align == 0 ? 1 : entry.type->align,
+                entry.fields.size(), i);
+        }
+        tables += "];\n";
+        tables += "pub const AMC_REFLECTED_TYPES: &[AmcTypeLayout] = &[\n";
+        for (size_t i = 0; i < layout_types.size(); ++i) {
+            const LayoutType &entry = layout_types[i];
+            const std::string crate_name = "crate::" + entry.type->name;
+            tables += std::format(
+                "    AmcTypeLayout {{ name: {}, size: core::mem::size_of::<{}>(), align: core::mem::align_of::<{}>(), "
+                "field_count: {}, fields: AMC_REFLECTED_FIELDS_{} }},\n",
+                rust_string_literal(entry.type->name), crate_name, crate_name, entry.fields.size(), i);
+        }
+        tables += "];\n\n";
+        tables += "pub const AMC_FUNCTIONS: &[AmcFunctionMetadata] = &[\n";
+        for (const auto &function : module.functions) {
+            std::string return_type;
+            for (const auto &type : module.types)
+                if (type.id == function.return_type) {
+                    return_type = type.name;
+                    break;
+                }
+            tables +=
+                std::format("    AmcFunctionMetadata {{ name: {}, symbol: {}, param_count: {}, return_type: {} }},\n",
+                    rust_string_literal(function.name),
+                    rust_string_literal(function.symbol.empty() ? function.name : function.symbol),
+                    function.params.size(), rust_string_literal(return_type));
+        }
+        tables += "];\n";
+        layout_source = std::move(tables);
+    }
+
+    if (!boundary_source.empty() || !wrapper_source.empty() || !layout_source.empty()) {
+        if (!wrapper_source.empty()) {
+            // Owner handles carry the creator's module instance so a Host can
+            // associate them with the module it loaded. The Host calls this setter
+            // after loading the provider and before creating any owner.
+            wrapper_source =
+                "static __AMC_MODULE_INSTANCE: core::sync::atomic::AtomicU64 =\n"
+                "    core::sync::atomic::AtomicU64::new(0);\n\n"
+                "#[export_name = \"amc_module_set_instance\"]\n"
+                "pub extern \"C\" fn __amc_set_module_instance(instance: u64) {\n"
+                "    __AMC_MODULE_INSTANCE.store(instance, core::sync::atomic::Ordering::Release);\n"
+                "}\n\n"
+                + wrapper_source;
+        }
+        llvm::SmallString<256> path(base);
+        if (config.thunks_output.empty()) {
+            llvm::sys::path::append(path, "generated");
+            llvm::sys::path::append(path, "abix");
+            llvm::sys::path::append(path, "bridge.rs");
+        } else {
+            llvm::sys::path::append(path, config.thunks_output);
+        }
+        const llvm::StringRef parent = llvm::sys::path::parent_path(path);
+        if (!parent.empty()) {
+            if (const std::error_code dir_ec = llvm::sys::fs::create_directories(parent)) {
+                std::print(stderr, "cannot create thunk directory: {}: {}\n", parent.str(), dir_ec.message());
+                return EXIT_FAILURE;
+            }
+        }
+        std::error_code ec;
+        llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_Text);
+        if (ec) {
+            std::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), ec.message());
+            return EXIT_FAILURE;
+        }
+        out << "// Generated by `amc` - Rust export wrappers for [[rust.bring]] / #[amc(expose)].\n"
+               "// Compile this file as a module in the same crate as the source functions.\n\n";
+        out << boundary_source;
+        out << wrapper_source;
+        out << layout_source;
+        out.close();
+        if (out.has_error()) {
+            std::print(stderr, "cannot write thunk source: {}: {}\n", path.str().str(), out.error().message());
+            return EXIT_FAILURE;
+        }
     }
 
     // Import the ABI entities into Semantic IR and write the sidecar next to
