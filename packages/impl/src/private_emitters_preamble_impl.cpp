@@ -46,6 +46,7 @@ int Emit::preamble(std::string &error) {
     bool any_owned_string = false;
     bool any_owned_span = false;
     bool any_string_view = false;
+    bool any_optional = false;
     for (const auto &lowering : _m.lowerings) {
         const auto kind = static_cast<amc::LoweringKind>(lowering.kind);
         if (kind == amc::LoweringKind::OWNER) any_owner_handle = true;
@@ -58,6 +59,9 @@ int Emit::preamble(std::string &error) {
             type.name.rfind("abix_owned_text_", 0) == 0 || type.name.rfind("abix_owned_str", 0) == 0;
         any_string_view = any_string_view || string_type || owned_string_type;
         any_owned_string = any_owned_string || owned_string_type;
+        any_optional = any_optional
+                    || type.name.rfind("abix_optional_", 0) == 0
+                    || type.name.find("abix_optional<") != std::string::npos;
     }
     bool any_interface_proxy = false;
     for (const auto &record : _m.interfaces)
@@ -94,7 +98,7 @@ int Emit::preamble(std::string &error) {
             "export import skl.abix.model;\n"
             "export import skl.abix.metadata;\n"
             "export import skl.abix.runtime;\n");
-        if (any_string_view || any_owned_span) _o.print("export import skl.abix.std;\n");
+        if (any_string_view || any_owned_span || any_optional) _o.print("export import skl.abix.std;\n");
         if (!_m.interfaces.empty() || any_interface_proxy) _o.print("export import skl.abix.interface;\n");
         if (!_m.interfaces.empty()) _o.print("export import skl.mics;\n");
         _o.print("\nexport namespace skl::amc::generated {{\ninline namespace {} {{\n", package);
@@ -121,7 +125,7 @@ int Emit::preamble(std::string &error) {
         "import skl.abix.model;\n"
         "import skl.abix.metadata;\n"
         "import skl.abix.runtime;\n");
-    if (any_string_view || any_owned_span) _o.print("import skl.abix.std;\n");
+    if (any_string_view || any_owned_span || any_optional) _o.print("import skl.abix.std;\n");
     if (!_m.interfaces.empty() || any_interface_proxy) _o.print("import skl.abix.interface;\n");
     if (!_m.interfaces.empty()) _o.print("import skl.mics;\n");
 

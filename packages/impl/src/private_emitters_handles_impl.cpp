@@ -156,6 +156,43 @@ void Emit::handle(const amc::ir::LoweredExposedType &record, const amc::Function
 }
 
 void Emit::handles(const amc::ir::LoweringResult &lowering) {
+    // ABIX-STD optional instances are synthesized by AMC for native Option<T>
+    // parameters/returns; ABIX only exports the `abix_optional<T>` template, so
+    // instantiate the named alias from the recorded optional layout.
+    for (const auto &type : _m.types) {
+        if (type.kind != amc::TypeKind::RECORD || type.name.rfind("abix_optional_", 0) != 0) continue;
+        const amc::Field *value_field = nullptr;
+        for (uint32_t i = 0; i < type.field_count; ++i) {
+            const amc::Field &field = _m.fields[type.field_begin + i];
+            if (field.name == "value") {
+                value_field = &field;
+                break;
+            }
+        }
+        if (value_field == nullptr) continue;
+        const amc::Type *element = nullptr;
+        for (const auto &candidate : _m.types)
+            if (candidate.id == value_field->type_id) {
+                element = &candidate;
+                break;
+            }
+        if (element == nullptr) continue;
+        // The C++ module interface only wraps self-contained primitive
+        // signatures; a record-valued optional needs the native declaration
+        // included by the consumer of the textual header.
+        if (_module_interface && element->kind != amc::TypeKind::PRIMITIVE) continue;
+        const std::string element_spelling = cpp_type_of(_m, value_field->type_id);
+        _o.print(
+            "\n// ABIX-STD optional instance `{0}` (layout from the ABI record).\n"
+            "using {0} = ::skl::abix::std::abix_optional<{1}>;\n"
+            "static_assert(sizeof({0}) == {2}, \"ABIX optional layout changed\");\n"
+            "static_assert(alignof({0}) == {3}, \"ABIX optional alignment changed\");\n"
+            "static_assert(offsetof({0}, discriminant) == 0, \"ABIX optional layout changed\");\n"
+            "static_assert(offsetof({0}, reserved) == 4, \"ABIX optional layout changed\");\n"
+            "static_assert(offsetof({0}, value) == 8, \"ABIX optional layout changed\");\n",
+            type.name, element_spelling, type.size, type.align);
+    }
+
     // Exposed-handle wrappers: a move-only RAII class around the create/destroy
     // thunks plus typed method calls. The method list and signatures come from
     // the lowering contract, never from parsing the thunk names.
@@ -276,8 +313,8 @@ void Emit::owner_views() {
                 _o.print(
                     "\n// ABIX owned-span instance `{0}`. The concrete element type is\n"
                     "// erased at the projection boundary; recover it with data<T>().\n"
-                    "using {1} = ::abix_std::abix_span<void>;\n"
-                    "using {0} = ::abix_std::abix_owned_span<void>;\n"
+                    "using {1} = ::skl::abix::std::abix_span<void>;\n"
+                    "using {0} = ::skl::abix::std::abix_owned_span<void>;\n"
                     "static_assert(sizeof({1}) == {2}, \"ABIX owned span view layout changed\");\n"
                     "static_assert(sizeof({0}) == {3}, \"ABIX owned span layout changed\");\n"
                     "static_assert(alignof({0}) == {4}, \"ABIX owned span alignment changed\");\n"

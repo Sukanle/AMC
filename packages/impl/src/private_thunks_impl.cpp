@@ -6,6 +6,7 @@ module;
 #include <string_view>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 #include <algorithm>
@@ -64,9 +65,14 @@ ThunkEmitter::ThunkEmitter(amc::ABIModule &module, const amc::lang::Config &conf
 // and only fall back to the declared string. This keeps generated thunks free
 // of machine-specific absolute prefixes while still resolving at compile time.
 static std::string include_spelling(
-    const std::string &file, llvm::StringRef base, const std::vector<std::string> &flags) {
+    const std::string &file, llvm::StringRef base, const std::vector<std::string> &flags, llvm::StringRef prefix = {}) {
     llvm::SmallString<256> declared(file);
-    if (llvm::sys::path::is_relative(declared)) return file;   // already relative to the config dir
+    if (llvm::sys::path::is_relative(declared)) {
+        // Relative to the config directory. With the standard
+        // `generated/abix/bridge.cpp` location the caller prefixes `../../` so
+        // the include resolves from the bridge directory as well.
+        return (prefix + file).str();
+    }
     const auto under = [&](llvm::StringRef root) -> std::string {
         llvm::SmallString<256> root_abs(root);
         if (const std::error_code ec = llvm::sys::fs::make_absolute(root_abs)) return {};
@@ -86,12 +92,124 @@ static std::string include_spelling(
             if (c == '\\') c = '/';
         return result;
     };
-    if (const std::string rel = under(base); !rel.empty()) return rel;
+    if (const std::string rel = under(base); !rel.empty()) return (prefix + rel).str();
     for (const std::string &flag : flags) {
         if (flag.rfind("-I", 0) != 0 || flag.size() <= 2) continue;
         if (const std::string rel = under(flag.substr(2)); !rel.empty()) return rel;
     }
     return file;
+}
+
+static bool is_cpp_module_file(llvm::StringRef file) {
+    const llvm::StringRef extension = llvm::sys::path::extension(file);
+    return extension == ".cppm" || extension == ".ixx" || extension == ".cxxm";
+}
+
+// A generated thunk is a plain translation unit, not a module interface, so a
+// `.cppm` input cannot be textually included. Extract its module name and emit
+// `import <name>;` instead; the build compiles the interface to a BMI and
+// supplies it to the thunk compiler.
+static bool cpp_module_name(
+    std::string_view base, const std::string &file, std::string &module_name, std::string &error) {
+    llvm::SmallString<256> path;
+    const llvm::StringRef file_ref(file);
+    if (llvm::sys::path::is_relative(file_ref)) {
+        path = base;
+        llvm::sys::path::append(path, file_ref);
+    } else {
+        path = file_ref;
+    }
+    auto buffer_or = llvm::MemoryBuffer::getFile(path);
+    if (!buffer_or) {
+        error = "cannot read C++ module interface: " + path.str().str() + ": " + buffer_or.getError().message();
+        return false;
+    }
+    const llvm::StringRef text = (*buffer_or)->getBuffer();
+    std::vector<std::string> tokens;
+    size_t i = 0;
+    bool line_start = true;
+    while (i < text.size()) {
+        const char c = text[i];
+        if (c == '\n') {
+            line_start = true;
+            ++i;
+            continue;
+        }
+        if (line_start) {
+            if (c == ' ' || c == '\t' || c == '\r') {
+                ++i;
+                continue;
+            }
+            if (c == '#') {
+                while (i < text.size() && text[i] != '\n')
+                    ++i;
+                continue;
+            }
+            line_start = false;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+            while (i < text.size() && text[i] != '\n')
+                ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/'))
+                ++i;
+            i = std::min(i + 2, text.size());
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < text.size()) {
+                if (text[i] == '\\' && i + 1 < text.size()) {
+                    i += 2;
+                    continue;
+                }
+                if (text[i] == quote) {
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+        if (std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_') {
+            const size_t start = i;
+            while (i < text.size() && (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_'))
+                ++i;
+            tokens.emplace_back(text.substr(start, i - start));
+            continue;
+        }
+        if (c == '.' || c == ';' || c == ':') {
+            tokens.emplace_back(1, c);
+            ++i;
+            continue;
+        }
+        ++i;
+    }
+    for (size_t t = 0; t < tokens.size(); ++t) {
+        if (tokens[t] != "module" || t + 1 >= tokens.size()) continue;
+        if (tokens[t + 1] == ";") continue;   // global module fragment: `module;`
+        const std::string &first = tokens[t + 1];
+        if (!(std::isalpha(static_cast<unsigned char>(first[0])) != 0 || first[0] == '_')) continue;
+        std::string name = first;
+        size_t k = t + 2;
+        while (k + 1 < tokens.size()
+               && tokens[k] == "."
+               && !tokens[k + 1].empty()
+               && (std::isalpha(static_cast<unsigned char>(tokens[k + 1][0])) != 0 || tokens[k + 1][0] == '_')) {
+            name += "." + tokens[k + 1];
+            k += 2;
+        }
+        if (k < tokens.size() && (tokens[k] == ";" || tokens[k] == ":")) {
+            module_name = name;
+            return true;
+        }
+    }
+    error = "cannot determine the module name of " + path.str().str();
+    return false;
 }
 
 bool ThunkEmitter::run(std::string &error) {
@@ -100,12 +218,9 @@ bool ThunkEmitter::run(std::string &error) {
     std::vector<NativeAdapt> &adaptations = adaptations_;
     llvm::StringRef base = base_;
     amc::semantic::SemanticModule &semantic = semantic_;
+    const bool fallback_exceptions = config.exception_barrier == "fallback";
 
-    if (config.exposed.empty()) return true;
-    if (config.thunks_output.empty()) {
-        error = "[[expose]] requires a [thunks] output path";
-        return false;
-    }
+    if (config.exposed.empty() && config.cpp_exposed.empty()) return true;
     for (const auto &adapt : config.adaptations) {
         const NativeKind kind = native_kind_of(adapt.native);
         if (kind == NativeKind::NONE) {
@@ -164,15 +279,16 @@ bool ThunkEmitter::run(std::string &error) {
         intern("unsigned long", amc::TypeKind::PRIMITIVE, 8, 8, amc::primitive_abi(8, amc::PrimitiveABIKind::AMC_UINT));
     const amc::Hash128 encoding_id =
         intern("unsigned int", amc::TypeKind::PRIMITIVE, 4, 4, amc::primitive_abi(4, amc::PrimitiveABIKind::AMC_UINT));
-    const auto ensure_boundary = [&](NativeAdapt &adapt) -> amc::Hash128 {
+    const auto ensure_view_type = [&](const std::string &view_name, const NativeAdapt &adapt) -> amc::Hash128 {
+        if (view_name.empty()) return {};
         for (const auto &type : module.types)
-            if (type.name == adapt.target) return type.id;
+            if (type.name == view_name) return type.id;
         const bool string_view = adapt.kind == std::to_underlying(NativeKind::STRING)
                               || adapt.kind == std::to_underlying(NativeKind::STRING_VIEW);
         const std::string element = adapt.element.empty() ? "char" : adapt.element;
         const amc::Hash128 data_id = ensure_pointer("const " + element + "*", adapt.element_id);
         amc::Type type;
-        type.name = adapt.target;
+        type.name = view_name;
         type.kind = amc::TypeKind::RECORD;
         amc::assign_type_identity(type);
         type.field_begin = static_cast<uint32_t>(module.fields.size());
@@ -194,6 +310,94 @@ bool ThunkEmitter::run(std::string &error) {
         module.types.push_back(std::move(type));
         return module.types.back().id;
     };
+    const auto ensure_boundary = [&](NativeAdapt &adapt) -> amc::Hash128 {
+        return ensure_view_type(adapt.target, adapt);
+    };
+    const auto ensure_owner_handle = [&]() -> amc::Hash128 {
+        for (const auto &type : module.types)
+            if (type.name == "abix_owner_handle") return type.id;
+        const amc::Hash128 void_ptr_id = ensure_pointer("void*", void_id);
+        const auto layout = amc::support::owner_handle_layout(pointer_size);
+        amc::Type type;
+        type.name = "abix_owner_handle";
+        type.kind = amc::TypeKind::RECORD;
+        amc::assign_type_identity(type);
+        type.field_begin = static_cast<uint32_t>(module.fields.size());
+        module.fields.push_back({type.id, "object", void_ptr_id, layout.object, 0});
+        module.fields.push_back({type.id, "mode", encoding_id, layout.mode, 0});
+        module.fields.push_back({type.id, "flags", encoding_id, layout.flags, 0});
+        module.fields.push_back({type.id, "destroy", void_ptr_id, layout.destroy, 0});
+        module.fields.push_back({type.id, "module_instance", len_id, layout.module_instance, 0});
+        type.field_count = 5;
+        type.align = layout.align;
+        type.size = layout.size;
+        std::vector<amc::Field> layout_fields(
+            module.fields.begin() + type.field_begin, module.fields.begin() + type.field_begin + type.field_count);
+        type.layout_hash = amc::canonical_layout_hash(module, type, layout_fields);
+        module.types.push_back(std::move(type));
+        return module.types.back().id;
+    };
+    const auto owned_string_view_name = [](const std::string &target) -> std::string {
+        const std::string text_prefix = "abix_owned_text_";
+        if (target.rfind(text_prefix, 0) == 0) return "abix_text_" + target.substr(text_prefix.size());
+        if (target.rfind("abix_owned_str", 0) != 0) return {};
+        return "abix_str" + target.substr(std::string("abix_owned_str").size());
+    };
+    const auto owned_span_view_name = [](const std::string &target) -> std::string {
+        if (target.rfind("abix_owned_span_", 0) != 0) return {};
+        return "abix_span_" + target.substr(std::string("abix_owned_span_").size());
+    };
+    const auto ensure_owned_type = [&](NativeAdapt &adapt) -> amc::Hash128 {
+        for (const auto &type : module.types)
+            if (type.name == adapt.target) return type.id;
+        const bool string_kind = adapt.kind == std::to_underlying(NativeKind::STRING)
+                              || adapt.kind == std::to_underlying(NativeKind::STRING_VIEW);
+        const std::string view_name =
+            string_kind ? owned_string_view_name(adapt.target) : owned_span_view_name(adapt.target);
+        if (view_name.empty()) return {};
+        const amc::Hash128 view_id = ensure_view_type(view_name, adapt);
+        const amc::Hash128 owner_id = ensure_owner_handle();
+        uint32_t view_size = 0, view_align = 1, owner_size = 0, owner_align = 1;
+        for (const auto &candidate : module.types) {
+            if (candidate.id == view_id) {
+                view_size = candidate.size;
+                view_align = candidate.align == 0 ? 1 : candidate.align;
+            } else if (candidate.id == owner_id) {
+                owner_size = candidate.size;
+                owner_align = candidate.align == 0 ? 1 : candidate.align;
+            }
+        }
+        const uint32_t owner_offset = (view_size + owner_align - 1) / owner_align * owner_align;
+        const uint32_t align = std::max(view_align, owner_align);
+        const uint32_t size = (owner_offset + owner_size + align - 1) / align * align;
+        amc::Type type;
+        type.name = adapt.target;
+        type.kind = amc::TypeKind::RECORD;
+        amc::assign_type_identity(type);
+        type.field_begin = static_cast<uint32_t>(module.fields.size());
+        module.fields.push_back({type.id, "view", view_id, 0, 0});
+        module.fields.push_back({type.id, "owner", owner_id, owner_offset, 0});
+        type.field_count = 2;
+        type.align = align;
+        type.size = size;
+        std::vector<amc::Field> layout_fields(
+            module.fields.begin() + type.field_begin, module.fields.begin() + type.field_begin + type.field_count);
+        type.layout_hash = amc::canonical_layout_hash(module, type, layout_fields);
+        module.types.push_back(std::move(type));
+        return module.types.back().id;
+    };
+    const amc::Hash128 status_id =
+        intern("int", amc::TypeKind::PRIMITIVE, 4, 4, amc::primitive_abi(4, amc::PrimitiveABIKind::AMC_SINT));
+    amc::Hash128 fallback_error_ptr{};
+    if (fallback_exceptions) {
+        NativeAdapt error_adapt;
+        error_adapt.kind = static_cast<uint32_t>(NativeKind::STRING_VIEW);
+        error_adapt.element = "char";
+        error_adapt.element_id = intern(
+            "char", amc::TypeKind::PRIMITIVE, 1, 1, amc::primitive_abi(1, amc::PrimitiveABIKind::AMC_CHAR_SIGNED));
+        const amc::Hash128 error_view = ensure_view_type("abix_str8", error_adapt);
+        fallback_error_ptr = ensure_pointer("abix_str8*", error_view);
+    }
     // The C++ expression that marshals one boundary value at the call site.
     const auto adapt_expression = [&](const NativeAdapt &adapt, const std::string &arg) -> std::string {
         switch (static_cast<NativeKind>(adapt.kind)) {
@@ -276,10 +480,16 @@ bool ThunkEmitter::run(std::string &error) {
         if (config_.validation == amc::lang::ValidationMode::DEBUG) return "#ifndef NDEBUG\n    " + call + "\n#endif\n";
         return "    " + call + "\n";
     };
-    // Adaptation lookups are by the recorded native parameter type.
-    const auto find_adapt = [&](amc::Hash128 native) -> NativeAdapt * {
+    // Adaptation lookups are by function signature and parameter slot, or the
+    // return slot for an owned-return adaptation.
+    const auto find_adapt = [&](amc::Hash128 function, uint32_t parameter) -> NativeAdapt * {
         for (auto &adapt : adaptations)
-            if (adapt.native_type == native) return &adapt;
+            if (adapt.function == function && !adapt.return_slot && adapt.parameter == parameter) return &adapt;
+        return nullptr;
+    };
+    const auto find_return_adapt = [&](amc::Hash128 function) -> NativeAdapt * {
+        for (auto &adapt : adaptations)
+            if (adapt.function == function && adapt.return_slot) return &adapt;
         return nullptr;
     };
     // A boundary type is representable without an explicit contract when it is a
@@ -317,19 +527,91 @@ bool ThunkEmitter::run(std::string &error) {
     std::string source =
         AMC_GENERATED_FILE_WARNING("//")
         "// Generated by `amc` - C thunks exposing C++ types as ABIX capabilities.\n"
-        "// Build artifact: compile it into the producing module.\n"
-        "import skl.abix.interface;\n";
+        "// Build artifact: compile it into the producing module.\n";
+    // The interface manifest is only emitted for `[[bring]]` types; an
+    // explicit free-function export (`[[cpp.bring]]`) is a plain header-only
+    // translation unit and must stay compilable without module imports.
+    if (!config.exposed.empty()) {
+        source += "import skl.abix.interface;\n";
+        // The module manifest version constant lives in the conf module; the
+        // interface module imports it privately and does not re-export it.
+        source += "import skl.abix.conf;\n";
+    }
     // A declared native↔ABIX-STD adaptation needs the boundary header for the
-    // spelling it puts in the thunk signature.
-    bool wants_string = false, wants_span = false;
-    for (const auto &adapt : config.adaptations) {
-        const NativeKind kind = native_kind_of(adapt.native);
+    // spelling it puts in the thunk signature. Source-level slot adaptations
+    // are recorded in `adaptations` without a TOML entry, so check both.
+    bool wants_string = fallback_exceptions, wants_span = false;
+    bool wants_owned_string = false, wants_owned_span = false;
+    const auto note_adapt_kind = [&](NativeKind kind) {
         if (kind == NativeKind::STRING || kind == NativeKind::STRING_VIEW) wants_string = true;
         if (kind == NativeKind::VECTOR || kind == NativeKind::SPAN) wants_span = true;
+    };
+    const auto note_adapt_target = [&](const std::string &target) {
+        if (amc::support::is_owned_string_name(target)) wants_owned_string = true;
+        if (amc::support::is_owned_span_name(target)) wants_owned_span = true;
+    };
+    for (const auto &adapt : config.adaptations) {
+        note_adapt_kind(native_kind_of(adapt.native));
+        note_adapt_target(adapt.target);
+    }
+    for (const auto &adapt : adaptations) {
+        note_adapt_kind(static_cast<NativeKind>(adapt.kind));
+        note_adapt_target(adapt.target);
     }
     if (wants_string || wants_span) source += "import skl.abix.std;\n";
+    // `skl.abix.std` exports only the int32 span instance as a global alias.
+    // Every other borrowed span target is declared from the adaptation's
+    // element spelling so the generated thunk signature compiles
+    // (`std::vector<int64_t>` -> `abix_span_i64`).
+    std::vector<std::string> view_span_aliases;
+    const auto note_view_span = [&](std::string element, const std::string &native, const std::string &target) {
+        if (target.rfind("abix_span_", 0) != 0 || target == "abix_span_i32") return;
+        if (element.empty()) {
+            const size_t open = native.find('<');
+            const size_t close = native.rfind('>');
+            if (open != std::string::npos && close != std::string::npos && close > open)
+                element = native.substr(open + 1, close - open - 1);
+        }
+        std::string trimmed;
+        for (const char c : element)
+            if (std::isspace(static_cast<unsigned char>(c)) == 0) trimmed += c;
+        element = trimmed;
+        if (element.rfind("const", 0) == 0) element.erase(0, 5);
+        while (!element.empty() && (element.back() == '&' || element.back() == '*'))
+            element.pop_back();
+        if (element.empty() || element.find_first_of("<>*&,") != std::string::npos) return;
+        const std::string declaration = "using " + target + " = ::skl::abix::std::abix_span<" + element + ">;";
+        if (!std::ranges::contains(view_span_aliases, declaration)) view_span_aliases.push_back(declaration);
+    };
+    for (const auto &adapt : config.adaptations)
+        note_view_span(adapt.element, adapt.native, adapt.target);
+    for (const auto &adapt : adaptations)
+        note_view_span(adapt.element, {}, adapt.target);
+    for (const auto &alias : view_span_aliases)
+        source += alias + "\n";
+    // The string-view C records (`abix_str8`, `abix_text_*`) live in the C
+    // boundary header; `skl.abix.std` exports the C++ templates and the
+    // `abix_span_*` aliases, not the C string typedefs. Owned strings also need
+    // the owner-handle envelope from OwnedString.h (which includes OwnerLease.h).
+    if (wants_string) source += "#include \"SKL/ABIX/CABI/STD/String.h\"\n";
+    if (wants_owned_string) source += "#include \"SKL/ABIX/CABI/STD/OwnedString.h\"\n";
+    if (wants_owned_span) source += "#include \"SKL/ABIX/CABI/OwnerLease.h\"\n";
+    // `.cppm`/`.ixx`/`.cxxm` inputs are imported by module name; headers stay
+    // included. Keep all imports before the textual includes.
+    std::vector<std::string> module_imports;
+    for (const auto &file : config.files) {
+        if (!is_cpp_module_file(file)) continue;
+        std::string module_name;
+        if (!cpp_module_name(base, file, module_name, error)) return false;
+        if (std::ranges::contains(module_imports, module_name)) continue;
+        module_imports.push_back(module_name);
+        source += "import " + module_name + ";\n";
+    }
+    const llvm::StringRef include_prefix = config.thunks_output.empty() ? "../../" : "";
     for (const auto &file : config.files)
-        source += "#include \"" + include_spelling(file, base, config.flags) + "\"\n";
+        if (!is_cpp_module_file(file))
+            source += "#include \"" + include_spelling(file, base, config.flags, include_prefix) + "\"\n";
+    if (fallback_exceptions) source += "#include <exception>\n#include <string>\n";
     bool any_text_validation = wants_string;
     for (const auto &type : module.types)
         if (type.string_encoding != amc::string_encoding_absent
@@ -364,18 +646,43 @@ bool ThunkEmitter::run(std::string &error) {
         source += "\n";
     }
     source += "\n";
+    const std::string owned_helper_marker = "/*AMC_OWNED_HELPERS*/";
+    source += owned_helper_marker + "\n";
     // Interface manifest glue (discovered through `abix_module_query`).
     std::string manifest;
     std::vector<std::string> interface_names;
+    std::string owned_helpers;
+    std::vector<std::string> emitted_owned_helpers;
+    if (fallback_exceptions) {
+        owned_helpers +=
+            "namespace {\n"
+            "thread_local std::string amc_fallback_message;\n"
+            "inline void amc_fallback_clear(abix_str8 *error) {\n"
+            "    if (error != nullptr) *error = abix_str8{nullptr, 0, 0, 0};\n"
+            "}\n"
+            "inline void amc_fallback_set_error(abix_str8 *error, const char *message) {\n"
+            "    amc_fallback_message = message != nullptr ? message : \"\";\n"
+            "    if (error == nullptr) return;\n"
+            "    error->data = amc_fallback_message.empty() ? nullptr : amc_fallback_message.data();\n"
+            "    error->len = static_cast<uint64_t>(amc_fallback_message.size());\n"
+            "    error->encoding = 0;\n"
+            "    error->flags = 0;\n"
+            "}\n"
+            "}   // namespace\n\n";
+    }
 
     // Automatic ABIX-STD contract mapping: when an exposed method uses an
     // ABIX-STD boundary type, record its contract (SequenceView / StringView /
-    // Result) so a consumer knows the semantics, not just the layout.
+    // Result / owned copies) so a consumer knows the semantics, not just layout.
     std::vector<std::pair<amc::Hash128, uint32_t>> recorded_contracts;
     const auto record_contract = [&](amc::Hash128 id) -> amc::LoweringResult {
         const std::string name = type_name(id);
         amc::LoweringResult result;
-        if (name.rfind("abix_span_", 0) == 0)
+        if (name.rfind("abix_owned_str", 0) == 0 || name.rfind("abix_owned_text_", 0) == 0)
+            result = amc::evaluate_owned_string(module, id);
+        else if (name.rfind("abix_owned_span_", 0) == 0)
+            result = amc::evaluate_owned_span(module, id, amc::Hash128{}, "");
+        else if (name.rfind("abix_span_", 0) == 0)
             result = amc::evaluate_sequence_view(module, id, amc::Hash128{}, "", false);
         else if (name.rfind("abix_str", 0) == 0)
             result = amc::evaluate_string_view(module, id, amc::Hash128{}, "", false);
@@ -413,6 +720,142 @@ bool ThunkEmitter::run(std::string &error) {
         return out;
     };
 
+    // Register one thunk as an ABI function. `signature` returns the new
+    // function's signature hash (zero is not a valid hash in practice).
+    const auto register_thunk = [&](const std::string &name, amc::Hash128 ret,
+                                    const std::vector<std::pair<std::string, amc::Hash128>> &params) {
+        amc::Function function;
+        function.name = name;
+        function.symbol = name;
+        function.calling_convention = 1;   // cdecl
+        function.return_type = ret;
+        for (const auto &parameter : params) {
+            amc::Parameter p;
+            p.name = parameter.first;
+            p.type_id = parameter.second;
+            function.params.push_back(std::move(p));
+        }
+        function.signature = amc::signature_hash(function);
+        module.functions.push_back(std::move(function));
+        return module.functions.back().signature;
+    };
+
+    // A declared [[adapt]] mapping needs its boundary type and lowering record
+    // before any thunk signature (member or free function) can use it. Keep
+    // the setup in one place so both forms share the exact same contract.
+    const auto prepare_adapt = [&](NativeAdapt &adapt) {
+        if (!(adapt.boundary_type == amc::Hash128{})) return;
+        adapt.boundary_type = ensure_boundary(adapt);
+        record_contract(adapt.boundary_type);
+        amc::LoweringResult lowering;
+        lowering.type_id = adapt.native_type;
+        lowering.contract_type = adapt.boundary_type;
+        const bool string_view = adapt.kind == std::to_underlying(NativeKind::STRING)
+                              || adapt.kind == std::to_underlying(NativeKind::STRING_VIEW);
+        lowering.kind =
+            static_cast<uint32_t>(string_view ? amc::LoweringKind::STRING_VIEW : amc::LoweringKind::SEQUENCE_VIEW);
+        lowering.status = static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER);
+        lowering.reason = static_cast<uint32_t>(amc::LoweringReason::LAYOUT);
+        const bool already =
+            std::any_of(module.lowerings.begin(), module.lowerings.end(), [&](const amc::LoweringResult &seen) {
+                return seen.type_id == lowering.type_id
+                    && seen.contract_type == lowering.contract_type
+                    && seen.kind == lowering.kind;
+            });
+        if (!already) module.lowerings.push_back(lowering);
+    };
+
+    const auto owned_helper_suffix = [](const std::string &target) {
+        std::string out;
+        for (char c : target)
+            out += (std::isalnum(static_cast<unsigned char>(c)) != 0) ? c : '_';
+        return out;
+    };
+    // A return value mapped to an owned copy needs the owned record/contract in
+    // the ABI model and a per-target helper that heap-allocates the value and
+    // fills the owner envelope. The consumer releases it through owner.destroy.
+    const auto prepare_return_adapt = [&](NativeAdapt &adapt) {
+        if (!(adapt.boundary_type == amc::Hash128{})) return;
+        adapt.boundary_type = ensure_owned_type(adapt);
+        if (adapt.boundary_type == amc::Hash128{}) return;
+        record_contract(adapt.boundary_type);
+        if (std::ranges::contains(emitted_owned_helpers, adapt.target)) return;
+        emitted_owned_helpers.push_back(adapt.target);
+        const bool string_kind = adapt.kind == std::to_underlying(NativeKind::STRING)
+                              || adapt.kind == std::to_underlying(NativeKind::STRING_VIEW);
+        const std::string suffix = owned_helper_suffix(adapt.target);
+        const std::string destroy_name = "amc_owned_destroy_" + suffix;
+        const std::string make_name = "amc_make_" + suffix;
+        const std::string element = adapt.element.empty() ? "char" : adapt.element;
+        if (string_kind) {
+            uint32_t encoding = 0;
+            if (adapt.target.rfind("abix_owned_text_", 0) == 0)
+                (void)amc::string_encoding_from_name(
+                    adapt.target.substr(std::string("abix_owned_text_").size()), encoding);
+            owned_helpers += "namespace {\n";
+            owned_helpers += "extern \"C\" void "
+                           + destroy_name
+                           + "(void *object) {\n"
+                           + "    delete static_cast<std::string *>(object);\n}\n";
+            owned_helpers += adapt.target
+                           + " "
+                           + make_name
+                           + "(std::string value) {\n"
+                           + "    auto *heap = new std::string(value);\n"
+                           + "    "
+                           + adapt.target
+                           + " result{};\n"
+                           + "    result.view.data = heap->empty() ? nullptr : heap->data();\n"
+                           + "    result.view.len = static_cast<uint64_t>(heap->size());\n"
+                           + "    result.view.encoding = "
+                           + std::to_string(encoding)
+                           + "u;\n"
+                           + "    result.view.flags = 0;\n"
+                           + "    result.owner.object = heap;\n"
+                           + "    result.owner.mode = ABIX_OWNER_OWNED;\n"
+                           + "    result.owner.flags = 0;\n"
+                           + "    result.owner.destroy = &"
+                           + destroy_name
+                           + ";\n"
+                           + "    result.owner.module_instance = 0;\n"
+                           + "    return result;\n}\n";
+            owned_helpers += "}   // namespace\n\n";
+        } else {
+            if (adapt.target != "abix_owned_span_i32")
+                owned_helpers += "using " + adapt.target + " = ::skl::abix::std::abix_owned_span<" + element + ">;\n";
+            owned_helpers += "namespace {\n";
+            owned_helpers += "extern \"C\" void "
+                           + destroy_name
+                           + "(void *object) {\n"
+                           + "    delete static_cast<std::vector<"
+                           + element
+                           + "> *>(object);\n}\n";
+            owned_helpers += adapt.target
+                           + " "
+                           + make_name
+                           + "(std::vector<"
+                           + element
+                           + "> value) {\n"
+                           + "    auto *heap = new std::vector<"
+                           + element
+                           + ">(value);\n"
+                           + "    "
+                           + adapt.target
+                           + " result{};\n"
+                           + "    result.view.data = heap->empty() ? nullptr : heap->data();\n"
+                           + "    result.view.len = static_cast<uint64_t>(heap->size());\n"
+                           + "    result.owner.object = heap;\n"
+                           + "    result.owner.mode = ABIX_OWNER_OWNED;\n"
+                           + "    result.owner.flags = 0;\n"
+                           + "    result.owner.destroy = &"
+                           + destroy_name
+                           + ";\n"
+                           + "    result.owner.module_instance = 0;\n"
+                           + "    return result;\n}\n";
+            owned_helpers += "}   // namespace\n\n";
+        }
+    };
+
     for (const auto &expose : config.exposed) {
         amc::Type *record = nullptr;
         for (auto &type : module.types)
@@ -421,7 +864,7 @@ bool ThunkEmitter::run(std::string &error) {
                 break;
             }
         if (record == nullptr) {
-            error = "[[expose]] references an unknown type: " + expose.type;
+            error = "[[bring]] references an unknown type: " + expose.type;
             return false;
         }
         const amc::Hash128 type_id = record->id;
@@ -445,24 +888,6 @@ bool ThunkEmitter::run(std::string &error) {
         };
         const amc::Hash128 self_id = intern(cpp_type + "*", amc::TypeKind::POINTER, pointer_size, pointer_size, 0);
 
-        const auto register_thunk = [&](const std::string &name, amc::Hash128 ret,
-                                        const std::vector<std::pair<std::string, amc::Hash128>> &params) {
-            amc::Function function;
-            function.name = name;
-            function.symbol = name;
-            function.calling_convention = 1;   // cdecl
-            function.return_type = ret;
-            for (const auto &parameter : params) {
-                amc::Parameter p;
-                p.name = parameter.first;
-                p.type_id = parameter.second;
-                function.params.push_back(std::move(p));
-            }
-            function.signature = amc::signature_hash(function);
-            module.functions.push_back(std::move(function));
-            return module.functions.back().signature;
-        };
-
         amc::Hash128 create_sig{}, destroy_sig{};
         if (expose.has_constructor) {
             std::string params, args;
@@ -471,11 +896,11 @@ bool ThunkEmitter::run(std::string &error) {
                 const std::string &spelling = expose.constructor[i];
                 const amc::Hash128 id = amc::find_type_id_by_spelling(module, spelling);
                 if (id == amc::Hash128{}) {
-                    error = "[[expose]] constructor parameter type is unknown: " + spelling;
+                    error = "[[bring]] constructor parameter type is unknown: " + spelling;
                     return false;
                 }
                 if (!representable(id)) {
-                    error = "[[expose]] constructor parameter type needs a contract: " + spelling;
+                    error = "[[bring]] constructor parameter type needs a contract: " + spelling;
                     return false;
                 }
                 if (i != 0) {
@@ -487,17 +912,67 @@ bool ThunkEmitter::run(std::string &error) {
                 args += name;
                 signature.emplace_back(name, id);
             }
-            source += "extern \"C\" " + cpp_type + "* abix_" + symbol_type + "_create(" + params + ") {\n";
-            source += "    return new " + cpp_type + "(" + args + ");\n}\n";
-            create_sig = register_thunk("abix_" + symbol_type + "_create", self_id, signature);
+            if (fallback_exceptions) {
+                const amc::Hash128 out_id = ensure_pointer(cpp_type + "**", self_id);
+                if (!params.empty()) params += ", ";
+                params += cpp_type + " **out, abix_str8 *error";
+                signature.emplace_back("out", out_id);
+                signature.emplace_back("error", fallback_error_ptr);
+                source += "extern \"C\" "
+                        + cpp_spelling(type_name(status_id))
+                        + " abix_"
+                        + symbol_type
+                        + "_create("
+                        + params
+                        + ") {\n";
+                source +=
+                    "    if (out == nullptr) { amc_fallback_set_error(error, \"out parameter is null\"); return 2; }\n";
+                source += "    try {\n        *out = new "
+                        + cpp_type
+                        + "("
+                        + args
+                        + ");\n"
+                          "        amc_fallback_clear(error);\n        return 0;\n";
+                source +=
+                    "    } catch (const std::exception &exception) {\n"
+                    "        amc_fallback_set_error(error, exception.what());\n        return 1;\n"
+                    "    } catch (...) {\n"
+                    "        amc_fallback_set_error(error, \"unknown exception\");\n        return 1;\n    }\n}\n";
+                create_sig = register_thunk("abix_" + symbol_type + "_create", status_id, signature);
+            } else {
+                source += "extern \"C\" " + cpp_type + "* abix_" + symbol_type + "_create(" + params + ") {\n";
+                source += "    return new " + cpp_type + "(" + args + ");\n}\n";
+                create_sig = register_thunk("abix_" + symbol_type + "_create", self_id, signature);
+            }
         }
         if (expose.destructor) {
-            source += "extern \"C\" void abix_" + symbol_type + "_destroy(" + cpp_type + "* self) {\n";
-            source += "    delete self;\n}\n";
-            destroy_sig = register_thunk("abix_" + symbol_type + "_destroy", void_id,
-                {
-                    {"self", self_id}
-            });
+            if (fallback_exceptions) {
+                source += "extern \"C\" "
+                        + cpp_spelling(type_name(status_id))
+                        + " abix_"
+                        + symbol_type
+                        + "_destroy("
+                        + cpp_type
+                        + "* self, abix_str8 *error) {\n";
+                source += "    try {\n        delete self;\n        amc_fallback_clear(error);\n        return 0;\n";
+                source +=
+                    "    } catch (const std::exception &exception) {\n"
+                    "        amc_fallback_set_error(error, exception.what());\n        return 1;\n"
+                    "    } catch (...) {\n"
+                    "        amc_fallback_set_error(error, \"unknown exception\");\n        return 1;\n    }\n}\n";
+                destroy_sig = register_thunk("abix_" + symbol_type + "_destroy", status_id,
+                    {
+                        { "self",            self_id},
+                        {"error", fallback_error_ptr}
+                });
+            } else {
+                source += "extern \"C\" void abix_" + symbol_type + "_destroy(" + cpp_type + "* self) {\n";
+                source += "    delete self;\n}\n";
+                destroy_sig = register_thunk("abix_" + symbol_type + "_destroy", void_id,
+                    {
+                        {"self", self_id}
+                });
+            }
         }
         exposed_contract.create = create_sig;
         exposed_contract.destroy = destroy_sig;
@@ -521,7 +996,7 @@ bool ThunkEmitter::run(std::string &error) {
                 }
             }
             if (matches.empty()) {
-                error = "[[expose]] references an unknown method: " + expose.type + "::" + method;
+                error = "[[bring]] references an unknown method: " + expose.type + "::" + method;
                 return false;
             }
             const auto overload_suffix = [&](const amc::Function &function) {
@@ -531,8 +1006,21 @@ bool ThunkEmitter::run(std::string &error) {
             };
             for (const auto &candidate : matches) {
                 const amc::Function *found = &candidate;
-                if (!representable(found->return_type)) {
-                    error = "[[expose]] "
+                NativeAdapt *return_adapt = find_return_adapt(found->signature);
+                if (return_adapt != nullptr) {
+                    prepare_return_adapt(*return_adapt);
+                    if (return_adapt->boundary_type == amc::Hash128{}) {
+                        error = "[[bring]] "
+                              + expose.type
+                              + "::"
+                              + method
+                              + " return adaptation target is invalid: "
+                              + return_adapt->target;
+                        return false;
+                    }
+                }
+                if (return_adapt == nullptr && !representable(found->return_type)) {
+                    error = "[[bring]] "
                           + expose.type
                           + "::"
                           + method
@@ -540,30 +1028,18 @@ bool ThunkEmitter::run(std::string &error) {
                           + type_name(found->return_type);
                     return false;
                 }
-                for (const auto &parameter : found->params) {
-                    NativeAdapt *adapt = find_adapt(parameter.type_id);
+                for (size_t param_index = 0; param_index < found->params.size(); ++param_index) {
+                    const auto &parameter = found->params[param_index];
+                    NativeAdapt *adapt = find_adapt(found->signature, static_cast<uint32_t>(param_index));
                     if (adapt != nullptr) {
                         // A declared native↔ABIX-STD adaptation: the thunk takes the
                         // boundary type and marshals it. Record the boundary contract
                         // and the adaptation as a needs_adapter lowering, once.
-                        if (adapt->boundary_type == amc::Hash128{}) {
-                            adapt->boundary_type = ensure_boundary(*adapt);
-                            record_contract(adapt->boundary_type);
-                            amc::LoweringResult lowering;
-                            lowering.type_id = adapt->native_type;
-                            lowering.contract_type = adapt->boundary_type;
-                            const bool string_view = adapt->kind == std::to_underlying(NativeKind::STRING)
-                                                  || adapt->kind == std::to_underlying(NativeKind::STRING_VIEW);
-                            lowering.kind = static_cast<uint32_t>(
-                                string_view ? amc::LoweringKind::STRING_VIEW : amc::LoweringKind::SEQUENCE_VIEW);
-                            lowering.status = static_cast<uint32_t>(amc::LoweringStatus::NEEDS_ADAPTER);
-                            lowering.reason = static_cast<uint32_t>(amc::LoweringReason::LAYOUT);
-                            module.lowerings.push_back(lowering);
-                        }
+                        prepare_adapt(*adapt);
                         continue;
                     }
                     if (!representable(parameter.type_id)) {
-                        error = "[[expose]] "
+                        error = "[[bring]] "
                               + expose.type
                               + "::"
                               + method
@@ -572,8 +1048,10 @@ bool ThunkEmitter::run(std::string &error) {
                         return false;
                     }
                 }
-                const bool returns_void = found->return_type == void_id;
-                std::string return_spelling = returns_void ? "void" : cpp_spelling(type_name(found->return_type));
+                const amc::Hash128 return_type_id =
+                    return_adapt != nullptr ? return_adapt->boundary_type : found->return_type;
+                const bool returns_void = return_type_id == void_id;
+                std::string return_spelling = returns_void ? "void" : cpp_spelling(type_name(return_type_id));
                 std::string params = cpp_type + "* self";
                 std::string args;
                 std::string validation;
@@ -583,13 +1061,25 @@ bool ThunkEmitter::run(std::string &error) {
                 for (size_t i = 0; i < found->params.size(); ++i) {
                     const auto &parameter = found->params[i];
                     const std::string name = parameter.name.empty() ? "arg" + std::to_string(i) : parameter.name;
-                    const NativeAdapt *adapt = find_adapt(parameter.type_id);
+                    const NativeAdapt *adapt = find_adapt(found->signature, static_cast<uint32_t>(i));
                     const amc::Hash128 param_type = adapt != nullptr ? adapt->boundary_type : parameter.type_id;
                     params += ", " + cpp_spelling(type_name(param_type)) + " " + name;
                     if (i != 0) args += ", ";
                     args += adapt != nullptr ? adapt_expression(*adapt, name) : name;
                     validation += text_validation(param_type, name);
                     signature.emplace_back(name, param_type);
+                }
+                const bool use_fallback =
+                    fallback_exceptions && type_name(return_type_id).rfind("abix_result_", 0) != 0;
+                if (use_fallback) {
+                    if (!returns_void) {
+                        const amc::Hash128 out_id = ensure_pointer(type_name(return_type_id) + "*", return_type_id);
+                        params += ", " + cpp_spelling(type_name(return_type_id)) + " *out";
+                        signature.emplace_back("out", out_id);
+                    }
+                    params += ", abix_str8 *error";
+                    signature.emplace_back("error", fallback_error_ptr);
+                    return_spelling = cpp_spelling(type_name(status_id));
                 }
                 const std::string suffix = overload_suffix(*found);
                 source += "extern \"C\" "
@@ -603,14 +1093,40 @@ bool ThunkEmitter::run(std::string &error) {
                         + params
                         + ") {\n";
                 source += validation;
-                source +=
-                    std::string("    ") + (returns_void ? "" : "return ") + "self->" + method + "(" + args + ");\n}\n";
+                const std::string call_expr = return_adapt != nullptr ? "amc_make_"
+                                                                            + owned_helper_suffix(return_adapt->target)
+                                                                            + "(self->"
+                                                                            + method
+                                                                            + "("
+                                                                            + args
+                                                                            + "))"
+                                                                      : "self->" + method + "(" + args + ")";
+                if (use_fallback) {
+                    if (!returns_void)
+                        source +=
+                            "    if (out == nullptr) { amc_fallback_set_error(error, \"out parameter is null\"); "
+                            "return 2; }\n    try {\n        *out = "
+                            + call_expr
+                            + ";\n        amc_fallback_clear(error);\n        return 0;\n";
+                    else
+                        source += "    try {\n        "
+                                + call_expr
+                                + ";\n        amc_fallback_clear(error);\n        return 0;\n";
+                    source +=
+                        "    } catch (const std::exception &exception) {\n"
+                        "        amc_fallback_set_error(error, exception.what());\n        return 1;\n"
+                        "    } catch (...) {\n"
+                        "        amc_fallback_set_error(error, \"unknown exception\");\n        return 1;\n    }\n}\n";
+                } else if (return_adapt != nullptr) {
+                    source += "    return " + call_expr + ";\n}\n";
+                } else {
+                    source += std::string("    ") + (returns_void ? "" : "return ") + call_expr + ";\n}\n";
+                }
                 const std::string symbol = "abix_" + symbol_type + "_" + method + suffix;
                 // Capture the method facts before registering the thunk: `register_thunk`
                 // pushes onto `module.functions`, which may reallocate the vector and
                 // invalidate `found`. Reading through `found` afterwards would be a
                 // use-after-free, so copy what the contract recording needs first.
-                const amc::Hash128 return_type_id = found->return_type;
                 std::vector<amc::Hash128> parameter_type_ids;
                 parameter_type_ids.reserve(found->params.size());
                 for (const auto &parameter : found->params)
@@ -620,7 +1136,8 @@ bool ThunkEmitter::run(std::string &error) {
                 const amc::LoweringResult return_contract = record_contract(return_type_id);
                 for (const amc::Hash128 parameter_type_id : parameter_type_ids)
                     record_contract(parameter_type_id);
-                const amc::Hash128 thunk_signature = register_thunk(symbol, return_type_id, signature);
+                const amc::Hash128 thunk_signature =
+                    register_thunk(symbol, use_fallback ? status_id : return_type_id, signature);
                 const uint32_t thunk_index = static_cast<uint32_t>(module.functions.size() - 1);
                 exposed_methods.push_back({symbol, thunk_signature});
                 amc::semantic::ExposedMethod exposed_method;
@@ -691,20 +1208,327 @@ bool ThunkEmitter::run(std::string &error) {
         }
     }
 
+    // Type spellings in a `[[cpp.bring]]` selector resolve to the type IDs
+    // recorded by the frontend. Fixed-width integer aliases (`int32_t`,
+    // `uint64_t`, ...) are accepted alongside the canonical C spelling so a
+    // selector stays portable across LP64/LLP64 targets.
+    const auto normalize_type_spelling = [](std::string_view text) {
+        std::string out;
+        std::string token;
+        const auto flush = [&]() {
+            if (token.empty()) return;
+            if (token == "struct" || token == "class" || token == "enum" || token == "union" || token == "typename") {
+                token.clear();
+                return;
+            }
+            out += token;
+            token.clear();
+        };
+        for (const char c : text) {
+            if (std::isspace(static_cast<unsigned char>(c))) {
+                flush();
+            } else if (c == '*' || c == '&') {
+                flush();
+                out.push_back(c);
+            } else {
+                token.push_back(c);
+            }
+        }
+        flush();
+        return out;
+    };
+    const auto find_type_by_name = [&](const std::string &spelling) -> amc::Hash128 {
+        const std::string wanted = normalize_type_spelling(spelling);
+        for (const auto &type : module.types) {
+            if (type.kind == amc::TypeKind::NAMESPACE) continue;
+            if (normalize_type_spelling(type.name) == wanted) return type.id;
+        }
+        return {};
+    };
+    const auto resolve_selector_type = [&](const std::string &spelling) -> amc::Hash128 {
+        if (const amc::Hash128 id = find_type_by_name(spelling); !(id == amc::Hash128{})) return id;
+        const std::string normal = normalize_type_spelling(spelling);
+        // Source-level fixed-width aliases mapped to their canonical C spellings.
+        // `long` vs `long long` is target-specific, so both candidates are tried.
+        const auto find_first = [&](std::initializer_list<const char *> names) -> amc::Hash128 {
+            for (const char *name : names)
+                if (const amc::Hash128 id = find_type_by_name(name); !(id == amc::Hash128{})) return id;
+            return {};
+        };
+        if (normal == "int8_t") return find_first({"signed char"});
+        if (normal == "uint8_t") return find_first({"unsigned char"});
+        if (normal == "int16_t") return find_first({"short", "short int"});
+        if (normal == "uint16_t") return find_first({"unsigned short", "unsigned short int"});
+        if (normal == "int32_t") return find_first({"int", "signed int"});
+        if (normal == "uint32_t") return find_first({"unsigned int", "unsigned"});
+        if (normal == "int64_t" || normal == "intptr_t" || normal == "ptrdiff_t" || normal == "ssize_t")
+            return find_first({"long", "long int", "long long", "long long int"});
+        if (normal == "uint64_t" || normal == "uintptr_t" || normal == "size_t")
+            return find_first({"unsigned long", "unsigned long int", "unsigned long long", "unsigned long long int"});
+        if (normal == "bool") return find_first({"_Bool"});
+        if (normal == "_Bool") return find_first({"bool"});
+        // Fall back to the shared spelling lookup for qualifier-insensitive
+        // value spellings (it deliberately strips pointers, so do not use it
+        // for pointer selectors).
+        if (normal.find('*') == std::string::npos && normal.find('&') == std::string::npos) {
+            if (const amc::Hash128 id = amc::find_type_id_by_spelling(module, spelling); !(id == amc::Hash128{}))
+                return id;
+        }
+        return {};
+    };
+    const auto function_signature_spelling = [&](const amc::Function &function) {
+        std::string out = type_name(function.return_type) + "(";
+        for (size_t i = 0; i < function.params.size(); ++i) {
+            if (i != 0) out += ", ";
+            out += type_name(function.params[i].type_id);
+        }
+        out += ")";
+        return out;
+    };
+
+    // Explicit free-function exports: `[[cpp.bring]]` wraps a namespace or
+    // global function in an `extern "C"` shim and records the shim as the ABI
+    // entity. The source function never has to spell `extern "C"` itself.
+    for (const auto &decl : config.cpp_exposed) {
+        std::vector<amc::Function> named;
+        for (const auto &function : module.functions)
+            if (function.name == decl.function || function.name == "::" + decl.function) named.push_back(function);
+        if (named.empty()) {
+            error = "[[cpp.bring]] references an unknown function: " + decl.function;
+            return false;
+        }
+        std::vector<amc::Hash128> selector_params;
+        if (decl.has_params) {
+            for (size_t i = 0; i < decl.params.size(); ++i) {
+                const amc::Hash128 id = resolve_selector_type(decl.params[i]);
+                if (id == amc::Hash128{}) {
+                    error =
+                        "[[cpp.bring]] params[" + std::to_string(i) + "] is not a known ABI type: " + decl.params[i];
+                    return false;
+                }
+                selector_params.push_back(id);
+            }
+        }
+        amc::Hash128 selector_return{};
+        if (!decl.returns.empty()) {
+            selector_return = resolve_selector_type(decl.returns);
+            if (selector_return == amc::Hash128{}) {
+                error = "[[cpp.bring]] returns is not a known ABI type: " + decl.returns;
+                return false;
+            }
+        }
+        std::vector<amc::Function> matches;
+        const bool has_selector = decl.has_params || !decl.returns.empty();
+        if (!has_selector) {
+            matches = named;
+        } else {
+            for (const auto &candidate : named) {
+                if (decl.has_params) {
+                    if (candidate.params.size() != selector_params.size()) continue;
+                    bool same = true;
+                    for (size_t i = 0; i < selector_params.size(); ++i)
+                        if (!(candidate.params[i].type_id == selector_params[i])) {
+                            same = false;
+                            break;
+                        }
+                    if (!same) continue;
+                }
+                if (!decl.returns.empty() && !(candidate.return_type == selector_return)) continue;
+                matches.push_back(candidate);
+            }
+        }
+        if (matches.empty()) {
+            error = "[[cpp.bring]] selector matches no overload of " + decl.function + "; available:";
+            for (const auto &candidate : named)
+                error += " " + function_signature_spelling(candidate);
+            return false;
+        }
+        if (matches.size() > 1) {
+            if (!has_selector) {
+                error = "[[cpp.bring]] function is overloaded (" + decl.function + "); add params = [...] (candidates:";
+                for (const auto &candidate : named)
+                    error += " " + function_signature_spelling(candidate);
+                error += ")";
+            } else {
+                error = "[[cpp.bring]] selector is ambiguous for " + decl.function + " (candidates:";
+                for (const auto &candidate : matches)
+                    error += " " + function_signature_spelling(candidate);
+                error += ")";
+            }
+            return false;
+        }
+        const amc::Function found = matches.front();
+        if (!(found.owner_type == amc::Hash128{})) {
+            error = "[[cpp.bring]] function is a member function; use [[bring]] for " + decl.function;
+            return false;
+        }
+        std::string symbol = decl.as.empty() ? "abix_" + symbol_of(found.name) : decl.as;
+        if (decl.as.empty() && named.size() > 1) {
+            // Overloaded free function without an explicit `as`: keep the
+            // symbol deterministic across builds and independent of the
+            // declaration order.
+            const amc::Hash128 identity = amc::function_identity(found);
+            symbol += std::format("_{:08x}{:04x}", identity.lo, static_cast<uint32_t>(identity.hi & 0XFFFF));
+        }
+        for (const auto &function : module.functions)
+            if (function.symbol == symbol || function.name == symbol) {
+                error = "[[cpp.bring]] exported symbol collides with an existing function: " + symbol;
+                return false;
+            }
+        NativeAdapt *return_adapt = find_return_adapt(found.signature);
+        if (return_adapt != nullptr) {
+            prepare_return_adapt(*return_adapt);
+            if (return_adapt->boundary_type == amc::Hash128{}) {
+                error =
+                    "[[cpp.bring]] " + decl.function + " return adaptation target is invalid: " + return_adapt->target;
+                return false;
+            }
+        }
+        if (return_adapt == nullptr && !representable(found.return_type)) {
+            error = "[[cpp.bring]] " + decl.function + " return type needs a contract: " + type_name(found.return_type);
+            return false;
+        }
+        const amc::Hash128 return_type_id = return_adapt != nullptr ? return_adapt->boundary_type : found.return_type;
+        const bool returns_void = return_type_id == void_id;
+        std::string return_spelling = returns_void ? "void" : cpp_spelling(type_name(return_type_id));
+        std::string params, args, validation;
+        std::vector<std::pair<std::string, amc::Hash128>> signature;
+        for (size_t i = 0; i < found.params.size(); ++i) {
+            const auto &parameter = found.params[i];
+            const std::string name = parameter.name.empty() ? "arg" + std::to_string(i) : parameter.name;
+            NativeAdapt *adapt = find_adapt(found.signature, static_cast<uint32_t>(i));
+            if (adapt != nullptr) {
+                prepare_adapt(*adapt);
+                if (i != 0) {
+                    params += ", ";
+                    args += ", ";
+                }
+                params += cpp_spelling(type_name(adapt->boundary_type)) + " " + name;
+                args += adapt_expression(*adapt, name);
+                validation += text_validation(adapt->boundary_type, name);
+                signature.emplace_back(name, adapt->boundary_type);
+                continue;
+            }
+            if (!representable(parameter.type_id)) {
+                error = "[[cpp.bring]] "
+                      + decl.function
+                      + " parameter type needs a contract: "
+                      + type_name(parameter.type_id);
+                return false;
+            }
+            if (i != 0) {
+                params += ", ";
+                args += ", ";
+            }
+            params += cpp_spelling(type_name(parameter.type_id)) + " " + name;
+            args += name;
+            signature.emplace_back(name, parameter.type_id);
+        }
+        const bool use_fallback = fallback_exceptions && type_name(return_type_id).rfind("abix_result_", 0) != 0;
+        if (use_fallback) {
+            if (!returns_void) {
+                const amc::Hash128 out_id = ensure_pointer(type_name(return_type_id) + "*", return_type_id);
+                if (!params.empty()) params += ", ";
+                params += cpp_spelling(type_name(return_type_id)) + " *out";
+                signature.emplace_back("out", out_id);
+            }
+            if (!params.empty()) params += ", ";
+            params += "abix_str8 *error";
+            signature.emplace_back("error", fallback_error_ptr);
+            return_spelling = cpp_spelling(type_name(status_id));
+        }
+        const amc::LoweringResult return_contract = record_contract(return_type_id);
+        for (const auto &parameter : found.params)
+            record_contract(parameter.type_id);
+        const std::string callee = found.name.starts_with("::") ? found.name : "::" + found.name;
+        const std::string call_expr =
+            return_adapt != nullptr
+                ? "amc_make_" + owned_helper_suffix(return_adapt->target) + "(" + callee + "(" + args + "))"
+                : callee + "(" + args + ")";
+        source += "extern \"C\" " + return_spelling + " " + symbol + "(" + params + ") {\n";
+        source += validation;
+        if (use_fallback) {
+            if (!returns_void)
+                source +=
+                    "    if (out == nullptr) { amc_fallback_set_error(error, \"out parameter is null\"); "
+                    "return 2; }\n    try {\n        *out = "
+                    + call_expr
+                    + ";\n        amc_fallback_clear(error);\n        return 0;\n";
+            else
+                source +=
+                    "    try {\n        " + call_expr + ";\n        amc_fallback_clear(error);\n        return 0;\n";
+            source +=
+                "    } catch (const std::exception &exception) {\n"
+                "        amc_fallback_set_error(error, exception.what());\n        return 1;\n"
+                "    } catch (...) {\n"
+                "        amc_fallback_set_error(error, \"unknown exception\");\n        return 1;\n    }\n}\n";
+        } else if (return_adapt != nullptr) {
+            source += "    return " + call_expr + ";\n}\n";
+        } else {
+            source += std::string("    ") + (returns_void ? "" : "return ") + call_expr + ";\n}\n";
+        }
+        register_thunk(symbol, use_fallback ? status_id : return_type_id, signature);
+        const uint32_t thunk_index = static_cast<uint32_t>(module.functions.size() - 1);
+        if (type_name(return_type_id).rfind("abix_result_", 0) == 0
+            && return_contract.status != static_cast<uint32_t>(amc::LoweringStatus::UNSUPPORTED)) {
+            amc::ErrorContract contract;
+            contract.function_index = thunk_index;
+            contract.status_source = amc::StatusSource::RETURN_FIELD;
+            contract.status_parameter = return_contract.pointer_field;
+            contract.value_parameter = return_contract.length_field;
+            contract.success_value = 0;
+            contract.domain = amc::amc_error_domain;
+            module.errors.push_back(contract);
+        }
+        source += "\n";
+    }
+
     if (!interface_names.empty()) {
+        // The module import provides the C++ manifest types, but preprocessor
+        // macros are not exported by a module: spell out the provider entry
+        // definition (the same contract as SKL_ABIX_DEFINE_MODULE_QUERY)
+        // instead of requiring the ABIX macro header.
+        manifest +=
+            "#if defined(_WIN32)\n"
+            "#  define AMC_MODULE_QUERY_EXPORT __declspec(dllexport)\n"
+            "#elif defined(__GNUC__) || defined(__clang__)\n"
+            "#  define AMC_MODULE_QUERY_EXPORT __attribute__((visibility(\"default\")))\n"
+            "#else\n"
+            "#  define AMC_MODULE_QUERY_EXPORT\n"
+            "#endif\n";
         manifest += "namespace {\nconst skl::abix::poly::InterfaceManifestEntry abix_module_interfaces[] = {\n";
         for (const auto &name : interface_names)
             manifest += "    " + name + ",\n";
-        manifest += "};\nconst skl::abix::poly::ModuleManifest amc_module_manifest = {\n"
-                    "    skl::abix::poly::abix_manifest_version, 1, 0, "
+        manifest += "};\nconst ::skl::abix::poly::ModuleManifest amc_module_manifest = {\n"
+                    "    ::skl::abix::MANIFEST_VERSION, 1, 0, "
                   + std::to_string(interface_names.size())
                   + ", abix_module_interfaces, 0, 0, nullptr};\n}\n"
-                    "SKL_ABIX_DEFINE_MODULE_QUERY(&amc_module_manifest)\n";
+                    "extern \"C\" AMC_MODULE_QUERY_EXPORT const ::skl::abix::poly::ModuleManifest "
+                    "*abix_module_query(void) {\n"
+                    "    return &amc_module_manifest;\n"
+                    "}\n";
+    }
+    if (!owned_helpers.empty()) {
+        const size_t marker = source.find(owned_helper_marker);
+        if (marker != std::string::npos) source.replace(marker, owned_helper_marker.size(), owned_helpers);
     }
     source += manifest;
 
     llvm::SmallString<256> path(base);
-    llvm::sys::path::append(path, config.thunks_output);
+    if (config.thunks_output.empty()) {
+        llvm::sys::path::append(path, "generated");
+        llvm::sys::path::append(path, "abix");
+        llvm::sys::path::append(path, "bridge.cpp");
+    } else {
+        llvm::sys::path::append(path, config.thunks_output);
+    }
+    const llvm::StringRef parent = llvm::sys::path::parent_path(path);
+    if (!parent.empty()) {
+        if (const std::error_code dir_ec = llvm::sys::fs::create_directories(parent)) {
+            error = "cannot create thunk directory: " + parent.str() + ": " + dir_ec.message();
+            return false;
+        }
+    }
     std::error_code ec;
     llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_Text);
     if (ec) {

@@ -79,6 +79,12 @@ public:
     // Typed `Result<T, E>` error-boundary wrappers.
     void error_boundaries();
 
+    // Consumer-side C++ call wrappers for C ABI export entries.
+    void calls();
+    // Raw `extern "C"` declarations the projection already emits for
+    // `[[bring]]` handles (skip those in `calls()` to avoid linkage clash).
+    void reserve_extern_c(const std::vector<amc::Hash128> &signatures) { _reserved_extern_c = signatures; }
+
     // Native `TypeTraits` specialisations guarded by
     // `AMC_GENERATED_DECLARE_NATIVE_TYPE_TRAITS`.
     void native_type_traits();
@@ -105,5 +111,6 @@ private:
     Output _o;
     const amc::ABIModule &_m;
     bool _module_interface = false;
+    std::vector<amc::Hash128> _reserved_extern_c;
 };
 }   // namespace skl::amc::lang::backend::cpp

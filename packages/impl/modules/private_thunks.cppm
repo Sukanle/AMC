@@ -29,7 +29,7 @@ import skl.amc.lang;
 
 export namespace skl::amc::lang::frontend::cpp {
 
-// Non-owning operation object that turns the `[[expose]]` declarations into a
+// Non-owning operation object that turns the `[[bring]]` declarations into a
 // generated C thunk source file and registers the matching ABI entities.
 // It holds only references; the frontend owns the module, config and semantic
 // view for the duration of the run.

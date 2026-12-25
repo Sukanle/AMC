@@ -28,9 +28,99 @@ struct UnsupportedDecl {
 };
 
 // Traverse one translation unit and extract the ABI and semantic model.
+// One parsed `[[amc(...)]]` / `[[abix(...)]]` source attribute. Attribute
+// values are limited to strings, integers, booleans, string arrays and arrays
+// of scalar tables; these cover the contract declarations AMC accepts from
+// source (including inline `[[error-set.code]]` tables).
+struct SourceAttributeArg {
+    enum class Kind : uint32_t {
+        STRING,
+        INTEGER,
+        BOOLEAN,
+        ARRAY,
+        TABLE_ARRAY
+    };
+    struct Field {
+        std::string name;
+        Kind kind = Kind::STRING;
+        std::string value;
+    };
+    std::string name;
+    Kind kind = Kind::STRING;
+    std::string value;                        // STRING/INTEGER/BOOLEAN scalar text
+    std::vector<std::string> items;           // ARRAY of strings
+    std::vector<std::vector<Field>> tables;   // TABLE_ARRAY: rows of scalar fields
+};
+
+struct SourceAttribute {
+    std::string ns;     // amc | abix
+    std::string kind;   // expose | interface | implements | owned | contract | error | error-set
+    std::vector<SourceAttributeArg> args;
+    std::string declaration;   // qualified declaration this attribute is attached to
+    bool declaration_is_record = false;
+    std::string file;
+    unsigned line = 0;
+    unsigned column = 0;
+    bool valid = true;
+    std::string reason;
+};
+
+// Source export markers for one declaration: the optional `[[amc(expose)]]`
+// selector and the optional `[[abix(expose, name = "...")]]` ABI entry name
+// (free functions only). Member markers are grouped by owner type in the C++
+// frontend to synthesize an opaque-handle capability export. Both marker
+// locations are kept so the frontend can emit config provenance.
+struct SourceExpose {
+    amc::Hash128 signature{};
+    std::string name;   // `[[abix(expose, name = "...")]]`, empty = default
+    std::string file;   // `[[amc(expose)]]` marker location (selector)
+    unsigned line = 0;
+    unsigned column = 0;
+    std::string name_file;   // `[[abix(expose)]]` marker location
+    unsigned name_line = 0;
+    unsigned name_column = 0;
+};
+
+// One consumer-side `bring` declaration: an external declaration selected by
+// `[[amc(bring)]]` / `[[abix(bring, ...)]]` in a C++ source file. The
+// compilation stage resolves its signature/layout against the target `.abix`
+// artifact and generates the import wrapper.
+struct SourceBring {
+    std::string kind;                      // function | type
+    std::string name;                      // qualified source name (or attribute name)
+    std::string cpp_return;                // function return type spelling
+    std::vector<std::string> cpp_params;   // function parameter type spellings
+    std::string cpp_symbol;                // Clang linker symbol, if known
+    bool has_receiver = false;
+    bool complete_type = false;        // record has a complete definition in this TU
+    bool explicit_attribute = false;   // came from `[[abix(bring, ...)]]`
+    std::string attr_name;             // explicit ABIX canonical name
+    std::string attr_symbol;           // explicit native linker symbol
+    std::vector<std::string> attr_params;
+    bool has_attr_params = false;
+    std::string attr_returns;
+    bool has_attr_returns = false;
+    uint64_t attr_size = 0;
+    bool has_attr_size = false;
+    uint32_t attr_align = 0;
+    bool has_attr_align = false;
+    uint64_t local_size = 0;
+    uint32_t local_align = 0;
+    std::string file;
+    unsigned line = 0;
+    unsigned column = 0;
+    std::string attribute;   // e.g. "amc(bring)" or "abix(bring)"
+};
+
+// `exposed_functions` receives the declarations marked with `[[amc(expose)]]`;
+// `source_attributes` receives every parsed `[[abix(...)]]` declaration (with
+// defaults filled by the caller) and is emitted as a TOML sidecar so the
+// compilation stage applies the same resolvers as `.abic.toml`.
 void extract(clang::ASTContext &context, const std::set<std::string> &wanted, amc::ABIModule &module,
     const std::vector<amc::lang::AdaptDecl> &adapts, std::vector<NativeAdapt> &adaptations,
     amc::semantic::SemanticModule &semantic, std::vector<UnsupportedDecl> &unsupported, std::string source_base,
-    bool module_interface = false);
+    std::vector<SourceExpose> &exposed_functions, std::vector<SourceAttribute> &source_attributes,
+    bool module_interface = false, std::vector<SourceBring> *brings = nullptr,
+    bool allow_bring_expose_conflict = false);
 
 }   // namespace skl::amc::lang::frontend::cpp

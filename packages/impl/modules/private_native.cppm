@@ -43,7 +43,7 @@ enum class NativeKind : uint32_t {
 };
 
 // One recorded native↔ABIX-STD parameter adaptation. The function keeps the
-// native parameter type (the method's real signature); `[[expose]]` substitutes
+// native parameter type (the method's real signature); `[[bring]]` substitutes
 // the boundary type in the generated thunk and emits the marshalling step. This
 // is a frontend working set consumed by `ThunkEmitter`; it is not serialized and
 // never feeds ABI identity.
@@ -54,6 +54,9 @@ struct NativeAdapt {
     uint32_t kind = 0;              // NativeKind
     std::string element;            // element spelling (sequence views)
     std::string target;             // declared boundary type name
+    amc::Hash128 function{};        // signature of the function owning this slot
+    uint32_t parameter = 0;         // 0-based parameter slot (excluding `this`)
+    bool return_slot = false;       // true for an owned return adaptation (parameter unused)
 };
 
 NativeKind native_kind_of(const std::string &name);

@@ -45,6 +45,520 @@ namespace skl::amc::lang::cpp {
 
 namespace backend = backend::cpp;
 
+namespace {
+
+// ---- consumer-side class projection (.cppm) ---------------------------------
+
+const amc::Type *projection_type(const amc::ABIModule &m, amc::Hash128 id) {
+    for (const auto &type : m.types)
+        if (type.id == id) return &type;
+    return nullptr;
+}
+
+std::string projection_type_name(const amc::ABIModule &m, amc::Hash128 id) {
+    if (const auto *type = projection_type(m, id)) return type->name;
+    return {};
+}
+
+const amc::Function *projection_function(const amc::ABIModule &m, amc::Hash128 signature) {
+    for (const auto &function : m.functions)
+        if (function.signature == signature) return &function;
+    return nullptr;
+}
+
+std::string projection_last_component(std::string_view name) {
+    const size_t separator = name.rfind("::");
+    return separator == std::string_view::npos ? std::string(name) : std::string(name.substr(separator + 2));
+}
+
+std::string projection_identifier(std::string_view text, const char *fallback = "item") {
+    std::string out;
+    for (const char c : text) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        out += ok ? c : '_';
+    }
+    if (out.empty()) out = fallback;
+    if (out.front() >= '0' && out.front() <= '9') out.insert(out.begin(), '_');
+    if (out == "default"
+        || out == "delete"
+        || out == "new"
+        || out == "class"
+        || out == "struct"
+        || out == "template"
+        || out == "operator"
+        || out == "this"
+        || out == "namespace"
+        || out == "typename")
+        out += '_';
+    return out;
+}
+
+bool projection_primitive(std::string_view name) {
+    static const char * const names[] = {"void", "bool", "_Bool", "char", "signed char", "unsigned char", "short",
+        "unsigned short", "int", "unsigned int", "long", "unsigned long", "long long", "unsigned long long", "float",
+        "double", "long double", "wchar_t", "char8_t", "char16_t", "char32_t", "int8_t", "uint8_t", "int16_t",
+        "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t", "size_t", "ssize_t", "ptrdiff_t", "intptr_t",
+        "uintptr_t"};
+    for (const char *candidate : names)
+        if (name == candidate) return true;
+    return false;
+}
+
+std::string projection_cpp_primitive(std::string_view name) {
+    if (name == "_Bool") return "bool";
+    return std::string(name);
+}
+
+bool projection_vector(std::string_view name, std::string &element) {
+    const std::string prefix = "std::vector<";
+    if (name.rfind(prefix, 0) != 0 || name.size() <= prefix.size() + 1 || name.back() != '>') return false;
+    element.assign(name.substr(prefix.size(), name.size() - prefix.size() - 1));
+    if (element.empty() || element.find_first_of("<>,*&") != std::string::npos) return false;
+    return projection_primitive(element);
+}
+
+uint32_t projection_text_encoding(std::string_view boundary) {
+    if (boundary == "abix_str8") return 0;
+    if (boundary.rfind("abix_text_", 0) != 0) return UINT32_MAX;
+    const std::string_view suffix = boundary.substr(std::string_view("abix_text_").size());
+    struct Entry {
+        const char *name;
+        uint32_t encoding;
+    };
+    static constexpr Entry entries[] = {
+        {   "utf8",  0},
+        {"utf16le",  1},
+        {"utf16be",  2},
+        {"utf32le",  3},
+        {"utf32be",  4},
+        {  "ascii",  5},
+        { "cp1252",  6},
+        {    "gbk",  7},
+        {   "big5",  8},
+        {  "cp932",  9},
+        { "euc_jp", 10},
+        {  "cp949", 11},
+        {  "bytes", 12}
+    };
+    for (const auto &entry : entries)
+        if (suffix == entry.name) return entry.encoding;
+    return UINT32_MAX;
+}
+
+bool projection_thunk_fallback(const amc::ABIModule &m, const amc::Function *thunk, bool &has_out) {
+    has_out = false;
+    if (thunk == nullptr || thunk->params.empty()) return false;
+    const auto &last = thunk->params.back();
+    if (last.name != "error" || projection_type_name(m, last.type_id) != "abix_str8*") return false;
+    if (thunk->params.size() >= 2 && thunk->params[thunk->params.size() - 2].name == "out") has_out = true;
+    return true;
+}
+
+const amc::Function *projection_source_method(
+    const amc::ABIModule &m, amc::Hash128 type_id, const std::string &method, size_t param_count) {
+    const amc::Function *found = nullptr;
+    for (const auto &function : m.functions) {
+        if (!(function.owner_type == type_id)) continue;
+        if (projection_last_component(function.name) != projection_last_component(method)) continue;
+        if (function.params.size() != param_count) continue;
+        if (found != nullptr) return nullptr;
+        found = &function;
+    }
+    return found;
+}
+
+const amc::Function *projection_source_constructor(
+    const amc::ABIModule &m, amc::Hash128 type_id, const std::string &class_name, size_t param_count) {
+    const amc::Function *found = nullptr;
+    for (const auto &function : m.functions) {
+        if (!(function.owner_type == type_id)) continue;
+        if (projection_last_component(function.name) != class_name) continue;
+        if (function.params.size() != param_count) continue;
+        if (found != nullptr) return nullptr;
+        found = &function;
+    }
+    return found;
+}
+
+struct ProjectionParamPlan {
+    std::vector<std::string> native_params;
+    std::vector<std::string> call_args;
+};
+
+bool projection_identifier_ok(std::string_view name) {
+    if (name.empty()) return false;
+    const auto first = static_cast<unsigned char>(name.front());
+    if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_')) return false;
+    for (const char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        if (!ok) return false;
+    }
+    static const char * const keywords[] = {"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
+        "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept",
+        "const", "consteval", "constexpr", "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield",
+        "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern",
+        "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new",
+        "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register",
+        "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast",
+        "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename",
+        "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq"};
+    for (const char *keyword : keywords)
+        if (name == keyword) return false;
+    return true;
+}
+
+void projection_add_alias(std::vector<std::string> &aliases, const std::string &name, const std::string &target) {
+    // ABIX-STD exports the int32 span aliases from `skl.abix.std`; every other
+    // element instance is declared locally from the ABI record.
+    if (name == "abix_span_i32" || name == "abix_owned_span_i32") return;
+    const std::string declaration = "using " + name + " = " + target + ";";
+    for (const auto &existing : aliases)
+        if (existing == declaration) return;
+    aliases.push_back(declaration);
+}
+
+bool projection_plan_params(const amc::ABIModule &m, const amc::Function *source,
+    const std::vector<const amc::Parameter *> &boundary, const std::string &detail, std::vector<std::string> &aliases,
+    ProjectionParamPlan &plan) {
+    if (source == nullptr || source->params.size() != boundary.size()) return false;
+    for (size_t i = 0; i < boundary.size(); ++i) {
+        const std::string native = projection_type_name(m, source->params[i].type_id);
+        const std::string bound = projection_type_name(m, boundary[i]->type_id);
+        if (native.empty() || bound.empty()) return false;
+        const std::string name =
+            source->params[i].name.empty() ? "arg" + std::to_string(i) : projection_identifier(source->params[i].name);
+        if (projection_primitive(native) && projection_primitive(bound)) {
+            plan.native_params.push_back(projection_cpp_primitive(native) + " " + name);
+            plan.call_args.push_back(name);
+        } else if ((native == "std::string" || native == "std::string_view")
+                   && (bound == "abix_str8" || bound.rfind("abix_text_", 0) == 0)) {
+            const uint32_t encoding = projection_text_encoding(bound);
+            if (encoding == UINT32_MAX || encoding > 11) return false;
+            const std::string native_type = native == "std::string" ? "const std::string &" : "std::string_view";
+            plan.native_params.push_back(native_type + " " + name);
+            plan.call_args.push_back(
+                detail + "::make_text<" + bound + ">(" + name + ", " + std::to_string(encoding) + "u)");
+        } else {
+            std::string element;
+            if (!projection_vector(native, element) || bound.rfind("abix_span_", 0) != 0) return false;
+            projection_add_alias(aliases, bound, "::skl::abix::std::abix_span<" + element + ">");
+            plan.native_params.push_back("const std::vector<" + element + "> &" + name);
+            plan.call_args.push_back(detail + "::make_span<" + bound + ">(" + name + ")");
+        }
+    }
+    return true;
+}
+
+int projection_emit(const amc::ABIModule &m, const amc::ir::LoweringResult &lowering, std::string &out) {
+    std::string package = projection_identifier(m.package_name.empty() ? "package" : m.package_name, "package");
+    const std::string detail = "::skl::amc::generated::" + package + "::detail";
+    std::vector<std::string> aliases;
+    std::vector<std::string> declarations;
+    std::vector<std::string> classes;
+
+    for (const auto &exposed : lowering.exposed) {
+        const amc::Type *type = projection_type(m, exposed.abi);
+        if (type == nullptr || type->kind != amc::TypeKind::RECORD) continue;
+        const amc::Function *create = projection_function(m, exposed.create);
+        const amc::Function *destroy = projection_function(m, exposed.destroy);
+        if (create == nullptr || destroy == nullptr) continue;
+        const std::string class_name = projection_last_component(type->name);
+        if (class_name.empty()) continue;
+
+        bool create_fallback = false, create_out = false;
+        create_fallback = projection_thunk_fallback(m, create, create_out);
+        const size_t create_extra = create_fallback ? (create_out ? 2U : 1U) : 0U;
+        if (create->params.size() < create_extra) continue;
+        std::vector<const amc::Parameter *> create_boundary;
+        for (size_t i = 0; i + create_extra < create->params.size(); ++i)
+            create_boundary.push_back(&create->params[i]);
+        const amc::Function *ctor_source =
+            projection_source_constructor(m, type->id, class_name, create_boundary.size());
+        ProjectionParamPlan ctor_plan;
+        if (!projection_plan_params(m, ctor_source, create_boundary, detail, aliases, ctor_plan)) continue;
+
+        auto join = [](const std::vector<std::string> &parts, const char *separator) {
+            std::string result;
+            for (size_t i = 0; i < parts.size(); ++i) {
+                if (i != 0) result += separator;
+                result += parts[i];
+            }
+            return result;
+        };
+
+        const std::string create_symbol = create->symbol.empty() ? create->name : create->symbol;
+        const std::string destroy_symbol = destroy->symbol.empty() ? destroy->name : destroy->symbol;
+        std::vector<std::string> create_decl_params;
+        for (size_t i = 0; i < create_boundary.size(); ++i)
+            create_decl_params.push_back(
+                projection_type_name(m, create_boundary[i]->type_id) + " a" + std::to_string(i));
+        if (create_fallback) {
+            create_decl_params.push_back("void **out");
+            create_decl_params.push_back("abix_str8 *error");
+            declarations.push_back("extern \"C\" int " + create_symbol + "(" + join(create_decl_params, ", ") + ");");
+        } else {
+            declarations.push_back("extern \"C\" void *" + create_symbol + "(" + join(create_decl_params, ", ") + ");");
+        }
+        bool destroy_fallback = false, destroy_out = false;
+        destroy_fallback = projection_thunk_fallback(m, destroy, destroy_out);
+        if (destroy_fallback)
+            declarations.push_back("extern \"C\" int " + destroy_symbol + "(void *self, abix_str8 *error);");
+        else
+            declarations.push_back("extern \"C\" void " + destroy_symbol + "(void *self);");
+
+        std::vector<std::string> method_blocks;
+        for (const auto &method : exposed.methods) {
+            const amc::Function *thunk = projection_function(m, method.abi);
+            if (thunk == nullptr || thunk->params.size() < 1) continue;
+            bool method_fallback = false, method_out = false;
+            method_fallback = projection_thunk_fallback(m, thunk, method_out);
+            const size_t extra = method_fallback ? (method_out ? 2U : 1U) : 0U;
+            if (thunk->params.size() < 1 + extra) continue;
+            const size_t logical = thunk->params.size() - 1 - extra;
+            std::vector<const amc::Parameter *> boundary;
+            for (size_t i = 0; i < logical; ++i)
+                boundary.push_back(&thunk->params[i + 1]);
+            const amc::Function *source = projection_source_method(m, type->id, method.name, logical);
+            ProjectionParamPlan param_plan;
+            if (!projection_plan_params(m, source, boundary, detail, aliases, param_plan)) continue;
+            const std::string method_name = projection_last_component(method.name);
+            if (!projection_identifier_ok(method_name)) continue;
+            const std::string source_ret = projection_type_name(m, source->return_type);
+            if (source_ret.empty()) continue;
+            const bool source_void = source_ret == "void";
+            std::string boundary_ret;
+            bool boundary_void = false;
+            if (method_fallback) {
+                if (method_out) {
+                    if (thunk->params.size() < 2) continue;
+                    boundary_ret = projection_type_name(m, thunk->params[thunk->params.size() - 2].type_id);
+                    if (!boundary_ret.empty() && boundary_ret.back() == '*') boundary_ret.pop_back();
+                    boundary_void = boundary_ret.empty();
+                } else {
+                    boundary_void = true;
+                }
+            } else {
+                boundary_ret = projection_type_name(m, thunk->return_type);
+                boundary_void = boundary_ret == "void" || boundary_ret.empty();
+            }
+            if (source_void != boundary_void) continue;
+            std::string return_type = "void";
+            std::string convert = "result";
+            if (!source_void) {
+                std::string element;
+                if (projection_primitive(source_ret) && projection_primitive(boundary_ret)) {
+                    return_type = projection_cpp_primitive(source_ret);
+                } else if ((source_ret == "std::string" || source_ret == "std::string_view")
+                           && (boundary_ret.rfind("abix_owned_str", 0) == 0
+                               || boundary_ret.rfind("abix_owned_text_", 0) == 0)) {
+                    return_type = "std::string";
+                    convert = detail + "::take_owned_string(result)";
+                } else if (projection_vector(source_ret, element) && boundary_ret.rfind("abix_owned_span_", 0) == 0) {
+                    return_type = "std::vector<" + element + ">";
+                    projection_add_alias(aliases, boundary_ret, "::skl::abix::std::abix_owned_span<" + element + ">");
+                    convert = detail + "::take_owned_span<" + element + ">(result)";
+                } else {
+                    continue;
+                }
+            }
+            const std::string symbol = thunk->symbol.empty() ? thunk->name : thunk->symbol;
+            std::vector<std::string> c_params = {"void *self"};
+            for (size_t i = 0; i < boundary.size(); ++i)
+                c_params.push_back(projection_type_name(m, boundary[i]->type_id) + " a" + std::to_string(i));
+            if (method_fallback) {
+                if (method_out) c_params.push_back(boundary_ret + " *out");
+                c_params.push_back("abix_str8 *error");
+                declarations.push_back("extern \"C\" int " + symbol + "(" + join(c_params, ", ") + ");");
+            } else {
+                declarations.push_back("extern \"C\" "
+                                       + (source_void ? std::string("void") : boundary_ret)
+                                       + " "
+                                       + symbol
+                                       + "("
+                                       + join(c_params, ", ")
+                                       + ");");
+            }
+            std::vector<std::string> call_args = {"handle_"};
+            for (const auto &arg : param_plan.call_args)
+                call_args.push_back(arg);
+            std::string body;
+            if (method_fallback) {
+                if (!source_void) {
+                    body += "        " + boundary_ret + " result{};\n";
+                }
+                body += "        abix_str8 error{};\n";
+                std::vector<std::string> args = call_args;
+                if (!source_void) args.push_back("&result");
+                args.push_back("&error");
+                body += "        const int status = " + symbol + "(" + join(args, ", ") + ");\n";
+                body += "        if (status != 0) throw std::runtime_error(" + detail + "::message(error));\n";
+                if (!source_void) body += "        return " + convert + ";\n";
+            } else {
+                if (!source_void) {
+                    body += "        auto result = " + symbol + "(" + join(call_args, ", ") + ");\n";
+                    body += "        return " + convert + ";\n";
+                } else {
+                    body += "        " + symbol + "(" + join(call_args, ", ") + ");\n";
+                }
+            }
+            method_blocks.push_back("    "
+                                    + return_type
+                                    + " "
+                                    + method_name
+                                    + "("
+                                    + join(param_plan.native_params, ", ")
+                                    + ") const {\n"
+                                    + "        if (handle_ == nullptr) throw std::runtime_error(\"empty handle\");\n"
+                                    + body
+                                    + "    }\n");
+        }
+
+        // Split the qualified type name into namespace components and class name.
+        std::string qualified = type->name;
+        while (qualified.rfind("::", 0) == 0)
+            qualified.erase(0, 2);
+        std::vector<std::string> parts;
+        size_t start = 0;
+        while (true) {
+            const size_t separator = qualified.find("::", start);
+            if (separator == std::string::npos) {
+                parts.push_back(qualified.substr(start));
+                break;
+            }
+            parts.push_back(qualified.substr(start, separator - start));
+            start = separator + 2;
+        }
+        if (parts.empty()) continue;
+        bool valid_name = true;
+        for (const auto &part : parts)
+            valid_name = valid_name && projection_identifier_ok(part);
+        if (!valid_name) continue;
+        const std::string short_name = parts.back();
+
+        std::string create_args = join(ctor_plan.call_args, ", ");
+        std::string class_text;
+        if (parts.size() > 1) {
+            std::string ns = parts[0];
+            for (size_t i = 1; i + 1 < parts.size(); ++i)
+                ns += "::" + parts[i];
+            class_text += "export namespace " + ns + " {\n";
+        }
+        class_text += (parts.size() > 1 ? "" : "export ") + std::string("class ") + short_name + " {\npublic:\n";
+        class_text += "    " + short_name + "(" + join(ctor_plan.native_params, ", ") + ") {\n";
+        if (create_fallback) {
+            class_text += "        void *out = nullptr;\n        abix_str8 error{};\n";
+            std::vector<std::string> args = ctor_plan.call_args;
+            args.push_back("&out");
+            args.push_back("&error");
+            class_text += "        const int status = " + create_symbol + "(" + join(args, ", ") + ");\n";
+            class_text += "        if (status != 0) throw std::runtime_error(" + detail + "::message(error));\n";
+            class_text += "        handle_ = out;\n";
+        } else {
+            class_text += "        handle_ = " + create_symbol + "(" + create_args + ");\n";
+        }
+        class_text += "    }\n";
+        class_text += "    " + short_name + "(const " + short_name + " &) = delete;\n";
+        class_text += "    " + short_name + " &operator=(const " + short_name + " &) = delete;\n";
+        class_text += "    "
+                    + short_name
+                    + "("
+                    + short_name
+                    + " &&other) noexcept : handle_(other.handle_) { other.handle_ = nullptr; }\n";
+        class_text += "    "
+                    + short_name
+                    + " &operator=("
+                    + short_name
+                    + " &&other) noexcept {\n"
+                      "        if (this != &other) { reset(); handle_ = other.handle_; other.handle_ = nullptr; }\n"
+                      "        return *this;\n    }\n";
+        class_text += "    ~" + short_name + "() { reset(); }\n";
+        for (const auto &block : method_blocks)
+            class_text += block;
+        class_text += "private:\n    void reset() noexcept {\n        if (handle_ == nullptr) return;\n";
+        if (destroy_fallback) {
+            class_text += "        abix_str8 error{};\n        (void)" + destroy_symbol + "(handle_, &error);\n";
+        } else {
+            class_text += "        " + destroy_symbol + "(handle_);\n";
+        }
+        class_text += "        handle_ = nullptr;\n    }\n    void *handle_ = nullptr;\n};\n";
+        if (parts.size() > 1) class_text += "}\n";
+        classes.push_back(std::move(class_text));
+    }
+
+    if (classes.empty()) return 0;
+    out += "module;\n// Generated by `amc` - consumer-side C++ class projection.\n"
+           "// The same class shape can be compiled against the producer source header or\n"
+           "// against the binary through this module and its C ABI thunks.\n"
+           "#include <stddef.h>\n#include <stdint.h>\n#include <string>\n#include <string_view>\n"
+           "#include <vector>\n#include <stdexcept>\n"
+           "#include <SKL/ABIX/CABI/STD/String.h>\n"
+           "#include <SKL/ABIX/CABI/STD/OwnedString.h>\n"
+           "#include <SKL/ABIX/CABI/OwnerLease.h>\n\n"
+           "export module skl.amc.generated." + package + ".classes;\n"
+           "export import skl.abix.std;\n\n";
+    for (const auto &alias : aliases)
+        out += alias + "\n";
+    if (!aliases.empty()) out += "\n";
+    for (const auto &decl : declarations)
+        out += decl + "\n";
+    out += "\nnamespace skl::amc::generated::"
+         + package
+         + " {\n"
+           "export namespace detail {\n"
+           "inline std::string message(const abix_str8 &error) {\n"
+           "    return error.data != nullptr ? std::string(error.data, static_cast<size_t>(error.len))\n"
+           "                                 : std::string(\"C++ exception\");\n"
+           "}\n"
+           "template <class Owned> inline void release_owned(Owned value) {\n"
+           "    if (value.owner.object != nullptr && (value.owner.mode == 1 || value.owner.mode == 2)\n"
+           "        && value.owner.destroy != nullptr)\n"
+           "        value.owner.destroy(value.owner.object);\n"
+           "}\n"
+           "template <class Boundary> inline Boundary make_text(std::string_view value, uint32_t encoding) {\n"
+           "    Boundary out{};\n"
+           "    out.data = value.empty() ? nullptr : value.data();\n"
+           "    out.len = static_cast<uint64_t>(value.size());\n"
+           "    out.encoding = encoding;\n"
+           "    out.flags = 0;\n"
+           "    return out;\n"
+           "}\n"
+           "template <class Boundary, class T> inline Boundary make_span(const std::vector<T> &value) {\n"
+           "    Boundary out{};\n"
+           "    out.data = value.empty() ? nullptr : reinterpret_cast<decltype(out.data)>(value.data());\n"
+           "    out.len = static_cast<uint64_t>(value.size());\n"
+           "    return out;\n"
+           "}\n"
+           "template <class Owned> inline std::string take_owned_string(Owned value) {\n"
+           "    std::string result;\n"
+           "    try {\n"
+           "        if (value.view.len != 0 && value.view.data != nullptr)\n"
+           "            result.assign(value.view.data, static_cast<size_t>(value.view.len));\n"
+           "    } catch (...) { release_owned(value); throw; }\n"
+           "    release_owned(value);\n"
+           "    return result;\n"
+           "}\n"
+           "template <class T, class Owned> inline std::vector<T> take_owned_span(Owned value) {\n"
+           "    std::vector<T> result;\n"
+           "    try {\n"
+           "        if (value.view.len != 0 && value.view.data != nullptr) {\n"
+           "            const T *data = reinterpret_cast<const T *>(value.view.data);\n"
+           "            result.assign(data, data + value.view.len);\n"
+           "        }\n"
+           "    } catch (...) { release_owned(value); throw; }\n"
+           "    release_owned(value);\n"
+           "    return result;\n"
+           "}\n"
+           "}   // namespace detail\n"
+           "}   // namespace skl::amc::generated::"
+         + package
+         + "\n\n";
+    for (const auto &cls : classes)
+        out += cls + "\n";
+    return 0;
+}
+
+}   // namespace
+
 int run_backend(const char *input, const char *output) {
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
     amc::ir::Module artifact;
@@ -77,7 +591,15 @@ int run_backend(const char *input, const char *output) {
         if (!error.empty()) std::print(stderr, "{}\n", error);
         return status;
     };
+    std::vector<amc::Hash128> reserved_extern_c;
+    for (const auto &record : lowering.exposed) {
+        if (record.create.lo != 0 || record.create.hi != 0) reserved_extern_c.push_back(record.create);
+        if (record.destroy.lo != 0 || record.destroy.hi != 0) reserved_extern_c.push_back(record.destroy);
+        for (const auto &method : record.methods)
+            reserved_extern_c.push_back(method.abi);
+    }
     backend::Emit emit(o, m);
+    emit.reserve_extern_c(reserved_extern_c);
     if (const int status = emit.preamble(error); status != 0) return report(status);
     if (const int status = emit.projection(error); status != 0) return report(status);
     emit.interfaces();
@@ -85,6 +607,7 @@ int run_backend(const char *input, const char *output) {
     emit.owner_views();
     emit.named_error_sets();
     emit.error_boundaries();
+    emit.calls();
     emit.native_type_traits();
     if (const int status = emit.static_checks(output); status != 0) return report(status);
     o.close();
@@ -102,6 +625,7 @@ int run_backend(const char *input, const char *output) {
     std::string module_text;
     llvm::raw_string_ostream module_stream(module_text);
     backend::Emit module_emit(module_stream, m, true);
+    module_emit.reserve_extern_c(reserved_extern_c);
     if (const int status = module_emit.preamble(error); status != 0) return report(status);
     if (const int status = module_emit.projection(error); status != 0) return report(status);
     module_emit.interfaces();
@@ -109,6 +633,7 @@ int run_backend(const char *input, const char *output) {
     module_emit.owner_views();
     module_emit.named_error_sets();
     module_emit.error_boundaries();
+    module_emit.calls();
     module_emit.native_type_traits();
     module_stream.flush();
     std::error_code module_ec;
@@ -122,6 +647,29 @@ int run_backend(const char *input, const char *output) {
     if (module_file.has_error()) {
         std::print(stderr, "cannot write {}: {}\n", module_path.str().str(), module_file.error().message());
         return 1;
+    }
+
+    // Consumer-side C++ class projection: an exportable module with the
+    // producer's own class shapes over the C ABI thunks. Only emitted when the
+    // artifact carries exposed handle types.
+    std::string class_text;
+    if (projection_emit(m, lowering, class_text) != 0) return 1;
+    if (!class_text.empty()) {
+        llvm::SmallString<256> class_path(output);
+        llvm::sys::path::remove_filename(class_path);
+        llvm::sys::path::append(class_path, "amc_class_projection.cppm");
+        std::error_code class_ec;
+        llvm::raw_fd_ostream class_file(class_path, class_ec, llvm::sys::fs::OF_Text);
+        if (class_ec) {
+            std::print(stderr, "cannot write {}: {}\n", class_path.str().str(), class_ec.message());
+            return 1;
+        }
+        class_file << class_text;
+        class_file.close();
+        if (class_file.has_error()) {
+            std::print(stderr, "cannot write {}: {}\n", class_path.str().str(), class_file.error().message());
+            return 1;
+        }
     }
     return 0;
 }

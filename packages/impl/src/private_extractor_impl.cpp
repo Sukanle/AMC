@@ -7,7 +7,9 @@ module;
 #include <algorithm>
 #include <utility>
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 #include <clang/AST/ASTContext.h>
@@ -39,7 +41,9 @@ class Extractor : public clang::RecursiveASTVisitor<Extractor> {
 public:
     Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
         const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<UnsupportedDecl> &unsupported, std::string source_base, bool module_interface);
+        std::vector<UnsupportedDecl> &unsupported, std::string source_base,
+        std::vector<SourceExpose> &exposed_functions, std::vector<SourceAttribute> &source_attributes,
+        bool module_interface, std::vector<SourceBring> *brings = nullptr, bool allow_bring_expose_conflict = false);
     bool VisitRecordDecl(clang::RecordDecl *d);
     bool VisitEnumDecl(clang::EnumDecl *d);
     bool VisitTypedefNameDecl(clang::TypedefNameDecl *d);
@@ -58,6 +62,9 @@ private:
     std::vector<NativeAdapt> &adaptations;
     amc::semantic::SemanticModule &semantic;
     std::vector<UnsupportedDecl> &unsupported;
+    std::vector<SourceExpose> &exposed_functions;
+    std::vector<SourceAttribute> &source_attributes;
+    std::set<std::string> source_attributes_collected;
     std::set<std::string> unsupported_seen;
     // Directory of the `.abic.toml`; source locations are stored relative to it
     // so an artifact does not depend on the checkout path.
@@ -66,6 +73,8 @@ private:
     // context are part of the public interface. Header input keeps the
     // historical behavior where any named declaration can be selected.
     bool module_interface = false;
+    std::vector<SourceBring> *brings = nullptr;
+    bool allow_bring_expose_conflict = false;
     std::unordered_map<std::string, amc::Hash128> ids;
     // Anonymous unions/structs have no stable qualified name; Clang's
     // `getQualifiedNameAsString()` embeds an absolute file position. Assign a
@@ -87,6 +96,7 @@ private:
     static bool projected_name(const std::string &s);
     void report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason,
         amc::Hash128 type_id = {}, bool is_record_layout = false);
+    void report_unsupported_attribute(const SourceAttribute &attribute, const std::string &reason);
     std::string stable_source(const std::string &file) const;
     void record_source(amc::Hash128 type_id, clang::SourceLocation location);
 
@@ -112,6 +122,11 @@ private:
         clang::TemplateSpecializationKind kind, clang::NamedDecl *instantiated);
     void add_namespaces(const clang::NamedDecl *d);
     bool is_exported(const clang::NamedDecl *d) const;
+    std::vector<SourceAttribute> parse_source_attributes(
+        const clang::NamedDecl *d, const std::string &declaration, bool declaration_is_record) const;
+    bool has_source_attributes(const clang::NamedDecl *d) const;
+    void collect_source_attributes(
+        const clang::NamedDecl *d, const std::string &declaration, bool declaration_is_record);
     bool selected(const clang::NamedDecl *d) const;
     bool has_selected_member(const clang::CXXRecordDecl *d) const;
     amc::Hash128 add_type(clang::QualType qt);
@@ -139,7 +154,12 @@ private:
     // value type for a vector/span; read-only borrowed views only, so a
     // non-const lvalue reference or a mutable `std::span<T>` is not adapted
     // (writing back through a borrowed view is not modelled).
+    bool classify_native(clang::QualType qt, NativeKind &kind, clang::QualType &element) const;
+    bool validate_adapt_target(NativeKind kind, const std::string &target, std::string &error) const;
+    bool validate_return_adapt_target(NativeKind kind, const std::string &target, std::string &error) const;
     bool detect_native(
+        clang::QualType qt, const amc::lang::AdaptDecl *&decl, NativeKind &kind, clang::QualType &element);
+    bool detect_return_native(
         clang::QualType qt, const amc::lang::AdaptDecl *&decl, NativeKind &kind, clang::QualType &element);
 
     // An element spelling matches by normalized spelling (sugared or canonical),
@@ -147,12 +167,21 @@ private:
     bool element_matches(const std::string &declared, clang::QualType element) const;
 
     void add_function(clang::FunctionDecl *d);
+    std::string cpp_type_spelling(clang::QualType qt) const;
+    bool has_bring_marker(const std::vector<SourceAttribute> &attributes) const;
+    bool has_expose_marker(const std::vector<SourceAttribute> &attributes) const;
+    bool parse_bring_attributes(const std::vector<SourceAttribute> &attributes, SourceBring &out,
+        const std::string &declaration, bool is_function, const SourceAttribute *&marker);
+    void record_bring_function(clang::FunctionDecl *d, const std::vector<SourceAttribute> &attributes);
+    void record_bring_record(clang::RecordDecl *d, const std::vector<SourceAttribute> &attributes);
 };
 
 
 Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
     const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-    std::vector<UnsupportedDecl> &u, std::string base, bool module_interface_)
+    std::vector<UnsupportedDecl> &u, std::string base, std::vector<SourceExpose> &exposed_functions_,
+    std::vector<SourceAttribute> &source_attributes_, bool module_interface_, std::vector<SourceBring> *brings_,
+    bool allow_bring_expose_conflict_)
     : ctx(c)
     , mangle(c.createMangleContext())
     , wanted(wanted)
@@ -161,15 +190,49 @@ Extractor::Extractor(clang::ASTContext &c, const std::set<std::string> &wanted, 
     , adaptations(out)
     , semantic(s)
     , unsupported(u)
+    , exposed_functions(exposed_functions_)
+    , source_attributes(source_attributes_)
     , source_base(std::move(base))
-    , module_interface(module_interface_) {}
+    , module_interface(module_interface_)
+    , brings(brings_)
+    , allow_bring_expose_conflict(allow_bring_expose_conflict_) {}
 
 bool Extractor::VisitRecordDecl(clang::RecordDecl *d) {
     if (amc::lang::cancellation_requested()) return false;
     auto *cxx = llvm::dyn_cast<clang::CXXRecordDecl>(d);
-    if (!cxx || d->isImplicit() || !d->isThisDeclarationADefinition() || (!selected(d) && !has_selected_member(cxx)))
-        return true;
+    if (!cxx || d->isImplicit()) return true;
+    if (module_interface && !is_exported(d)) return true;
+    const auto attributes = parse_source_attributes(cxx, name(cxx), true);
+    const bool has_bring = has_bring_marker(attributes);
+    const bool has_expose = has_expose_marker(attributes);
+    if (has_bring) {
+        if (has_expose) {
+            const SourceAttribute *marker = nullptr;
+            for (const auto &attribute : attributes)
+                if (attribute.ns == "amc" && attribute.kind == "bring") {
+                    marker = &attribute;
+                    break;
+                }
+            if (marker == nullptr)
+                for (const auto &attribute : attributes)
+                    if (attribute.ns == "abix" && attribute.kind == "bring") {
+                        marker = &attribute;
+                        break;
+                    }
+            if (!allow_bring_expose_conflict) {
+                report_unsupported_attribute(*marker, "conflicting bring and expose attributes on " + name(cxx));
+                return true;
+            }
+            std::print(stderr, "warning: {}:{}:{}: conflicting bring and expose attributes on {}; using expose\n",
+                marker->file, marker->line, marker->column, name(cxx));
+        } else {
+            record_bring_record(cxx, attributes);
+            return true;
+        }
+    }
+    if (!d->isThisDeclarationADefinition() || (!selected(d) && !has_selected_member(cxx))) return true;
     add_record(cxx);
+    collect_source_attributes(cxx, name(cxx), true);
     add_inherited_methods(cxx);
     return true;
 }
@@ -237,8 +300,38 @@ bool Extractor::VisitFunctionDecl(clang::FunctionDecl *d) {
 
 bool Extractor::VisitDecl(clang::Decl *d) {
     if (amc::lang::cancellation_requested()) return false;
-    if (auto *fn = llvm::dyn_cast<clang::FunctionDecl>(d))
-        if (selected(fn)) add_function(fn);
+    if (auto *fn = llvm::dyn_cast<clang::FunctionDecl>(d)) {
+        if (!selected(fn)) return true;
+        const auto attributes = parse_source_attributes(fn, name(fn), false);
+        const bool has_bring = has_bring_marker(attributes);
+        const bool has_expose = has_expose_marker(attributes);
+        if (has_bring) {
+            if (has_expose) {
+                const SourceAttribute *marker = nullptr;
+                for (const auto &attribute : attributes)
+                    if (attribute.ns == "amc" && attribute.kind == "bring") {
+                        marker = &attribute;
+                        break;
+                    }
+                if (marker == nullptr)
+                    for (const auto &attribute : attributes)
+                        if (attribute.ns == "abix" && attribute.kind == "bring") {
+                            marker = &attribute;
+                            break;
+                        }
+                if (!allow_bring_expose_conflict) {
+                    report_unsupported_attribute(*marker, "conflicting bring and expose attributes on " + name(fn));
+                    return true;
+                }
+                std::print(stderr, "warning: {}:{}:{}: conflicting bring and expose attributes on {}; using expose\n",
+                    marker->file, marker->line, marker->column, name(fn));
+            } else {
+                record_bring_function(fn, attributes);
+                return true;
+            }
+        }
+        add_function(fn);
+    }
     return true;
 }
 
@@ -281,7 +374,7 @@ bool Extractor::projected_name(const std::string &s) {
 void Extractor::report_unsupported(const clang::Decl *d, const std::string &declaration, const std::string &reason,
     amc::Hash128 type_id, bool is_record_layout) {
     if (!projected_name(declaration)) return;
-    if (!unsupported_seen.insert(declaration).second) return;
+    if (!unsupported_seen.insert(declaration + "\x1f" + reason).second) return;
     UnsupportedDecl entry;
     entry.declaration = declaration;
     entry.reason = reason;
@@ -295,6 +388,18 @@ void Extractor::report_unsupported(const clang::Decl *d, const std::string &decl
             entry.column = presumed.getColumn();
         }
     }
+    unsupported.push_back(std::move(entry));
+}
+
+void Extractor::report_unsupported_attribute(const SourceAttribute &attribute, const std::string &reason) {
+    if (!projected_name(attribute.declaration)) return;
+    if (!unsupported_seen.insert(attribute.declaration + "\x1f" + reason).second) return;
+    UnsupportedDecl entry;
+    entry.declaration = attribute.declaration;
+    entry.reason = reason;
+    entry.file = attribute.file;
+    entry.line = attribute.line;
+    entry.column = attribute.column;
     unsupported.push_back(std::move(entry));
 }
 
@@ -642,8 +747,561 @@ bool Extractor::is_exported(const clang::NamedDecl *d) const {
     return false;
 }
 
+std::vector<SourceAttribute> Extractor::parse_source_attributes(
+    const clang::NamedDecl *d, const std::string &declaration, bool declaration_is_record) const {
+    std::vector<SourceAttribute> result;
+    if (d == nullptr) return result;
+    const clang::SourceRange range = d->getSourceRange();
+    if (range.isInvalid()) return result;
+    const clang::SourceLocation location = range.getBegin();
+    if (location.isInvalid() || location.isMacroID()) return result;
+    const clang::SourceManager &sm = ctx.getSourceManager();
+    if (sm.isInSystemHeader(location)) return result;
+    const clang::FileID file = sm.getFileID(location);
+    if (file.isInvalid()) return result;
+    const unsigned offset = sm.getFileOffset(location);
+    // Attributes may sit before the declaration or inside the decl-specifier
+    // sequence (`export struct [[amc(expose)]] Point` / `export [[abix(...)]] int f()`).
+    const clang::SourceLocation name_location = d->getLocation();
+    unsigned end_offset = offset;
+    if (name_location.isValid() && !name_location.isMacroID() && sm.getFileID(name_location) == file)
+        end_offset = std::max(end_offset, sm.getFileOffset(name_location));
+    bool invalid = false;
+    const llvm::StringRef buffer = sm.getBufferData(file, &invalid);
+    if (invalid || offset == 0 || end_offset > buffer.size()) return result;
+    size_t begin = offset;
+    while (begin > 0) {
+        const char c = buffer[begin - 1];
+        if (c == ';' || c == '{' || c == '}') break;
+        --begin;
+    }
+    const llvm::StringRef prefix = buffer.substr(begin, end_offset - begin);
+    const clang::PresumedLoc presumed = sm.getPresumedLoc(d->getLocation());
+    const std::string fallback_file =
+        presumed.isInvalid() || presumed.getFilename() == nullptr ? std::string{} : std::string(presumed.getFilename());
+    const unsigned fallback_line = presumed.isInvalid() ? 0 : presumed.getLine();
+    const unsigned fallback_column = presumed.isInvalid() ? 0 : presumed.getColumn();
+    const clang::SourceLocation file_start = sm.getLocForStartOfFile(file);
+
+    const auto trim_view = [](std::string_view text) {
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())) != 0)
+            text.remove_prefix(1);
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0)
+            text.remove_suffix(1);
+        return text;
+    };
+    const auto is_identifier = [](std::string_view text, bool allow_hyphen) {
+        if (text.empty()) return false;
+        const auto alpha = [](char c) { return (std::isalpha(static_cast<unsigned char>(c)) != 0) || c == '_'; };
+        if (!alpha(text.front())) return false;
+        for (const char c : text) {
+            if (alpha(c) || std::isdigit(static_cast<unsigned char>(c)) != 0) continue;
+            if (allow_hyphen && c == '-') continue;
+            return false;
+        }
+        return true;
+    };
+    const auto split_top_level = [&](std::string_view text, char delimiter) {
+        std::vector<std::string> parts;
+        size_t start = 0;
+        int depth = 0;
+        bool in_string = false;
+        char quote = 0;
+        for (size_t i = 0; i < text.size(); ++i) {
+            const char c = text[i];
+            if (in_string) {
+                if (c == '\\' && i + 1 < text.size()) {
+                    ++i;
+                    continue;
+                }
+                if (c == quote) in_string = false;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                in_string = true;
+                quote = c;
+                continue;
+            }
+            if (c == '(' || c == '[' || c == '{')
+                ++depth;
+            else if (c == ')' || c == ']' || c == '}')
+                --depth;
+            else if (c == delimiter && depth == 0) {
+                parts.emplace_back(trim_view(text.substr(start, i - start)));
+                start = i + 1;
+            }
+        }
+        parts.emplace_back(trim_view(text.substr(start)));
+        return parts;
+    };
+    const auto parse_string = [](std::string_view text, std::string &out) {
+        if (text.size() < 2 || text.front() != '"' || text.back() != '"') return false;
+        out.clear();
+        for (size_t i = 1; i + 1 < text.size(); ++i) {
+            const char c = text[i];
+            if (c != '\\') {
+                out.push_back(c);
+                continue;
+            }
+            if (i + 2 >= text.size()) return false;
+            const char escaped = text[++i];
+            if (escaped == 'n')
+                out.push_back('\n');
+            else if (escaped == 't')
+                out.push_back('\t');
+            else if (escaped == 'r')
+                out.push_back('\r');
+            else if (escaped == '\\' || escaped == '"' || escaped == '\'')
+                out.push_back(escaped);
+            else
+                return false;
+        }
+        return true;
+    };
+
+    for (size_t i = 0; i < prefix.size();) {
+        if (prefix[i] == '/' && i + 1 < prefix.size() && prefix[i + 1] == '/') {
+            while (i < prefix.size() && prefix[i] != '\n')
+                ++i;
+            continue;
+        }
+        if (prefix[i] == '/' && i + 1 < prefix.size() && prefix[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < prefix.size() && !(prefix[i] == '*' && prefix[i + 1] == '/'))
+                ++i;
+            i = std::min(i + 2, prefix.size());
+            continue;
+        }
+        if (prefix[i] == '"' || prefix[i] == '\'') {
+            const char quote = prefix[i++];
+            while (i < prefix.size()) {
+                if (prefix[i] == '\\' && i + 1 < prefix.size()) {
+                    i += 2;
+                    continue;
+                }
+                if (prefix[i] == quote) {
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+        if (!(prefix[i] == '[' && i + 1 < prefix.size() && prefix[i + 1] == '[')) {
+            ++i;
+            continue;
+        }
+        // Find the matching `]]` outside strings and nested `[...]` arrays.
+        size_t attribute_end = llvm::StringRef::npos;
+        size_t nested_brackets = 0;
+        bool attr_in_string = false;
+        char attr_quote = 0;
+        for (size_t k = i + 2; k < prefix.size(); ++k) {
+            const char c = prefix[k];
+            if (attr_in_string) {
+                if (c == '\\' && k + 1 < prefix.size()) {
+                    ++k;
+                    continue;
+                }
+                if (c == attr_quote) attr_in_string = false;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                attr_in_string = true;
+                attr_quote = c;
+                continue;
+            }
+            if (c == '[') {
+                ++nested_brackets;
+                continue;
+            }
+            if (c == ']') {
+                if (nested_brackets > 0) {
+                    --nested_brackets;
+                    continue;
+                }
+                if (k + 1 < prefix.size() && prefix[k + 1] == ']') {
+                    attribute_end = k;
+                    break;
+                }
+            }
+        }
+        if (attribute_end == llvm::StringRef::npos) break;
+        const std::string_view bracket = trim_view(prefix.substr(i + 2, attribute_end - (i + 2)));
+        for (const std::string &item_raw : split_top_level(bracket, ',')) {
+            const std::string_view item = trim_view(item_raw);
+            if (item.empty()) continue;
+            size_t ns_end = 0;
+            while (ns_end < item.size()
+                   && (std::isalnum(static_cast<unsigned char>(item[ns_end])) != 0 || item[ns_end] == '_'))
+                ++ns_end;
+            const std::string_view ns = item.substr(0, ns_end);
+            if (ns != "amc" && ns != "abix") continue;   // foreign attribute (nodiscard, deprecated, ...)
+            SourceAttribute attribute;
+            attribute.ns = std::string(ns);
+            attribute.declaration = declaration;
+            attribute.declaration_is_record = declaration_is_record;
+            // Point diagnostics at the attribute itself, not at the
+            // declaration name it precedes.
+            clang::SourceLocation attribute_location;
+            if (file_start.isValid()) attribute_location = file_start.getLocWithOffset(static_cast<int>(begin + i));
+            const clang::PresumedLoc attribute_presumed =
+                attribute_location.isValid() ? sm.getPresumedLoc(attribute_location) : clang::PresumedLoc{};
+            if (!attribute_presumed.isInvalid() && attribute_presumed.getFilename() != nullptr) {
+                attribute.file = attribute_presumed.getFilename();
+                attribute.line = attribute_presumed.getLine();
+                attribute.column = attribute_presumed.getColumn();
+            } else {
+                attribute.file = fallback_file;
+                attribute.line = fallback_line;
+                attribute.column = fallback_column;
+            }
+            std::string_view rest = trim_view(item.substr(ns_end));
+            if (rest.empty() || rest.front() != '(') {
+                attribute.valid = false;
+                attribute.reason = "expected `(` after `" + attribute.ns + "`";
+                result.push_back(std::move(attribute));
+                continue;
+            }
+            int depth = 0;
+            bool in_string = false;
+            char quote = 0;
+            size_t close = std::string_view::npos;
+            for (size_t k = 0; k < rest.size(); ++k) {
+                const char c = rest[k];
+                if (in_string) {
+                    if (c == '\\' && k + 1 < rest.size()) {
+                        ++k;
+                        continue;
+                    }
+                    if (c == quote) in_string = false;
+                    continue;
+                }
+                if (c == '"' || c == '\'') {
+                    in_string = true;
+                    quote = c;
+                    continue;
+                }
+                if (c == '(')
+                    ++depth;
+                else if (c == ')') {
+                    --depth;
+                    if (depth == 0) {
+                        close = k;
+                        break;
+                    }
+                }
+            }
+            if (close == std::string_view::npos) {
+                attribute.valid = false;
+                attribute.reason = "unterminated `" + attribute.ns + "(...)`";
+                result.push_back(std::move(attribute));
+                continue;
+            }
+            if (!trim_view(rest.substr(close + 1)).empty()) {
+                attribute.valid = false;
+                attribute.reason = "unexpected text after `" + attribute.ns + "(...)`";
+                result.push_back(std::move(attribute));
+                continue;
+            }
+            const std::string_view content = trim_view(rest.substr(1, close - 1));
+            const auto parts = split_top_level(content, ',');
+            if (parts.empty() || !is_identifier(parts[0], true)) {
+                attribute.valid = false;
+                attribute.reason = "expected an attribute kind";
+                result.push_back(std::move(attribute));
+                continue;
+            }
+            attribute.kind = parts[0];
+            const auto find_equal = [](std::string_view text) {
+                size_t equal = std::string_view::npos;
+                bool in_str = false;
+                char str_quote = 0;
+                for (size_t k = 0; k < text.size(); ++k) {
+                    const char c = text[k];
+                    if (in_str) {
+                        if (c == '\\' && k + 1 < text.size()) {
+                            ++k;
+                            continue;
+                        }
+                        if (c == str_quote) in_str = false;
+                        continue;
+                    }
+                    if (c == '"' || c == '\'') {
+                        in_str = true;
+                        str_quote = c;
+                        continue;
+                    }
+                    if (c == '=') {
+                        equal = k;
+                        break;
+                    }
+                }
+                return equal;
+            };
+            const auto parse_scalar = [&](std::string_view value, SourceAttributeArg::Kind &kind, std::string &out,
+                                          std::string &reason) {
+                if (!value.empty() && value.front() == '"') {
+                    kind = SourceAttributeArg::Kind::STRING;
+                    if (!parse_string(value, out)) {
+                        reason = "invalid string literal";
+                        return false;
+                    }
+                    return true;
+                }
+                if (value == "true" || value == "false") {
+                    kind = SourceAttributeArg::Kind::BOOLEAN;
+                    out = std::string(value);
+                    return true;
+                }
+                if (!value.empty()
+                    && (std::isdigit(static_cast<unsigned char>(value.front())) != 0
+                        || ((value.front() == '-' || value.front() == '+')
+                            && value.size() > 1
+                            && std::isdigit(static_cast<unsigned char>(value[1])) != 0))) {
+                    for (size_t k = 1; k < value.size(); ++k)
+                        if (std::isdigit(static_cast<unsigned char>(value[k])) == 0) {
+                            reason = "invalid integer";
+                            return false;
+                        }
+                    kind = SourceAttributeArg::Kind::INTEGER;
+                    out = std::string(value);
+                    return true;
+                }
+                reason = "unsupported value";
+                return false;
+            };
+            for (size_t part_index = 1; part_index < parts.size(); ++part_index) {
+                const std::string_view part = trim_view(parts[part_index]);
+                const size_t equal = find_equal(part);
+                if (equal == std::string_view::npos) {
+                    attribute.valid = false;
+                    attribute.reason = "expected `key = value` in `" + attribute.ns + "(" + attribute.kind + ")`";
+                    break;
+                }
+                const std::string_view key = trim_view(part.substr(0, equal));
+                const std::string_view value = trim_view(part.substr(equal + 1));
+                if (!is_identifier(key, false)) {
+                    attribute.valid = false;
+                    attribute.reason = "invalid argument name in `" + attribute.ns + "(" + attribute.kind + ")`";
+                    break;
+                }
+                SourceAttributeArg arg;
+                arg.name = std::string(key);
+                if (!value.empty() && value.front() == '[') {
+                    if (value.back() != ']') {
+                        attribute.valid = false;
+                        attribute.reason = "unterminated array for `" + arg.name + "`";
+                        break;
+                    }
+                    const std::string_view body = trim_view(value.substr(1, value.size() - 2));
+                    const auto elements = split_top_level(body, ',');
+                    bool table_array = false;
+                    bool string_array = false;
+                    if (!body.empty())
+                        for (const std::string &element_raw : elements) {
+                            const std::string_view element = trim_view(element_raw);
+                            if (element.empty()) {
+                                attribute.valid = false;
+                                attribute.reason = "empty element in array `" + arg.name + "`";
+                                break;
+                            }
+                            if (element.front() == '{')
+                                table_array = true;
+                            else
+                                string_array = true;
+                        }
+                    if (!attribute.valid) break;
+                    if (table_array && string_array) {
+                        attribute.valid = false;
+                        attribute.reason = "array `" + arg.name + "` mixes strings and tables";
+                        break;
+                    }
+                    if (table_array) {
+                        arg.kind = SourceAttributeArg::Kind::TABLE_ARRAY;
+                        for (const std::string &element_raw : elements) {
+                            const std::string_view element = trim_view(element_raw);
+                            if (element.front() != '{' || element.back() != '}') {
+                                attribute.valid = false;
+                                attribute.reason = "array `" + arg.name + "` expects `{ ... }` tables";
+                                break;
+                            }
+                            const std::string_view inner = trim_view(element.substr(1, element.size() - 2));
+                            std::vector<SourceAttributeArg::Field> fields;
+                            if (!inner.empty()) {
+                                for (const std::string &field_raw : split_top_level(inner, ',')) {
+                                    const std::string_view field_text = trim_view(field_raw);
+                                    const size_t field_equal = find_equal(field_text);
+                                    if (field_equal == std::string_view::npos) {
+                                        attribute.valid = false;
+                                        attribute.reason = "expected `key = value` in table `" + arg.name + "`";
+                                        break;
+                                    }
+                                    const std::string_view field_name = trim_view(field_text.substr(0, field_equal));
+                                    const std::string_view field_value = trim_view(field_text.substr(field_equal + 1));
+                                    if (!is_identifier(field_name, false)) {
+                                        attribute.valid = false;
+                                        attribute.reason = "invalid field name in table `" + arg.name + "`";
+                                        break;
+                                    }
+                                    if (std::any_of(fields.begin(), fields.end(),
+                                            [&](const SourceAttributeArg::Field &existing) {
+                                                return existing.name == field_name;
+                                            })) {
+                                        attribute.valid = false;
+                                        attribute.reason = "duplicate field `"
+                                                         + std::string(field_name)
+                                                         + "` in table `"
+                                                         + arg.name
+                                                         + "`";
+                                        break;
+                                    }
+                                    SourceAttributeArg::Field field;
+                                    field.name = std::string(field_name);
+                                    std::string reason;
+                                    if (!parse_scalar(field_value, field.kind, field.value, reason)) {
+                                        attribute.valid = false;
+                                        attribute.reason =
+                                            reason + " for field `" + field.name + "` of `" + arg.name + "`";
+                                        break;
+                                    }
+                                    fields.push_back(std::move(field));
+                                }
+                            }
+                            if (!attribute.valid) break;
+                            arg.tables.push_back(std::move(fields));
+                        }
+                    } else {
+                        arg.kind = SourceAttributeArg::Kind::ARRAY;
+                        if (!body.empty()) {
+                            for (const std::string &element_raw : elements) {
+                                const std::string_view element = trim_view(element_raw);
+                                std::string parsed;
+                                if (!parse_string(element, parsed)) {
+                                    attribute.valid = false;
+                                    attribute.reason = "array `" + arg.name + "` accepts string elements only";
+                                    break;
+                                }
+                                arg.items.push_back(std::move(parsed));
+                            }
+                        }
+                    }
+                    if (!attribute.valid) break;
+                } else {
+                    std::string reason;
+                    if (!parse_scalar(value, arg.kind, arg.value, reason)) {
+                        attribute.valid = false;
+                        attribute.reason = reason + " for `" + arg.name + "`";
+                        break;
+                    }
+                }
+                attribute.args.push_back(std::move(arg));
+            }
+            result.push_back(std::move(attribute));
+        }
+        i = attribute_end + 2;
+    }
+    return result;
+}
+
+bool Extractor::has_source_attributes(const clang::NamedDecl *d) const {
+    return !parse_source_attributes(d, {}, false).empty();
+}
+
+void Extractor::collect_source_attributes(
+    const clang::NamedDecl *d, const std::string &declaration, bool declaration_is_record) {
+    // Deduplicate by record name or mangled function symbol: a forward
+    // declaration and its definition share a symbol (so the attribute is
+    // collected once), while overloads have distinct symbols and must all keep
+    // their own attributes.
+    std::string key = declaration;
+    if (declaration_is_record) {
+        key +=
+            "\x1f"
+            "record";
+    } else if (const auto *function = llvm::dyn_cast<clang::FunctionDecl>(d)) {
+        key +=
+            "\x1f"
+            "function:"
+            + symbol(function);
+    } else {
+        key +=
+            "\x1f"
+            "function";
+    }
+    if (!source_attributes_collected.insert(key).second) return;
+    for (auto &attribute : parse_source_attributes(d, declaration, declaration_is_record)) {
+        if (attribute.ns == "abix") {
+            if (attribute.kind == "expose") {
+                if (declaration_is_record)
+                    report_unsupported_attribute(attribute, "[[abix(expose)]] is only supported on free functions");
+                // Free-function markers are applied by add_function.
+                continue;
+            }
+            if (attribute.kind == "bring") continue;   // collected into the bring sidecar
+            source_attributes.push_back(std::move(attribute));
+            continue;
+        }
+        if (attribute.ns != "amc") continue;
+        if (attribute.kind == "bring") continue;   // collected into the bring sidecar
+        if (!attribute.valid) {
+            report_unsupported_attribute(attribute, "unsupported source attribute [[amc(...)]]: " + attribute.reason);
+            continue;
+        }
+        if (attribute.kind == "expose") {
+            // Export selection takes no arguments; an explicit ABI entry name
+            // is declared with `[[abix(expose, name = "<symbol>")]]`.
+            if (attribute.args.empty()) {
+                // A record marker only selects the type (it stays a plain
+                // data record); keep it for provenance.
+                if (declaration_is_record) source_attributes.push_back(std::move(attribute));
+                continue;
+            }
+            bool has_as = false;
+            for (const auto &arg : attribute.args)
+                if (arg.name == "as") has_as = true;
+            report_unsupported_attribute(attribute,
+                declaration_is_record ? "[[amc(expose)]] on a record accepts no arguments"
+                : has_as ? "`as` in [[amc(expose)]] was replaced by [[abix(expose, name = \"<symbol>\")]]"
+                         : "[[amc(expose)]] takes no arguments; use [[abix(expose, name = \"<symbol>\")]] for a "
+                           "free-function ABI entry name");
+            continue;
+        }
+        if (attribute.kind == "ignore") {
+            bool allowed = true;
+            size_t reason_args = 0;
+            for (const auto &arg : attribute.args) {
+                if (arg.name == "reason" && arg.kind == SourceAttributeArg::Kind::STRING && reason_args++ == 0)
+                    continue;
+                allowed = false;
+                break;
+            }
+            if (allowed) {
+                source_attributes.push_back(std::move(attribute));
+                continue;
+            }
+            report_unsupported_attribute(
+                attribute, "unsupported arguments for [[amc(ignore)]]; only `reason = \"<text>\"` is accepted");
+            continue;
+        }
+        if (attribute.kind == "adapt") {
+            if (declaration_is_record) {
+                report_unsupported_attribute(attribute, "[[amc(adapt)]] is only supported on function declarations");
+                continue;
+            }
+            // Function-level `adapt` is applied by add_function; keep the
+            // attribute in the sidecar for config-source provenance.
+            source_attributes.push_back(std::move(attribute));
+            continue;
+        }
+        report_unsupported_attribute(attribute, "unsupported source attribute [[amc(...)]]: "
+                                                    + (attribute.reason.empty() ? attribute.kind : attribute.reason));
+    }
+}
+
 bool Extractor::selected(const clang::NamedDecl *d) const {
     if (module_interface && !is_exported(d)) return false;
+    if (has_source_attributes(d)) return true;
     auto n = name(d);
     return wanted.count(n) || wanted.count(d->getNameAsString());
 }
@@ -1138,9 +1796,7 @@ amc::Hash128 Extractor::register_native_type(const std::string &record_name) {
     return module.types.back().id;
 }
 
-bool Extractor::detect_native(
-    clang::QualType qt, const amc::lang::AdaptDecl *&decl, NativeKind &kind, clang::QualType &element) {
-    decl = nullptr;
+bool Extractor::classify_native(clang::QualType qt, NativeKind &kind, clang::QualType &element) const {
     kind = NativeKind::NONE;
     const bool lvalue_ref = qt->isLValueReferenceType();
     if (lvalue_ref && !qt.getNonReferenceType().isConstQualified()) return false;
@@ -1173,13 +1829,99 @@ bool Extractor::detect_native(
         if (candidate == NativeKind::SPAN && !value_type.isConstQualified()) return false;
         element = value_type.getUnqualifiedType();
     }
+    kind = candidate;
+    return true;
+}
+
+bool Extractor::validate_adapt_target(NativeKind kind, const std::string &target, std::string &error) const {
+    switch (kind) {
+        case NativeKind::STRING:
+        case NativeKind::STRING_VIEW:
+            if (target == "abix_str8" || target == "abix_str16" || target == "abix_str32") return true;
+            if (target.rfind("abix_text_", 0) == 0) {
+                const std::string suffix = target.substr(std::string("abix_text_").size());
+                uint32_t encoding = 0;
+                std::string typed;
+                if (amc::string_encoding_from_name(suffix, encoding)
+                    && amc::abix_text_type_name(encoding, typed)
+                    && typed == target)
+                    return true;
+            }
+            error =
+                "a string parameter must map to a borrowed string view "
+                "(abix_str8/16/32 or abix_text_<known encoding>)";
+            return false;
+        case NativeKind::VECTOR:
+        case NativeKind::SPAN:
+            if (target.rfind("abix_span_", 0) == 0 && target.size() > std::string("abix_span_").size()) return true;
+            error = "a sequence parameter must map to a sequence view (abix_span_<element>)";
+            return false;
+        default:
+            error = "only std::string, std::string_view, std::vector and std::span parameters can be adapted";
+            return false;
+    }
+}
+
+bool Extractor::validate_return_adapt_target(NativeKind kind, const std::string &target, std::string &error) const {
+    switch (kind) {
+        case NativeKind::STRING:
+        case NativeKind::STRING_VIEW:
+            if (target == "abix_owned_str8") return true;
+            if (target.rfind("abix_owned_text_", 0) == 0) {
+                const std::string suffix = target.substr(std::string("abix_owned_text_").size());
+                uint32_t encoding = 0;
+                std::string typed;
+                if (amc::string_encoding_from_name(suffix, encoding)
+                    && amc::abix_text_type_name(encoding, typed)
+                    && typed == target
+                    && encoding != 1
+                    && encoding != 2
+                    && encoding != 3
+                    && encoding != 4
+                    && encoding != 12)
+                    return true;
+            }
+            error =
+                "a string return must map to a consumer-released owned copy "
+                "(abix_owned_str8 or an 8-bit abix_owned_text_<known encoding>)";
+            return false;
+        case NativeKind::VECTOR:
+            if (target.rfind("abix_owned_span_", 0) == 0 && target.size() > std::string("abix_owned_span_").size())
+                return true;
+            error = "a vector return must map to a consumer-released owned copy (abix_owned_span_<element>)";
+            return false;
+        default: error = "only std::string, std::string_view and std::vector returns can be adapted"; return false;
+    }
+}
+
+bool Extractor::detect_native(
+    clang::QualType qt, const amc::lang::AdaptDecl *&decl, NativeKind &kind, clang::QualType &element) {
+    decl = nullptr;
+    if (!classify_native(qt, kind, element)) return false;
     for (const auto &adapt : adapts) {
-        if (native_kind_of(adapt.native) != candidate) continue;
-        if ((candidate == NativeKind::VECTOR || candidate == NativeKind::SPAN)
-            && !element_matches(adapt.element, element))
+        if (native_kind_of(adapt.native) != kind) continue;
+        // Owned targets are return-only mappings; parameters keep borrowed views.
+        if (amc::support::is_owned_string_name(adapt.target) || amc::support::is_owned_span_name(adapt.target))
+            continue;
+        if ((kind == NativeKind::VECTOR || kind == NativeKind::SPAN) && !element_matches(adapt.element, element))
             continue;
         decl = &adapt;
-        kind = candidate;
+        return true;
+    }
+    return false;
+}
+
+bool Extractor::detect_return_native(
+    clang::QualType qt, const amc::lang::AdaptDecl *&decl, NativeKind &kind, clang::QualType &element) {
+    decl = nullptr;
+    if (!classify_native(qt, kind, element)) return false;
+    if (kind != NativeKind::STRING && kind != NativeKind::STRING_VIEW && kind != NativeKind::VECTOR) return false;
+    for (const auto &adapt : adapts) {
+        if (native_kind_of(adapt.native) != kind) continue;
+        if (!amc::support::is_owned_string_name(adapt.target) && !amc::support::is_owned_span_name(adapt.target))
+            continue;
+        if (kind == NativeKind::VECTOR && !element_matches(adapt.element, element)) continue;
+        decl = &adapt;
         return true;
     }
     return false;
@@ -1199,13 +1941,476 @@ bool Extractor::element_matches(const std::string &declared, clang::QualType ele
         && canonical->isSignedIntegerType() == is_signed;
 }
 
+std::string Extractor::cpp_type_spelling(clang::QualType qt) const {
+    clang::PrintingPolicy policy(ctx.getLangOpts());
+    policy.SuppressTagKeyword = true;
+    policy.Bool = true;
+    return qt.getAsString(policy);
+}
+
+bool Extractor::has_bring_marker(const std::vector<SourceAttribute> &attributes) const {
+    for (const auto &attribute : attributes)
+        if (attribute.kind == "bring" && (attribute.ns == "amc" || attribute.ns == "abix")) return true;
+    return false;
+}
+
+bool Extractor::has_expose_marker(const std::vector<SourceAttribute> &attributes) const {
+    for (const auto &attribute : attributes)
+        if (attribute.kind == "expose" && (attribute.ns == "amc" || attribute.ns == "abix")) return true;
+    return false;
+}
+
+bool Extractor::parse_bring_attributes(const std::vector<SourceAttribute> &attributes, SourceBring &out,
+    const std::string &declaration, bool is_function, const SourceAttribute *&marker) {
+    marker = nullptr;
+    const SourceAttribute *amc_attr = nullptr;
+    const SourceAttribute *abix_attr = nullptr;
+    for (const auto &attribute : attributes) {
+        if (attribute.kind != "bring" || (attribute.ns != "amc" && attribute.ns != "abix")) continue;
+        if (attribute.ns == "amc") {
+            if (amc_attr != nullptr) {
+                report_unsupported_attribute(attribute, "duplicate [[amc(bring)]] on " + declaration);
+                return false;
+            }
+            amc_attr = &attribute;
+        } else {
+            if (abix_attr != nullptr) {
+                report_unsupported_attribute(attribute, "duplicate [[abix(bring)]] on " + declaration);
+                return false;
+            }
+            abix_attr = &attribute;
+        }
+        if (!attribute.valid) {
+            report_unsupported_attribute(
+                attribute, "invalid source attribute [[" + attribute.ns + "(bring)]]: " + attribute.reason);
+            return false;
+        }
+    }
+    if (amc_attr == nullptr && abix_attr == nullptr) return false;
+    marker = amc_attr != nullptr ? amc_attr : abix_attr;
+    out = SourceBring{};
+    out.kind = is_function ? "function" : "type";
+    out.name = declaration;
+    out.file = marker->file;
+    out.line = marker->line;
+    out.column = marker->column;
+    if (amc_attr != nullptr) {
+        if (!amc_attr->args.empty()) {
+            report_unsupported_attribute(*amc_attr, "[[amc(bring)]] takes no arguments");
+            return false;
+        }
+        out.attribute = "amc(bring)";
+    }
+    if (abix_attr != nullptr) {
+        out.explicit_attribute = true;
+        if (out.attribute.empty())
+            out.attribute = "abix(bring)";
+        else
+            out.attribute += "+abix(bring)";
+        marker = abix_attr;   // prefer the explicit contract attribute for diagnostics
+        out.file = marker->file;
+        out.line = marker->line;
+        out.column = marker->column;
+        std::set<std::string> seen;
+        for (const auto &arg : abix_attr->args) {
+            if (!seen.insert(arg.name).second) {
+                report_unsupported_attribute(*abix_attr, "duplicate argument `" + arg.name + "` in [[abix(bring)]]");
+                return false;
+            }
+            if (arg.name == "name") {
+                if (arg.kind != SourceAttributeArg::Kind::STRING || arg.value.empty() || !plain_identifier(arg.value)) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `name` must be a C identifier");
+                    return false;
+                }
+                out.attr_name = arg.value;
+            } else if (arg.name == "symbol") {
+                if (arg.kind != SourceAttributeArg::Kind::STRING || arg.value.empty()) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `symbol` must be a non-empty string");
+                    return false;
+                }
+                out.attr_symbol = arg.value;
+            } else if (arg.name == "params" && is_function) {
+                if (arg.kind != SourceAttributeArg::Kind::ARRAY) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `params` must be an array of strings");
+                    return false;
+                }
+                out.attr_params = arg.items;
+                out.has_attr_params = true;
+            } else if (arg.name == "returns" && is_function) {
+                if (arg.kind != SourceAttributeArg::Kind::STRING || arg.value.empty()) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `returns` must be a non-empty string");
+                    return false;
+                }
+                out.attr_returns = arg.value;
+                out.has_attr_returns = true;
+            } else if (arg.name == "size" && !is_function) {
+                if (arg.kind != SourceAttributeArg::Kind::INTEGER) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `size` must be a positive integer");
+                    return false;
+                }
+                char *end = nullptr;
+                errno = 0;
+                const unsigned long long parsed = std::strtoull(arg.value.c_str(), &end, 10);
+                if (errno != 0 || end == arg.value.c_str() || *end != '\0' || parsed == 0) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `size` must be a positive integer");
+                    return false;
+                }
+                out.attr_size = parsed;
+                out.has_attr_size = true;
+            } else if (arg.name == "align" && !is_function) {
+                if (arg.kind != SourceAttributeArg::Kind::INTEGER) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `align` must be a positive integer");
+                    return false;
+                }
+                char *end = nullptr;
+                errno = 0;
+                const unsigned long long parsed = std::strtoull(arg.value.c_str(), &end, 10);
+                if (errno != 0 || end == arg.value.c_str() || *end != '\0' || parsed == 0 || parsed > UINT32_MAX) {
+                    report_unsupported_attribute(*abix_attr, "[[abix(bring)]] `align` must be a positive integer");
+                    return false;
+                }
+                out.attr_align = static_cast<uint32_t>(parsed);
+                out.has_attr_align = true;
+            } else {
+                report_unsupported_attribute(*abix_attr, "unsupported argument `"
+                                                             + arg.name
+                                                             + "` in [[abix(bring)]]"
+                                                             + (is_function ? " for a function" : " for a type"));
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void Extractor::record_bring_function(clang::FunctionDecl *d, const std::vector<SourceAttribute> &attributes) {
+    const std::string function_name = name(d);
+    const SourceAttribute *marker = nullptr;
+    SourceBring bring;
+    if (!parse_bring_attributes(attributes, bring, function_name, true, marker)) return;
+    if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d); method != nullptr && !method->isStatic()) {
+        report_unsupported_attribute(*marker, "[[amc(bring)]] methods are not supported yet: " + function_name);
+        return;
+    }
+    bring.cpp_return = cpp_type_spelling(d->getReturnType());
+    for (unsigned i = 0; i < d->getNumParams(); ++i)
+        bring.cpp_params.push_back(cpp_type_spelling(d->getParamDecl(i)->getType()));
+    bring.cpp_symbol = symbol(d);
+    bring.file = marker->file;
+    bring.line = marker->line;
+    bring.column = marker->column;
+    if (brings == nullptr) return;
+    for (auto &existing : *brings)
+        if (existing.kind == "function"
+            && existing.cpp_symbol == bring.cpp_symbol
+            && existing.file == bring.file
+            && existing.line == bring.line)
+            return;
+    brings->push_back(std::move(bring));
+}
+
+void Extractor::record_bring_record(clang::RecordDecl *d, const std::vector<SourceAttribute> &attributes) {
+    const std::string record_name = name(d);
+    const SourceAttribute *marker = nullptr;
+    SourceBring bring;
+    if (!parse_bring_attributes(attributes, bring, record_name, false, marker)) return;
+    bring.complete_type = d->isCompleteDefinition();
+    if (bring.complete_type) {
+        const clang::QualType qt = ctx.getCanonicalTagType(d);
+        bring.local_size = ctx.getTypeSize(qt) / 8;
+        bring.local_align = static_cast<uint32_t>(ctx.getTypeAlign(qt) / 8);
+    }
+    bring.file = marker->file;
+    bring.line = marker->line;
+    bring.column = marker->column;
+    if (brings == nullptr) return;
+    for (auto &existing : *brings) {
+        if (existing.kind != "type" || existing.name != bring.name) continue;
+        if (bring.complete_type && !existing.complete_type) existing = bring;
+        return;
+    }
+    brings->push_back(std::move(bring));
+}
+
 void Extractor::add_function(clang::FunctionDecl *d) {
     const std::string function_name = name(d);
     const std::string function_symbol = symbol(d);
-    if (std::any_of(module.functions.begin(), module.functions.end(), [&](const amc::Function &candidate) {
-            return candidate.name == function_name && candidate.symbol == function_symbol;
-        }))
+    const auto source_attribute_list = parse_source_attributes(d, function_name, false);
+
+    // Function-level `[[amc(adapt, param = ..., target = ...)]]` slot mappings.
+    // A source slot overrides the module-wide TOML `[[adapt]]` default for this
+    // declaration only.
+    struct SourceAdaptSlot {
+        uint32_t parameter = 0;
+        std::string target;
+        const SourceAttribute *attribute = nullptr;
+    };
+    std::vector<SourceAdaptSlot> source_adapts;
+    bool source_return_present = false;
+    std::string source_return_target;
+    const SourceAttribute *source_return_attribute = nullptr;
+    const auto parameter_name_at = [&](uint32_t index) -> std::string {
+        return index < d->getNumParams() ? d->getParamDecl(index)->getNameAsString() : std::string{};
+    };
+    for (const auto &attribute : source_attribute_list) {
+        if (attribute.ns != "amc" || attribute.kind != "adapt" || !attribute.valid) continue;
+        bool has_param = false, has_target = false, param_is_index = false, has_returns = false;
+        int64_t param_index = -1;
+        std::string param_name;
+        std::string target;
+        std::string returns_target;
+        bool valid = true;
+        const auto fail = [&](const std::string &message) {
+            report_unsupported_attribute(attribute, message);
+            valid = false;
+        };
+        for (const auto &arg : attribute.args) {
+            if (arg.name == "param") {
+                if (has_param) {
+                    fail("duplicate `param` argument in [[amc(adapt)]]");
+                    break;
+                }
+                has_param = true;
+                if (arg.kind == SourceAttributeArg::Kind::INTEGER) {
+                    char *end = nullptr;
+                    errno = 0;
+                    const long long parsed = std::strtoll(arg.value.c_str(), &end, 10);
+                    if (errno != 0 || end == arg.value.c_str() || *end != '\0' || parsed < 0) {
+                        fail("`param` index in [[amc(adapt)]] must be a non-negative integer");
+                        break;
+                    }
+                    param_is_index = true;
+                    param_index = parsed;
+                } else if (arg.kind == SourceAttributeArg::Kind::STRING && !arg.value.empty()) {
+                    param_name = arg.value;
+                } else {
+                    fail("`param` in [[amc(adapt)]] must be a parameter name or non-negative index");
+                    break;
+                }
+            } else if (arg.name == "target") {
+                if (has_target) {
+                    fail("duplicate `target` argument in [[amc(adapt)]]");
+                    break;
+                }
+                has_target = true;
+                if (arg.kind != SourceAttributeArg::Kind::STRING || arg.value.empty()) {
+                    fail("`target` in [[amc(adapt)]] must be a non-empty ABIX-STD type name");
+                    break;
+                }
+                target = arg.value;
+            } else if (arg.name == "returns" || arg.name == "return") {
+                if (has_returns) {
+                    fail("duplicate `returns` argument in [[amc(adapt)]]");
+                    break;
+                }
+                has_returns = true;
+                if (arg.kind != SourceAttributeArg::Kind::STRING || arg.value.empty()) {
+                    fail("`returns` in [[amc(adapt)]] must be a non-empty ABIX-STD owned type name");
+                    break;
+                }
+                returns_target = arg.value;
+            } else {
+                fail("unsupported argument `"
+                     + arg.name
+                     + "` in [[amc(adapt)]]; expected `param`+`target` or `returns`");
+                break;
+            }
+        }
+        if (!valid) continue;
+        if (has_returns) {
+            if (has_param || has_target) {
+                fail("[[amc(adapt)]] takes either `param = ...` with `target = ...` or `returns = \"...\"`");
+                continue;
+            }
+            if (source_return_present) {
+                fail("duplicate [[amc(adapt)]] return mapping for " + function_name);
+                continue;
+            }
+            source_return_present = true;
+            source_return_target = std::move(returns_target);
+            source_return_attribute = &attribute;
+            continue;
+        }
+        if (!has_param || !has_target) {
+            fail(
+                "[[amc(adapt)]] requires `param = \"<name>\"|<index>` and `target = \"abix_...\"`, "
+                "or `returns = \"<owned target>\"`");
+            continue;
+        }
+        uint32_t resolved = 0;
+        if (param_is_index) {
+            if (static_cast<uint64_t>(param_index) >= d->getNumParams()) {
+                fail("[[amc(adapt)]] parameter index "
+                     + std::to_string(param_index)
+                     + " is out of range for "
+                     + function_name);
+                continue;
+            }
+            resolved = static_cast<uint32_t>(param_index);
+        } else {
+            size_t matches = 0;
+            for (uint32_t i = 0; i < d->getNumParams(); ++i)
+                if (parameter_name_at(i) == param_name) {
+                    resolved = i;
+                    ++matches;
+                }
+            if (matches == 0) {
+                fail("[[amc(adapt)]] references an unknown parameter `" + param_name + "` of " + function_name);
+                continue;
+            }
+            if (matches > 1) {
+                fail("[[amc(adapt)]] parameter name `"
+                     + param_name
+                     + "` is ambiguous in "
+                     + function_name
+                     + "; use an index");
+                continue;
+            }
+        }
+        const auto duplicate = std::find_if(source_adapts.begin(), source_adapts.end(),
+            [&](const SourceAdaptSlot &slot) { return slot.parameter == resolved; });
+        if (duplicate != source_adapts.end()) {
+            fail("duplicate [[amc(adapt)]] mapping for parameter " + std::to_string(resolved) + " of " + function_name);
+            continue;
+        }
+        source_adapts.push_back({resolved, std::move(target), &attribute});
+    }
+
+    const auto record_source_attributes = [&](amc::Hash128 signature) {
+        const auto add_marker = [&](bool name_marker, const std::string &name, const SourceAttribute &attribute) {
+            const auto existing_marker = std::find_if(exposed_functions.begin(), exposed_functions.end(),
+                [&](const SourceExpose &item) { return item.signature == signature; });
+            if (existing_marker == exposed_functions.end()) {
+                SourceExpose marker;
+                marker.signature = signature;
+                if (name_marker) {
+                    marker.name = name;
+                    marker.name_file = attribute.file;
+                    marker.name_line = attribute.line;
+                    marker.name_column = attribute.column;
+                } else {
+                    marker.file = attribute.file;
+                    marker.line = attribute.line;
+                    marker.column = attribute.column;
+                }
+                exposed_functions.push_back(std::move(marker));
+                return;
+            }
+            if (name_marker) {
+                if (!name.empty()) {
+                    if (existing_marker->name.empty()) {
+                        existing_marker->name = name;
+                        existing_marker->name_file = attribute.file;
+                        existing_marker->name_line = attribute.line;
+                        existing_marker->name_column = attribute.column;
+                    } else if (existing_marker->name != name) {
+                        report_unsupported_attribute(attribute, "conflicting ABI entry names for "
+                                                                    + function_name
+                                                                    + ": "
+                                                                    + existing_marker->name
+                                                                    + " vs "
+                                                                    + name);
+                        return;
+                    }
+                }
+                if (existing_marker->name_file.empty()) {
+                    existing_marker->name_file = attribute.file;
+                    existing_marker->name_line = attribute.line;
+                    existing_marker->name_column = attribute.column;
+                }
+                return;
+            }
+            if (existing_marker->file.empty()) {
+                existing_marker->file = attribute.file;
+                existing_marker->line = attribute.line;
+                existing_marker->column = attribute.column;
+            }
+        };
+        for (const auto &attribute : source_attribute_list) {
+            if (attribute.ns == "amc" && attribute.kind == "expose") {
+                if (!attribute.valid || !attribute.args.empty()) continue;   // reported by collect
+                add_marker(false, {}, attribute);
+                continue;
+            }
+            if (attribute.ns != "abix" || attribute.kind != "expose") continue;
+            if (!attribute.valid) {
+                report_unsupported_attribute(
+                    attribute, "invalid source attribute [[abix(expose)]]: " + attribute.reason);
+                continue;
+            }
+            if (llvm::isa<clang::CXXMethodDecl>(d)) {
+                report_unsupported_attribute(attribute,
+                    "[[abix(expose)]] is only supported on free functions; member/type thunk names are derived "
+                    "from the type and method");
+                continue;
+            }
+            std::string name;
+            bool allowed = true;
+            for (const auto &arg : attribute.args) {
+                if (arg.name == "name"
+                    && arg.kind == SourceAttributeArg::Kind::STRING
+                    && !arg.value.empty()
+                    && name.empty()) {
+                    name = arg.value;
+                    continue;
+                }
+                allowed = false;
+                break;
+            }
+            if (!allowed) {
+                report_unsupported_attribute(
+                    attribute, "[[abix(expose)]] accepts only an optional `name = \"<symbol>\"` argument");
+                continue;
+            }
+            if (!name.empty() && !plain_identifier(name)) {
+                report_unsupported_attribute(attribute, "[[abix(expose)]] `name` must be a C identifier: " + name);
+                continue;
+            }
+            add_marker(true, name, attribute);
+        }
+        collect_source_attributes(d, function_name, false);
+    };
+    if (const auto existing = std::find_if(module.functions.begin(), module.functions.end(),
+            [&](const amc::Function &candidate) {
+                return candidate.name == function_name && candidate.symbol == function_symbol;
+            });
+        existing != module.functions.end()) {
+        for (const auto &slot : source_adapts) {
+            const auto recorded = std::find_if(adaptations.begin(), adaptations.end(), [&](const NativeAdapt &item) {
+                return item.function == existing->signature && item.parameter == slot.parameter;
+            });
+            if (recorded == adaptations.end()) {
+                report_unsupported_attribute(
+                    *slot.attribute, "[[amc(adapt)]] must appear on the first declaration of " + function_name);
+            } else if (recorded->target != slot.target) {
+                report_unsupported_attribute(*slot.attribute, "conflicting [[amc(adapt)]] target for parameter "
+                                                                  + std::to_string(slot.parameter)
+                                                                  + " of "
+                                                                  + function_name
+                                                                  + ": "
+                                                                  + recorded->target
+                                                                  + " vs "
+                                                                  + slot.target);
+            }
+        }
+        if (source_return_present) {
+            const auto recorded = std::find_if(adaptations.begin(), adaptations.end(),
+                [&](const NativeAdapt &item) { return item.function == existing->signature && item.return_slot; });
+            if (recorded == adaptations.end()) {
+                report_unsupported_attribute(*source_return_attribute,
+                    "[[amc(adapt)]] must appear on the first declaration of " + function_name);
+            } else if (recorded->target != source_return_target) {
+                report_unsupported_attribute(*source_return_attribute, "conflicting [[amc(adapt)]] return target for "
+                                                                           + function_name
+                                                                           + ": "
+                                                                           + recorded->target
+                                                                           + " vs "
+                                                                           + source_return_target);
+            }
+        }
+        record_source_attributes(existing->signature);
         return;
+    }
     amc::Function f;
     if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(d)) {
         if (const auto *owner = method->getParent()) {
@@ -1222,10 +2427,108 @@ void Extractor::add_function(clang::FunctionDecl *d) {
     if (const auto *prototype = d->getType()->getAs<clang::FunctionProtoType>();
         prototype != nullptr && prototype->isVariadic())
         f.flags |= amc::function_variadic;
-    f.return_type = add_type(d->getReturnType());
-    for (auto *p : d->parameters()) {
+    NativeKind return_kind = NativeKind::NONE;
+    clang::QualType return_element;
+    std::string return_target;
+    bool return_adapted = false;
+    if (source_return_present) {
+        if (!classify_native(d->getReturnType(), return_kind, return_element)) {
+            report_unsupported_attribute(*source_return_attribute,
+                "[[amc(adapt)]] returns on "
+                    + function_name
+                    + " requires a supported native return type (std::string, std::string_view, std::vector)");
+        } else {
+            std::string target_error;
+            if (!validate_return_adapt_target(return_kind, source_return_target, target_error)) {
+                report_unsupported_attribute(*source_return_attribute, "[[amc(adapt)]] returns `"
+                                                                           + source_return_target
+                                                                           + "` for "
+                                                                           + function_name
+                                                                           + " is invalid: "
+                                                                           + target_error);
+            } else {
+                return_target = source_return_target;
+                return_adapted = true;
+            }
+        }
+    } else {
+        const amc::lang::AdaptDecl *return_decl = nullptr;
+        NativeKind kind = NativeKind::NONE;
+        clang::QualType element;
+        if (detect_return_native(d->getReturnType(), return_decl, kind, element)) {
+            std::string target_error;
+            if (validate_return_adapt_target(kind, return_decl->target, target_error)) {
+                return_kind = kind;
+                return_element = element;
+                return_target = return_decl->target;
+                return_adapted = true;
+            }
+        }
+    }
+    const size_t adapt_begin = adaptations.size();
+    if (return_adapted) {
+        NativeAdapt return_adapt;
+        return_adapt.kind = static_cast<uint32_t>(return_kind);
+        return_adapt.element = return_element.getAsString();
+        return_adapt.element_id = add_type(return_element);
+        return_adapt.target = return_target;
+        return_adapt.native_type = register_native_type(native_type_name(return_kind, return_adapt.element));
+        return_adapt.return_slot = true;
+        adaptations.push_back(std::move(return_adapt));
+        f.return_type = adaptations.back().native_type;
+    } else {
+        f.return_type = add_type(d->getReturnType());
+    }
+    for (uint32_t param_index = 0; param_index < d->getNumParams(); ++param_index) {
+        const clang::ParmVarDecl *p = d->getParamDecl(param_index);
         amc::Parameter q;
         q.name = p->getNameAsString();
+        const SourceAdaptSlot *slot = nullptr;
+        for (const auto &candidate : source_adapts)
+            if (candidate.parameter == param_index) {
+                slot = &candidate;
+                break;
+            }
+        bool source_adapted = false;
+        if (slot != nullptr) {
+            NativeKind kind = NativeKind::NONE;
+            clang::QualType element;
+            if (!classify_native(p->getType(), kind, element)) {
+                report_unsupported_attribute(*slot->attribute,
+                    "[[amc(adapt)]] parameter `"
+                        + q.name
+                        + "` of "
+                        + function_name
+                        + " is not a supported native type (std::string, std::string_view, std::vector, std::span)");
+            } else {
+                std::string target_error;
+                if (!validate_adapt_target(kind, slot->target, target_error)) {
+                    report_unsupported_attribute(*slot->attribute, "[[amc(adapt)]] target `"
+                                                                       + slot->target
+                                                                       + "` for parameter `"
+                                                                       + q.name
+                                                                       + "` of "
+                                                                       + function_name
+                                                                       + " is invalid: "
+                                                                       + target_error);
+                } else {
+                    NativeAdapt adapt;
+                    adapt.kind = static_cast<uint32_t>(kind);
+                    adapt.element = element.getAsString();
+                    adapt.element_id = add_type(element);
+                    adapt.target = slot->target;
+                    adapt.native_type = register_native_type(native_type_name(kind, adapt.element));
+                    adapt.parameter = param_index;
+                    adaptations.push_back(std::move(adapt));
+                    q.type_id = adaptations.back().native_type;
+                    source_adapted = true;
+                }
+            }
+        }
+        if (source_adapted) {
+            f.params.push_back(std::move(q));
+            continue;
+        }
         const amc::lang::AdaptDecl *decl = nullptr;
         NativeKind kind = NativeKind::NONE;
         clang::QualType element;
@@ -1236,21 +2539,29 @@ void Extractor::add_function(clang::FunctionDecl *d) {
             adapt.element_id = add_type(element);
             adapt.target = decl->target;
             adapt.native_type = register_native_type(native_type_name(kind, adapt.element));
+            adapt.parameter = param_index;
             adaptations.push_back(std::move(adapt));
             q.type_id = adaptations.back().native_type;
         } else {
             q.type_id = add_type(p->getType());
         }
-        f.params.push_back(q);
+        f.params.push_back(std::move(q));
     }
     f.signature = amc::signature_hash(f);
+    const amc::Hash128 signature = f.signature;
+    for (size_t i = adapt_begin; i < adaptations.size(); ++i)
+        adaptations[i].function = signature;
     module.functions.push_back(std::move(f));
+    record_source_attributes(signature);
 }
 
 void extract(clang::ASTContext &c, const std::set<std::string> &wanted, amc::ABIModule &m,
     const std::vector<amc::lang::AdaptDecl> &a, std::vector<NativeAdapt> &out, amc::semantic::SemanticModule &s,
-    std::vector<UnsupportedDecl> &u, std::string base, bool module_interface) {
-    Extractor x(c, wanted, m, a, out, s, u, std::move(base), module_interface);
+    std::vector<UnsupportedDecl> &u, std::string base, std::vector<SourceExpose> &exposed_functions,
+    std::vector<SourceAttribute> &source_attributes, bool module_interface, std::vector<SourceBring> *brings,
+    bool allow_bring_expose_conflict) {
+    Extractor x(c, wanted, m, a, out, s, u, std::move(base), exposed_functions, source_attributes, module_interface,
+        brings, allow_bring_expose_conflict);
     x.TraverseDecl(c.getTranslationUnitDecl());
 }
 

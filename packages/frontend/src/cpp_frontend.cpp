@@ -35,6 +35,7 @@ module;
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
@@ -42,10 +43,13 @@ module;
 #include <print>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
+#include <initializer_list>
 #include <memory>
 #include <set>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -74,6 +78,10 @@ import skl.amc.core;
 import skl.amc.impl;
 
 namespace skl::amc::lang::cpp {
+
+using skl::amc::frontend::SourceOrigin;
+using skl::amc::frontend::write_source_attribute_sidecar;
+
 namespace {
 
 namespace frontend = frontend::cpp;
@@ -118,7 +126,12 @@ bool record_target_facts(clang::ASTContext &ctx, amc::ABIModule &module, std::st
 }
 
 bool same_cxx_abi(const llvm::Triple &requested, const llvm::Triple &actual) {
-    if (requested.getArch() != actual.getArch() || requested.getOS() != actual.getOS()) return false;
+    if (requested.getArch() != actual.getArch()) return false;
+    // `darwin` and `macosx` are two spellings of the same Darwin target:
+    // LLVM's host triple says `*-apple-darwin...` while Clang normalizes the
+    // target it reports to `*-apple-macosx...`. Compare them as one OS.
+    const bool same_os = requested.getOS() == actual.getOS() || (requested.isOSDarwin() && actual.isOSDarwin());
+    if (!same_os) return false;
     // Windows has two C++ ABIs with different mangling. Comparing only the OS
     // would accept an MSVC request satisfied by a MinGW command line.
     if (requested.isOSWindows()
@@ -132,7 +145,9 @@ class Consumer : public clang::ASTConsumer {
 public:
     Consumer(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p, bool module_interface)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p,
+        std::vector<frontend::SourceExpose> &exposed, std::vector<frontend::SourceAttribute> &source_attributes,
+        bool module_interface, std::vector<frontend::SourceBring> &brings, bool allow_bring_expose_conflict)
         : wanted(w)
         , module(m)
         , adapts(a)
@@ -141,7 +156,11 @@ public:
         , unsupported(u)
         , source_base(std::move(base))
         , probe(p)
-        , module_interface(module_interface) {}
+        , exposed_functions(exposed)
+        , source_attributes(source_attributes)
+        , module_interface(module_interface)
+        , brings(brings)
+        , allow_bring_expose_conflict(allow_bring_expose_conflict) {}
     void HandleTranslationUnit(clang::ASTContext &c) override {
         if (amc::lang::cancellation_requested()) return;
         const std::string observed = c.getTargetInfo().getTriple().str();
@@ -154,7 +173,7 @@ public:
         }
         if (probe.error.empty() && !record_target_facts(c, module, probe.error)) return;
         // The module-interface rule is a property of each translation unit,
-        // not of the whole `[[import]].files` list: a manifest may list a
+        // not of the whole `[[expose]].files` list: a manifest may list a
         // header and a `.cppm` together. Clang's source manager knows which
         // file this AST belongs to; fall back to the import-wide flag when it
         // cannot be determined (for example a virtual instantiation anchor).
@@ -168,8 +187,8 @@ public:
                 tu_module_interface = extension == ".cppm" || extension == ".ixx" || extension == ".cxxm";
             }
         }
-        frontend::extract(
-            c, wanted, module, adapts, adaptations, semantic, unsupported, source_base, tu_module_interface);
+        frontend::extract(c, wanted, module, adapts, adaptations, semantic, unsupported, source_base, exposed_functions,
+            source_attributes, tu_module_interface, &brings, allow_bring_expose_conflict);
     }
 
 private:
@@ -181,13 +200,19 @@ private:
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
     TargetProbe &probe;
+    std::vector<frontend::SourceExpose> &exposed_functions;
+    std::vector<frontend::SourceAttribute> &source_attributes;
     bool module_interface;
+    std::vector<frontend::SourceBring> &brings;
+    bool allow_bring_expose_conflict;
 };
 class Action : public clang::ASTFrontendAction {
 public:
     Action(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p, bool module_interface)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p,
+        std::vector<frontend::SourceExpose> &exposed, std::vector<frontend::SourceAttribute> &source_attributes,
+        bool module_interface, std::vector<frontend::SourceBring> &brings, bool allow_bring_expose_conflict)
         : wanted(w)
         , module(m)
         , adapts(a)
@@ -196,10 +221,14 @@ public:
         , unsupported(u)
         , source_base(std::move(base))
         , probe(p)
-        , module_interface(module_interface) {}
+        , exposed_functions(exposed)
+        , source_attributes(source_attributes)
+        , module_interface(module_interface)
+        , brings(brings)
+        , allow_bring_expose_conflict(allow_bring_expose_conflict) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, clang::StringRef) override {
-        return std::make_unique<Consumer>(
-            wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe, module_interface);
+        return std::make_unique<Consumer>(wanted, module, adapts, adaptations, semantic, unsupported, source_base,
+            probe, exposed_functions, source_attributes, module_interface, brings, allow_bring_expose_conflict);
     }
 
 private:
@@ -211,13 +240,19 @@ private:
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
     TargetProbe &probe;
+    std::vector<frontend::SourceExpose> &exposed_functions;
+    std::vector<frontend::SourceAttribute> &source_attributes;
     bool module_interface;
+    std::vector<frontend::SourceBring> &brings;
+    bool allow_bring_expose_conflict;
 };
 class Factory : public clang::tooling::FrontendActionFactory {
 public:
     Factory(const std::set<std::string> &w, amc::ABIModule &m, const std::vector<amc::lang::AdaptDecl> &a,
         std::vector<frontend::NativeAdapt> &out, amc::semantic::SemanticModule &s,
-        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p, bool module_interface)
+        std::vector<frontend::UnsupportedDecl> &u, std::string base, TargetProbe &p,
+        std::vector<frontend::SourceExpose> &exposed, std::vector<frontend::SourceAttribute> &source_attributes,
+        bool module_interface, std::vector<frontend::SourceBring> &brings, bool allow_bring_expose_conflict)
         : wanted(w)
         , module(m)
         , adapts(a)
@@ -226,10 +261,14 @@ public:
         , unsupported(u)
         , source_base(std::move(base))
         , probe(p)
-        , module_interface(module_interface) {}
+        , exposed_functions(exposed)
+        , source_attributes(source_attributes)
+        , module_interface(module_interface)
+        , brings(brings)
+        , allow_bring_expose_conflict(allow_bring_expose_conflict) {}
     std::unique_ptr<clang::FrontendAction> create() override {
-        return std::make_unique<Action>(
-            wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe, module_interface);
+        return std::make_unique<Action>(wanted, module, adapts, adaptations, semantic, unsupported, source_base, probe,
+            exposed_functions, source_attributes, module_interface, brings, allow_bring_expose_conflict);
     }
 
 private:
@@ -241,10 +280,339 @@ private:
     std::vector<frontend::UnsupportedDecl> &unsupported;
     std::string source_base;
     TargetProbe &probe;
+    std::vector<frontend::SourceExpose> &exposed_functions;
+    std::vector<frontend::SourceAttribute> &source_attributes;
     bool module_interface;
+    std::vector<frontend::SourceBring> &brings;
+    bool allow_bring_expose_conflict;
 };
 
 }   // namespace
+
+bool plain_identifier_cpp(const std::string &value);
+
+std::string trim_copy(std::string_view text) {
+    size_t begin = 0;
+    while (begin < text.size() && std::isspace(static_cast<unsigned char>(text[begin])))
+        ++begin;
+    size_t end = text.size();
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
+        --end;
+    return std::string(text.substr(begin, end - begin));
+}
+
+std::vector<std::string> split_top_level_commas(std::string_view text) {
+    std::vector<std::string> parts;
+    size_t start = 0;
+    int depth = 0;
+    bool quoted = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quoted) {
+            if (c == '\\' && i + 1 < text.size())
+                ++i;
+            else if (c == '"')
+                quoted = false;
+            continue;
+        }
+        if (c == '"')
+            quoted = true;
+        else if (c == '[' || c == '(')
+            ++depth;
+        else if (c == ']' || c == ')')
+            --depth;
+        else if (c == ',' && depth == 0) {
+            parts.push_back(std::string(text.substr(start, i - start)));
+            start = i + 1;
+        }
+    }
+    parts.push_back(std::string(text.substr(start)));
+    return parts;
+}
+
+bool parse_quoted_string(std::string_view text, std::string &out, std::string &error) {
+    text = std::string_view(trim_copy(text));
+    if (text.size() < 2 || text.front() != '"' || text.back() != '"') {
+        error = "expected a string literal";
+        return false;
+    }
+    out.clear();
+    for (size_t i = 1; i + 1 < text.size(); ++i) {
+        char c = text[i];
+        if (c == '\\' && i + 2 < text.size()) {
+            ++i;
+            c = text[i];
+            if (c == 'n')
+                c = '\n';
+            else if (c == 't')
+                c = '\t';
+        }
+        out.push_back(c);
+    }
+    return true;
+}
+
+bool parse_standalone_bring_attribute(
+    const std::vector<std::string> &segments, frontend::SourceBring &bring, std::string &error) {
+    if (segments.empty() || trim_copy(segments[0]) != "bring") {
+        error = "standalone [[abix(...)]] attribute must use the `bring` kind";
+        return false;
+    }
+    std::set<std::string> seen;
+    std::string name, symbol, returns;
+    std::vector<std::string> params;
+    bool has_params = false, has_returns = false, has_size = false, has_align = false;
+    uint64_t size = 0;
+    uint32_t align = 0;
+    for (size_t i = 1; i < segments.size(); ++i) {
+        const std::string segment = trim_copy(segments[i]);
+        if (segment.empty()) {
+            error = "empty argument in [[abix(bring)]]";
+            return false;
+        }
+        const size_t equal = segment.find('=');
+        if (equal == std::string::npos) {
+            error = "expected `key = value` in [[abix(bring)]]";
+            return false;
+        }
+        const std::string key = trim_copy(std::string_view(segment).substr(0, equal));
+        const std::string value = trim_copy(std::string_view(segment).substr(equal + 1));
+        if (!seen.insert(key).second) {
+            error = "duplicate argument `" + key + "` in [[abix(bring)]]";
+            return false;
+        }
+        std::string parse_error;
+        if (key == "name") {
+            if (!parse_quoted_string(value, name, parse_error) || name.empty()) {
+                error = "[[abix(bring)]] `name` must be a non-empty string";
+                return false;
+            }
+            if (!plain_identifier_cpp(name)) {
+                error = "[[abix(bring)]] `name` must be a C identifier: " + name;
+                return false;
+            }
+        } else if (key == "symbol") {
+            if (!parse_quoted_string(value, symbol, parse_error) || symbol.empty()) {
+                error = "[[abix(bring)]] `symbol` must be a non-empty string";
+                return false;
+            }
+        } else if (key == "returns") {
+            if (!parse_quoted_string(value, returns, parse_error) || returns.empty()) {
+                error = "[[abix(bring)]] `returns` must be a non-empty string";
+                return false;
+            }
+            has_returns = true;
+        } else if (key == "params") {
+            if (value.size() < 2 || value.front() != '[' || value.back() != ']') {
+                error = "[[abix(bring)]] `params` must be an array of strings";
+                return false;
+            }
+            const std::string body = trim_copy(std::string_view(value).substr(1, value.size() - 2));
+            params.clear();
+            if (!body.empty()) {
+                for (const std::string &raw : split_top_level_commas(body)) {
+                    std::string item;
+                    if (!parse_quoted_string(raw, item, parse_error)) {
+                        error = "[[abix(bring)]] `params` must be an array of strings";
+                        return false;
+                    }
+                    params.push_back(std::move(item));
+                }
+            }
+            has_params = true;
+        } else if (key == "size" || key == "align") {
+            char *end = nullptr;
+            errno = 0;
+            const unsigned long long parsed = std::strtoull(value.c_str(), &end, 10);
+            if (errno != 0 || end == value.c_str() || *end != '\0' || parsed == 0) {
+                error = "[[abix(bring)]] `" + key + "` must be a positive integer";
+                return false;
+            }
+            if (key == "size") {
+                size = parsed;
+                has_size = true;
+            } else {
+                if (parsed > UINT32_MAX) {
+                    error = "[[abix(bring)]] `align` is out of range";
+                    return false;
+                }
+                align = static_cast<uint32_t>(parsed);
+                has_align = true;
+            }
+        } else {
+            error = "unsupported argument `" + key + "` in [[abix(bring)]]";
+            return false;
+        }
+    }
+    if (name.empty()) {
+        error = "standalone [[abix(bring, ...)]] requires `name`";
+        return false;
+    }
+    const bool is_type = (has_size || has_align) && !has_params && !has_returns;
+    bring.kind = is_type ? "type" : "function";
+    bring.name = name;
+    bring.attr_name = name;
+    bring.attr_symbol = symbol;
+    bring.attr_params = params;
+    bring.has_attr_params = has_params;
+    bring.attr_returns = returns;
+    bring.has_attr_returns = has_returns;
+    bring.attr_size = size;
+    bring.has_attr_size = has_size;
+    bring.attr_align = align;
+    bring.has_attr_align = has_align;
+    bring.explicit_attribute = true;
+    bring.attribute = "abix(bring)";
+    if (is_type) {
+        bring.cpp_return.clear();
+        bring.cpp_params.clear();
+    } else {
+        bring.cpp_return = has_returns ? returns : "void";
+        bring.cpp_params = params;
+    }
+    bring.cpp_symbol = symbol;
+    return true;
+}
+
+bool plain_identifier_cpp(const std::string &value) {
+    if (value.empty() || !(std::isalpha(static_cast<unsigned char>(value[0])) || value[0] == '_')) return false;
+    for (const char c : value)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
+
+std::pair<unsigned, unsigned> line_column_at(std::string_view source, size_t offset) {
+    unsigned line = 1;
+    unsigned column = 1;
+    const size_t limit = std::min(offset, source.size());
+    for (size_t i = 0; i < limit; ++i) {
+        if (source[i] == '\n') {
+            ++line;
+            column = 1;
+        } else {
+            ++column;
+        }
+    }
+    return {line, column};
+}
+
+bool scan_standalone_brings(const std::string &file, const std::string &source,
+    std::vector<frontend::SourceBring> &brings, std::string &error) {
+    size_t position = 0;
+    while ((position = source.find("[[", position)) != std::string::npos) {
+        const size_t start = position;
+        const size_t close = source.find("]]", position + 2);
+        if (close == std::string::npos) break;
+        const std::string_view content = std::string_view(source).substr(position + 2, close - (position + 2));
+        const std::string trimmed = trim_copy(content);
+        const auto [line, column] = line_column_at(source, start);
+        position = close + 2;
+        size_t after = position;
+        while (after < source.size() && std::isspace(static_cast<unsigned char>(source[after])))
+            ++after;
+        if (after >= source.size() || source[after] != ';') continue;
+        if (trimmed.rfind("abix", 0) != 0) continue;
+        const size_t open_paren = trimmed.find('(');
+        if (open_paren == std::string::npos || trimmed.back() != ')') {
+            error = std::format("{}:{}:{}: malformed [[abix(bring)]] attribute", file, line, column);
+            return false;
+        }
+        const std::string body = trimmed.substr(open_paren + 1, trimmed.size() - open_paren - 2);
+        frontend::SourceBring bring;
+        std::string parse_error;
+        if (!parse_standalone_bring_attribute(split_top_level_commas(body), bring, parse_error)) {
+            error = std::format("{}:{}:{}: {}", file, line, column, parse_error);
+            return false;
+        }
+        bring.file = file;
+        bring.line = line;
+        bring.column = column;
+        bool duplicate = false;
+        for (const auto &existing : brings)
+            if (existing.kind == bring.kind
+                && existing.name == bring.name
+                && existing.file == bring.file
+                && existing.line == bring.line) {
+                duplicate = true;
+                break;
+            }
+        if (!duplicate) brings.push_back(std::move(bring));
+    }
+    return true;
+}
+
+bool write_bring_sidecar(
+    const std::string &output_path, const std::vector<frontend::SourceBring> &brings, std::string &error) {
+    if (brings.empty()) return true;
+    const auto toml_string = [](const std::string &value) {
+        std::string out = "\"";
+        for (const char c : value) {
+            if (c == '\\' || c == '"') {
+                out.push_back('\\');
+                out.push_back(c);
+            } else if (c == '\n') {
+                out += "\\n";
+            } else if (c == '\r') {
+                out += "\\r";
+            } else if (c == '\t') {
+                out += "\\t";
+            } else {
+                out.push_back(c);
+            }
+        }
+        out.push_back('"');
+        return out;
+    };
+    std::string sidecar = "# Source bring declarations generated by AMC.\n";
+    for (const auto &bring : brings) {
+        sidecar += "\n[[bring_decl]]\n";
+        sidecar += "kind = " + toml_string(bring.kind) + "\n";
+        sidecar += "name = " + toml_string(bring.name) + "\n";
+        sidecar += "file = " + toml_string(bring.file) + "\n";
+        sidecar += "line = " + std::to_string(bring.line) + "\n";
+        sidecar += "column = " + std::to_string(bring.column) + "\n";
+        sidecar += "attribute = " + toml_string(bring.attribute) + "\n";
+        sidecar += std::string("explicit = ") + (bring.explicit_attribute ? "true" : "false") + "\n";
+        if (!bring.cpp_return.empty()) sidecar += "cpp_return = " + toml_string(bring.cpp_return) + "\n";
+        sidecar += "cpp_params = [";
+        for (size_t i = 0; i < bring.cpp_params.size(); ++i) {
+            if (i != 0) sidecar += ", ";
+            sidecar += toml_string(bring.cpp_params[i]);
+        }
+        sidecar += "]\n";
+        if (!bring.cpp_symbol.empty()) sidecar += "cpp_symbol = " + toml_string(bring.cpp_symbol) + "\n";
+        sidecar += std::string("complete_type = ") + (bring.complete_type ? "true" : "false") + "\n";
+        if (bring.local_size != 0) sidecar += "local_size = " + std::to_string(bring.local_size) + "\n";
+        if (bring.local_align != 0) sidecar += "local_align = " + std::to_string(bring.local_align) + "\n";
+        if (!bring.attr_name.empty()) sidecar += "attr_name = " + toml_string(bring.attr_name) + "\n";
+        if (!bring.attr_symbol.empty()) sidecar += "attr_symbol = " + toml_string(bring.attr_symbol) + "\n";
+        if (bring.has_attr_params) {
+            sidecar += "attr_params = [";
+            for (size_t i = 0; i < bring.attr_params.size(); ++i) {
+                if (i != 0) sidecar += ", ";
+                sidecar += toml_string(bring.attr_params[i]);
+            }
+            sidecar += "]\n";
+        }
+        if (bring.has_attr_returns) sidecar += "attr_returns = " + toml_string(bring.attr_returns) + "\n";
+        if (bring.has_attr_size) sidecar += "attr_size = " + std::to_string(bring.attr_size) + "\n";
+        if (bring.has_attr_align) sidecar += "attr_align = " + std::to_string(bring.attr_align) + "\n";
+    }
+    const std::string path = output_path + ".bring.toml";
+    std::error_code ec;
+    llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_Text);
+    if (ec) {
+        error = "cannot write bring sidecar: " + path + ": " + ec.message();
+        return false;
+    }
+    out << sidecar;
+    out.close();
+    if (out.has_error()) {
+        error = "cannot write bring sidecar: " + path + ": " + out.error().message();
+        return false;
+    }
+    return true;
+}
 
 int run_frontend(const char *config_path, const char *output_path) {
     if (amc::lang::cancellation_requested()) return amc::lang::kCapabilityCancelled;
@@ -266,7 +634,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         llvm::sys::path::append(db_path, c.db);
         c.db = db_path.str().str();
     }
-    // `[[import]].triple` is the single compiler-target source. When it is
+    // `[[expose]].triple` is the single compiler-target source. When it is
     // absent, a compile database may carry the target; otherwise the toolchain
     // default is used. `[target]` only holds optional data-model assertions.
     const bool explicit_triple = !c.target.triple.empty();
@@ -290,7 +658,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         for (const auto &flag : c.flags) {
             if (is_target_flag(flag)) {
                 std::print(stderr,
-                    "[[import]].triple conflicts with a compiler target in [[import]].flags; "
+                    "[[expose]].triple conflicts with a compiler target in [[expose]].flags; "
                     "declare the target once\n");
                 return EXIT_FAILURE;
             }
@@ -338,6 +706,8 @@ int run_frontend(const char *config_path, const char *output_path) {
         for (const auto &method : expose.methods)
             wanted.insert(expose.type + "::" + method);
     }
+    for (const auto &expose : c.cpp_exposed)
+        wanted.insert(expose.function);
     amc::ABIModule module;
     module.package_name = "cpp";
     module.validation = static_cast<uint32_t>(c.validation);
@@ -384,9 +754,12 @@ int run_frontend(const char *config_path, const char *output_path) {
 
     std::vector<frontend::NativeAdapt> adaptations;
     std::vector<frontend::UnsupportedDecl> unsupported;
+    std::vector<frontend::SourceExpose> source_exposed;
+    std::vector<frontend::SourceAttribute> source_attributes;
+    std::vector<frontend::SourceBring> source_brings;
     TargetProbe probe;
-    Factory factory(
-        wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str(), probe, module_interface);
+    Factory factory(wanted, module, c.adaptations, adaptations, semantic, unsupported, base.str().str(), probe,
+        source_exposed, source_attributes, module_interface, source_brings, c.allow_bring_expose_conflict);
     clang::tooling::ClangTool tool(*db, tool_files);
     if (!anchor_path.empty()) tool.mapVirtualFile(anchor_path, anchor);
     // Report the include closure so AMC's instantiation cache can invalidate on
@@ -427,6 +800,7 @@ int run_frontend(const char *config_path, const char *output_path) {
         if (!resource_dir.empty()) out.push_back("-resource-dir=" + resource_dir);
         // Report the include closure so AMC's instantiation cache can invalidate
         // on any dependency (including headers it does not otherwise know about).
+        out.push_back("-Wno-unknown-attributes");
         out.push_back("-MD");
         out.push_back("-MF" + depfile);
         out.push_back("-MT");
@@ -451,7 +825,7 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (!requested_triple.empty()
         && !same_cxx_abi(llvm::Triple(llvm::Triple::normalize(requested_triple)), llvm::Triple(probe.triple))) {
         std::print(stderr,
-            "the compiler used target `{}`, not the requested [[import]].triple `{}`; "
+            "the compiler used target `{}`, not the requested [[expose]].triple `{}`; "
             "remove the conflicting target from the compile database or flags\n",
             probe.triple, requested_triple);
         return EXIT_FAILURE;
@@ -478,6 +852,15 @@ int run_frontend(const char *config_path, const char *output_path) {
     if (!amc::resolve_symbols(module, c.symbols, e)) {
         std::print(stderr, "{}\n", e);
         return EXIT_FAILURE;
+    }
+    // `[[amc(ignore)]]` source markers are the in-source equivalent of TOML
+    // `[[ignore]]`: accept the marked unsupported construct explicitly.
+    for (const auto &attribute : source_attributes) {
+        if (attribute.ns != "amc" || attribute.kind != "ignore" || !attribute.valid) continue;
+        std::string reason = "source attribute";
+        for (const auto &arg : attribute.args)
+            if (arg.name == "reason" && arg.kind == frontend::SourceAttributeArg::Kind::STRING) reason = arg.value;
+        c.ignored.push_back({attribute.declaration, std::move(reason)});
     }
     // Fail closed: a construct the ABI model cannot represent must not be
     // silently omitted. `[[ignore]]` is the explicit opt-out; without it the
@@ -544,6 +927,152 @@ int run_frontend(const char *config_path, const char *output_path) {
             return EXIT_FAILURE;
         }
     }
+    // Consumer-side `bring` declarations: `[[amc(bring)]]` / `[[abix(bring, ...)]]`
+    // on declarations are collected by the extractor; standalone
+    // `[[abix(bring, ...)]];` declarations have no Clang AST node and are
+    // scanned here from the raw source text.
+    for (const auto &file : c.files) {
+        llvm::SmallString<256> path(file);
+        if (llvm::sys::path::is_relative(path)) {
+            llvm::SmallString<256> resolved(base);
+            llvm::sys::path::append(resolved, llvm::StringRef(file));
+            path = std::move(resolved);
+        }
+        auto buffer = llvm::MemoryBuffer::getFile(path);
+        if (!buffer) {
+            std::print(stderr, "cannot read {}\n", path.str().str());
+            return EXIT_FAILURE;
+        }
+        const std::string source_text = (*buffer)->getBuffer().str();
+        if (!scan_standalone_brings(file, source_text, source_brings, e)) {
+            std::print(stderr, "{}\n", e);
+            return EXIT_FAILURE;
+        }
+    }
+
+    // Source attribute markers (`[[amc(expose)]]`) override `.abic.toml`
+    // declarations for the same function/type and register free functions and
+    // type capabilities without TOML symbols. Free-function selectors are
+    // synthesized from the marked declaration so the exact overload is chosen
+    // even when several overloads share a name. Marked member functions are
+    // grouped by owner type into one opaque-handle `ExposeDecl`; a marked
+    // constructor supplies the `create` parameters and the destructor is
+    // exported by default like `[[expose]]`.
+    const auto type_spelling = [&](amc::Hash128 id) {
+        for (const auto &type : module.types)
+            if (type.id == id) return type.name;
+        return std::string("void");
+    };
+    const auto unqualified_name = [](const std::string &qualified) {
+        const size_t separator = qualified.rfind("::");
+        return separator == std::string::npos ? qualified : qualified.substr(separator + 2);
+    };
+    std::vector<SourceOrigin> source_origins;
+    std::vector<amc::lang::CppExposeDecl> source_free_functions;
+    std::vector<amc::lang::ExposeDecl> source_types;
+    std::set<std::string> overridden_functions;
+    std::map<std::string, std::string> source_symbol_owners;
+    for (const frontend::SourceExpose &marker : source_exposed) {
+        const amc::Function *marked = nullptr;
+        for (const auto &function : module.functions)
+            if (function.signature == marker.signature) {
+                marked = &function;
+                break;
+            }
+        if (marked == nullptr) continue;
+        if (marked->owner_type == amc::Hash128{}) {
+            if (!marker.name.empty()) {
+                const auto [owner, inserted] = source_symbol_owners.emplace(marker.name, marked->name);
+                if (!inserted && owner->second != marked->name) {
+                    std::print(stderr, "[[abix(expose)]] entry name `{}` is used by both {} and {}\n", marker.name,
+                        owner->second, marked->name);
+                    return EXIT_FAILURE;
+                }
+            }
+            amc::lang::CppExposeDecl decl;
+            decl.function = marked->name;
+            decl.as = marker.name;
+            decl.has_params = true;
+            for (const auto &parameter : marked->params)
+                decl.params.push_back(type_spelling(parameter.type_id));
+            decl.returns = type_spelling(marked->return_type);
+            overridden_functions.insert(marked->name);
+            if (!marker.file.empty())
+                source_origins.push_back(
+                    {"cpp.bring", marked->name, "amc(expose)", "", marker.file, marker.line, marker.column});
+            if (!marker.name_file.empty())
+                source_origins.push_back({"cpp.bring", marked->name, "abix(expose)", marker.name, marker.name_file,
+                    marker.name_line, marker.name_column});
+            source_free_functions.push_back(std::move(decl));
+            continue;
+        }
+        const amc::Type *owner = nullptr;
+        for (const auto &type : module.types)
+            if (type.id == marked->owner_type) {
+                owner = &type;
+                break;
+            }
+        if (owner == nullptr) {
+            std::print(
+                stderr, "source marker [[amc(expose)]] references a member without its record: {}\n", marked->name);
+            return EXIT_FAILURE;
+        }
+        amc::lang::ExposeDecl *decl = nullptr;
+        for (auto &existing : source_types)
+            if (existing.type == owner->name) {
+                decl = &existing;
+                break;
+            }
+        if (decl == nullptr) {
+            amc::lang::ExposeDecl created;
+            created.type = owner->name;
+            created.opaque = true;
+            created.destructor = true;
+            source_types.push_back(std::move(created));
+            decl = &source_types.back();
+        }
+        source_origins.push_back({"bring", owner->name, "amc(expose)", "", marker.file, marker.line, marker.column});
+        const std::string method = unqualified_name(marked->name);
+        if (method.empty()) continue;
+        const bool is_destructor = method.front() == '~';
+        const bool is_constructor = !is_destructor && method == unqualified_name(owner->name);
+        if (is_constructor) {
+            if (decl->has_constructor) {
+                std::print(stderr, "[[amc(expose)]] marks more than one constructor for type: {}\n", owner->name);
+                return EXIT_FAILURE;
+            }
+            decl->has_constructor = true;
+            for (const auto &parameter : marked->params)
+                decl->constructor.push_back(type_spelling(parameter.type_id));
+        } else if (is_destructor) {
+            decl->destructor = true;
+        } else if (std::find(decl->methods.begin(), decl->methods.end(), method) == decl->methods.end()) {
+            decl->methods.push_back(method);
+        }
+    }
+    for (const auto &bring : source_brings)
+        source_origins.push_back({"bring", bring.name, bring.attribute,
+            bring.explicit_attribute ? bring.attr_name : std::string{}, bring.file, bring.line, bring.column});
+    if (!source_free_functions.empty()) {
+        std::erase_if(c.cpp_exposed, [&](const amc::lang::CppExposeDecl &existing) {
+            for (const auto &name : overridden_functions)
+                if (existing.function == name || existing.function == "::" + name) return true;
+            return false;
+        });
+        for (auto &decl : source_free_functions)
+            c.cpp_exposed.push_back(std::move(decl));
+    }
+    if (!source_types.empty()) {
+        std::erase_if(c.exposed, [&](const amc::lang::ExposeDecl &existing) {
+            std::string existing_type = existing.type;
+            if (existing_type.rfind("::", 0) == 0) existing_type.erase(0, 2);
+            for (const auto &decl : source_types)
+                if (existing_type == decl.type) return true;
+            return false;
+        });
+        for (auto &decl : source_types)
+            c.exposed.push_back(std::move(decl));
+    }
     frontend::ThunkEmitter emitter(module, c, adaptations, std::string_view(base.data(), base.size()), semantic);
     if (!emitter.run(e)) {
         std::print(stderr, "{}\n", e);
@@ -571,6 +1100,14 @@ int run_frontend(const char *config_path, const char *output_path) {
             std::print(stderr, "{}\n", e);
             return EXIT_FAILURE;
         }
+    }
+    if (!write_source_attribute_sidecar(output_path, source_attributes, source_origins, e)) {
+        std::print(stderr, "{}\n", e);
+        return EXIT_FAILURE;
+    }
+    if (!write_bring_sidecar(output_path, source_brings, e)) {
+        std::print(stderr, "{}\n", e);
+        return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
 }

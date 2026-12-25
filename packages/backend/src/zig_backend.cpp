@@ -523,8 +523,14 @@ void emit_type(Output &o, const Projector &p, const amc::Type &type) {
 
 void emit_functions(Output &o, const Projector &p) {
     std::vector<const amc::Function *> free_functions;
-    for (const auto &function : p.m.functions)
-        if (function.owner_type.lo == 0 && function.owner_type.hi == 0) free_functions.push_back(&function);
+    for (const auto &function : p.m.functions) {
+        if (function.owner_type.lo != 0 || function.owner_type.hi != 0) continue;
+        // Only C ABI entry points are callable across languages. A C++ source
+        // function selected by a marker keeps its mangled linker symbol; its
+        // generated wrapper is the C ABI entry point.
+        if (!(function.symbol.empty() || function.symbol == function.name)) continue;
+        free_functions.push_back(&function);
+    }
     if (free_functions.empty()) return;
     o.print("\n// Free functions declared with the C calling convention.\n");
     for (const auto *function : free_functions) {
@@ -1205,6 +1211,7 @@ void emit_function_checks(Output &o, const Projector &p, const std::string &pref
     bool any = false;
     for (const auto &function : p.m.functions) {
         if (function.owner_type.lo != 0 || function.owner_type.hi != 0) continue;
+        if (!(function.symbol.empty() || function.symbol == function.name)) continue;
         if (!any) {
             o.print("\n// Compile-time function-signature assertions: a mismatch between\n");
             o.print("// the projection and the C contract is a compile error.\n");
