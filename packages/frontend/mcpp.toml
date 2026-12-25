@@ -10,7 +10,6 @@ standard = "c++23"
 path = "modules/frontend.cppm"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 defines = ["AMC_MCPP_MODULES"]
@@ -29,4 +28,7 @@ kind = "shared"
 exports = ["*skl*"]
 
 [target.linux.build]
-cxxflags = ["-stdlib=libstdc++", "-DABIX_CLANG_RESOURCE_DIR=\\\"/usr/lib/clang/23\\\""]
+cxxflags = [
+  "-stdlib=libstdc++",
+  "-DABIX_CLANG_RESOURCE_DIR=\\\"/usr/lib/clang/23\\\"",
+]

@@ -10,7 +10,6 @@ standard = "c++23"
 path = "modules/plugin_capi.cppm"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 sources = ["modules/*.cppm", "src/*.cpp"]
 include_dirs = [
   "include",

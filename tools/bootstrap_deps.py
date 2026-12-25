@@ -39,15 +39,50 @@ HOST_LIBRARIES = (
     "libicudata.so.78",
 )
 
+# MSYS2/UCRT64 runtime DLLs imported by libclang-cpp.dll and libLLVM-*.dll.
+# mcpp copies the imported DLLs beside Windows programs from runtime_search_dirs;
+# keeping the closure here makes the adapter self-contained.
+WINDOWS_RUNTIME_DLLS = (
+    "libffi-8.dll",
+    "libwinpthread-1.dll",
+    "libz-1.dll",
+    "libzstd.dll",
+    "libxml2-16.dll",
+    "libstdc++-6.dll",
+    "zlib1.dll",
+    "libiconv-2.dll",
+    "libgcc_s_seh-1.dll",
+)
+
+
+def _is_junction(path: Path) -> bool:
+    check = getattr(os.path, "isjunction", None)
+    return bool(check and check(path))
+
+
+def _remove_existing(destination: Path) -> None:
+    if _is_junction(destination):
+        os.rmdir(destination)
+    elif destination.is_symlink() or destination.is_file():
+        destination.unlink()
+    elif destination.is_dir():
+        shutil.rmtree(destination)
+
 
 def link(target: Path, destination: Path) -> None:
     """Point `destination` at `target`, replacing whatever is there."""
-    if destination.is_symlink() or destination.exists():
-        if destination.is_dir() and not destination.is_symlink():
-            shutil.rmtree(destination)
-        else:
-            destination.unlink()
+    _remove_existing(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt" and target.is_dir():
+        # A directory junction needs no symlink privilege and works across
+        # local volumes; Python's directory symlink needs Developer Mode.
+        made = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(destination), str(target)],
+            capture_output=True,
+            text=True,
+        )
+        if made.returncode == 0:
+            return
     try:
         destination.symlink_to(target)
     except OSError as error:
@@ -62,13 +97,57 @@ def link(target: Path, destination: Path) -> None:
 
 def alias(destination: Path, target: Path) -> None:
     """A hard link when the file system allows one, else a copy."""
-    if destination.is_symlink() or destination.exists():
-        destination.unlink()
+    _remove_existing(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(target, destination)
     except OSError:
         shutil.copy2(target, destination)
+
+
+def windows_llvm_prefix() -> Path | None:
+    """The MSYS2/UCRT64 development kit that ships libclang-cpp.dll."""
+    candidates: list[Path] = []
+    env = os.environ.get("AMC_LLVM_DEV_PREFIX", "")
+    if env:
+        candidates.append(Path(env))
+    for program in ("clang++", "clang"):
+        found = shutil.which(program)
+        if found:
+            candidates.append(Path(found).resolve().parent.parent)
+    candidates += [
+        Path(r"C:\msys64\ucrt64"),
+        Path(r"G:\msys2-data\ucrt64"),
+        Path(r"E:\Devs\msys64\ucrt64"),
+        Path(r"D:\msys64\ucrt64"),
+    ]
+    for candidate in candidates:
+        if (candidate / "include" / "llvm" / "Config" / "llvm-config.h").is_file():
+            return candidate
+    return None
+
+
+def windows_alias_libraries(prefix: Path, library: Path) -> None:
+    """Create `-lclang-cpp` / `-lLLVM` import names and copy the DLL closure."""
+    lib_dir = prefix / "lib"
+    bin_dir = prefix / "bin"
+    clang_import = lib_dir / "libclang-cpp.dll.a"
+    if clang_import.is_file():
+        alias(library / "libclang-cpp.dll.a", clang_import)
+    llvm_imports = sorted(lib_dir.glob("libLLVM*.dll.a"))
+    if llvm_imports:
+        alias(library / "libLLVM.dll.a", llvm_imports[-1])
+
+    clang_dll = bin_dir / "libclang-cpp.dll"
+    if clang_dll.is_file():
+        alias(library / "libclang-cpp.dll", clang_dll)
+    llvm_dlls = sorted(bin_dir.glob("libLLVM-*.dll"))
+    for source in llvm_dlls:
+        alias(library / source.name, source)
+    for name in WINDOWS_RUNTIME_DLLS:
+        source = bin_dir / name
+        if source.is_file():
+            alias(library / name, source)
 
 
 def toolchain_libstdcxx(name: str) -> Path | None:
@@ -93,6 +172,7 @@ def brew_prefix(formula: str) -> Path | None:
 
 def main() -> int:
     is_macos = sys.platform == "darwin"
+    is_windows = os.name == "nt"
     include = ROOT / "packages" / "extern" / "include"
     library = ROOT / "packages" / "extern" / "lib"
     include.mkdir(parents=True, exist_ok=True)
@@ -100,12 +180,15 @@ def main() -> int:
 
     # LLVM/Clang: a payload prefix when one is given (AMC_LLVM_DEV_PREFIX,
     # e.g. an llvm-dev tarball), else the host install. On macOS Homebrew is
-    # the usual owner of the LLVM/Clang headers and dylibs.
+    # the usual owner of the LLVM/Clang headers and dylibs; on Windows the
+    # MSYS2/UCRT64 clang package is the one that ships libclang-cpp.dll.
     llvm_prefix = os.environ.get("AMC_LLVM_DEV_PREFIX", "")
     if llvm_prefix:
         prefix = Path(llvm_prefix)
     elif is_macos:
         prefix = brew_prefix("llvm@23") or brew_prefix("llvm") or Path("/opt/homebrew/opt/llvm@23")
+    elif is_windows:
+        prefix = windows_llvm_prefix() or Path(r"C:\msys64\ucrt64")
     else:
         prefix = Path("/usr")
     status = check(prefix)
@@ -119,6 +202,8 @@ def main() -> int:
         toml_prefix = Path(toml_prefix_value)
     elif is_macos:
         toml_prefix = brew_prefix("tomlplusplus") or Path("/opt/homebrew/opt/tomlplusplus")
+    elif is_windows and (prefix / "include" / "toml++").is_dir():
+        toml_prefix = prefix
     else:
         toml_prefix = Path("/usr")
     link(toml_prefix / "include" / "toml++", include / "toml++")
@@ -133,6 +218,11 @@ def main() -> int:
                 candidates = sorted((prefix / "lib").glob(f"{stem}*.dylib"))
                 source = candidates[0] if candidates else source
             link(source, library / f"{stem}.dylib")
+        print("bootstrap: adapter ready (packages/extern/include, packages/extern/lib)")
+        return 0
+
+    if is_windows:
+        windows_alias_libraries(prefix, library)
         print("bootstrap: adapter ready (packages/extern/include, packages/extern/lib)")
         return 0
 

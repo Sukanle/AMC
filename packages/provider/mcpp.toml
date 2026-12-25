@@ -7,7 +7,6 @@ license = "Apache-2.0"
 standard = "c++23"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 # Each provider is its own program: the target names the translation unit that
 # defines `main`, and nothing here is compiled into every one of them.
 sources = []

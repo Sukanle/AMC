@@ -24,6 +24,11 @@ members = [
   "packages/tests",
 ]
 
+# workspace.build inheritance (cxx_runtime) requires 2026.12.20.1; declare the
+# floor so an older mcpp refuses instead of silently dropping the settings.
+[workspace.package]
+mcpp = ">=2026.12.20.1"
+
 # ABIX 0.7.1, MICS 0.1.2 and EPCD 0.2.1 are resolved from the mcpp index by
 # default. Local development must opt in explicitly: point the entries at a
 # local checkout and keep `override = true`, e.g.
@@ -44,7 +49,20 @@ skl.abix.plugin = { version = "0.7.1", override = true }
 skl.mics = { version = "0.1.2", override = true }
 skl.epcd = { version = "0.2.1", override = true }
 
+# Every member shared library carries a private copy of the C++ runtime; the
+# host-coupled libstdc++ provider in vendor/libstdcxx keeps its own setting.
+[workspace.build]
+cxx_runtime = { shared = "self-contained" }
+
 # AMC compiles against the LLVM/Clang C++ headers as modules; GCC cannot
 # parse them with modules, and the flags are clang's.
 [workspace.toolchain]
 linux = "llvm@23"
+# The MSYS2/UCRT64 clang package is built with MinGW-w64 (libstdc++); build
+# AMC for x86_64-windows-gnu (mcpp build --target x86_64-windows-gnu). The
+# shared libclang-cpp/libLLVM DLLs require dynamic linking of the C++ runtime.
+windows = "llvm@23.1.3"
+
+# Workspace-root target key; reaches every member.
+[workspace.target.x86_64-windows-gnu]
+linkage = "dynamic"

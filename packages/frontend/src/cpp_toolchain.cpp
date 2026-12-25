@@ -34,16 +34,20 @@ module;
 #include <string_view>
 #include <vector>
 
-#if !defined(_WIN32)
-#  include <llvm/ADT/SmallString.h>
-#  include <llvm/Support/FileSystem.h>
-#  include <llvm/Support/Path.h>
-#  include <cstring>
-#endif
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Path.h>
+#include <llvm/Support/Program.h>
+#include <cstring>
 #if defined(__linux__)
 #  include <link.h>
 #elif defined(__APPLE__)
 #  include <mach-o/dyld.h>
+#elif defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
 #endif
 #if defined(__APPLE__)
 #  include <unistd.h>
@@ -91,7 +95,6 @@ std::optional<unsigned> second_number(std::string_view text) {
     return leading_number(text.substr(dot + 1));
 }
 
-#if !defined(_WIN32)
 // Where the libclang-cpp this process loaded actually lives.
 //
 // `dladdr` is not enough: the address of an imported function is a PLT stub in
@@ -99,7 +102,7 @@ std::optional<unsigned> second_number(std::string_view text) {
 // loader which objects it mapped instead.
 std::string loaded_libclang_cpp_path() {
     std::string found;
-#  if defined(__linux__)
+#if defined(__linux__)
     dl_iterate_phdr(
         [](struct dl_phdr_info *info, size_t, void *data) -> int {
             if (info->dlpi_name != nullptr && std::strstr(info->dlpi_name, "libclang-cpp") != nullptr) {
@@ -109,7 +112,7 @@ std::string loaded_libclang_cpp_path() {
             return 0;
         },
         &found);
-#  elif defined(__APPLE__)
+#elif defined(__APPLE__)
     for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
         const char *name = _dyld_get_image_name(i);
         if (name != nullptr && std::strstr(name, "libclang-cpp") != nullptr) {
@@ -117,8 +120,27 @@ std::string loaded_libclang_cpp_path() {
             break;
         }
     }
-#  endif
+#elif defined(_WIN32)
+    for (const char *name : {"libclang-cpp.dll", "clang-cpp.dll"}) {
+        HMODULE module = GetModuleHandleA(name);
+        if (module == nullptr) continue;
+        char path[MAX_PATH];
+        const DWORD size = GetModuleFileNameA(module, path, MAX_PATH);
+        if (size > 0 && size < MAX_PATH) {
+            found.assign(path, size);
+            break;
+        }
+    }
+#endif
     return found;
+}
+
+std::string probe_clang_resource_dir(const llvm::SmallString<128> &prefix, unsigned major) {
+    llvm::SmallString<128> candidate(prefix);
+    llvm::sys::path::append(candidate, "lib", "clang", std::to_string(major));
+    llvm::SmallString<128> probe(candidate);
+    llvm::sys::path::append(probe, "include", "stddef.h");
+    return llvm::sys::fs::exists(probe) ? candidate.str().str() : std::string{};
 }
 
 // The resource directory that belongs to the libclang-cpp this process actually
@@ -129,15 +151,6 @@ std::string loaded_libclang_cpp_path() {
 // keg, /usr/lib/llvm-23, /usr). The loaded library's own directory is the one
 // prefix that is true by construction.
 std::string resource_dir_beside_loaded_clang() {
-    std::string lib_path = loaded_libclang_cpp_path();
-    if (lib_path.empty()) return {};
-    // The adapter links the libraries by symlink; derive the prefix from the
-    // file the loader actually maps, not from the link farm's path.
-    {
-        llvm::SmallString<256> real;
-        if (!llvm::sys::fs::real_path(lib_path, real)) lib_path = real.str().str();
-    }
-
     // `clang version 23.1.5 (...)` -> 23
     const std::string linked = clang::getClangFullVersion();
     const size_t version_at = linked.find("version ");
@@ -145,27 +158,47 @@ std::string resource_dir_beside_loaded_clang() {
     const std::optional<unsigned> linked_major = leading_number(linked.substr(version_at + 8));
     if (!linked_major) return {};
 
-    llvm::SmallString<128> lib(lib_path);
-    llvm::sys::path::remove_filename(lib);   // <prefix>/lib/
-    llvm::SmallString<128> prefix(lib);
-    llvm::sys::path::remove_filename(prefix);   // <prefix>/
+    std::string lib_path = loaded_libclang_cpp_path();
+    if (!lib_path.empty()) {
+        // The adapter links the libraries by symlink; derive the prefix from
+        // the file the loader actually maps, not from the link farm's path.
+        {
+            llvm::SmallString<256> real;
+            if (!llvm::sys::fs::real_path(lib_path, real)) lib_path = real.str().str();
+        }
 
-    llvm::SmallString<128> candidate(prefix);
-    llvm::sys::path::append(candidate, "lib", "clang", std::to_string(*linked_major));
-    llvm::SmallString<128> probe(candidate);
-    llvm::sys::path::append(probe, "include", "stddef.h");
-    if (!llvm::sys::fs::exists(probe)) return {};
-    return candidate.str().str();
-}
+        llvm::SmallString<128> lib_dir(lib_path);
+        llvm::sys::path::remove_filename(lib_dir);   // <prefix>/lib/ or <exe dir>/
+        if (std::string beside = probe_clang_resource_dir(lib_dir, *linked_major); !beside.empty()) return beside;
+        llvm::SmallString<128> prefix(lib_dir);
+        llvm::sys::path::remove_filename(prefix);   // <prefix>/
+        if (std::string found = probe_clang_resource_dir(prefix, *linked_major); !found.empty()) return found;
+    }
+
+#if defined(_WIN32)
+    // The MSYS2/UCRT64 clang package keeps `lib/clang/<major>` under its
+    // prefix; when only the DLL was deployed beside the executable, find the
+    // prefix through clang++ on PATH.
+    for (const char *program : {"clang++", "clang"}) {
+        auto found = llvm::sys::findProgramByName(program);
+        if (!found) {
+            llvm::consumeError(found.takeError());
+            continue;
+        }
+        llvm::SmallString<128> prefix(*found);
+        llvm::sys::path::remove_filename(prefix);   // <prefix>/bin/
+        llvm::sys::path::remove_filename(prefix);   // <prefix>/
+        if (std::string dir = probe_clang_resource_dir(prefix, *linked_major); !dir.empty()) return dir;
+    }
 #endif
+    return {};
+}
 
 }   // namespace
 
 std::string clang_resource_dir() {
     if (const char *from_env = std::getenv("AMC_CLANG_RESOURCE_DIR"); from_env && *from_env) return from_env;
-#if !defined(_WIN32)
     if (std::string beside = resource_dir_beside_loaded_clang(); !beside.empty()) return beside;
-#endif
     return kClangResourceDir;
 }
 
@@ -185,7 +218,7 @@ std::string clang_resource_dir_problem() {
         version_at == std::string::npos ? std::nullopt : leading_number(linked.substr(version_at + 8));
 
     const std::string_view directory{resolved};
-    const size_t slash = directory.find_last_of('/');
+    const size_t slash = directory.find_last_of("/\\");
     const std::string_view leaf = slash == std::string_view::npos ? directory : directory.substr(slash + 1);
     const std::optional<unsigned> directory_major = leading_number(leaf);
 

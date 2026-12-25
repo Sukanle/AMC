@@ -6,7 +6,6 @@ description = "Host dependency adapter: LLVM/Clang and toml++ headers plus their
 license = "Apache-2.0"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 sources = ["src/anchor.c"]
 include_dirs = ["include"]
 c_standard = "c23"

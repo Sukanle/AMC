@@ -7,7 +7,6 @@ license = "Apache-2.0"
 standard = "c++23"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 sources = []
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 

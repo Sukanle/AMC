@@ -29,15 +29,15 @@ from pathlib import Path
 
 
 def find_library(prefix: Path, stem: str) -> Path | None:
-    """The first `lib<stem>.so*`, `.dylib` or `.dll` under the prefix."""
-    for directory in (prefix / "lib", prefix / "lib64"):
+    """The first shared/import library for `stem` under the prefix."""
+    matches: list[Path] = []
+    for directory in (prefix / "lib", prefix / "lib64", prefix / "bin"):
         if not directory.is_dir():
             continue
-        matches = sorted(directory.glob(f"{stem}.so*")) + sorted(directory.glob(f"{stem}.dylib"))
-        matches += sorted(directory.glob(f"{stem}.dll"))
-        if matches:
-            return matches[0]
-    return None
+        matches += sorted(directory.glob(f"{stem}.so*")) + sorted(directory.glob(f"{stem}.dylib"))
+        matches += sorted(directory.glob(f"{stem}.dll")) + sorted(directory.glob(f"{stem}-*.dll"))
+        matches += sorted(directory.glob(f"{stem}.dll.a")) + sorted(directory.glob(f"{stem}-*.dll.a"))
+    return matches[0] if matches else None
 
 
 def check(prefix: Path) -> int:
@@ -75,15 +75,15 @@ def check(prefix: Path) -> int:
         say(f"  libLLVM      {llvm_library}")
     else:
         bad(
-            f"no libLLVM.so/libLLVM.dylib/libLLVM.dll under {prefix / 'lib'} — "
+            f"no libLLVM.so/libLLVM.dylib/libLLVM.dll/libLLVM.dll.a under {prefix / 'lib'} — "
             "AMC links the LLVM shared library, not the static archives"
         )
     if clang_library:
         say(f"  libclang-cpp {clang_library}")
     else:
         bad(
-            f"no libclang-cpp.so/libclang-cpp.dylib/libclang-cpp.dll under {prefix / 'lib'} — "
-            "AMC links the Clang frontend as a library"
+            f"no libclang-cpp.so/libclang-cpp.dylib/libclang-cpp.dll/libclang-cpp.dll.a under "
+            f"{prefix / 'lib'} — AMC links the Clang frontend as a library"
         )
 
     resource: Path | None = None

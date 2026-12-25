@@ -6,7 +6,6 @@ description = "Opt-in host LLVM/Clang runtime libraries (not on the LLVM-free co
 license = "Apache-2.0"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 sources = ["src/anchor.c"]
 c_standard = "c23"
 

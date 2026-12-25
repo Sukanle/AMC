@@ -10,7 +10,6 @@ standard = "c++23"
 path = "modules/aue.cppm"
 
 [build]
-cxx_runtime = { shared = "self-contained" }
 include_dirs = ["../macros/include", "../core/include", "../extern/include"]
 sources = ["modules/*.cppm", "src/*.cpp"]
 defines = ["AUE_ENABLE_L1=1"]
