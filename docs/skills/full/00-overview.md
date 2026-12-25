@@ -20,7 +20,7 @@ build Compile a .abic.toml configuration into an artifact generate Project an ar
 
 1. Produce a contract
 
-amc build api.abic.toml # writes the artifact named in [[export]]
+amc build api.abic.toml # writes the artifact named in [[expose]].output
 
 2. Consume it in another language
 

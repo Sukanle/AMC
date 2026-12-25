@@ -8,7 +8,7 @@ AMC records capabilities in the artifact and in the generated language bindings.
 
 ## Source is available
 
-An `[[expose]]` declaration asks the C++ frontend to generate C thunks for an opaque handle. The frontend records:
+An `[[bring]]` declaration asks the C++ frontend to generate C thunks for an opaque handle. The frontend records:
 
 - the handle TypeID and its `create` / `destroy` thunks;
 - every method thunk signature;

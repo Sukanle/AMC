@@ -15,8 +15,8 @@ Use this path when you own the provider source and its build system. The provide
 | File                                             | Purpose                                                                                    | Required                      |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------- |
 | Provider source (`src/lib.rs`, `*.hpp`, `*.cpp`) | `#[repr(C)]` records and `extern "C"` functions, or C++ declarations selected by `symbols` | yes                           |
-| `amc.abic.toml`                                  | `[[import]]` files/symbols/triple, `[[export]]` and optional contracts                     | yes                           |
-| Provider include (`include!("*_thunks.rs")`)     | Compiles the generated wrappers into the provider crate                                    | only with `[[rust.expose]]`   |
+| `amc.abic.toml`                                  | `[[expose]]` files/symbols/triple, `[[expose]].output` and optional contracts              | yes                           |
+| Provider include (`include!("*_thunks.rs")`)     | Compiles the generated wrappers into the provider crate                                    | only with `[[rust.bring]]`    |
 | Consumer source                                  | Calls the generated projection                                                             | yes                           |
 | Build files (`Cargo.toml`, `CMakeLists.txt`)     | Builds the provider and consumer, and runs `amc build` / `amc generate`                    | yes                           |
 | Consumer `build.rs` or link flags                | Locates and links the provider native library                                              | when the consumer is separate |
@@ -26,7 +26,7 @@ Use this path when you own the provider source and its build system. The provide
 - `.abix`, `.semantic` and `.lowering` artifacts;
 - `amc_generated.rs`, `amc_generated.hpp` or `amc_generated.zig`;
 - `amc_abi_check.hpp` or `const assert!` / `comptime` layout checks;
-- `*_thunks.rs` when `[[rust.expose]]` wraps ordinary Rust functions;
+- `*_thunks.rs` when `[[rust.bring]]` wraps ordinary Rust functions;
 - `OwnerOf*`, `Owned*`, `OwnedString*`, `OwnedSpan*`, `Result` wrappers and `pub mod safe`.
 
 ### Minimal layout
@@ -61,7 +61,7 @@ Use this path when the native library already exists and you cannot change its b
 | `*_shim.cpp` / `*_shim.c` | C ABI over the existing API: opaque handles, lifetime, bounds checks and exception catching |
 | `*_shim_ffi.rs`           | Rust `extern "C"` declarations for the shim                                                 |
 | `*_bridge.rs`             | `#[repr(C)]` handle plus ordinary Rust functions; `Box<T>` expresses ownership              |
-| `amc.abic.toml`           | `[[adapt]]`, `[[rust.expose]]`, `[thunks]`, `[[import]].triple` and `[[export]]`            |
+| `amc.abic.toml`           | `[[adapt]]`, `[[rust.bring]]`, `[thunks]`, `[[expose]].triple` and `[[expose]].output`      |
 | Consumer source           | Uses the generated safe facade                                                              |
 | Build/link files          | Compiles the shim, links the original library and links the generated provider              |
 

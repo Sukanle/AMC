@@ -40,15 +40,14 @@ Builds are described by an `.abic.toml` file:
 name = "math_api"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "build/math_api.abix"
 language = "cpp"
 triple = "aarch64-pc-windows-msvc"
 flags = ["-std=c++17"]
 files = ["math_api.hpp"]
 symbols = ["math::add", "math::Point"]
 
-[[export]]
-output = "build/math_api.abix"
 ```
 
 A `symbols` entry selects a source entity, so listing `math::add` imports every overload of `add`. Each ABI entry keeps the source name and separately records the Clang-mangled linker symbol; Rust and Zig use unique generated names plus that symbol.
@@ -78,13 +77,13 @@ function = "div"
 success = 0
 value = 2
 
-# Optional target assertions; the target comes from [[import]].triple.
+# Optional target assertions; the target comes from [[expose]].triple.
 [target]
 pointer_bits = 64
 c_long_bits = 32
 ```
 
-`[[import]].triple` selects the C++ compiler target (and therefore the mangling ABI); `[target]` only holds optional data-model assertions. Omitting `triple` uses the toolchain default.
+`[[expose]].triple` selects the C++ compiler target (and therefore the mangling ABI); `[target]` only holds optional data-model assertions. Omitting `triple` uses the toolchain default.
 
 See [`abic.md`](../abic/abic.md) for the complete reference.
 
@@ -92,15 +91,17 @@ See [`abic.md`](../abic/abic.md) for the complete reference.
 
 ### `amc build`
 
-Runs the configured frontend, projects the requested symbols and writes the `.abix` artifact (plus a `.abix.meta` indexing sidecar):
+Runs the configured frontend, projects the requested symbols and writes the `.abix` artifact (plus a `.abix.meta` indexing sidecar, which also lists the effective configuration provenance as `[[config_source]]` entries with `origin = "source" | "toml"` and source locations):
 
 ```bash
 amc build -c package.abic.toml [-B <build_dir>]
 ```
 
+A build without an explicit `[thunks].output` materializes the standard `generated/abix/` layout next to the config: `bridge.cpp` (or `bridge.rs`), `metadata.c` embedding the ABIX Metadata Region, `manifest.json` and an `.abix` copy. Compile `metadata.c` as C and link the resulting object into the producer so `amc metadata --from-elf` can read the contract from the binary. See [`abic.md`](../abic/abic.md#generated-bridge-layout-generatedabix).
+
 The C++ frontend is fail-closed: a union, packed record, anonymous struct/union member, flexible array member or colliding field name in the declared surface stops the build with `file:line:column` and a reason. Accept a construct explicitly with `[[ignore]] declaration = "<record>"` in `.abic.toml`; a stale acknowledgement is reported as a warning. See [`abic.md`](../abic/abic.md#ignore--acknowledge-an-unsupported-construct).
 
-C++23 module interface files (`.cppm`/`.ixx`/`.cxxm`) are accepted as C++ frontend input in addition to headers and source files. For a module interface, only declarations in an exported context are selectable: a symbol listed in `[[import]].symbols` that is not exported is rejected rather than silently recorded. The module-interface rule is applied per translation unit, so a mixed `[[import]].files` list keeps header declarations selectable. Multiple files in one `[[import]]` are merged into one artifact with duplicate namespaces, types and functions deduplicated across translation units; `export import` re-exports and module partitions contribute the declarations reachable from those interfaces. Imported modules and partitions must be resolved by Clang through the normal `-fmodule-file=<module>=<bmi>` flags in `[[import]].flags` or the compile database (a partition is named by its partition module id, for example `-fmodule-file=pkg:part=part.pcm`).
+C++23 module interface files (`.cppm`/`.ixx`/`.cxxm`) are accepted as C++ frontend input in addition to headers and source files. For a module interface, only declarations in an exported context are selectable: a symbol listed in `[[expose]].symbols` that is not exported is rejected rather than silently recorded. The module-interface rule is applied per translation unit, so a mixed `[[expose]].files` list keeps header declarations selectable. Multiple files in one `[[expose]]` are merged into one artifact with duplicate namespaces, types and functions deduplicated across translation units; `export import` re-exports and module partitions contribute the declarations reachable from those interfaces. Imported modules and partitions must be resolved by Clang through the normal `-fmodule-file=<module>=<bmi>` flags in `[[expose]].flags` or the compile database (a partition is named by its partition module id, for example `-fmodule-file=pkg:part=part.pcm`).
 
 ### Instantiation cache
 
@@ -269,7 +270,7 @@ amc target libfoo.so --expect arch=1 --format json
 
 ### `amc coverage`
 
-Surface coverage gate: compares the exports a compiled binary actually carries with the surface the artifact declares. `amc diff` can only compare two `.abix` files, so a symbol that was never declared — a header missing from `[[import]].files`, a type missing from `[[import]].symbols`, a forgotten `[[expose]]` — is invisible to it. The dynamic symbol table is the ground truth for "what the ABI actually is".
+Surface coverage gate: compares the exports a compiled binary actually carries with the surface the artifact declares. `amc diff` can only compare two `.abix` files, so a symbol that was never declared — a header missing from `[[expose]].files`, a type missing from `[[expose]].symbols`, a forgotten `[[bring]]` — is invisible to it. The dynamic symbol table is the ground truth for "what the ABI actually is".
 
 ```bash
 amc coverage file.abix --binary libfoo.so
@@ -341,11 +342,13 @@ amc generate file.abix -l lua  -o conformance.lua  # generated Lua test case
 amc generate file.abix -l lua --lua-ffi -o gen-lua # LuaJIT FFI binding module
 ```
 
+`-p/--provider` selects the projection slice: `full` (default, the historical behavior) projects every exported ABI entry; `iwyu` requires `-c consumer.abic.toml` and projects only declarations explicitly marked with `bring` (`[[amc(bring)]]` / `[[abix(bring, ...)]]`) in `[[expose]].files`. The `iwyu` projection does not pull in signature-dependency types automatically and is currently supported for `-l cpp` only (`-l rust` / `-l zig` fail closed).
+
 The Lua projection emits an `aue::Contract` consumed by Aue (`packages/aue/README.md`): function entries plus record field descriptors. L1 pre-builds the name → entry index once at registration, and record metatables resolve fields through a pre-built offset index; unsupported field kinds stay inaccessible instead of being guessed.
 
 `--lua-ffi` emits `amc_lua_ffi.lua` instead: a module a LuaJIT consumer loads directly (`dofile`/`require`) for a C ABI it does not own, the Lua analogue of the Rust and Zig projections. It contains the `ffi.cdef` text for the declared records and free functions, a load-time guard that compares `ffi.sizeof`/`ffi.offsetof` against the artifact layout (the runtime counterpart of the generated C++ `static_assert` header), a borrowed-view helper for each `abix_span_*` record, and `load(path)`, which refuses a library missing a declared symbol. Aggregates the FFI cannot describe exactly (bit-fields, a vptr, an unmodelled field) are kept as byte blobs, and functions with a non-C calling convention or an unspellable parameter are skipped with a comment rather than guessed.
 
-The C++ provider writes `amc_generated.hpp` (the projection), `amc_generated.cppm` and, next to them, `amc_abi_check.hpp`. `amc_generated.cppm` is the C++23 module interface projection exporting `skl.amc.generated.<package>` (the package segment is sanitized to a C++ identifier); it re-exports the ABIX modules the projection uses, so a module consumer can `import` it directly instead of including the header and importing ABIX modules itself. `amc_abi_check.hpp` is a compile-time ABI check that turns layout drift into an ordinary compiler/clangd diagnostic while editing, with no clangd plugin:
+The C++ provider writes `amc_generated.hpp` (the projection), `amc_generated.cppm`, `amc_abi_check.hpp` and, when the artifact carries exposed handle classes, `amc_class_projection.cppm` (module `skl.amc.generated.<package>.classes`, a consumer-side class-shape projection over the C ABI thunks with standard-type conversion and fallback-exception rethrow). A C ABI export entry (a function whose linker symbol is its canonical name, e.g. a `[[cpp.bring]]` wrapper or an `extern "C"`/export function) also gets consumer-side call wrappers: a raw `extern "C"` declaration in a private `_amc_extern` namespace plus a typed inline function in `skl::amc::generated::<package>` that forwards to it. The `.hpp` projection emits wrappers for all C ABI exports; the `.cppm` module projection emits only self-contained primitive signatures because it cannot see native record declarations that were not part of the module. `amc_generated.cppm` is the C++23 module interface projection exporting `skl.amc.generated.<package>` (the package segment is sanitized to a C++ identifier); it re-exports the ABIX modules the projection uses, so a module consumer can `import` it directly instead of including the header and importing ABIX modules itself. `amc_abi_check.hpp` is a compile-time ABI check that turns layout drift into an ordinary compiler/clangd diagnostic while editing, with no clangd plugin:
 
 ```cpp
 #include "my_native_types.hpp"   // declares ns::Foo
@@ -354,7 +357,7 @@ The C++ provider writes `amc_generated.hpp` (the projection), `amc_generated.cpp
 
 Include the check header _after_ the native declarations it names. It asserts `sizeof`, `alignof`, per-field `offsetof` **and per-field width** (`sizeof(static_cast<T *>(nullptr)->field)`) for every type whose ABIX name is a valid C++ qualified name, so a mismatch such as an inserted field is reported at the point of inclusion instead of at runtime. The width assertion catches a field whose type changed to another type of a different size without moving the following offsets or the total size — the part of the LayoutHash comparison the offset checks miss. Bit-fields are skipped because `offsetof`/`sizeof` are not defined for them, and types AMC names implicitly (`struct Foo *`, anonymous enums) are skipped.
 
-The Rust provider (`amc-rust`) writes `amc_generated.rs`: `#[repr(C)]` aggregates, `extern "C"` declarations, associated `ABIX_*` constants and `const _: () = assert!(...)` size/align/offset checks. C-ABI scalars project to their `core::ffi::c_*` aliases (`c_int`, `c_double`, ...) derived from the ABI-normalised primitive identity, rather than to fixed-width spellings, so the alias encodes the target's C ABI. Because the Rust provider reads the language IR directly, `[[import]] language = "rust"` accepts `#[repr(C)]` structs/enums and `extern "C"` functions from `.rs` files without build flags.
+The Rust provider (`amc-rust`) writes `amc_generated.rs`: `#[repr(C)]` aggregates, `extern "C"` declarations, associated `ABIX_*` constants and `const _: () = assert!(...)` size/align/offset checks. C-ABI scalars project to their `core::ffi::c_*` aliases (`c_int`, `c_double`, ...) derived from the ABI-normalised primitive identity, rather than to fixed-width spellings, so the alias encodes the target's C ABI. Because the Rust provider reads the language IR directly, `[[expose]] language = "rust"` accepts `#[repr(C)]` structs/enums and `extern "C"` functions from `.rs` files without build flags.
 
 The Zig provider (`amc-zig`) is a **backend-only** consumer of the same IR: `amc generate -l zig` writes `amc_generated.zig` with `extern struct` types, `extern fn` declarations, `[*c]` typed pointers and `comptime` `@sizeOf` / `@alignOf` / `@offsetOf` assertions. It carries no Zig-specific model, so the same `.abix` that drives the Rust projection drives the Zig projection; see `tests/interop/`, where both consumers link the same native library.
 
@@ -421,7 +424,10 @@ amc metadata file.abix -o region.abixmeta [--no-names] [--build-id 0x...]
 amc metadata --verify region.abixmeta
 amc metadata --from-elf libfoo.so --format json
 amc metadata --verify libfoo.so --format json
+amc metadata file.abix --lookup-export 0X<32 hex> [--name <canonical>] [--format json]
 ```
+
+`--lookup-export` looks up a C ABI export in the region's extension kind 13 table by its 128-bit signature hash; `--name` verifies the canonical name and resolves hash collisions. Exit status is `0` found, `1` not found, `2` ambiguous (duplicate full match); a canonical-name lookup against a region with names stripped fails closed.
 
 ### `amc publish` / `amc fetch`
 

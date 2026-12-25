@@ -61,6 +61,15 @@ mcpp test                           # unit tests + benchmarks (mcpplibs.mtest)
 
 `tools/bootstrap_deps.py` creates the gitignored symlink farm the `skl.amc.extern` package points at: LLVM/Clang and toml++ headers, the host shared libraries, and the `vendor/libstdcxx` provider. Set `AMC_LLVM_DEV_PREFIX`, `AMC_TOML_PREFIX` and `AMC_GCC_PREFIX` when those live outside `/usr` and the mcpp store; `tools/check_llvm.py` reports what is missing.
 
+On Windows the same script also supports the MSYS2/UCRT64 Clang package (the one that ships `libclang-cpp.dll`): it discovers the prefix from `clang++` or `AMC_LLVM_DEV_PREFIX`, creates directory junctions for the headers, and materializes the `.dll.a` import libraries plus the DLL closure in `packages/extern/lib`. Build that target with the MinGW-w64 sysroot selected by mcpp:
+
+```powershell
+python tools/bootstrap_deps.py
+mcpp build --target x86_64-windows-gnu
+```
+
+`mcpp.toml` selects `llvm@23.1.3` paired with the MinGW-w64 GCC payload for `x86_64-windows-gnu` and uses dynamic linkage so the executable and `libclang-cpp.dll` share one `libstdc++-6.dll`.
+
 The providers are separate executables (`amc-cpp`, `amc-rust`, `amc-zig`) that `amc` resolves beside itself, so a runnable layout puts them in one directory:
 
 ```bash

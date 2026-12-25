@@ -12,9 +12,9 @@ Do not use it to compile programs. AMC writes contracts and source, never object
 
 [package] name = "probe" version = "1.0"
 
-[[import]] language = "cpp" flags = ["-std=c++17"] files = ["probe.hpp"] symbols = ["distance_sq"]
+[[expose]] language = "cpp" flags = ["-std=c++17"] files = ["probe.hpp"] symbols = ["distance_sq"]
 
-[[export]] output = "probe.abix"
+[[expose]].output output = "probe.abix"
 
 Then:
 
@@ -22,7 +22,7 @@ amc build probe.abic.toml
 
 ## What it writes
 
-Next to `[[export]].output`:
+Next to `[[expose]].output`:
 
 probe.abix the artifact (the contract) probe.abix.semantic semantic model sidecar probe.abix.lowering lowering sidecar probe.abix.meta metadata region description
 
@@ -36,7 +36,7 @@ amc build <file.abic.toml> positional configuration path -c <file.abic.toml> sam
 
 AMC is fail-closed: a declaration it cannot represent faithfully is reported with `file:line:column` and a reason, and the command exits non-zero instead of writing an artifact that silently omits it.
 
-config/build: [[export]] requires output add `output` to the export cpp import requires files and symbols [[import]] needs both keys provider/frontend: provider closed the response stream `amc-cpp` is missing beside `amc`, crashed, or the language is not installed frontend: <file>:<line>:<col>: <reason> unsupported construct
+config/build: [[expose]].output requires output add `output` to the export cpp import requires files and symbols [[expose]] needs both keys provider/frontend: provider closed the response stream `amc-cpp` is missing beside `amc`, crashed, or the language is not installed frontend: <file>:<line>:<col>: <reason> unsupported construct
 
 Unsupported constructs (unions, packed records, anonymous members, flexible arrays) stay failures until the configuration acknowledges them:
 

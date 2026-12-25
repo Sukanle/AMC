@@ -234,7 +234,7 @@ The helper only describes the semantic entity. The ABI status mapping remains in
 
 ### `containers`
 
-`containers[]` records where `Option<T>`, `Box<T>`, `String` and `Vec<T>` appear: `owner`, `context` (`parameter` / `return` / `field` / `alias`), full type, `container` kind and an optional `element` type. The helper does not assume niche layout, ownership or buffer representation. Selecting one of these types for the ABI requires an explicit contract: either an owned `[[contract]]`, or a `[[adapt]]` mapping consumed by `[[rust.expose]]` (`String`/`&str` → StringView, `Vec<T>` → SequenceView, `Option<T>` → Optional, `Box<T>` → `abix_owner_<T>` or explicit `*mut T` + `[[owned]]`; owned `String`/`Vec` returns → `abix_owned_str8` / `abix_owned_span_<T>`). Without one, AMC rejects it with a targeted diagnostic.
+`containers[]` records where `Option<T>`, `Box<T>`, `String` and `Vec<T>` appear: `owner`, `context` (`parameter` / `return` / `field` / `alias`), full type, `container` kind and an optional `element` type. The helper does not assume niche layout, ownership or buffer representation. Selecting one of these types for the ABI requires an explicit contract: either an owned `[[contract]]`, or a `[[adapt]]` mapping consumed by `[[rust.bring]]` (`String`/`&str` → StringView, `Vec<T>` → SequenceView, `Option<T>` → Optional, `Box<T>` → `abix_owner_<T>` or explicit `*mut T` + `[[owned]]`; owned `String`/`Vec` returns → `abix_owned_str8` / `abix_owned_span_<T>`). Without one, AMC rejects it with a targeted diagnostic.
 
 ### Explicit generic instances
 
@@ -266,7 +266,7 @@ v0.4.0  amc-rustc-helper producer: target/crate envelope, types, functions,
         generics, traits and errors
 ```
 
-The v0.4.0 helper is a stable-probe process: it parses public syntax with `syn`, asks `rustc -vV` / `rustc --print cfg` for target facts, and compiles a generated `size_of` / `align_of` / `offset_of!` probe for the authoritative layout. It emits the `target` / `crate` / `provenance` envelope, walks nested modules, and extracts `repr` records, concrete generic instances, public `extern "C"` functions, impl methods, generic declarations, traits/impls and `Result` error enums. It also reads workspace facts from `cargo metadata` when a manifest is available. The helper is a Cargo project under `tools/rustc-helper/` and builds with a stable toolchain; no `rustc-dev` component or `RUSTC_BOOTSTRAP` is required. Cross-target layout probing is not available; cross-target builds use `[[import]].triple` plus the AMC parser.
+The v0.4.0 helper is a stable-probe process: it parses public syntax with `syn`, asks `rustc -vV` / `rustc --print cfg` for target facts, and compiles a generated `size_of` / `align_of` / `offset_of!` probe for the authoritative layout. It emits the `target` / `crate` / `provenance` envelope, walks nested modules, and extracts `repr` records, concrete generic instances, public `extern "C"` functions, impl methods, generic declarations, traits/impls and `Result` error enums. It also reads workspace facts from `cargo metadata` when a manifest is available. The helper is a Cargo project under `tools/rustc-helper/` and builds with a stable toolchain; no `rustc-dev` component or `RUSTC_BOOTSTRAP` is required. Cross-target layout probing is not available; cross-target builds use `[[expose]].triple` plus the AMC parser.
 
 `amc-rust` invokes it through `[rust] helper`, imports the helper's types and functions into ABIX/Semantic IR, cross-checks their layouts against the source parser, and writes the semantic sidecar. The parser/probe remains the fallback when the helper is unavailable; parser errors for syntax the helper already proved are downgraded to warnings.
 
@@ -274,8 +274,20 @@ v0.3.x did not implement the helper. It only:
 
 - defines this schema;
 - validates target facts and layout probes;
-- implements explicit `[[rust.expose]]` / `extern "C"` handoff, including generated `#[no_mangle] pub extern "C"` wrappers for ordinary Rust functions;
+- implements explicit `[[rust.bring]]` / `extern "C"` handoff, including generated `#[no_mangle] pub extern "C"` wrappers for ordinary Rust functions;
 - keeps `parser + probe` as the fallback path.
+
+## Unannotated crates and complex types (F2 decision)
+
+Unannotated crates do **not** need nightly `rustdoc` JSON or a `rustc_driver` integration. The evaluation and chosen policy:
+
+- **`rustdoc` JSON**: requires a nightly toolchain (`-Z unstable-options --output-format json`), its schema is unstable across versions, and it carries no authoritative size/align/offset facts (a separate layout probe is still needed). It is not used as the default extraction path.
+- **`rustc_driver` / `rustc_interface`**: compiler-internal APIs tied to one rustc build; linking or spawning a driver would violate the adapter boundary and reproducibility goals. Rejected.
+- **Chosen path**: the AMC source frontend (`amc-rust`) parses the listed source files and selects declarations with explicit `.abic.toml` `files` + `symbols`/`[[rust.bring]]` entries. It needs only stable `rustc`; the optional stable-probe `amc-rustc-helper` (`[rust] helper`) supplies authoritative layout and semantic facts when available. `providers/rust/unannotated_test.py` builds, projects and runs an unannotated crate through this path; `rust_demo` remains covered as well.
+
+**Source attributes vs unannotated crates.** `#[amc(expose)]` / `#[abix(...)]` markers auto-select declarations and override matching TOML entries; unmarked crates keep explicit `symbols` selection and never gain implicit exports. Source-marked crates get generated `generated/abix/bridge.rs` layout assertions and metadata tables (`AMC_EXPECTED_TYPES`, `AMC_REFLECTED_TYPES`, `AMC_FUNCTIONS`) that compare the `.abix` facts with Rust's `size_of`/`align_of`/`offset_of!` at compile time.
+
+**Complex type lowering stays explicit.** Automatic export remains closed for containers (`String`, `&str`, `Vec<T>`, `Box<T>`, `Option<T>`), trait objects, generics, methods with receivers and other non-ABI types. Users must declare the lowering contract: `[[owned]]` + `[[contract]]` for owner handles/returns, `[[error]]`/`[[error-set]]` for status/error boundaries, and `[[adapt]]` for string/span views (`abix_str8`/`abix_text_*`/`abix_span_*`, owned views for returns). Source `#[abix(owned|contract|error|error-set|interface|implements)]` attributes use the same resolvers and precedence; the Rust frontend applies source `owned`/`contract` entries locally for wrapper synthesis. Anything without an explicit lowering contract fails closed with a targeted diagnostic.
 
 ## Related documents
 

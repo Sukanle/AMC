@@ -11,14 +11,13 @@
 `.abic.toml` 选择 `language = "rust"`，并列出源码与导出符号：
 
 ```toml
-[[import]]
+[[expose]]
+output = "demo.abix"
 language = "rust"
 triple = "host"                        # 或显式 rustc target triple
 files = ["src/lib.rs"]
 symbols = ["DemoVec2", "demo_add"]
 
-[[export]]
-output = "demo.abix"
 ```
 
 target triple 是唯一 target 来源；省略时使用 rustc host triple。`pointer_bits`、`endianness`、`c_long_bits` 都由它推导；只支持 64 位目标，32 位/16 位会以显式诊断被拒绝（见[平台支持](../../architecture/platform-support_zh.md)）。可选的 `[target]` 块可断言 `pointer_bits` 或覆盖 `c_long_bits`。
@@ -27,12 +26,12 @@ target triple 是唯一 target 来源；省略时使用 rustc host triple。`poi
 
 ### 显式导出交接
 
-`[[rust.expose]]` 选择要跨边界的函数。源函数不必是 `extern "C"`：AMC 记录导出符号，并在 `[thunks]` 输出中生成 `#[export_name = "<symbol>"] pub extern "C"` 转发 wrapper。
+`[[rust.bring]]` 选择要跨边界的函数。源函数不必是 `extern "C"`：AMC 记录导出符号，并在 `[thunks]` 输出中生成 `#[export_name = "<symbol>"] pub extern "C"` 转发 wrapper。
 
 对于已经导出的函数（例如 `#[no_mangle] pub extern "C" fn`），声明上的 `#[export_name = "..."]` 或 `#[link_name = "..."]` 会记录为 `Function.symbol`；生成的 Rust 使用该值作为 `#[link_name]`，而不是 Rust 源码名。
 
 ```toml
-[[rust.expose]]
+[[rust.bring]]
 function = "internal_add"
 as = "demo_add"          # 可选，默认等于源函数名
 
@@ -52,7 +51,7 @@ mod demo_thunks;
 - 带 `self` 的方法在 v0.3.3 会被拒绝；
 - 已经是 `extern "C"` 且保持原名的函数不需要 wrapper；
 - 生成 wrapper 时必须提供 `[thunks] output`；
-- `symbols` 仍用于选择类型（以及已 `extern "C"` 的函数）；`[[rust.expose]]` 是普通 Rust 函数的显式 wrapper 路径。
+- `symbols` 仍用于选择类型（以及已 `extern "C"` 的函数）；`[[rust.bring]]` 是普通 Rust 函数的显式 wrapper 路径。
 
 ### 可选 rustc helper（v0.4.0）
 
@@ -74,13 +73,13 @@ as = "WrapperU64"
 
 `[rust] manifest` 会作为 `--manifest-path` 转发，使 helper 能通过 `cargo metadata` 解析 workspace 成员、默认成员、依赖和 target directory。`[rust] target` 会作为 `--target` 转发，用于选择布局和 target facts 的 rustc target。Linux 的 vendor 段可以是 `unknown` 或 `pc`：`x86_64-unknown-linux-gnu`（rustc）与 `x86_64-pc-linux-gnu`（LLVM）都会被接受。`[rust] edition` 选择 rustc edition（默认 `2021`；存在 manifest 且未设置该键时使用 Cargo package edition）；不支持的值会在 helper 启动前失败。`[rust] features` 会作为 `--features` 转发给 helper。每个 `[[instantiate]]` 条目会作为 `--instantiate` 转发，强制输出一个本地具体泛型实例；类型参数可以是 primitive 或非泛型本地类型，const generic 参数使用十进制整数字面量；helper 仍不会枚举所有 monomorphization。
 
-配置后，`amc-rust` 会运行 helper 并使用其 target facts。helper 可执行文件无法运行时，AMC 会用 `[[import]].triple` 推导出的 facts 回退到 parser/probe 路径并给出警告；helper 实际运行但拒绝源码是致命错误，并保留 rustc 诊断。警告会包含 helper stderr 的前几行，因此 rustc 的 `error[E…]`、源码位置和消息都会被保留，而不是只报告退出码。
+配置后，`amc-rust` 会运行 helper 并使用其 target facts。helper 可执行文件无法运行时，AMC 会用 `[[expose]].triple` 推导出的 facts 回退到 parser/probe 路径并给出警告；helper 实际运行但拒绝源码是致命错误，并保留 rustc 诊断。警告会包含 helper stderr 的前几行，因此 rustc 的 `error[E…]`、源码位置和消息都会被保留，而不是只报告退出码。
 
 `Option<T>`、`Box<T>`、`String`、`Vec<T>` 会作为语义事实记录，而不会被当作隐式 ABI 布局。选择包含这些类型的函数或字段时必须提供显式 `[[contract]]`；否则构建会以点名容器的诊断失败，而不是静默猜测所有权或缓冲区表示。trait object 也会被同样拒绝，因为 `&dyn Trait` 是 fat pointer，没有显式契约时不能当作普通指针降级。
 
 ### 容器契约（`String`、`Vec<T>`、`Option<T>`）
 
-Rust 容器不能裸跨边界。通过 `[[adapt]]` 声明映射，并用 `[[rust.expose]]` 暴露普通 Rust 函数：
+Rust 容器不能裸跨边界。通过 `[[adapt]]` 声明映射，并用 `[[rust.bring]]` 暴露普通 Rust 函数：
 
 ```toml
 [[adapt]]
@@ -97,7 +96,7 @@ native = "Option"
 target = "abix_optional_i32"
 element = "i32"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_string_len"
 as = "container_string_len"
 
@@ -187,7 +186,7 @@ domain = 0x1003000000000001
 - `OwnedRustOwnedBuffer`，`Drop` 调用声明的 destroy 入口；
 - `rust_div_result(...) -> Result<..., RustDivError>`。
 
-声明引用的类型与函数必须存在于模块中，可以通过 `symbols` 或 `[[rust.expose]]` 选择。
+声明引用的类型与函数必须存在于模块中，可以通过 `symbols` 或 `[[rust.bring]]` 选择。
 
 一个 provider 源码如下：
 

@@ -12,21 +12,21 @@
 
 ### 你需要编写
 
-| 文件                                            | 作用                                                                  | 是否必需                    |
-| ----------------------------------------------- | --------------------------------------------------------------------- | --------------------------- |
-| Provider 源码（`src/lib.rs`、`*.hpp`、`*.cpp`） | `#[repr(C)]` 记录与 `extern "C"` 函数，或由 `symbols` 选择的 C++ 声明 | 是                          |
-| `amc.abic.toml`                                 | `[[import]]` 文件/符号/triple、`[[export]]` 以及可选契约              | 是                          |
-| Provider include（`include!("*_thunks.rs")`）   | 把生成的 wrapper 编译进 provider crate                                | 仅使用 `[[rust.expose]]` 时 |
-| 消费者源码                                      | 调用生成的投影                                                        | 是                          |
-| 构建文件（`Cargo.toml`、`CMakeLists.txt`）      | 构建 provider 与消费者，并运行 `amc build` / `amc generate`           | 是                          |
-| 消费者 `build.rs` 或链接参数                    | 定位并链接 provider 原生库                                            | 消费者独立时                |
+| 文件                                            | 作用                                                                  | 是否必需                   |
+| ----------------------------------------------- | --------------------------------------------------------------------- | -------------------------- |
+| Provider 源码（`src/lib.rs`、`*.hpp`、`*.cpp`） | `#[repr(C)]` 记录与 `extern "C"` 函数，或由 `symbols` 选择的 C++ 声明 | 是                         |
+| `amc.abic.toml`                                 | `[[expose]]` 文件/符号/triple、`[[expose]].output` 以及可选契约       | 是                         |
+| Provider include（`include!("*_thunks.rs")`）   | 把生成的 wrapper 编译进 provider crate                                | 仅使用 `[[rust.bring]]` 时 |
+| 消费者源码                                      | 调用生成的投影                                                        | 是                         |
+| 构建文件（`Cargo.toml`、`CMakeLists.txt`）      | 构建 provider 与消费者，并运行 `amc build` / `amc generate`           | 是                         |
+| 消费者 `build.rs` 或链接参数                    | 定位并链接 provider 原生库                                            | 消费者独立时               |
 
 ### AMC 生成
 
 - `.abix`、`.semantic` 与 `.lowering` artifact；
 - `amc_generated.rs`、`amc_generated.hpp` 或 `amc_generated.zig`；
 - `amc_abi_check.hpp`，或 `const assert!` / `comptime` 布局检查；
-- `[[rust.expose]]` 包装普通 Rust 函数时生成 `*_thunks.rs`；
+- `[[rust.bring]]` 包装普通 Rust 函数时生成 `*_thunks.rs`；
 - `OwnerOf*`、`Owned*`、`OwnedString*`、`OwnedSpan*`、`Result` 包装与 `pub mod safe`。
 
 ### 最小目录结构
@@ -56,14 +56,14 @@ my-project/
 
 ### 你需要编写
 
-| 文件                      | 作用                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------- |
-| `*_shim.cpp` / `*_shim.c` | 在现有 API 之上提供 C ABI：opaque handle、生命周期、边界检查与异常捕获          |
-| `*_shim_ffi.rs`           | shim 的 Rust `extern "C"` 声明                                                  |
-| `*_bridge.rs`             | `#[repr(C)]` handle 与普通 Rust 函数；用 `Box<T>` 表达所有权                    |
-| `amc.abic.toml`           | `[[adapt]]`、`[[rust.expose]]`、`[thunks]`、`[[import]].triple` 与 `[[export]]` |
-| 消费者源码                | 使用生成的安全 facade                                                           |
-| 构建/链接文件             | 编译 shim、链接原库，并链接生成的 provider                                      |
+| 文件                      | 作用                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| `*_shim.cpp` / `*_shim.c` | 在现有 API 之上提供 C ABI：opaque handle、生命周期、边界检查与异常捕获                |
+| `*_shim_ffi.rs`           | shim 的 Rust `extern "C"` 声明                                                        |
+| `*_bridge.rs`             | `#[repr(C)]` handle 与普通 Rust 函数；用 `Box<T>` 表达所有权                          |
+| `amc.abic.toml`           | `[[adapt]]`、`[[rust.bring]]`、`[thunks]`、`[[expose]].triple` 与 `[[expose]].output` |
+| 消费者源码                | 使用生成的安全 facade                                                                 |
+| 构建/链接文件             | 编译 shim、链接原库，并链接生成的 provider                                            |
 
 ### AMC 生成
 

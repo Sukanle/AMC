@@ -33,7 +33,7 @@ python3 packages/tests/python/brownfield/brownfield_demo_test.py target/*/bin/cl
 **阶段 1 —— 生产侧输入。** 契约指向一个本仓库并不拥有的 header：
 
 ```toml
-[[import]]
+[[expose]]
 language = "cpp"
 files = ["/usr/include/zlib.h"]
 symbols = ["z_stream_s", "z_stream", "crc32", "compress2", "uncompress", "compressBound", "zlibVersion"]

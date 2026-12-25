@@ -154,7 +154,7 @@ The boundary is now the module graph: mcpp refuses an import whose package is no
 
 ## M5 Progress
 
-- `[[expose]]` records an explicit `semantic::ExposedType` / `ExposedMethod` contract (handle type, create/destroy thunk, method thunk signatures); the semantic sidecar reader/writer round-trips it
+- `[[bring]]` records an explicit `semantic::ExposedType` / `ExposedMethod` contract (handle type, create/destroy thunk, method thunk signatures); the semantic sidecar reader/writer round-trips it
 - `Pass/Lowering` lowers the exposed contract into `LoweredExposedType`, and `<artifact>.lowering` carries it to every backend
 - Rust projects `Owned<T>` with typed method wrappers from the lowered contract
 - C++ projects a move-only RAII `<Type>Handle` with a factory, typed methods and a C-linkage declaration block for the thunks

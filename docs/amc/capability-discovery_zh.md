@@ -8,7 +8,7 @@ AMC 会在构建产物以及生成的语言绑定中记录各种能力信息。�
 
 ## 源代码已就绪
 
-通过 `[[expose]]` 声明，可要求 C++ 前端为不可见 handle 生成 C 语言的 thunk 函数。前端会记录以下信息：
+通过 `[[bring]]` 声明，可要求 C++ 前端为不可见 handle 生成 C 语言的 thunk 函数。前端会记录以下信息：
 
 - 该 handle 的 TypeID 以及对应的 `create` / `destroy` thunk 函数；
 - 每个方法 thunk 的函数签名；

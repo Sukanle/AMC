@@ -14,14 +14,13 @@ This walkthrough turns an ordinary Rust source file into an ABIX artifact and a 
 name = "demo"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "demo.abix"
 language = "rust"
 triple = "host"                        # or an explicit rustc target triple
 files = ["demo.rs"]
 symbols = ["DemoVec2", "demo_add"]
 
-[[export]]
-output = "demo.abix"
 ```
 
 The target triple is the single target source; omit it to use the rustc host triple. Pointer width, endianness and `c_long` width are derived. Only 64-bit targets are supported; 32-bit and 16-bit targets are rejected.

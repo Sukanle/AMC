@@ -234,7 +234,7 @@ helper 只描述语义实体；ABI status 映射仍由 AMC 的 error pass 和显
 
 ### `containers`
 
-`containers[]` 记录 `Option<T>`、`Box<T>`、`String` 和 `Vec<T>` 出现的位置：`owner`、`context`（`parameter` / `return` / `field` / `alias`）、完整类型、`container` 类别和可选的 `element` 类型。helper 不假设 niche 布局、所有权或缓冲区表示；这些类型被 ABI 选中时必须由用户提供显式契约：owned `[[contract]]`，或由 `[[rust.expose]]` 消费的 `[[adapt]]` 映射（`String`/`&str` → StringView，`Vec<T>` → SequenceView，`Option<T>` → Optional，`Box<T>` → `abix_owner_<T>` 或显式 `*mut T` + `[[owned]]`；owned `String`/`Vec` 返回值 → `abix_owned_str8` / `abix_owned_span_<T>`）。否则 AMC 以明确诊断拒绝。
+`containers[]` 记录 `Option<T>`、`Box<T>`、`String` 和 `Vec<T>` 出现的位置：`owner`、`context`（`parameter` / `return` / `field` / `alias`）、完整类型、`container` 类别和可选的 `element` 类型。helper 不假设 niche 布局、所有权或缓冲区表示；这些类型被 ABI 选中时必须由用户提供显式契约：owned `[[contract]]`，或由 `[[rust.bring]]` 消费的 `[[adapt]]` 映射（`String`/`&str` → StringView，`Vec<T>` → SequenceView，`Option<T>` → Optional，`Box<T>` → `abix_owner_<T>` 或显式 `*mut T` + `[[owned]]`；owned `String`/`Vec` 返回值 → `abix_owned_str8` / `abix_owned_span_<T>`）。否则 AMC 以明确诊断拒绝。
 
 ### 显式泛型实例
 
@@ -266,7 +266,7 @@ v0.4.0  amc-rustc-helper 输出 target/crate envelope、types、functions、
         generics、traits 和 errors
 ```
 
-v0.4.0 的 helper 是 stable-probe 进程：用 `syn` 解析公开语法，用 `rustc -vV` / `rustc --print cfg` 获取 target facts，并编译生成的 `size_of` / `align_of` / `offset_of!` probe 获取权威布局。它输出 `target` / `crate` / `provenance` envelope，遍历嵌套 module，并提取 `repr` 记录、具体泛型实例、public `extern "C"` 函数、impl 方法、泛型声明、traits/impls 和 `Result` error enum。存在 manifest 时还会读取 `cargo metadata` 的 workspace 事实。helper 是 `tools/rustc-helper/` 下的 Cargo 项目，使用 stable toolchain 构建；不需要 `rustc-dev` 或 `RUSTC_BOOTSTRAP`。跨 target 布局 probe 不可用；跨 target 构建使用 `[[import]].triple` + AMC parser。
+v0.4.0 的 helper 是 stable-probe 进程：用 `syn` 解析公开语法，用 `rustc -vV` / `rustc --print cfg` 获取 target facts，并编译生成的 `size_of` / `align_of` / `offset_of!` probe 获取权威布局。它输出 `target` / `crate` / `provenance` envelope，遍历嵌套 module，并提取 `repr` 记录、具体泛型实例、public `extern "C"` 函数、impl 方法、泛型声明、traits/impls 和 `Result` error enum。存在 manifest 时还会读取 `cargo metadata` 的 workspace 事实。helper 是 `tools/rustc-helper/` 下的 Cargo 项目，使用 stable toolchain 构建；不需要 `rustc-dev` 或 `RUSTC_BOOTSTRAP`。跨 target 布局 probe 不可用；跨 target 构建使用 `[[expose]].triple` + AMC parser。
 
 `amc-rust` 通过 `[rust] helper` 调用它，将 helper 的 types/functions 导入 ABIX/Semantic IR，与源码 parser 交叉校验布局，并写出 semantic sidecar。 helper 不可用时 parser/probe 仍是回退路径；helper 已证明的语法如果 parser 无法建模，parser 错误会降级为 warning。
 
@@ -274,8 +274,20 @@ v0.3.x 不实现 helper，只做：
 
 - schema 定义；
 - target facts / layout probe 验证；
-- 显式 `[[rust.expose]]` / `extern "C"` 交接；
+- 显式 `[[rust.bring]]` / `extern "C"` 交接；
 - parser + probe fallback。
+
+## 未注解 crate 与复杂类型（F2 决策）
+
+未注解 crate **不需要** nightly `rustdoc` JSON 或 `rustc_driver` 集成。评估结论与采用策略：
+
+- **`rustdoc` JSON**：需要 nightly 工具链（`-Z unstable-options --output-format json`），schema 跨版本不稳定，且不提供权威的 size/align/offset 布局事实（仍需要单独 probe）。不作为默认提取路径。
+- **`rustc_driver` / `rustc_interface`**：与具体 rustc 构建绑定的编译器内部 API；链接或启动 driver 会破坏 adapter 边界与可复现性目标，拒绝采用。
+- **采用路径**：AMC 源码前端（`amc-rust`）解析列出的源文件，并通过显式 `.abic.toml` 的 `files` + `symbols`/`[[rust.bring]]` 选择声明；只需要 stable `rustc`。可选的 stable-probe `amc-rustc-helper`（`[rust] helper`）在可用时提供权威布局与语义事实。`providers/rust/unannotated_test.py` 验证了未注解 crate 的构建、投影与运行；`rust_demo` 也继续覆盖该路径。
+
+**源内属性与未注解 crate。** `#[amc(expose)]` / `#[abix(...)]` 标记会自动选中声明并覆盖同名 TOML 条目；未标记 crate 保持显式 `symbols` 选择，不会隐式导出。带源内标记的 crate 会生成 `generated/abix/bridge.rs`，其中包含 `AMC_EXPECTED_TYPES`、`AMC_REFLECTED_TYPES`、`AMC_FUNCTIONS` 元数据表以及基于 `size_of`/`align_of`/`offset_of!` 的编译期布局断言，用于对比 `.abix` 事实与 Rust 实际布局。
+
+**复杂类型 lowering 保持显式。** 对容器（`String`、`&str`、`Vec<T>`、`Box<T>`、`Option<T>`）、trait object、泛型、带 receiver 的方法以及其他非 ABI 类型，自动导出仍然关闭；用户必须声明 lowering 契约：owner handle/返回值使用 `[[owned]]` + `[[contract]]`，状态/错误边界使用 `[[error]]`/`[[error-set]]`，字符串/span 视图使用 `[[adapt]]`（`abix_str8`/`abix_text_*`/`abix_span_*`，owned 返回值使用 owned 视图）。源内 `#[abix(owned|contract|error|error-set|interface|implements)]` 属性走同一套 resolver 与优先级；Rust 前端会将源内 `owned`/`contract` 应用到本地 wrapper 合成。没有显式 lowering 契约的声明以针对性诊断 fail-closed。
 
 ## 相关文档
 

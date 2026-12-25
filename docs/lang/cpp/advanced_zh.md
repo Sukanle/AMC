@@ -70,7 +70,7 @@ Rust 与 Zig 投影在名字唯一时使用逻辑名，重名时使用稳定的 
 
 ## 限制与说明
 
-- C++ STL 类型不能原样跨越边界；需要声明 `[[view]]`、`[[instantiate]]` 或 `[[expose]]` 映射，或使用 ABIX-STD 契约。
+- C++ STL 类型不能原样跨越边界；需要声明 `[[view]]`、`[[instantiate]]` 或 `[[bring]]` 映射，或使用 ABIX-STD 契约。
 - 记录的 ABI 是 target 相关的。两端应使用相同的 target、编译器 ABI 与调用约定。
 - 接口层不要求继承或虚函数；普通 `struct` 即可。
 - 生成的 C++ header 面向 C++17。

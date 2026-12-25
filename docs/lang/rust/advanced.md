@@ -11,14 +11,13 @@ Frontend contracts, generated wrappers, the safe facade and current limits.
 `.abic.toml` selects `language = "rust"` and lists the source and exported symbols:
 
 ```toml
-[[import]]
+[[expose]]
+output = "demo.abix"
 language = "rust"
 triple = "host"                        # or an explicit rustc target triple
 files = ["src/lib.rs"]
 symbols = ["DemoVec2", "demo_add"]
 
-[[export]]
-output = "demo.abix"
 ```
 
 The target triple is the single target source. Omit it to use the rustc host triple. `pointer_bits`, `endianness` and `c_long_bits` are derived; only 64-bit targets are supported, and 32-bit/16-bit targets are rejected with an explicit diagnostic (see [platform support](../../architecture/platform-support.md)). An optional `[target]` block can assert `pointer_bits` or override `c_long_bits`.
@@ -27,12 +26,12 @@ The frontend is intentionally a preliminary extractor: it understands the subset
 
 ### Explicit export handoff
 
-`[[rust.expose]]` selects the functions that cross the boundary. The source function does not have to be `extern "C"`: AMC records the exported symbol and emits a `#[export_name = "<symbol>"] pub extern "C"` forwarding wrapper in the `[thunks]` output.
+`[[rust.bring]]` selects the functions that cross the boundary. The source function does not have to be `extern "C"`: AMC records the exported symbol and emits a `#[export_name = "<symbol>"] pub extern "C"` forwarding wrapper in the `[thunks]` output.
 
 For a function that is already exported (for example `#[no_mangle] pub extern "C" fn`), an explicit `#[export_name = "..."]` or `#[link_name = "..."]` on the declaration is recorded as `Function.symbol`; generated Rust uses that value for `#[link_name]` instead of the Rust source name.
 
 ```toml
-[[rust.expose]]
+[[rust.bring]]
 function = "internal_add"
 as = "demo_add"          # optional; defaults to the source function name
 
@@ -52,7 +51,7 @@ Rules:
 - methods with `self` are rejected in v0.3.3;
 - a function that is already `extern "C"` and keeps its name needs no wrapper;
 - a generated wrapper requires `[thunks] output`;
-- `symbols` still selects types (and already-`extern "C"` functions); `[[rust.expose]]` is the explicit wrapper path for ordinary Rust functions.
+- `symbols` still selects types (and already-`extern "C"` functions); `[[rust.bring]]` is the explicit wrapper path for ordinary Rust functions.
 
 ### Optional rustc helper (v0.4.0)
 
@@ -74,13 +73,13 @@ as = "WrapperU64"
 
 `[rust] manifest` is forwarded as `--manifest-path`, so the helper can resolve workspace members, default members, dependencies and the target directory through `cargo metadata`. `[rust] target` is forwarded as `--target` and selects the rustc target used for both layout and target facts. On Linux the vendor component may be `unknown` or `pc`: both `x86_64-unknown-linux-gnu` (rustc) and `x86_64-pc-linux-gnu` (LLVM) are accepted. `[rust] edition` selects the rustc edition (default `2021`, or the Cargo package edition when a manifest is present and the key is omitted); unsupported values fail before the helper runs. `[rust] features` is forwarded to the helper as `--features`. Each `[[instantiate]]` entry is forwarded as `--instantiate` and forces one concrete local generic instance. Type arguments may be primitives or non-generic local types; const-generic arguments are decimal integer literals. The helper still does not enumerate every monomorphization.
 
-When configured, `amc-rust` runs the helper and uses its target facts. If the helper executable cannot be run, AMC falls back to the parser/probe path using the facts derived from `[[import]].triple` and emits a warning; a helper that runs and rejects the source is fatal and preserves the rustc diagnostics. The warning includes the first lines of the helper's stderr, so rustc errors keep their `error[E…]`, source location and message instead of collapsing to an exit status.
+When configured, `amc-rust` runs the helper and uses its target facts. If the helper executable cannot be run, AMC falls back to the parser/probe path using the facts derived from `[[expose]].triple` and emits a warning; a helper that runs and rejects the source is fatal and preserves the rustc diagnostics. The warning includes the first lines of the helper's stderr, so rustc errors keep their `error[E…]`, source location and message instead of collapsing to an exit status.
 
 `Option<T>`, `Box<T>`, `String` and `Vec<T>` are recorded as semantic facts, not as implicit ABI layouts. Selecting a function or field that uses one of them requires an explicit `[[contract]]`; otherwise the build fails with a diagnostic naming the container instead of silently guessing an owner or buffer representation. Trait objects are rejected the same way because `&dyn Trait` is a fat pointer and cannot be lowered as a plain pointer without an explicit contract.
 
 ### Container contracts (`String`, `Vec<T>`, `Option<T>`)
 
-Rust containers must not cross the boundary raw. Declare a `[[adapt]]` mapping and expose an ordinary Rust function through `[[rust.expose]]`:
+Rust containers must not cross the boundary raw. Declare a `[[adapt]]` mapping and expose an ordinary Rust function through `[[rust.bring]]`:
 
 ```toml
 [[adapt]]
@@ -97,7 +96,7 @@ native = "Option"
 target = "abix_optional_i32"
 element = "i32"
 
-[[rust.expose]]
+[[rust.bring]]
 function = "container_string_len"
 as = "container_string_len"
 
@@ -187,7 +186,7 @@ The generated projection then contains:
 - `OwnedRustOwnedBuffer` with `Drop` calling the declared destroy entry;
 - `rust_div_result(...) -> Result<..., RustDivError>`.
 
-The declarations reference types and functions that must be present in the module, either through `symbols` or `[[rust.expose]]`.
+The declarations reference types and functions that must be present in the module, either through `symbols` or `[[rust.bring]]`.
 
 A provider source looks like this:
 

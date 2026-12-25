@@ -25,14 +25,14 @@ C++ is ABIX's first host language and the reference provider. It uses Clang/LLVM
 `.abic.toml` selects `language = "cpp"` and lists the files and exported symbols:
 
 ```toml
-[[import]]
+[[expose]]
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["demo_api.hpp"]
 symbols = ["DemoVec2", "demo_add", "demo_div"]
 ```
 
-The frontend and AMC handle templates, `std::` types, attributes, `[[interface]]` / `[[implements]]`, `[[owned]]` / `[[contract]]`, `[[instantiate]]`, `[[view]]`, `[[expose]]` and the error boundary. See [`abic.md`](../../abic/abic.md).
+The frontend and AMC handle templates, `std::` types, attributes, `[[interface]]` / `[[implements]]`, `[[owned]]` / `[[contract]]`, `[[instantiate]]`, `[[view]]`, `[[bring]]` and the error boundary. See [`abic.md`](../../abic/abic.md).
 
 ## Generated projection
 

@@ -33,7 +33,7 @@ python3 packages/tests/python/brownfield/brownfield_demo_test.py target/*/bin/cl
 **Stage 1 — producer input.** The contract names a header the repository does not own:
 
 ```toml
-[[import]]
+[[expose]]
 language = "cpp"
 files = ["/usr/include/zlib.h"]
 symbols = ["z_stream_s", "z_stream", "crc32", "compress2", "uncompress", "compressBound", "zlibVersion"]

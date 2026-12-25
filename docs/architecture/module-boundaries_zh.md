@@ -152,7 +152,7 @@ A1 在 provider 迁移期间使用过显式标记的转发头。现在所有 pro
 
 ## M5 进度
 
-- `[[expose]]` 记录显式的 `semantic::ExposedType` / `ExposedMethod` 契约（handle 类型、create/destroy thunk、方法 thunk 签名），semantic sidecar 可读写
+- `[[bring]]` 记录显式的 `semantic::ExposedType` / `ExposedMethod` 契约（handle 类型、create/destroy thunk、方法 thunk 签名），semantic sidecar 可读写
 - `Pass/Lowering` 把 exposed 契约 lowering 成 `LoweredExposedType`，随 `<artifact>.lowering` 传给每个 backend
 - Rust 从 lowering 契约投影带类型方法的 `Owned<T>` wrapper
 - C++ 投影 move-only RAII `<Type>Handle`，包含工厂、类型化方法和 thunk 的 C linkage 声明

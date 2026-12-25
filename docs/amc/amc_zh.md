@@ -38,14 +38,13 @@ AMC 是可扩展工具链而非语言专用编译器：前端提取 ABI，ABIX I
 name = "math_api"
 version = "1.0"
 
-[[import]]
+[[expose]]
+output = "build/math_api.abix"
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["math_api.hpp"]
 symbols = ["math::add", "math::Point"]
 
-[[export]]
-output = "build/math_api.abix"
 ```
 
 `symbols` 选择的是源码实体：列出 `math::add` 会导入 `add` 的所有重载。每个 ABI 条目保留源码名并单独记录 Clang mangled linker symbol；Rust 与 Zig 使用唯一生成名加该 symbol。
@@ -60,11 +59,13 @@ output = "build/math_api.abix"
 amc build -c package.abic.toml [-B <build_dir>]
 ```
 
-按配置运行前端、投影导出符号，写出 `.abix` 及 `.abix.meta` 索引 sidecar。
+按配置运行前端、投影导出符号，写出 `.abix` 及 `.abix.meta` 索引 sidecar；后者还以 `[[config_source]]` 条目记录生效配置来源（`origin = "source" | "toml"` 及源位置）。
+
+未显式配置 `[thunks].output` 的构建会在配置旁生成标准 `generated/abix/` 布局：`bridge.cpp`（或 `bridge.rs`）、内嵌 ABIX Metadata Region 的 `metadata.c`、`manifest.json` 以及 `.abix` 副本。把 `metadata.c` 按 C 编译并链接进生产者后，`amc metadata --from-elf` 可从二进制读取契约。详见 [`abic_zh.md`](../abic/abic_zh.md)。
 
 C++ 前端默认 fail-closed：声明面里的 union、packed record、匿名 struct/union 成员、flexible array member 或字段名冲突会带 `file:line:column` 和原因终止构建。可用 `.abic.toml` 的 `[[ignore]] declaration = "<record>"` 显式接受；匹配不到的签字会产生警告。见 [`abic_zh.md`](../abic/abic_zh.md)。
 
-C++ frontend 除头文件和源文件外，也接受 C++23 模块接口文件（`.cppm`/`.ixx`/`.cxxm`）作为输入。对于模块接口输入，只有处于导出上下文的声明才能被选择：`[[import]].symbols` 中列出未导出的符号会直接报错，而不是静默记录。模块接口规则按翻译单元分别判断，因此混合的 `[[import]].files` 列表仍允许选择头文件里的声明。同一 `[[import]]` 的多个文件会合并到同一个 artifact，并跨翻译单元去重命名空间、类型和函数；`export import` re-export 与模块分区会把接口可达的声明纳入结果。被导入的模块和分区需要通过 `[[import]].flags` 或 compile database 中的标准 Clang `-fmodule-file=<module>=<bmi>` 参数解析（分区用其分区模块 id，例如 `-fmodule-file=pkg:part=part.pcm`）。
+C++ frontend 除头文件和源文件外，也接受 C++23 模块接口文件（`.cppm`/`.ixx`/`.cxxm`）作为输入。对于模块接口输入，只有处于导出上下文的声明才能被选择：`[[expose]].symbols` 中列出未导出的符号会直接报错，而不是静默记录。模块接口规则按翻译单元分别判断，因此混合的 `[[expose]].files` 列表仍允许选择头文件里的声明。同一 `[[expose]]` 的多个文件会合并到同一个 artifact，并跨翻译单元去重命名空间、类型和函数；`export import` re-export 与模块分区会把接口可达的声明纳入结果。被导入的模块和分区需要通过 `[[expose]].flags` 或 compile database 中的标准 Clang `-fmodule-file=<module>=<bmi>` 参数解析（分区用其分区模块 id，例如 `-fmodule-file=pkg:part=part.pcm`）。
 
 ### 实例化缓存
 
@@ -229,7 +230,7 @@ amc target libfoo.so --expect arch=1 --format json
 
 ### `amc coverage`
 
-导出面覆盖门禁：把编译产物真实导出的符号与 artifact 声明的面进行比较。`amc diff` 只能比较两个 `.abix`，因此“从未声明过”的符号——`[[import]].files` 漏了整个头文件、`[[import]].symbols` 漏了类型、忘了 `[[expose]]`——对它完全不可见。动态符号表才是“ABI 实际是什么”的基准。
+导出面覆盖门禁：把编译产物真实导出的符号与 artifact 声明的面进行比较。`amc diff` 只能比较两个 `.abix`，因此“从未声明过”的符号——`[[expose]].files` 漏了整个头文件、`[[expose]].symbols` 漏了类型、忘了 `[[bring]]`——对它完全不可见。动态符号表才是“ABI 实际是什么”的基准。
 
 ```bash
 amc coverage file.abix --binary libfoo.so
@@ -301,11 +302,13 @@ amc generate file.abix -l lua  -o conformance.lua
 amc generate file.abix -l lua --lua-ffi -o gen-lua
 ```
 
+`-p/--provider` 选择投影切片：`full`（默认，旧行为）投影全部导出 ABI 条目；`iwyu` 需要 `-c consumer.abic.toml`，只投影 `[[expose]].files` 中显式 `bring` 标记（`[[amc(bring)]]` / `[[abix(bring, ...)]]`）的声明。`iwyu` 投影不会自动补齐签名依赖类型，且目前只支持 `-l cpp`（`-l rust` / `-l zig` 明确报错）。
+
 Lua projection 生成 Aue 消费的 `aue::Contract`（见 `packages/aue/README.md`）：函数 entry 与 record field descriptor。L1 在注册时一次性预构建 name → entry 索引，record metatable 通过预构建的 offset 索引访问字段；不支持的字段类型保持不可访问，而不是猜测编码。
 
 `--lua-ffi` 改为写出 `amc_lua_ffi.lua`：供 LuaJIT 消费者直接 `dofile`/`require` 的模块，面向消费者不拥有的 C ABI，是 Rust / Zig 投影在 Lua 侧的对应物。它包含已声明 record 与自由函数的 `ffi.cdef` 文本、加载时把 `ffi.sizeof`/`ffi.offsetof` 与 artifact 布局对比的校验（C++ 生成的 `static_assert` 头在运行时的对应物）、为每个 `abix_span_*` 记录生成的借用视图 helper，以及 `load(path)`——后者会拒绝缺少已声明符号的库。FFI 无法精确描述的聚合（位域、vptr、未建模字段）保留为字节块；非 C 调用约定或参数类型无法拼写时，函数被跳过并留下注释，而不是猜测。
 
-C++ provider 在写出 `amc_generated.hpp`（projection）和 `amc_generated.cppm` 的同时，会在同目录生成 `amc_abi_check.hpp`。其中 `amc_generated.cppm` 是 C++23 模块接口投影，导出 `skl.amc.generated.<package>`（package 段会被规范化为 C++ 标识符）并 re-export projection 用到的 ABIX 模块；模块消费者可以直接 `import` 它，不必再手写头文件包含和 ABIX 模块 import。`amc_abi_check.hpp` 把 layout 漂移转化为编译器/clangd 的普通诊断，无需 clangd 插件：
+C++ provider 在写出 `amc_generated.hpp`（projection）和 `amc_generated.cppm` 的同时，会在同目录生成 `amc_abi_check.hpp`；当 artifact 携带 exposed handle 类时还会生成消费者侧类投影 `amc_class_projection.cppm`（模块 `skl.amc.generated.<package>.classes`，保留类形状并在 C ABI thunk 之上完成标准类型转换与 fallback 异常重抛）。C ABI 导出条目（linker symbol 等于规范名的函数，例如 `[[cpp.bring]]` wrapper 或 `extern "C"`/export 函数）还会生成消费者侧调用包装：私有 `_amc_extern` 命名空间中的原始 `extern "C"` 声明，以及 `skl::amc::generated::<package>` 下转调它的类型化 inline 函数。`.hpp` 投影为所有 C ABI 导出生成包装；`.cppm` 模块投影只生成自包含的 primitive 签名，因为它看不到未纳入模块的 native record 声明。`amc_generated.cppm` 是 C++23 模块接口投影，导出 `skl.amc.generated.<package>`（package 段会被规范化为 C++ 标识符）并 re-export projection 用到的 ABIX 模块；模块消费者可以直接 `import` 它，不必再手写头文件包含和 ABIX 模块 import。`amc_abi_check.hpp` 把 layout 漂移转化为编译器/clangd 的普通诊断，无需 clangd 插件：
 
 ```cpp
 #include "my_native_types.hpp"   // 声明 ns::Foo
@@ -314,7 +317,7 @@ C++ provider 在写出 `amc_generated.hpp`（projection）和 `amc_generated.cpp
 
 该检查头需在它引用的 native 声明**之后**包含。它为每个 ABIX 名字是合法 C++ 限定名的类型断言 `sizeof`、`alignof`、逐字段 `offsetof` 以及逐字段**宽度** （`sizeof(static_cast<T *>(nullptr)->field)`）；因此插入字段这类漂移会在包含处被报告，而不是等到运行时。宽度断言能捕获"字段改成另一种不同大小的类型、但后续 offset 与总大小都没变"的情况——这是 offset 检查漏掉的、LayoutHash 比较的一部分。位域（`offsetof`/`sizeof` 对其未定义）与 AMC 隐式命名的类型（`struct Foo *`、匿名 enum）会被跳过。
 
-Rust provider（`amc-rust`）写出 `amc_generated.rs`：`#[repr(C)]` 聚合类型、`extern "C"` 声明、`ABIX_*` 关联常量，以及 `const _: () = assert!(...)` 形式的 size/align/offset 检查。C-ABI 标量按其 ABI 归一化的 primitive identity 投影为 `core::ffi::c_*` 别名（`c_int`、`c_double` 等），而不是固定宽度拼写——别名本身编码了目标的 C ABI。Rust provider 直接读取语言 IR，因此 `[[import]] language = "rust"` 可从 `.rs` 文件解析 `#[repr(C)]` struct/enum 与 `extern "C"` 函数，且不需要编译 flag。
+Rust provider（`amc-rust`）写出 `amc_generated.rs`：`#[repr(C)]` 聚合类型、`extern "C"` 声明、`ABIX_*` 关联常量，以及 `const _: () = assert!(...)` 形式的 size/align/offset 检查。C-ABI 标量按其 ABI 归一化的 primitive identity 投影为 `core::ffi::c_*` 别名（`c_int`、`c_double` 等），而不是固定宽度拼写——别名本身编码了目标的 C ABI。Rust provider 直接读取语言 IR，因此 `[[expose]] language = "rust"` 可从 `.rs` 文件解析 `#[repr(C)]` struct/enum 与 `extern "C"` 函数，且不需要编译 flag。
 
 Zig provider（`amc-zig`）是**仅后端**的同 IR 消费者：`amc generate -l zig` 写出 `amc_generated.zig`，包含 `extern struct` 类型、`extern fn` 声明、`[*c]` 有类型指针以及 `comptime` 的 `@sizeOf` / `@alignOf` / `@offsetOf` 断言。它不引入任何 Zig 专属模型，因此驱动 Rust 投影的同一份 `.abix` 也能驱动 Zig 投影；见 `tests/interop/`，两个消费者链接同一个原生库。
 
@@ -338,7 +341,10 @@ provider 使用 `amc.provider/1` JSONL 协议：`HELLO`/`READY`、`QUERY_CAPABIL
 amc metadata file.abix -o region.abixmeta [--no-names] [--build-id 0x...]
 amc metadata --verify region.abixmeta
 amc metadata --from-elf libfoo.so --format json
+amc metadata file.abix --lookup-export 0X<32 hex> [--name <canonical>] [--format json]
 ```
+
+`--lookup-export` 按 128-bit signature hash 在 region 的扩展 kind 13（C ABI 导出表）中查找；`--name` 校验规范名并用于消解哈希碰撞。退出码：`0` 找到，`1` 未找到，`2` 歧义（多个完整匹配）；去掉 names 的 region 上带 `--name` 查找会 fail-closed。
 
 ### publish / fetch
 

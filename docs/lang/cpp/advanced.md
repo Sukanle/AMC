@@ -70,7 +70,7 @@ The Rust and Zig projections use the logical name when it is unique and a stable
 
 ## Limits and notes
 
-- C++ STL types must not cross the boundary raw; declare a `[[view]]`, `[[instantiate]]` or `[[expose]]` mapping, or use an ABIX-STD contract.
+- C++ STL types must not cross the boundary raw; declare a `[[view]]`, `[[instantiate]]` or `[[bring]]` mapping, or use an ABIX-STD contract.
 - The recorded ABI is target-specific. Use the same target, compiler ABI and calling convention on both sides.
 - The interface layer does not require inheritance or virtual functions; a plain `struct` works.
 - The generated C++ header targets C++17.

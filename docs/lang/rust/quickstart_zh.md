@@ -14,14 +14,13 @@
 name = "demo"
 version = "0.1"
 
-[[import]]
+[[expose]]
+output = "demo.abix"
 language = "rust"
 triple = "host"                        # 或显式 rustc target triple
 files = ["demo.rs"]
 symbols = ["DemoVec2", "demo_add"]
 
-[[export]]
-output = "demo.abix"
 ```
 
 target triple 是唯一 target 来源；省略时使用 rustc host triple。指针宽度、端序与 `c_long` 宽度由它推导。只支持 64 位目标；32 位与 16 位会被拒绝。

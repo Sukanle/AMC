@@ -25,14 +25,14 @@ C++ 是 ABIX 的第一个宿主语言，也是参考 provider。它使用 Clang/
 `.abic.toml` 选择 `language = "cpp"`，并列出文件与导出符号：
 
 ```toml
-[[import]]
+[[expose]]
 language = "cpp"
 flags = ["-std=c++17"]
 files = ["demo_api.hpp"]
 symbols = ["DemoVec2", "demo_add", "demo_div"]
 ```
 
-前端与 AMC 共同处理模板、`std::` 类型、属性、`[[interface]]` / `[[implements]]`、`[[owned]]` / `[[contract]]`、`[[instantiate]]`、`[[view]]`、`[[expose]]` 与错误边界。详见 [`abic_zh.md`](../../abic/abic_zh.md)。
+前端与 AMC 共同处理模板、`std::` 类型、属性、`[[interface]]` / `[[implements]]`、`[[owned]]` / `[[contract]]`、`[[instantiate]]`、`[[view]]`、`[[bring]]` 与错误边界。详见 [`abic_zh.md`](../../abic/abic_zh.md)。
 
 ## 生成的投影
 
