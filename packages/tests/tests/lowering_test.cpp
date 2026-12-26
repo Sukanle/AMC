@@ -13,6 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include <format>
+#include <print>
+#include <cstdio>
+#include <string>
+#include <filesystem>
+
 import skl.amc.pass;
 
 import mcpplibs.mtest;
@@ -20,14 +27,6 @@ import mcpplibs.mtest;
 using mcpplibs::mtest::fail;
 
 import skl.amc.core;
-
-
-#include <format>
-#include <print>
-
-#include <cstdio>
-#include <string>
-#include <filesystem>
 
 namespace {
 

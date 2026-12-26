@@ -27,16 +27,6 @@
 // operation-boundary interleavings rather than instruction-level races. Build
 // with -DAMC_TSAN=ON (or run tools/run_tsan_lease.py) to cover the latter:
 // LeaseRegistry.cpp and the ABIX inline state machine are then instrumented.
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::fail;
-
-
-import skl.amc.core;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.error;
-import skl.abix.utils;
 
 #include "SKL/ABIX/CABI/CAPI.h"
 #include <cstdint>
@@ -47,6 +37,16 @@ import skl.abix.utils;
 #include <string>
 #include <utility>
 #include <vector>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::fail;
+
+import skl.amc.core;
+import skl.abix.interface;
+import skl.abix.runtime;
+import skl.abix.error;
+import skl.abix.utils;
 
 namespace {
 
@@ -225,7 +225,7 @@ void registry_table() {
     check(skl::abix::poly::module_lease_count(control) == 0, "registry releases the module lease");
 
     auto snapshot = host.find_module(control.id);
-    check(snapshot != nullptr, "find_module returns a snapshot");
+    check(static_cast<bool>(snapshot), "find_module returns a snapshot");
     check(host.unregister_module(control.id) == ABIX_ERROR_BUSY, "snapshot blocks unregister");
     snapshot.reset();
     check(host.unregister_module(control.id) == ABIX_SUCCESS, "unregister after snapshot");

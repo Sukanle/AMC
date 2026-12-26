@@ -16,9 +16,6 @@
 // Query baselines. Query is shared by `amc query`, the MCP tools and the LLM
 // context document, so exact/substring/hex lookup, text/JSON rendering and
 // context generation are measured separately.
-import skl.amc.core;
-
-import skl.amc.query;
 
 #include <chrono>
 #include <cstdint>
@@ -26,6 +23,10 @@ import skl.amc.query;
 #include <map>
 #include <string>
 #include <vector>
+
+import skl.amc.core;
+
+import skl.amc.query;
 
 import mcpplibs.mtest;
 import mcpplibs.mtest.bench;

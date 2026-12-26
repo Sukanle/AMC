@@ -16,20 +16,19 @@
 // Version-system gate: the packed numeric scheme, the header macros and the
 // values reported by the artifact layer must all agree. Works in both the
 // static and the shared build.
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::fail;
-
-
-import skl.amc.core;
 
 #include "SKL/AMC/Macros.h"
 #include "SKL/ABIX/Macros.h"
 #include <format>
 #include <print>
-
 #include <cstring>
 #include <string>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::fail;
+
+import skl.amc.core;
 
 namespace {
 

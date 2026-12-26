@@ -13,6 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include <cstdint>
+#include <string_view>
+#include <utility>
+#include <format>
+#include <print>
+#include <cstdio>
+#include <string>
+#include <vector>
+
 import skl.amc.frontend;
 
 import skl.amc.lang;
@@ -20,17 +30,6 @@ import skl.amc.core;
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::fail;
-
-#include <cstdint>
-#include <string_view>
-#include <utility>
-
-#include <format>
-#include <print>
-
-#include <cstdio>
-#include <string>
-#include <vector>
 
 namespace amc = skl::amc;
 

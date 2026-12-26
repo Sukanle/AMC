@@ -13,6 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include <string>
+#include "SKL/AMC/Macros.h"
+#include <format>
+#include <print>
+
 import skl.amc.frontend;
 
 import skl.amc.backend;
@@ -20,12 +26,6 @@ import skl.amc.backend;
 import skl.amc.lang;
 
 import skl.amc.core;
-
-#include <string>
-#include "SKL/AMC/Macros.h"
-
-#include <format>
-#include <print>
 
 int main(int argc, char **argv) {
     if (const std::string problem = skl::amc::lang::cpp::clang_resource_dir_problem(); !problem.empty()) {

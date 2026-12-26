@@ -13,6 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include "SKL/AMC/Macros.h"
+
 import skl.amc.frontend;
 
 import skl.amc.backend;
@@ -20,8 +23,6 @@ import skl.amc.backend;
 import skl.amc.lang;
 
 import skl.amc.core;
-
-#include "SKL/AMC/Macros.h"
 
 int main(int argc, char **argv) {
     static const skl::amc::lang::Provider provider{

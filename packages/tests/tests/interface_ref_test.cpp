@@ -15,6 +15,12 @@
  */
 // AMOD-05: `[[implements]].interface_ref` imports the host's interface
 // contract, so the capability and the binding carry the host's identity.
+
+#include <toml++/toml.h>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::expect;
@@ -22,12 +28,6 @@ using mcpplibs::mtest::expect;
 import skl.amc.compilation;
 
 import skl.amc.core;
-
-#include <toml++/toml.h>
-
-#include <cstdio>
-#include <filesystem>
-#include <string>
 
 namespace {
 

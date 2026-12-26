@@ -181,10 +181,7 @@ std::string resource_dir_beside_loaded_clang() {
     // prefix through clang++ on PATH.
     for (const char *program : {"clang++", "clang"}) {
         auto found = llvm::sys::findProgramByName(program);
-        if (!found) {
-            llvm::consumeError(found.takeError());
-            continue;
-        }
+        if (!found) continue;
         llvm::SmallString<128> prefix(*found);
         llvm::sys::path::remove_filename(prefix);   // <prefix>/bin/
         llvm::sys::path::remove_filename(prefix);   // <prefix>/

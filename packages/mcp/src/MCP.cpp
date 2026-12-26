@@ -23,13 +23,7 @@
 // With more than one artifact the server becomes a small ABI knowledge base:
 // `abix.list_modules` and `abix.search_type` span every indexed module, and
 // `abix.find_compatible` can decide compatibility across the whole index.
-import skl.amc.artifact;
-import skl.amc.core;
-import mcp.skills;
-import mcpplibs.cmdline;
-import mcpplibs.cmdline.agent_skills;
 
-// `MCP.h` names types the imports above bring in, so it follows them.
 #include <iostream>
 #include <print>
 #include <string>
@@ -37,6 +31,14 @@ import mcpplibs.cmdline.agent_skills;
 #include <vector>
 
 #include "SKL/AMC/Macros.h"
+
+import skl.amc.artifact;
+import skl.amc.core;
+import mcp.skills;
+import mcpplibs.cmdline;
+import mcpplibs.cmdline.agent_skills;
+
+// `MCP.h` names types the imports above bring in, so it follows them.
 #include "SKL/AMC/Tool/MCP.h"
 
 namespace cmd = mcpplibs::cmdline;

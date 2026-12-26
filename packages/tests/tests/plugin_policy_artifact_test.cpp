@@ -15,15 +15,16 @@
  */
 // AMOD-03: the optional PLUGIN_POLICY section round-trips the distribution
 // policy and stays out of ABIHash. An artifact without it is still readable.
+
+#include <cstdio>
+#include <filesystem>
+#include <string>
+
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::expect;
 
 import skl.amc.core;
-
-#include <cstdio>
-#include <filesystem>
-#include <string>
 
 namespace {
 

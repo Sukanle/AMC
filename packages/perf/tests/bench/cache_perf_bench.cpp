@@ -15,10 +15,9 @@
  */
 // Instantiation-cache baselines: cold stores, verified hits, precise
 // source/dependency misses, concurrent readers and full verification.
-import skl.amc.core;
-
-import skl.amc.compilation;
-
+// Keep textual includes before module imports: pulling <cstdio> (through
+// llvm/Support/Format.h) after an import triggers a pathological Clang 23
+// name-lookup slow path.
 #include <llvm/Support/Error.h>
 
 #include <chrono>
@@ -32,6 +31,10 @@ import skl.amc.compilation;
 #include <vector>
 
 #include "SKL/AMC/Private/Support/File.h"
+
+import skl.amc.core;
+
+import skl.amc.compilation;
 
 import mcpplibs.mtest;
 import mcpplibs.mtest.bench;

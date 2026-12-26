@@ -15,15 +15,15 @@
  */
 // Pass-pipeline baselines. Each count is one measurement, named
 // `<case>/<count>`, so `mtest analyze bench` keeps them apart.
-import skl.amc.pass;
-
-import skl.amc.core;
 
 #include <chrono>
 #include <cstdint>
 #include <utility>
-
 #include <string>
+
+import skl.amc.pass;
+
+import skl.amc.core;
 
 import mcpplibs.mtest;
 import mcpplibs.mtest.bench;

@@ -15,20 +15,20 @@
  */
 // AMOD-08: the C ABI is usable from a consumer that never imports an AMC C++
 // module. This test only includes the C header.
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::expect;
-
-import skl.amc.core;
 
 #include "SKL/AMC/Plugin/CAPI.h"
-
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::expect;
+
+import skl.amc.core;
 
 namespace {
 

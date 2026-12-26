@@ -15,17 +15,18 @@
  */
 // AMOD-06: the container is deterministic and tamper-evident; the signature
 // envelope only binds digests, it never claims to verify a signature.
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::expect;
-
-import skl.amc.plugin;
 
 #include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::expect;
+
+import skl.amc.plugin;
 
 namespace {
 
