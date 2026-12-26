@@ -15,6 +15,10 @@
  */
 // AMOD-04: the build-time plugin graph rules, each failure reported with the
 // ABIX `PluginError` name as its diagnostic code.
+
+#include <string>
+#include <vector>
+
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::expect;
@@ -22,9 +26,6 @@ using mcpplibs::mtest::expect;
 import skl.amc.plugin;
 
 import skl.amc.core;
-
-#include <string>
-#include <vector>
 
 namespace {
 

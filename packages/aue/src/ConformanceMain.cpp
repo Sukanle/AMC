@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 // abix-conformance: the command line around `skl::aue::run_conformance`.
-import skl.aue;
 
 // Include the C library header before the extern "C" block: on libc++
 // (macOS) its declarations already enter the global module through the std
@@ -29,6 +28,8 @@ extern "C" {
 
 #include <print>
 #include <string>
+
+import skl.aue;
 
 int main(int argc, char **argv) {
     const char *script = nullptr;

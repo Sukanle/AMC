@@ -13,19 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::fail;
-
-
-import skl.amc.core;
 
 #include <cstdint>
 #include <format>
 #include <print>
-
 #include <string>
 #include <vector>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::fail;
+
+import skl.amc.core;
 
 namespace {
 

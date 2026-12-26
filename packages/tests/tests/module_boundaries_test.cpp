@@ -13,6 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include <format>
+#include <print>
+#include <string>
+#include <vector>
+
 import skl.amc.compilation;
 
 import skl.amc.frontend;
@@ -26,13 +32,6 @@ import mcpplibs.mtest;
 using mcpplibs::mtest::fail;
 
 import skl.amc.core;
-
-
-#include <format>
-#include <print>
-
-#include <string>
-#include <vector>
 
 namespace {
 

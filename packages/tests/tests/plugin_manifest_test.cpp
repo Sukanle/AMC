@@ -15,6 +15,10 @@
  */
 // AMOD-02: the generated `abix_plugin_query` uses the ABIX C header shape, the
 // host's interface identity, and fails closed when the graph cannot be proved.
+
+#include <string>
+#include <string_view>
+
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::expect;
@@ -22,9 +26,6 @@ using mcpplibs::mtest::expect;
 import skl.amc.plugin;
 
 import skl.amc.core;
-
-#include <string>
-#include <string_view>
 
 namespace {
 

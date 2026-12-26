@@ -13,6 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include "SKL/AMC/Macros.h"
+#include <cstdint>
+#include <utility>
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <vector>
+
+#if !defined(_WIN32)
+#  include <sys/wait.h>
+#  include <unistd.h>
+#endif
+
+#include <format>
+#include <print>
+
 import skl.amc.compilation;
 
 import skl.amc.backend;
@@ -38,28 +59,6 @@ import skl.abix.interface;
 import skl.abix.runtime;
 import skl.abix.error;
 import skl.abix.utils;
-
-#include "SKL/AMC/Macros.h"
-#include <cstdint>
-#include <utility>
-
-
-#include <algorithm>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <thread>
-#include <tuple>
-#include <vector>
-
-#if !defined(_WIN32)
-#  include <sys/wait.h>
-#  include <unistd.h>
-#endif
-
-#include <format>
-#include <print>
 
 namespace {
 

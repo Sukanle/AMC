@@ -17,8 +17,9 @@
 // sequentially and through an llvm::ThreadPool. The parallel path shares only
 // immutable input paths, so each worker owns its output Module and error
 // string.
-import skl.amc.core;
-
+// Keep textual includes before module imports: pulling <cstdio> (through
+// llvm/Support/Format.h) after an import triggers a pathological Clang 23
+// name-lookup slow path.
 #include <llvm/Support/ThreadPool.h>
 
 #include <chrono>
@@ -28,6 +29,8 @@ import skl.amc.core;
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+import skl.amc.core;
 
 import mcpplibs.mtest;
 import mcpplibs.mtest.bench;

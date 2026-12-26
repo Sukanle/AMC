@@ -27,16 +27,6 @@
 // operation-boundary interleavings rather than instruction-level races. Build
 // with -DAMC_TSAN=ON (or run tools/run_tsan_lease.py) to cover the latter:
 // LeaseRegistry.cpp and the ABIX inline state machine are then instrumented.
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::fail;
-
-
-import skl.amc.core;
-import skl.abix.interface;
-import skl.abix.runtime;
-import skl.abix.error;
-import skl.abix.utils;
 
 #include "SKL/ABIX/CABI/CAPI.h"
 #include <cstdint>
@@ -47,6 +37,16 @@ import skl.abix.utils;
 #include <string>
 #include <utility>
 #include <vector>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::fail;
+
+import skl.amc.core;
+import skl.abix.interface;
+import skl.abix.runtime;
+import skl.abix.error;
+import skl.abix.utils;
 
 namespace {
 

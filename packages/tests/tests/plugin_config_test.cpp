@@ -16,6 +16,11 @@
 // AMOD-01: `[plugin]`, `[[requires]]` and `[[provides]]` are parsed with the
 // ABIX 0.7.0 value domain and fail closed. The policy is distribution data:
 // it never reaches TypeID, LayoutHash, CALL_ABI or ABIHash.
+
+#include <toml++/toml.h>
+#include <string>
+#include <string_view>
+
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::expect;
@@ -23,11 +28,6 @@ using mcpplibs::mtest::expect;
 import skl.amc.compilation;
 
 import skl.amc.core;
-
-#include <toml++/toml.h>
-
-#include <string>
-#include <string_view>
 
 namespace {
 

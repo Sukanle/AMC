@@ -4,16 +4,16 @@
 // layout matches the contract, so a host whose zlib drifted fails the build.
 // A projection is module-aware: its descriptors are ABIX module types, so the
 // translation unit imports them before including the generated header.
+
+#include <zlib.h>
+#include <cstdio>
+#include <cstring>
+
 import skl.abix.model;
 import skl.abix.metadata;
 import skl.abix.runtime;
 
-#include <zlib.h>
-
 #include "amc_abi_check.hpp"
-
-#include <cstdio>
-#include <cstring>
 
 int main() {
     const unsigned char input[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};

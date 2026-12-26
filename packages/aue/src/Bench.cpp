@@ -23,7 +23,6 @@
 //
 // Timing is inherently noisy and this runs as a smoke test that must simply
 // succeed; the numbers are printed for comparison, not asserted.
-import skl.aue;
 
 // Include the C library header before the extern "C" block: on libc++
 // (macOS) its declarations already enter the global module through the std
@@ -40,6 +39,8 @@ extern "C" {
 #include <stdint.h>
 #include <format>
 #include <print>
+
+import skl.aue;
 
 namespace {
 

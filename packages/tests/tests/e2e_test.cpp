@@ -13,11 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import mcpplibs.mtest;
-
-using mcpplibs::mtest::expect;
-
-import skl.amc.core;
 
 #include "SKL/AMC/Macros.h"
 #include <cstdint>
@@ -37,6 +32,12 @@ import skl.amc.core;
 #include <stdint.h>
 #include <stdlib.h>
 #include <algorithm>
+
+import mcpplibs.mtest;
+
+using mcpplibs::mtest::expect;
+
+import skl.amc.core;
 
 namespace {
 

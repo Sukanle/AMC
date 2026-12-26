@@ -16,9 +16,6 @@
 // Artifact baselines: write/read, load with and without the side files, the
 // ABIX metadata region, and materialization. The fixture goes through the same
 // public path as `amc build`, `amc verify` and the MCP server.
-import skl.amc.core;
-
-import skl.amc.artifact;
 
 #include <chrono>
 #include <cstdint>
@@ -28,6 +25,10 @@ import skl.amc.artifact;
 #include <string>
 #include <utility>
 #include <vector>
+
+import skl.amc.core;
+
+import skl.amc.artifact;
 
 import mcpplibs.mtest;
 import mcpplibs.mtest.bench;

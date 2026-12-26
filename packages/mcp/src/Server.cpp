@@ -1,4 +1,3 @@
-#include <print>
 /*
  * Copyright 2026 Sukanle(https://github.com/Sukanle)
  *
@@ -14,10 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import skl.amc.core;
 
+#include <print>
 #include <string>
 #include <utility>
+
+import skl.amc.core;
+
 #include "SKL/AMC/Tool/MCP.h"
 
 namespace skl::amc::mcp {

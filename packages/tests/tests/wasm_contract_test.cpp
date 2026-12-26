@@ -15,6 +15,16 @@
  */
 // WASM v0.5.x gate: canonical body/id against the ABIX vectors, stable
 // ordering, flat-POD offsets and the fail-closed classifier.
+
+#include <format>
+#include <print>
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 import skl.amc.backend;
 
 import skl.amc.lang;
@@ -22,17 +32,6 @@ import skl.amc.core;
 import mcpplibs.mtest;
 
 using mcpplibs::mtest::fail;
-
-
-#include <format>
-#include <print>
-
-#include <algorithm>
-#include <cstdint>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace {
 
